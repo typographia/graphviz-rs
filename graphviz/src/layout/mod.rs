@@ -37,6 +37,18 @@ pub(crate) struct SuppliedRoutes {
     pub head_label_set: Option<Vec<bool>>,
     pub tail_label_pos: Option<Vec<Option<(f64, f64)>>>,
     pub tail_label_set: Option<Vec<bool>>,
+    // Optional cluster geometry (P6) in the same point frame as the
+    // supplied node positions/routes before the scaffold's translation.
+    pub clusters: Option<Vec<SuppliedCluster>>,
+}
+/// Precomputed cluster geometry an engine hands to the neato scaffold.
+/// Paths follow the renderer's preorder (`g.layout.cluster_paths` order).
+#[derive(Clone)]
+pub(crate) struct SuppliedCluster {
+    pub path: Vec<usize>,
+    pub bb: ((f64, f64), (f64, f64)),
+    pub label_pos: Option<(f64, f64)>,
+    pub label_dimen: Option<(f64, f64)>,
 }
 thread_local! {
     static SUPPLIED_ROUTES: RefCell<Option<SuppliedRoutes>> = const { RefCell::new(None) };

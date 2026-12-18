@@ -23,8 +23,8 @@
 //! packing fallback, \`MinPortClearance = 20\` for the first/last route stub,
 //! \`MinRouteNodeClearance = 20\` for inflating node obstacles in the routing
 //! grid, and \`ContainerPadding = 60\` / \`IdealGapSize = 150\` are defined for
-//! alignment (\`IdealGapSize\` is used as the outer grid detour margin);
-//! containers are outside this plain-graph scope.  Routing uses Dijkstra on
+//! alignment (\`IdealGapSize\` is used as the outer grid detour margin); P6
+//! uses \`ContainerPadding\` for cluster boxes (see item 8).  Routing uses Dijkstra on
 //! a (point, arrival-axis) state space with cost = Manhattan length +
 //! \`turnCost\` per turn, \`turnCost = 0.125 * E * maxEdgeLength\`, facing node
 //! sides with centre ports, and axis-aligned L fallbacks if no visibility
@@ -121,6 +121,40 @@
 //!    single-loop rectangle) with spread ports; if a non-endpoint node box
 //!    blocks that side, the left side is tried and the cleaner side wins.
 //!
+//! 8. Clusters and containers (P6): graphviz cluster subgraphs (name prefix
+//!    \`cluster\` or graph attr \`cluster=true\`) are discovered in deterministic
+//!    preorder tree order.  Each cluster records direct child clusters and
+//!    direct member nodes (\`iter_local_nodes\` minus child cluster nodes); a
+//!    cluster with no members/children is allowed only when it has a label,
+//!    becoming a label-only box with measured padding.  Cluster direction
+//!    (own/inherited graph direction) drives a recursive hierarchical layout:
+//!    each scope lays out direct nodes and already-laid-out child cluster boxes
+//!    as items, with edges projected onto their containing direct item so child
+//!    clusters act as one box for ranking, optimizer, polish, packing and
+//!    swap/transpose; member boxes, routes and nested cluster boxes are then
+//!    translated into the cluster's local frame.  A cluster bbox is the union
+//!    of member boxes, child cluster boxes, proxy routes and labels plus
+//!    \`ContainerPadding=60\` on left/right/bottom, and top padding
+//!    \`60 + label_height + 5\` when labelled (min width also fits label + 120);
+//!    the measured cluster label (graph font/label metrics, own \`label\` attr) is
+//!    centered in that top band.  Clustered edge routing uses per-edge OVG
+//!    grids over real node obstacles plus unrelated cluster boxes as soft
+//!    obstacles (strict avoid, then relaxed, then blind orthogonal fallback,
+//!    with deterministic flavor ordering and crossing costs).  Intra-cluster
+//!    routes are bounded by their lowest common cluster bbox; cross-cluster
+//!    routes add boundary waypoints on each exited/entered cluster side toward
+//!    the target, with source/target-side segments bounded by their cluster
+//!    box so the route stays in the padding until it exits/enters.  Cluster
+//!    bboxes/labels are supplied through \`SuppliedRoutes.clusters\` so the
+//!    neato scaffold translates and publishes them with nodes/routes/labels;
+//!    \`g.layout.clusters\`/\`cluster_paths\` follow the renderer's preorder and
+//!    \`g.layout.bb\` includes cluster boxes.  A graph without clusters takes
+//!    the unchanged plain-graph path.  Limitations: containers are layout
+//!    regions only (graphviz edges always connect real nodes; no d2 container
+//!    endpoints, shapes, tables, sequences or icons); cluster membership
+//!    shared by two sibling clusters is rejected; edge labels use the existing
+//!    node-box label model (cluster boxes are not label obstacles).
+//!
 //! Honest deviations from full TALA (documented scope): the free 2D point-grid
 //! annealing optimizer is adapted to rank bands (nodes move along the cross
 //! axis; rank bands shift along flow axis during compaction), component packing
@@ -133,15 +167,15 @@
 //! with left-side fallback against node boxes rather than full four-corner
 //! rotation/table-row loop policy.  Full tunnel/corridor/container/label
 //! routing, directed face/elastic multiports, curve/spline post-processing,
-//! containers/clusters/sequences/grids/tables/icons, non-rectangular node
-//! shapes/ports and exact D2 pixel parity are not ported.
+//! d2 shapes/sequences/grids/tables/icons, container edge endpoints,
+//! non-rectangular node shapes/ports and exact D2 pixel parity are not ported.
 //! Rendering goes through the neato scaffold with supplied splines/labels and
 //! \`overlap=true\` so graphviz does not move the TALA coordinates.
 use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
 use crate::common::rng::Lcg48;
 use crate::common::shape::POINTS_PER_INCH;
 use crate::layout::neato::router::RouterTables;
-use crate::layout::{LayoutFailure, SuppliedRoutes};
+use crate::layout::{LayoutFailure, SuppliedCluster, SuppliedRoutes};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap};
 
@@ -214,6 +248,7 @@ const LABEL_REFINE_PASSES: usize = 4;
 const LABEL_SEARCH_WORK_LIMIT: usize = 24_000;
 const SELF_LOOP_STEP: f64 = 40.0;
 const SELF_LOOP_PORT_SPREAD: f64 = 0.06;
+const CLUSTER_LABEL_PADDING: f64 = 5.0;
 
 type Pt = (f64, f64);
 type EdgeLabelDims = [Option<(f64, f64)>; 4];
@@ -265,19 +300,30 @@ enum Direction {
 }
 
 impl Direction {
-    fn from_graph(g: &Graph) -> Self {
-        match g
-            .attr(&[], AttrCat::Graph, "direction")
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "up" => Direction::Up,
-            "right" => Direction::Right,
-            "left" => Direction::Left,
-            _ => Direction::Down,
+    fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "up" => Some(Direction::Up),
+            "down" => Some(Direction::Down),
+            "right" => Some(Direction::Right),
+            "left" => Some(Direction::Left),
+            _ => None,
         }
+    }
+
+    fn from_graph(g: &Graph) -> Self {
+        g.attr(&[], AttrCat::Graph, "direction")
+            .and_then(Self::parse)
+            .unwrap_or(Direction::Down)
+    }
+
+    fn from_graph_at(g: &Graph, path: &[usize], inherited: Self) -> Self {
+        let Some(raw) = g.attr(path, AttrCat::Graph, "direction") else {
+            return inherited;
+        };
+        if raw.trim().is_empty() {
+            return inherited;
+        }
+        Self::parse(raw).unwrap_or(Direction::Down)
     }
 
     fn vertical(self) -> bool {
@@ -421,9 +467,6 @@ pub(crate) fn tala_solve(
 ) -> Result<(), LayoutFailure> {
     let seeds = parse_seeds(g.attr(&[], AttrCat::Graph, "tala-seeds"))?;
     let n_nodes = nlist.len();
-    if n_nodes == 0 {
-        return Ok(());
-    }
     let direction = Direction::from_graph(g);
 
     let n_all = g.iter_nodes().count();
@@ -476,6 +519,22 @@ pub(crate) fn tala_solve(
             v,
             labels,
         });
+    }
+
+    let clusters = discover_clusters(g, nlist, &local_of)?;
+    if !clusters.is_empty() {
+        return tala_solve_clustered(
+            g,
+            pos_by_id,
+            &seeds,
+            direction,
+            &node_specs,
+            &edges,
+            &clusters,
+        );
+    }
+    if n_nodes == 0 {
+        return Ok(());
     }
 
     let components = connected_components(n_nodes, &edges);
@@ -588,6 +647,7 @@ pub(crate) fn tala_solve(
         head_label_set: Some(head_label_set),
         tail_label_pos: Some(tail_label_pos),
         tail_label_set: Some(tail_label_set),
+        clusters: None,
     });
     Ok(())
 }
@@ -5812,6 +5872,1265 @@ fn score_candidate(
     }
 }
 
+// ---------------------------------------------------------------------------
+// P6: clusters / containers
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct ClusterInfo {
+    path: Vec<usize>,
+    parent: Option<usize>,
+    children: Vec<usize>,
+    direct_nodes: Vec<usize>,
+    all_nodes: Vec<usize>,
+    label_text: Option<String>,
+    label_dimen: Option<(f64, f64)>,
+}
+
+fn is_cluster_path(g: &Graph, path: &[usize]) -> bool {
+    let name = g.subgraph(path).name.as_bytes();
+    (name.len() >= 7 && name[..7].eq_ignore_ascii_case(b"cluster"))
+        || g.attr(path, AttrCat::Graph, "cluster")
+            .is_some_and(crate::common::map_bool)
+}
+
+fn discover_clusters(
+    g: &Graph,
+    nlist: &[usize],
+    local_of: &[usize],
+) -> Result<Vec<ClusterInfo>, LayoutFailure> {
+    fn walk(g: &Graph, path: &[usize], parent: Option<usize>, out: &mut Vec<ClusterInfo>) {
+        for i in 0..g.subgraph(path).subgraphs.len() {
+            let mut child = path.to_vec();
+            child.push(i);
+            if is_cluster_path(g, &child) {
+                let idx = out.len();
+                out.push(ClusterInfo {
+                    path: child.clone(),
+                    parent,
+                    children: Vec::new(),
+                    direct_nodes: Vec::new(),
+                    all_nodes: Vec::new(),
+                    label_text: None,
+                    label_dimen: None,
+                });
+                if let Some(p) = parent {
+                    out[p].children.push(idx);
+                }
+                walk(g, &child, Some(idx), out);
+            } else {
+                walk(g, &child, parent, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(g, &[], None, &mut out);
+    if out.is_empty() {
+        return Ok(out);
+    }
+    let n_nodes = nlist.len();
+    let mut raw: Vec<Vec<usize>> = vec![Vec::new(); out.len()];
+    for (ci, c) in out.iter().enumerate() {
+        let mut nodes = Vec::new();
+        for (id, _) in g.iter_local_nodes(&c.path) {
+            if let Some(&li) = local_of.get(id) {
+                if li != usize::MAX && li < n_nodes {
+                    nodes.push(li);
+                }
+            }
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        raw[ci] = nodes;
+    }
+    for ci in 0..out.len() {
+        out[ci].all_nodes = raw[ci].clone();
+    }
+    let mut direct: Vec<Vec<usize>> = Vec::with_capacity(out.len());
+    for ci in 0..out.len() {
+        let mut excluded = vec![false; n_nodes];
+        for &ch in &out[ci].children {
+            for &n in &out[ch].all_nodes {
+                if n < n_nodes {
+                    excluded[n] = true;
+                }
+            }
+        }
+        let mut d: Vec<usize> = out[ci]
+            .all_nodes
+            .iter()
+            .copied()
+            .filter(|&n| !excluded[n])
+            .collect();
+        d.sort_unstable();
+        d.dedup();
+        direct.push(d);
+    }
+    let mut owner = vec![usize::MAX; n_nodes];
+    for ci in 0..out.len() {
+        out[ci].direct_nodes = direct[ci].clone();
+        for &n in &direct[ci] {
+            if owner[n] != usize::MAX && owner[n] != ci {
+                return Err(fail(format!(
+                    "tala cluster member belongs to multiple clusters at paths {:?} and {:?}",
+                    out[owner[n]].path, out[ci].path
+                )));
+            }
+            owner[n] = ci;
+        }
+    }
+    for ci in 0..out.len() {
+        let raw_label = g
+            .subgraph(&out[ci].path)
+            .attrs
+            .own
+            .get("label")
+            .unwrap_or("")
+            .to_string();
+        let label_text = if raw_label.is_empty() {
+            None
+        } else {
+            Some(raw_label)
+        };
+        let label_dimen = label_text.as_ref().map(|raw| {
+            let font = crate::common::shape::text::graph_font_at(g, &out[ci].path);
+            let mut quiet = crate::common::shape::html::HtmlDiag::new(false);
+            let label = crate::common::shape::text::make_graph_label_at(
+                g,
+                &out[ci].path,
+                raw,
+                &font,
+                &mut quiet,
+            );
+            label.dimen
+        });
+        if out[ci].direct_nodes.is_empty() && out[ci].children.is_empty() && label_text.is_none() {
+            return Err(fail(format!(
+                "tala cluster at path {:?} has no member nodes or label",
+                out[ci].path
+            )));
+        }
+        out[ci].label_text = label_text;
+        out[ci].label_dimen = label_dimen;
+    }
+    Ok(out)
+}
+
+fn root_direct_nodes(n_nodes: usize, clusters: &[ClusterInfo]) -> Vec<usize> {
+    let mut in_cluster = vec![false; n_nodes];
+    for c in clusters {
+        if c.parent.is_none() {
+            for &n in &c.all_nodes {
+                if n < n_nodes {
+                    in_cluster[n] = true;
+                }
+            }
+        }
+    }
+    (0..n_nodes).filter(|&n| !in_cluster[n]).collect()
+}
+
+fn shift_rect(r: Rect, dx: f64, dy: f64) -> Rect {
+    Rect {
+        x: r.x + dx,
+        y: r.y + dy,
+        w: r.w,
+        h: r.h,
+    }
+}
+
+fn cluster_label_rel_y(label_dimen: Option<(f64, f64)>) -> f64 {
+    let lh = label_dimen.map(|d| d.1).unwrap_or(0.0);
+    (CONTAINER_PADDING + lh + CLUSTER_LABEL_PADDING) / 2.0
+}
+
+struct ClusterLayout {
+    bbox: Rect,
+    node_boxes: BTreeMap<usize, Rect>,
+    cluster_boxes: BTreeMap<usize, Rect>,
+}
+
+enum ScopeItem {
+    Node(usize),
+    Cluster(usize, usize),
+}
+
+fn layout_cluster_recursive(
+    ci: usize,
+    g: &Graph,
+    clusters: &[ClusterInfo],
+    node_specs: &[NodeSpec],
+    edges: &[EdgeSpec],
+    seed: i64,
+    inherited_direction: Direction,
+) -> Result<ClusterLayout, LayoutFailure> {
+    let direction = Direction::from_graph_at(g, &clusters[ci].path, inherited_direction);
+    let mut child_layouts: Vec<(usize, ClusterLayout)> = Vec::new();
+    for &ch in &clusters[ci].children {
+        let cl = layout_cluster_recursive(ch, g, clusters, node_specs, edges, seed, direction)?;
+        child_layouts.push((ch, cl));
+    }
+    let mut items: Vec<ScopeItem> = Vec::new();
+    let mut specs: Vec<NodeSpec> = Vec::new();
+    let mut item_of_node: BTreeMap<usize, usize> = BTreeMap::new();
+    for &local in &clusters[ci].direct_nodes {
+        let idx = items.len();
+        items.push(ScopeItem::Node(local));
+        specs.push(node_specs[local]);
+        item_of_node.insert(local, idx);
+    }
+    for (k, &(ch, ref cl)) in child_layouts.iter().enumerate() {
+        let idx = items.len();
+        items.push(ScopeItem::Cluster(ch, k));
+        specs.push(NodeSpec {
+            w: cl.bbox.w,
+            h: cl.bbox.h,
+        });
+        for &n in &clusters[ch].all_nodes {
+            item_of_node.insert(n, idx);
+        }
+    }
+    let label_dimen = clusters[ci].label_dimen;
+    if items.is_empty() {
+        let lw = label_dimen.map(|d| d.0).unwrap_or(0.0);
+        let lh = label_dimen.map(|d| d.1).unwrap_or(0.0);
+        let pad_top = CONTAINER_PADDING
+            + if label_dimen.is_some() {
+                lh + CLUSTER_LABEL_PADDING
+            } else {
+                0.0
+            };
+        let width = lw + 2.0 * CONTAINER_PADDING;
+        let height = pad_top + CONTAINER_PADDING;
+        return Ok(ClusterLayout {
+            bbox: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: width,
+                h: height,
+            },
+            node_boxes: BTreeMap::new(),
+            cluster_boxes: BTreeMap::new(),
+        });
+    }
+    let mut proj_edges = Vec::new();
+    for edge in edges {
+        let (Some(&iu), Some(&iv)) = (item_of_node.get(&edge.u), item_of_node.get(&edge.v)) else {
+            continue;
+        };
+        if iu != iv {
+            proj_edges.push(EdgeSpec {
+                global: edge.global,
+                u: iu,
+                v: iv,
+                labels: [None; 4],
+            });
+        }
+    }
+    let components = connected_components(items.len(), &proj_edges);
+    let candidate = layout_attempt(&specs, &proj_edges, direction, seed, &components);
+    let mut node_boxes: BTreeMap<usize, Rect> = BTreeMap::new();
+    let mut cluster_boxes: BTreeMap<usize, Rect> = BTreeMap::new();
+    for (idx, item) in items.iter().enumerate() {
+        let b = candidate.boxes[idx];
+        match *item {
+            ScopeItem::Node(local) => {
+                node_boxes.insert(local, b);
+            }
+            ScopeItem::Cluster(ch, k) => {
+                let cl = &child_layouts[k].1;
+                for (&n, &r) in &cl.node_boxes {
+                    node_boxes.insert(n, shift_rect(r, b.x, b.y));
+                }
+                for (&c, &r) in &cl.cluster_boxes {
+                    cluster_boxes.insert(c, shift_rect(r, b.x, b.y));
+                }
+                cluster_boxes.insert(ch, b);
+            }
+        }
+    }
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut include = |p: Pt| {
+        min_x = min_x.min(p.0);
+        max_x = max_x.max(p.0);
+        min_y = min_y.min(p.1);
+        max_y = max_y.max(p.1);
+    };
+    for r in node_boxes.values().chain(cluster_boxes.values()) {
+        include((r.x, r.y));
+        include((r.right(), r.bottom()));
+    }
+    for route in &candidate.routes {
+        for &p in route {
+            include(p);
+        }
+    }
+    if !min_x.is_finite() {
+        min_x = 0.0;
+        max_x = 0.0;
+        min_y = 0.0;
+        max_y = 0.0;
+    }
+    let lw = label_dimen.map(|d| d.0).unwrap_or(0.0);
+    let lh = label_dimen.map(|d| d.1).unwrap_or(0.0);
+    let pad_top = CONTAINER_PADDING
+        + if label_dimen.is_some() {
+            lh + CLUSTER_LABEL_PADDING
+        } else {
+            0.0
+        };
+    let content_w = (max_x - min_x).max(0.0);
+    let content_h = (max_y - min_y).max(0.0);
+    let min_width = if label_dimen.is_some() {
+        lw + 2.0 * CONTAINER_PADDING
+    } else {
+        0.0
+    };
+    let width = (content_w + 2.0 * CONTAINER_PADDING).max(min_width);
+    let height = content_h + pad_top + CONTAINER_PADDING;
+    let content_x = (width - content_w) / 2.0;
+    let dx = content_x - min_x;
+    let dy = pad_top - min_y;
+    for r in node_boxes.values_mut() {
+        r.x += dx;
+        r.y += dy;
+    }
+    for r in cluster_boxes.values_mut() {
+        r.x += dx;
+        r.y += dy;
+    }
+    Ok(ClusterLayout {
+        bbox: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: width,
+            h: height,
+        },
+        node_boxes,
+        cluster_boxes,
+    })
+}
+
+struct RootLayout {
+    node_boxes: Vec<Rect>,
+    cluster_boxes: Vec<Rect>,
+}
+
+fn layout_root_clustered(
+    g: &Graph,
+    clusters: &[ClusterInfo],
+    node_specs: &[NodeSpec],
+    edges: &[EdgeSpec],
+    seed: i64,
+    direction: Direction,
+) -> Result<RootLayout, LayoutFailure> {
+    let n_nodes = node_specs.len();
+    let top_clusters: Vec<usize> = (0..clusters.len())
+        .filter(|&c| clusters[c].parent.is_none())
+        .collect();
+    let mut child_layouts: Vec<(usize, ClusterLayout)> = Vec::new();
+    for &ci in &top_clusters {
+        let cl = layout_cluster_recursive(ci, g, clusters, node_specs, edges, seed, direction)?;
+        child_layouts.push((ci, cl));
+    }
+    let direct = root_direct_nodes(n_nodes, clusters);
+    let mut items: Vec<ScopeItem> = Vec::new();
+    let mut specs: Vec<NodeSpec> = Vec::new();
+    let mut item_of_node: BTreeMap<usize, usize> = BTreeMap::new();
+    for &local in &direct {
+        let idx = items.len();
+        items.push(ScopeItem::Node(local));
+        specs.push(node_specs[local]);
+        item_of_node.insert(local, idx);
+    }
+    for (k, &(ch, ref cl)) in child_layouts.iter().enumerate() {
+        let idx = items.len();
+        items.push(ScopeItem::Cluster(ch, k));
+        specs.push(NodeSpec {
+            w: cl.bbox.w,
+            h: cl.bbox.h,
+        });
+        for &n in &clusters[ch].all_nodes {
+            item_of_node.insert(n, idx);
+        }
+    }
+    let mut proj_edges = Vec::new();
+    for edge in edges {
+        let (Some(&iu), Some(&iv)) = (item_of_node.get(&edge.u), item_of_node.get(&edge.v)) else {
+            continue;
+        };
+        if iu != iv {
+            proj_edges.push(EdgeSpec {
+                global: edge.global,
+                u: iu,
+                v: iv,
+                labels: [None; 4],
+            });
+        }
+    }
+    let zero = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 0.0,
+    };
+    let mut node_boxes = vec![zero; n_nodes];
+    let mut cluster_boxes = vec![zero; clusters.len()];
+    if items.is_empty() {
+        return Ok(RootLayout {
+            node_boxes,
+            cluster_boxes,
+        });
+    }
+    let components = connected_components(items.len(), &proj_edges);
+    let candidate = layout_attempt(&specs, &proj_edges, direction, seed, &components);
+    for (idx, item) in items.iter().enumerate() {
+        let b = candidate.boxes[idx];
+        match *item {
+            ScopeItem::Node(local) => {
+                node_boxes[local] = b;
+            }
+            ScopeItem::Cluster(ch, k) => {
+                let cl = &child_layouts[k].1;
+                for (&n, &r) in &cl.node_boxes {
+                    node_boxes[n] = shift_rect(r, b.x, b.y);
+                }
+                for (&c, &r) in &cl.cluster_boxes {
+                    cluster_boxes[c] = shift_rect(r, b.x, b.y);
+                }
+                cluster_boxes[ch] = b;
+            }
+        }
+    }
+    Ok(RootLayout {
+        node_boxes,
+        cluster_boxes,
+    })
+}
+
+fn cluster_boundary_point(bb: &Rect, toward: Pt) -> Pt {
+    let dx = toward.0 - bb.cx();
+    let dy = toward.1 - bb.cy();
+    let clamp_along = |v: f64, lo: f64, hi: f64| {
+        let margin = MIN_PORT_CLEARANCE.min((hi - lo).max(0.0) / 2.0);
+        if hi - lo <= 2.0 * margin + EPS {
+            (lo + hi) / 2.0
+        } else {
+            v.clamp(lo + margin, hi - margin)
+        }
+    };
+    if dx.abs() >= dy.abs() {
+        let y = clamp_along(toward.1, bb.y, bb.bottom());
+        if dx >= 0.0 {
+            (bb.right(), y)
+        } else {
+            (bb.x, y)
+        }
+    } else {
+        let x = clamp_along(toward.0, bb.x, bb.right());
+        if dy >= 0.0 {
+            (x, bb.bottom())
+        } else {
+            (x, bb.y)
+        }
+    }
+}
+
+struct ClusterRouteGrid {
+    xs: Vec<f64>,
+    ys: Vec<f64>,
+    nx: usize,
+    ny: usize,
+    open: Vec<bool>,
+    neighbors: Vec<[u32; 4]>,
+}
+
+impl ClusterRouteGrid {
+    fn build(obstacles: &[Rect], bounds: Option<Rect>, points: &[Pt], clearance: f64) -> Self {
+        let inflated: Vec<Rect> = obstacles.iter().map(|b| b.inflated(clearance)).collect();
+        let mut xs: Vec<f64> = Vec::new();
+        let mut ys: Vec<f64> = Vec::new();
+        for b in obstacles {
+            xs.push(b.x);
+            xs.push(b.right());
+            xs.push(b.x - clearance);
+            xs.push(b.right() + clearance);
+            xs.push(b.cx());
+            ys.push(b.y);
+            ys.push(b.bottom());
+            ys.push(b.y - clearance);
+            ys.push(b.bottom() + clearance);
+            ys.push(b.cy());
+        }
+        for &p in points {
+            xs.push(p.0);
+            ys.push(p.1);
+        }
+        if let Some(b) = bounds {
+            xs.push(b.x);
+            xs.push(b.right());
+            ys.push(b.y);
+            ys.push(b.bottom());
+            xs.retain(|&x| x >= b.x - 1e-6 && x <= b.right() + 1e-6);
+            ys.retain(|&y| y >= b.y - 1e-6 && y <= b.bottom() + 1e-6);
+        } else {
+            let min_x = xs.iter().copied().fold(f64::INFINITY, f64::min);
+            let max_x = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let min_y = ys.iter().copied().fold(f64::INFINITY, f64::min);
+            let max_y = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            for layer in 1..=OVG_BOUNDARY_LAYERS {
+                let d = OVG_PADDING * layer as f64;
+                xs.push(min_x - d);
+                xs.push(max_x + d);
+                ys.push(min_y - d);
+                ys.push(max_y + d);
+            }
+        }
+        sort_dedup(&mut xs);
+        sort_dedup(&mut ys);
+        if xs.is_empty() {
+            xs.push(0.0);
+        }
+        if ys.is_empty() {
+            ys.push(0.0);
+        }
+        let nx = xs.len();
+        let ny = ys.len();
+        let mut open = vec![true; nx * ny];
+        for o in &inflated {
+            for ix in 0..nx {
+                let x = xs[ix];
+                if !(x > o.x + EPS && x < o.right() - EPS) {
+                    continue;
+                }
+                for iy in 0..ny {
+                    let y = ys[iy];
+                    if y > o.y + EPS && y < o.bottom() - EPS {
+                        open[ix * ny + iy] = false;
+                    }
+                }
+            }
+        }
+        let mut neighbors = vec![[u32::MAX; 4]; nx * ny];
+        for iy in 0..ny {
+            let y = ys[iy];
+            let mut prev: Option<(usize, f64)> = None;
+            for ix in 0..nx {
+                let id = ix * ny + iy;
+                if !open[id] {
+                    continue;
+                }
+                let x = xs[ix];
+                if let Some((pid, px)) = prev {
+                    if segment_clear((px, y), (x, y), &inflated) {
+                        neighbors[pid][1] = id as u32;
+                        neighbors[id][0] = pid as u32;
+                    }
+                }
+                prev = Some((id, x));
+            }
+        }
+        for ix in 0..nx {
+            let x = xs[ix];
+            let mut prev: Option<(usize, f64)> = None;
+            for iy in 0..ny {
+                let id = ix * ny + iy;
+                if !open[id] {
+                    continue;
+                }
+                let y = ys[iy];
+                if let Some((pid, py)) = prev {
+                    if segment_clear((x, py), (x, y), &inflated) {
+                        neighbors[pid][3] = id as u32;
+                        neighbors[id][2] = pid as u32;
+                    }
+                }
+                prev = Some((id, y));
+            }
+        }
+        ClusterRouteGrid {
+            xs,
+            ys,
+            nx,
+            ny,
+            open,
+            neighbors,
+        }
+    }
+}
+
+fn cluster_grid_route(
+    grid: &ClusterRouteGrid,
+    start: Pt,
+    start_axis: Option<u8>,
+    end: Pt,
+    end_axis: Option<u8>,
+    costs: &RouteCosts,
+    routed_segments: &[(Pt, Pt)],
+) -> Option<Vec<Pt>> {
+    let ix_s = coord_index(&grid.xs, start.0)?;
+    let iy_s = coord_index(&grid.ys, start.1)?;
+    let id_s = ix_s * grid.ny + iy_s;
+    if !grid.open[id_s] {
+        return None;
+    }
+    let ix_t = coord_index(&grid.xs, end.0)?;
+    let iy_t = coord_index(&grid.ys, end.1)?;
+    let id_t = ix_t * grid.ny + iy_t;
+    if !grid.open[id_t] {
+        return None;
+    }
+    let nodes = grid.nx * grid.ny;
+    let mut scratch = SearchScratch::new(nodes);
+    let mut heap: BinaryHeap<HeapItem> = BinaryHeap::new();
+    let init_axes: &[u8] = match &start_axis {
+        Some(a) => std::slice::from_ref(a),
+        None => &[0u8, 1u8],
+    };
+    for &axis in init_axes {
+        let st = id_s * 2 + axis as usize;
+        scratch.dist[st] = 0.0;
+        scratch.bends[st] = 0;
+        scratch.parent[st] = usize::MAX;
+        scratch.touched.push(st);
+        let h = (end.0 - start.0).abs() + (end.1 - start.1).abs();
+        heap.push(HeapItem {
+            cost: 0.0,
+            priority: h,
+            bends: 0,
+            state: st,
+        });
+    }
+    let mut best_total = f64::INFINITY;
+    let mut best_state = usize::MAX;
+    while let Some(item) = heap.pop() {
+        let st = item.state;
+        let cur_cost = scratch.dist[st];
+        if item.cost > cur_cost + 1e-9 {
+            continue;
+        }
+        if item.priority > best_total + 1e-9 {
+            break;
+        }
+        let id = st / 2;
+        let cur_axis = (st % 2) as u8;
+        if id == id_t {
+            let turn = match end_axis {
+                Some(a) if a != cur_axis => costs.turn,
+                _ => 0.0,
+            };
+            let total = item.cost + turn;
+            if total < best_total - 1e-9 {
+                best_total = total;
+                best_state = st;
+            }
+            continue;
+        }
+        let ix = id / grid.ny;
+        let iy = id % grid.ny;
+        for slot in 0..4usize {
+            let nid = grid.neighbors[id][slot];
+            if nid == u32::MAX {
+                continue;
+            }
+            let nid = nid as usize;
+            let axis: u8 = if slot < 2 { 0 } else { 1 };
+            let nix = nid / grid.ny;
+            let niy = nid % grid.ny;
+            let a = (grid.xs[ix], grid.ys[iy]);
+            let b = (grid.xs[nix], grid.ys[niy]);
+            let len = (b.0 - a.0).abs() + (b.1 - a.1).abs();
+            let turn = if axis == cur_axis { 0.0 } else { costs.turn };
+            let mut crosses = 0usize;
+            for &(c, d) in routed_segments {
+                if routing_segments_cross(a, b, c, d) {
+                    crosses += 1;
+                }
+            }
+            let nd = item.cost + len + turn + crosses as f64 * costs.crossing;
+            let nb = item.bends + u32::from(axis != cur_axis);
+            let ns_state = nid * 2 + axis as usize;
+            let old = scratch.dist[ns_state];
+            let better = old.is_infinite()
+                || nd < old - 1e-9
+                || ((nd - old).abs() <= 1e-9 && nb < scratch.bends[ns_state]);
+            if better {
+                if old.is_infinite() {
+                    scratch.touched.push(ns_state);
+                }
+                scratch.dist[ns_state] = nd;
+                scratch.bends[ns_state] = nb;
+                scratch.parent[ns_state] = st;
+                let h = (end.0 - grid.xs[nix]).abs() + (end.1 - grid.ys[niy]).abs();
+                heap.push(HeapItem {
+                    cost: nd,
+                    priority: nd + h,
+                    bends: nb,
+                    state: ns_state,
+                });
+            }
+        }
+    }
+    if best_state == usize::MAX {
+        scratch.reset();
+        return None;
+    }
+    let mut states_path = Vec::new();
+    let mut cur = best_state;
+    loop {
+        states_path.push(cur);
+        let parent = scratch.parent[cur];
+        if parent == usize::MAX {
+            break;
+        }
+        cur = parent;
+    }
+    states_path.reverse();
+    let mut pts = Vec::with_capacity(states_path.len());
+    for st in states_path {
+        let id = st / 2;
+        let ix = id / grid.ny;
+        let iy = id % grid.ny;
+        pts.push((grid.xs[ix], grid.ys[iy]));
+    }
+    scratch.reset();
+    Some(pts)
+}
+
+fn axis_of_normal(n: Pt) -> u8 {
+    if n.0.abs() > n.1.abs() { 0 } else { 1 }
+}
+
+fn fallback_segment_route(
+    start: Pt,
+    off_s: Pt,
+    end: Pt,
+    off_t: Pt,
+    start_axis: Option<u8>,
+    end_axis: Option<u8>,
+) -> Vec<Pt> {
+    let mut pts = Vec::new();
+    pts.push(start);
+    if !point_nearly_equal(start, off_s) {
+        pts.push(off_s);
+    }
+    if !point_nearly_equal(off_s, off_t) {
+        if (off_s.0 - off_t.0).abs() < EPS || (off_s.1 - off_t.1).abs() < EPS {
+            pts.push(off_t);
+        } else {
+            let prefer_vertical = start_axis == Some(1);
+            let elbow = if prefer_vertical {
+                (off_s.0, off_t.1)
+            } else {
+                (off_t.0, off_s.1)
+            };
+            pts.push(elbow);
+            pts.push(off_t);
+        }
+    }
+    let _ = end_axis;
+    if !point_nearly_equal(end, off_t) {
+        pts.push(end);
+    }
+    simplify_polyline(pts)
+}
+
+fn route_segment(
+    start: Pt,
+    start_normal: Option<Pt>,
+    end: Pt,
+    end_normal: Option<Pt>,
+    node_obstacles: &[Rect],
+    soft_cluster_obstacles: &[Rect],
+    bounds: Option<Rect>,
+    costs: &RouteCosts,
+    routed_segments: &[(Pt, Pt)],
+) -> (Vec<Pt>, bool, bool) {
+    let off_s = match start_normal {
+        Some(n) => (
+            start.0 + n.0 * MIN_PORT_CLEARANCE,
+            start.1 + n.1 * MIN_PORT_CLEARANCE,
+        ),
+        None => start,
+    };
+    let off_t = match end_normal {
+        Some(n) => (
+            end.0 + n.0 * MIN_PORT_CLEARANCE,
+            end.1 + n.1 * MIN_PORT_CLEARANCE,
+        ),
+        None => end,
+    };
+    let start_axis = start_normal.map(axis_of_normal);
+    let end_axis = end_normal.map(axis_of_normal);
+    let points = [off_s, off_t, start, end];
+    let try_grid = |soft: &[Rect]| -> Option<Vec<Pt>> {
+        let mut obstacles: Vec<Rect> = node_obstacles.to_vec();
+        obstacles.extend_from_slice(soft);
+        let grid = ClusterRouteGrid::build(&obstacles, bounds, &points, MIN_ROUTE_NODE_CLEARANCE);
+        let grid_pts = cluster_grid_route(
+            &grid,
+            off_s,
+            start_axis,
+            off_t,
+            end_axis,
+            costs,
+            routed_segments,
+        )?;
+        let mut pts = Vec::new();
+        pts.push(start);
+        pts.extend(grid_pts);
+        if pts.last().is_none_or(|&p| !point_nearly_equal(p, end)) {
+            pts.push(end);
+        }
+        Some(simplify_polyline(pts))
+    };
+    if let Some(route) = try_grid(soft_cluster_obstacles) {
+        return (route, false, false);
+    }
+    if let Some(route) = try_grid(&[]) {
+        return (route, true, false);
+    }
+    (
+        fallback_segment_route(start, off_s, end, off_t, start_axis, end_axis),
+        true,
+        true,
+    )
+}
+
+fn route_all_edges_clustered(
+    boxes: &[Rect],
+    edges: &[EdgeSpec],
+    direction: Direction,
+    clusters: &[ClusterInfo],
+    cluster_boxes: &[Rect],
+) -> Vec<Vec<Pt>> {
+    if edges.is_empty() {
+        return Vec::new();
+    }
+    let costs = routing_costs(boxes, edges);
+    let ports = assign_edge_ports(boxes, edges, direction);
+    let mut node_chains: Vec<Vec<usize>> = vec![Vec::new(); boxes.len()];
+    for (ci, c) in clusters.iter().enumerate() {
+        for &n in &c.all_nodes {
+            if n < boxes.len() {
+                node_chains[n].push(ci);
+            }
+        }
+    }
+    for chain in &mut node_chains {
+        chain.sort_by(|&a, &b| {
+            clusters[b]
+                .path
+                .len()
+                .cmp(&clusters[a].path.len())
+                .then_with(|| a.cmp(&b))
+        });
+    }
+    let flavors: Vec<RouteFlavor> = if edges.len() < 2 {
+        vec![RouteFlavor::ShortestToLongest]
+    } else {
+        vec![
+            RouteFlavor::ShortestToLongest,
+            RouteFlavor::LongestToShortest,
+            RouteFlavor::Default,
+        ]
+    };
+    let mut best: Option<(usize, usize, f64, Vec<Vec<Pt>>)> = None;
+    for flavor in flavors {
+        let order = flavor_order(boxes, edges, flavor);
+        let mut routes: Vec<Vec<Pt>> = vec![Vec::new(); edges.len()];
+        let mut routed_segments: Vec<(Pt, Pt)> = Vec::new();
+        let mut blind = 0usize;
+        let mut relaxed = 0usize;
+        let mut total_cost = 0.0f64;
+        for &ei in &order {
+            let edge = &edges[ei];
+            if edge.u == edge.v {
+                let route = simplify_polyline(self_loop_route_avoiding(boxes, edges, ei, edge.u));
+                total_cost += route_length(&route);
+                for seg in route.windows(2) {
+                    if !point_nearly_equal(seg[0], seg[1]) {
+                        routed_segments.push((seg[0], seg[1]));
+                    }
+                }
+                routes[ei] = route;
+                continue;
+            }
+            let p = ports[ei];
+            let ps = p.src_port;
+            let pt = p.dst_port;
+            let ns = p.src_side.normal();
+            let nt = p.dst_side.normal();
+            let cs = &node_chains[edge.u];
+            let ct = &node_chains[edge.v];
+            let lca = cs.iter().find(|c| ct.contains(c)).copied();
+            let src_below: Vec<usize> = match lca {
+                Some(l) => {
+                    let pos = cs.iter().position(|&x| x == l).unwrap_or(0);
+                    cs[..pos].to_vec()
+                }
+                None => cs.clone(),
+            };
+            let dst_below: Vec<usize> = match lca {
+                Some(l) => {
+                    let pos = ct.iter().position(|&x| x == l).unwrap_or(0);
+                    ct[..pos].to_vec()
+                }
+                None => ct.clone(),
+            };
+            let src_center = (boxes[edge.u].cx(), boxes[edge.u].cy());
+            let dst_center = (boxes[edge.v].cx(), boxes[edge.v].cy());
+            let mut waypoints: Vec<Pt> = Vec::new();
+            let exit_clusters: Vec<usize> = src_below.clone();
+            let entry_clusters: Vec<usize> = dst_below.iter().rev().copied().collect();
+            for &ci in &exit_clusters {
+                waypoints.push(cluster_boundary_point(&cluster_boxes[ci], dst_center));
+            }
+            for &ci in &entry_clusters {
+                waypoints.push(cluster_boundary_point(&cluster_boxes[ci], src_center));
+            }
+            let soft_clusters: Vec<Rect> = (0..clusters.len())
+                .filter(|&ci| !cs.contains(&ci) && !ct.contains(&ci))
+                .map(|ci| cluster_boxes[ci])
+                .collect();
+            let mut anchors: Vec<(Pt, Option<Pt>)> = Vec::new();
+            anchors.push((ps, Some(ns)));
+            for &w in &waypoints {
+                anchors.push((w, None));
+            }
+            anchors.push((pt, Some(nt)));
+            let n_segments = anchors.len() - 1;
+            let mut seg_bounds: Vec<Option<Rect>> = Vec::with_capacity(n_segments);
+            if let Some(l) = lca {
+                for _ in 0..n_segments {
+                    seg_bounds.push(Some(cluster_boxes[l]));
+                }
+            } else {
+                let first_entry_anchor = 1 + exit_clusters.len();
+                for seg in 0..n_segments {
+                    let start_is_ps = seg == 0;
+                    let end_is_pt = seg + 1 == n_segments;
+                    let b = if start_is_ps && !exit_clusters.is_empty() {
+                        Some(cluster_boxes[exit_clusters[0]])
+                    } else if start_is_ps {
+                        None
+                    } else if end_is_pt && !ct.is_empty() {
+                        Some(cluster_boxes[ct[0]])
+                    } else if end_is_pt {
+                        None
+                    } else if seg < exit_clusters.len() {
+                        Some(cluster_boxes[exit_clusters[seg]])
+                    } else if seg >= first_entry_anchor {
+                        let j = seg - first_entry_anchor;
+                        entry_clusters.get(j).map(|&ci| cluster_boxes[ci])
+                    } else {
+                        None
+                    };
+                    seg_bounds.push(b);
+                }
+            }
+            let mut full: Vec<Pt> = Vec::new();
+            let mut edge_relaxed = false;
+            let mut edge_blind = false;
+            for k in 0..n_segments {
+                let (a, an) = anchors[k];
+                let (b, bn) = anchors[k + 1];
+                let (seg, rel, blind_seg) = route_segment(
+                    a,
+                    an,
+                    b,
+                    bn,
+                    boxes,
+                    &soft_clusters,
+                    seg_bounds[k],
+                    &costs,
+                    &routed_segments,
+                );
+                edge_relaxed |= rel;
+                edge_blind |= blind_seg;
+                for pt_ in seg {
+                    if full
+                        .last()
+                        .is_none_or(|&last| !point_nearly_equal(last, pt_))
+                    {
+                        full.push(pt_);
+                    }
+                }
+            }
+            let route = simplify_polyline(full);
+            if edge_relaxed {
+                relaxed += 1;
+            }
+            if edge_blind {
+                blind += 1;
+            }
+            total_cost += route_length(&route) + route_bends(&route) as f64 * costs.turn;
+            for seg in route.windows(2) {
+                if !point_nearly_equal(seg[0], seg[1]) {
+                    routed_segments.push((seg[0], seg[1]));
+                }
+            }
+            routes[ei] = route;
+        }
+        let better = match &best {
+            None => true,
+            Some((best_blind, best_relaxed, best_cost, _)) => {
+                blind < *best_blind
+                    || (blind == *best_blind && relaxed < *best_relaxed)
+                    || (blind == *best_blind
+                        && relaxed == *best_relaxed
+                        && total_cost < *best_cost - 1e-6)
+            }
+        };
+        if better {
+            best = Some((blind, relaxed, total_cost, routes));
+        }
+    }
+    best.map(|(_, _, _, routes)| routes).unwrap_or_default()
+}
+
+fn score_candidate_with_clusters(
+    boxes: &[Rect],
+    routes: &[Vec<Pt>],
+    labels: &[EdgeLabelRects],
+    edges: &[EdgeSpec],
+    extra_boxes: &[Rect],
+) -> Score {
+    let base = score_candidate(boxes, routes, labels, edges);
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut include = |p: Pt| {
+        min_x = min_x.min(p.0);
+        max_x = max_x.max(p.0);
+        min_y = min_y.min(p.1);
+        max_y = max_y.max(p.1);
+    };
+    for r in boxes.iter().chain(extra_boxes.iter()) {
+        include((r.x, r.y));
+        include((r.right(), r.bottom()));
+    }
+    for route in routes {
+        for &p in route {
+            include(p);
+        }
+    }
+    for labels in labels {
+        for label in labels.iter().flatten() {
+            include((label.x, label.y));
+            include((label.right(), label.bottom()));
+        }
+    }
+    let (w, h) = if min_x.is_finite() {
+        ((max_x - min_x).max(0.0), (max_y - min_y).max(0.0))
+    } else {
+        (0.0, 0.0)
+    };
+    let area = w * h;
+    let skew = if w == h || w.max(h) == 0.0 {
+        0.0
+    } else {
+        1.0 - w.min(h) / w.max(h)
+    };
+    Score {
+        hard: base.hard,
+        penalty: base.penalty,
+        area,
+        skew,
+    }
+}
+
+fn rect_to_gv_box(r: Rect, shift_x: f64, shift_y: f64) -> ((f64, f64), (f64, f64)) {
+    (
+        (r.x - shift_x, shift_y - r.bottom()),
+        (r.right() - shift_x, shift_y - r.y),
+    )
+}
+
+fn tala_solve_clustered(
+    g: &Graph,
+    pos_by_id: &mut [Vec<f64>],
+    seeds: &[i64],
+    direction: Direction,
+    node_specs: &[NodeSpec],
+    edges: &[EdgeSpec],
+    clusters: &[ClusterInfo],
+) -> Result<(), LayoutFailure> {
+    struct ClusteredResult {
+        node_boxes: Vec<Rect>,
+        cluster_boxes: Vec<Rect>,
+        routes: Vec<Vec<Pt>>,
+        labels: Vec<EdgeLabelRects>,
+        score: Score,
+    }
+    let mut best: Option<ClusteredResult> = None;
+    for &seed in seeds {
+        let layout = layout_root_clustered(g, clusters, node_specs, edges, seed, direction)?;
+        let routes = route_all_edges_clustered(
+            &layout.node_boxes,
+            edges,
+            direction,
+            clusters,
+            &layout.cluster_boxes,
+        );
+        let labels = place_labels(&layout.node_boxes, &routes, edges);
+        let score = score_candidate_with_clusters(
+            &layout.node_boxes,
+            &routes,
+            &labels,
+            edges,
+            &layout.cluster_boxes,
+        );
+        let replace = match &best {
+            None => true,
+            Some(current) => compare_scores(&score, &current.score) != Ordering::Greater,
+        };
+        if replace {
+            best = Some(ClusteredResult {
+                node_boxes: layout.node_boxes,
+                cluster_boxes: layout.cluster_boxes,
+                routes,
+                labels,
+                score,
+            });
+        }
+    }
+    let best = best.expect("parse_seeds returns a non-empty seed list");
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut include = |p: Pt| {
+        min_x = min_x.min(p.0);
+        max_x = max_x.max(p.0);
+        min_y = min_y.min(p.1);
+        max_y = max_y.max(p.1);
+    };
+    for r in best.node_boxes.iter().chain(best.cluster_boxes.iter()) {
+        include((r.x, r.y));
+        include((r.right(), r.bottom()));
+    }
+    for route in &best.routes {
+        for &p in route {
+            include(p);
+        }
+    }
+    for labels in &best.labels {
+        for label in labels.iter().flatten() {
+            include((label.x, label.y));
+            include((label.right(), label.bottom()));
+        }
+    }
+    let shift_x = (min_x + max_x) / 2.0;
+    let shift_y = (min_y + max_y) / 2.0;
+    let to_gv = |p: Pt| -> Pt { (p.0 - shift_x, shift_y - p.1) };
+    for (i, b) in best.node_boxes.iter().enumerate() {
+        let center = to_gv((b.cx(), b.cy()));
+        pos_by_id[i][0] = center.0 / POINTS_PER_INCH;
+        pos_by_id[i][1] = center.1 / POINTS_PER_INCH;
+    }
+    let n_edges_all = g.edges.len();
+    let mut splines: Vec<Option<Spline>> = (0..n_edges_all).map(|_| None).collect();
+    let mut edge_label_pos: Vec<Option<Pt>> = (0..n_edges_all).map(|_| None).collect();
+    let mut edge_label_set: Vec<bool> = vec![false; n_edges_all];
+    let mut edge_xlabel_pos: Vec<Option<Pt>> = (0..n_edges_all).map(|_| None).collect();
+    let mut edge_xlabel_set: Vec<bool> = vec![false; n_edges_all];
+    let mut head_label_pos: Vec<Option<Pt>> = (0..n_edges_all).map(|_| None).collect();
+    let mut head_label_set: Vec<bool> = vec![false; n_edges_all];
+    let mut tail_label_pos: Vec<Option<Pt>> = (0..n_edges_all).map(|_| None).collect();
+    let mut tail_label_set: Vec<bool> = vec![false; n_edges_all];
+    for (li, edge) in edges.iter().enumerate() {
+        let route = &best.routes[li];
+        if route.len() >= 2 {
+            let pts: Vec<Pt> = route.iter().map(|&p| to_gv(p)).collect();
+            let mut lo = (f64::MAX, f64::MAX);
+            let mut hi = (f64::MIN, f64::MIN);
+            for &p in &pts {
+                lo = (lo.0.min(p.0), lo.1.min(p.1));
+                hi = (hi.0.max(p.0), hi.1.max(p.1));
+            }
+            let mut cubic: Vec<Pt> = vec![pts[0]];
+            for seg in pts.windows(2) {
+                let (a, b) = (seg[0], seg[1]);
+                cubic.push((a.0 + (b.0 - a.0) / 3.0, a.1 + (b.1 - a.1) / 3.0));
+                cubic.push((a.0 + 2.0 * (b.0 - a.0) / 3.0, a.1 + 2.0 * (b.1 - a.1) / 3.0));
+                cubic.push(b);
+            }
+            splines[edge.global] = Some(Spline {
+                list: vec![Bezier {
+                    list: cubic,
+                    sflag: 0,
+                    eflag: 0,
+                    sp: (0.0, 0.0),
+                    ep: (0.0, 0.0),
+                }],
+                bb: (lo, hi),
+            });
+        }
+        for kind in LABEL_KINDS {
+            let Some(label) = best.labels[li][kind.index()] else {
+                continue;
+            };
+            let center = to_gv((label.cx(), label.cy()));
+            let gi = edge.global;
+            match kind {
+                LabelKind::Main => {
+                    edge_label_pos[gi] = Some(center);
+                    edge_label_set[gi] = true;
+                }
+                LabelKind::XLabel => {
+                    edge_xlabel_pos[gi] = Some(center);
+                    edge_xlabel_set[gi] = true;
+                }
+                LabelKind::Head => {
+                    head_label_pos[gi] = Some(center);
+                    head_label_set[gi] = true;
+                }
+                LabelKind::Tail => {
+                    tail_label_pos[gi] = Some(center);
+                    tail_label_set[gi] = true;
+                }
+            }
+        }
+    }
+    let mut supplied_clusters: Vec<SuppliedCluster> = Vec::with_capacity(clusters.len());
+    for (ci, c) in clusters.iter().enumerate() {
+        let cb = best.cluster_boxes[ci];
+        let bb = rect_to_gv_box(cb, shift_x, shift_y);
+        let (label_pos, label_dimen) = match c.label_dimen {
+            Some(d) => {
+                let rel_y = cluster_label_rel_y(Some(d));
+                let p = to_gv((cb.x + cb.w / 2.0, cb.y + rel_y));
+                (Some(p), Some(d))
+            }
+            None => (None, None),
+        };
+        supplied_clusters.push(SuppliedCluster {
+            path: c.path.clone(),
+            bb,
+            label_pos,
+            label_dimen,
+        });
+    }
+    crate::layout::supply_routes(SuppliedRoutes {
+        splines,
+        edge_label_pos,
+        edge_label_set,
+        edge_xlabel_pos: Some(edge_xlabel_pos),
+        edge_xlabel_set: Some(edge_xlabel_set),
+        head_label_pos: Some(head_label_pos),
+        head_label_set: Some(head_label_set),
+        tail_label_pos: Some(tail_label_pos),
+        tail_label_set: Some(tail_label_set),
+        clusters: Some(supplied_clusters),
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod optimizer_tests {
     use super::*;
@@ -5977,6 +7296,115 @@ mod optimizer_tests {
             after.boxes.iter().map(|b| (b.x, b.y)).collect::<Vec<_>>(),
             again.boxes.iter().map(|b| (b.x, b.y)).collect::<Vec<_>>()
         );
+    }
+}
+
+#[cfg(test)]
+mod cluster_tests {
+    use super::*;
+
+    fn parse_clusters(source: &str) -> (Graph, Vec<ClusterInfo>) {
+        let g = crate::cgraph::parser::parse_dot(source).expect("parse");
+        let nlist: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
+        let n_all = g.iter_nodes().count();
+        let mut local_of = vec![usize::MAX; n_all];
+        for (i, &id) in nlist.iter().enumerate() {
+            local_of[id] = i;
+        }
+        let clusters = discover_clusters(&g, &nlist, &local_of).expect("discover clusters");
+        (g, clusters)
+    }
+
+    #[test]
+    fn discovery_paths_membership_and_labels() {
+        let (g, clusters) = parse_clusters(
+            "digraph { subgraph cluster_outer { a; \
+             subgraph cluster_inner { label=\"inner\"; b; c } } d }",
+        );
+        assert_eq!(clusters.len(), 2);
+        assert_eq!(clusters[0].path, vec![0]);
+        assert_eq!(clusters[1].path, vec![0, 0]);
+        assert_eq!(clusters[0].parent, None);
+        assert_eq!(clusters[1].parent, Some(0));
+        assert_eq!(clusters[0].children, vec![1]);
+        let nlist: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
+        let name_of = |li: usize| g.node(nlist[li]).name.as_str();
+        let direct = |c: &ClusterInfo| -> Vec<&str> {
+            c.direct_nodes.iter().map(|&li| name_of(li)).collect()
+        };
+        let all =
+            |c: &ClusterInfo| -> Vec<&str> { c.all_nodes.iter().map(|&li| name_of(li)).collect() };
+        assert_eq!(direct(&clusters[0]), vec!["a"]);
+        assert_eq!(direct(&clusters[1]), vec!["b", "c"]);
+        assert_eq!(all(&clusters[0]), vec!["a", "b", "c"]);
+        assert!(clusters[0].label_text.is_none());
+        assert_eq!(clusters[1].label_text.as_deref(), Some("inner"));
+        assert!(clusters[1].label_dimen.is_some());
+        assert_eq!(root_direct_nodes(nlist.len(), &clusters), vec![3]);
+    }
+
+    #[test]
+    fn discovery_rejects_empty_cluster_without_label() {
+        let g = crate::cgraph::parser::parse_dot("digraph { subgraph cluster_empty { } a }")
+            .expect("parse");
+        let nlist: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
+        let n_all = g.iter_nodes().count();
+        let mut local_of = vec![usize::MAX; n_all];
+        for (i, &id) in nlist.iter().enumerate() {
+            local_of[id] = i;
+        }
+        assert!(
+            discover_clusters(&g, &nlist, &local_of).is_err(),
+            "empty unlabelled cluster must fail validation"
+        );
+    }
+
+    #[test]
+    fn cluster_bbox_union_padding_and_nesting() {
+        let (g, clusters) = parse_clusters(
+            "digraph { subgraph cluster_outer { label=\"outer\"; a -> b; \
+             subgraph cluster_inner { label=\"inner\"; c -> d } } }",
+        );
+        let n_nodes = g.iter_nodes().count();
+        let specs = vec![NodeSpec { w: 54.0, h: 36.0 }; n_nodes];
+        let mut edges = Vec::new();
+        for (ei, e) in g.edges.iter().enumerate() {
+            if e.tail != e.head {
+                edges.push(EdgeSpec {
+                    global: ei,
+                    u: e.tail,
+                    v: e.head,
+                    labels: [None; 4],
+                });
+            }
+        }
+        let inner = layout_cluster_recursive(1, &g, &clusters, &specs, &edges, 1, Direction::Down)
+            .expect("inner layout");
+        let outer = layout_cluster_recursive(0, &g, &clusters, &specs, &edges, 1, Direction::Down)
+            .expect("outer layout");
+        // Inner bbox encloses its member boxes with ContainerPadding on all sides.
+        for r in inner.node_boxes.values() {
+            assert!(r.x >= inner.bbox.x + CONTAINER_PADDING - 1e-6);
+            assert!(r.right() <= inner.bbox.right() - CONTAINER_PADDING + 1e-6);
+            assert!(r.y >= inner.bbox.y + CONTAINER_PADDING - 1e-6);
+            assert!(r.bottom() <= inner.bbox.bottom() - CONTAINER_PADDING + 1e-6);
+        }
+        // Outer bbox treats the inner cluster as one box plus ContainerPadding.
+        let ib = outer.cluster_boxes[&1];
+        assert!(ib.x >= outer.bbox.x + CONTAINER_PADDING - 1e-6);
+        assert!(ib.right() <= outer.bbox.right() - CONTAINER_PADDING + 1e-6);
+        assert!(ib.y >= outer.bbox.y + CONTAINER_PADDING - 1e-6);
+        assert!(ib.bottom() <= outer.bbox.bottom() - CONTAINER_PADDING + 1e-6);
+        // The outer label reserves extra top padding beyond ContainerPadding.
+        let lh = clusters[0].label_dimen.expect("outer label dims").1;
+        assert!(
+            outer.bbox.h >= ib.h + 2.0 * CONTAINER_PADDING + lh + CLUSTER_LABEL_PADDING - 1e-6,
+            "outer height {} should include child {} plus padding and label {lh}",
+            outer.bbox.h,
+            ib.h
+        );
+        let rel = cluster_label_rel_y(clusters[0].label_dimen);
+        assert!((rel - (CONTAINER_PADDING + lh + CLUSTER_LABEL_PADDING) / 2.0).abs() < 1e-9);
     }
 }
 

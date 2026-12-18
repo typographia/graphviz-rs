@@ -1727,3 +1727,402 @@ fn label_placement_is_bounded_and_deterministic_on_many_labels() {
         .count();
     assert!(labelled >= 13);
 }
+
+// ---------------------------------------------------------------------------
+// P6 clusters / containers
+// ---------------------------------------------------------------------------
+
+fn cluster_index(g: &Graph, name: &str) -> usize {
+    g.layout
+        .cluster_paths
+        .iter()
+        .position(|p| g.subgraph(p).name == name)
+        .unwrap_or_else(|| panic!("cluster {name} not published: {:?}", g.layout.cluster_paths))
+}
+
+fn cluster_bb(g: &Graph, name: &str) -> (Pt, Pt) {
+    g.layout.clusters[cluster_index(g, name)].bb
+}
+
+fn node_bb_named(g: &Graph, name: &str) -> (Pt, Pt) {
+    let (id, _) = g
+        .iter_nodes()
+        .find(|(_, n)| n.name == name)
+        .unwrap_or_else(|| panic!("node {name} missing"));
+    g.layout.node_geom[id].expect("node geometry").bb
+}
+
+fn node_center_named(g: &Graph, name: &str) -> Pt {
+    let bb = node_bb_named(g, name);
+    ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0)
+}
+
+fn point_in_box(p: Pt, bb: (Pt, Pt), eps: f64) -> bool {
+    p.0 >= bb.0.0 - eps && p.0 <= bb.1.0 + eps && p.1 >= bb.0.1 - eps && p.1 <= bb.1.1 + eps
+}
+
+fn route_inside_box(route: &[Pt], bb: (Pt, Pt), eps: f64) -> bool {
+    route.iter().all(|&p| point_in_box(p, bb, eps))
+}
+
+fn boundary_line(bb: (Pt, Pt), toward: Pt) -> (bool, f64) {
+    let cx = (bb.0.0 + bb.1.0) / 2.0;
+    let cy = (bb.0.1 + bb.1.1) / 2.0;
+    let dx = toward.0 - cx;
+    let dy = toward.1 - cy;
+    if dx.abs() >= dy.abs() {
+        (false, if dx >= 0.0 { bb.1.0 } else { bb.0.0 })
+    } else {
+        (true, if dy <= 0.0 { bb.0.1 } else { bb.1.1 })
+    }
+}
+
+fn route_hits_cluster_side(route: &[Pt], bb: (Pt, Pt), toward: Pt) -> bool {
+    let (y_line, coord) = boundary_line(bb, toward);
+    route.windows(2).any(|seg| {
+        let (a, b) = (seg[0], seg[1]);
+        if y_line {
+            let lo = a.1.min(b.1);
+            let hi = a.1.max(b.1);
+            if coord < lo - 1e-4 || coord > hi + 1e-4 {
+                return false;
+            }
+            let x = if (a.1 - b.1).abs() < 1e-6 {
+                a.0
+            } else {
+                a.0 + (b.0 - a.0) * (coord - a.1) / (b.1 - a.1)
+            };
+            x >= bb.0.0 - 1e-4 && x <= bb.1.0 + 1e-4
+        } else {
+            let lo = a.0.min(b.0);
+            let hi = a.0.max(b.0);
+            if coord < lo - 1e-4 || coord > hi + 1e-4 {
+                return false;
+            }
+            let y = if (a.0 - b.0).abs() < 1e-6 {
+                a.1
+            } else {
+                a.1 + (b.1 - a.1) * (coord - a.0) / (b.0 - a.0)
+            };
+            y >= bb.0.1 - 1e-4 && y <= bb.1.1 + 1e-4
+        }
+    })
+}
+
+fn assert_cluster_member_margins(g: &Graph, name: &str, members: &[&str]) {
+    let bb = cluster_bb(g, name);
+    for m in members {
+        let nb = node_bb_named(g, m);
+        assert!(
+            nb.0.0 >= bb.0.0 + 60.0 - 1e-5,
+            "{m} left margin {} < 60",
+            nb.0.0 - bb.0.0
+        );
+        assert!(
+            nb.1.0 <= bb.1.0 - 60.0 + 1e-5,
+            "{m} right margin {} < 60",
+            bb.1.0 - nb.1.0
+        );
+        assert!(
+            nb.0.1 >= bb.0.1 + 60.0 - 1e-5,
+            "{m} bottom margin {} < 60",
+            nb.0.1 - bb.0.1
+        );
+        assert!(
+            nb.1.1 <= bb.1.1 - 60.0 + 1e-5,
+            "{m} top margin {} < 60",
+            bb.1.1 - nb.1.1
+        );
+    }
+}
+
+#[test]
+fn cluster_single_bbox_margins_and_label_geometry() {
+    let g = run(
+        "digraph G { \"tala-seeds\"=\"1\"; subgraph cluster_a { label=\"Group A\"; a -> b; b -> c } }",
+    );
+    assert_eq!(g.layout.cluster_paths.len(), 1);
+    let ci = cluster_index(&g, "cluster_a");
+    let geom = &g.layout.clusters[ci];
+    let bb = geom.bb;
+    assert_cluster_member_margins(&g, "cluster_a", &["a", "b", "c"]);
+    let pos = geom.label_pos.expect("cluster label position");
+    let dim = geom.label_dimen.expect("cluster label dimensions");
+    assert!(dim.0 > 0.0 && dim.1 > 0.0, "measured label dims: {dim:?}");
+    let lr = label_rect(pos, dim);
+    assert!(
+        lr.0.0 >= bb.0.0 - 1e-5
+            && lr.1.0 <= bb.1.0 + 1e-5
+            && lr.0.1 >= bb.0.1 - 1e-5
+            && lr.1.1 <= bb.1.1 + 1e-5,
+        "cluster label rect {lr:?} inside cluster bb {bb:?}"
+    );
+    let max_member_top = ["a", "b", "c"]
+        .iter()
+        .map(|n| node_bb_named(&g, n).1.1)
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        lr.0.1 >= max_member_top - 1e-5,
+        "label bottom {} should sit above members top {max_member_top}",
+        lr.0.1
+    );
+    let root = g.layout.bb;
+    assert!(
+        root.0.0 <= bb.0.0 + 1e-5
+            && root.0.1 <= bb.0.1 + 1e-5
+            && root.1.0 >= bb.1.0 - 1e-5
+            && root.1.1 >= bb.1.1 - 1e-5,
+        "layout bb {root:?} must include cluster bb {bb:?}"
+    );
+}
+
+#[test]
+fn cluster_nested_bboxes_nested_and_siblings_disjoint() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; \
+         subgraph cluster_outer { label=\"outer\"; \
+             subgraph cluster_inner { label=\"inner\"; a -> b } \
+             c -> a \
+         } \
+         subgraph cluster_sibling { d -> e } }");
+    let outer = cluster_bb(&g, "cluster_outer");
+    let inner = cluster_bb(&g, "cluster_inner");
+    let sibling = cluster_bb(&g, "cluster_sibling");
+    assert_cluster_member_margins(&g, "cluster_outer", &["c"]);
+    assert_cluster_member_margins(&g, "cluster_inner", &["a", "b"]);
+    assert_cluster_member_margins(&g, "cluster_sibling", &["d", "e"]);
+    assert!(
+        inner.0.0 >= outer.0.0 + 60.0 - 1e-5
+            && inner.1.0 <= outer.1.0 - 60.0 + 1e-5
+            && inner.0.1 >= outer.0.1 + 60.0 - 1e-5
+            && inner.1.1 <= outer.1.1 - 60.0 + 1e-5,
+        "inner {inner:?} should be nested in outer {outer:?} with >=60 margins"
+    );
+    assert!(
+        !boxes_overlap(outer, sibling),
+        "outer {outer:?} vs sibling {sibling:?}"
+    );
+    assert!(
+        !boxes_overlap(inner, sibling),
+        "inner {inner:?} vs sibling {sibling:?}"
+    );
+    let outer_ix = cluster_index(&g, "cluster_outer");
+    let inner_ix = cluster_index(&g, "cluster_inner");
+    assert!(
+        outer_ix < inner_ix,
+        "preorder cluster_paths should list parent before child: {:?}",
+        g.layout.cluster_paths
+    );
+    let outer_label = g.layout.clusters[outer_ix].label_pos.expect("outer label");
+    let inner_label = g.layout.clusters[inner_ix].label_pos.expect("inner label");
+    assert!(
+        outer_label.1 > inner_label.1,
+        "outer label above inner label"
+    );
+}
+
+#[test]
+fn cluster_siblings_are_non_overlapping() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; \
+         subgraph cluster_a { a1 -> a2 } \
+         subgraph cluster_b { b1 -> b2 } \
+         a2 -> b1 }");
+    let a = cluster_bb(&g, "cluster_a");
+    let b = cluster_bb(&g, "cluster_b");
+    assert!(
+        !boxes_overlap(a, b),
+        "sibling clusters overlap: {a:?} {b:?}"
+    );
+    assert_cluster_member_margins(&g, "cluster_a", &["a1", "a2"]);
+    assert_cluster_member_margins(&g, "cluster_b", &["b1", "b2"]);
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn cluster_intra_routes_stay_inside_cluster_and_clear_nodes() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; \
+         subgraph cluster_a { label=\"A\"; a -> b; b -> c; a -> c } d }");
+    let bb = cluster_bb(&g, "cluster_a");
+    for ei in 0..3 {
+        let route = route_vertices(&g, ei);
+        assert!(
+            route_inside_box(&route, bb, 1e-4),
+            "intra-cluster route {ei} leaves cluster bb {bb:?}: {route:?}"
+        );
+    }
+    check_routes_orthogonal_and_clear(&g);
+    let cbb = node_bb_named(&g, "d");
+    assert!(
+        !boxes_overlap(cbb, bb),
+        "isolated node {cbb:?} overlaps cluster {bb:?}"
+    );
+}
+
+#[test]
+fn cluster_cross_routes_exit_enter_sides_and_avoid_nodes() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; \
+         subgraph cluster_a { label=\"A\"; a1 -> a2 } \
+         subgraph cluster_b { label=\"B\"; b1 -> b2 } \
+         a2 -> b1; b2 -> a1 }");
+    check_routes_orthogonal_and_clear(&g);
+    let a_bb = cluster_bb(&g, "cluster_a");
+    let b_bb = cluster_bb(&g, "cluster_b");
+    // Edge a2 -> b1 exits A toward b1 and enters B toward a2.
+    let r_ab = route_vertices(&g, 2);
+    assert!(
+        route_hits_cluster_side(&r_ab, a_bb, node_center_named(&g, "b1")),
+        "a2->b1 must exit cluster_a on the side toward b1: {r_ab:?} vs {a_bb:?}"
+    );
+    assert!(
+        route_hits_cluster_side(&r_ab, b_bb, node_center_named(&g, "a2")),
+        "a2->b1 must enter cluster_b on the side toward a2: {r_ab:?} vs {b_bb:?}"
+    );
+    // Edge b2 -> a1 exits B toward a1 and enters A toward b2.
+    let r_ba = route_vertices(&g, 3);
+    assert!(
+        route_hits_cluster_side(&r_ba, b_bb, node_center_named(&g, "a1")),
+        "b2->a1 must exit cluster_b on the side toward a1: {r_ba:?} vs {b_bb:?}"
+    );
+    assert!(
+        route_hits_cluster_side(&r_ba, a_bb, node_center_named(&g, "b2")),
+        "b2->a1 must enter cluster_a on the side toward b2: {r_ba:?} vs {a_bb:?}"
+    );
+    // Every route point belongs to source/target clusters or the gap between.
+    for ei in 2..4 {
+        let route = route_vertices(&g, ei);
+        for seg in route.windows(2) {
+            for &(id, nb) in &node_boxes(&g) {
+                let e = &g.edges[ei];
+                if id == e.tail || id == e.head {
+                    continue;
+                }
+                assert!(
+                    !segment_enters_box(seg[0], seg[1], nb),
+                    "cross-cluster route {ei} enters node {id}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn cluster_isolated_node_beside_cluster() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; subgraph cluster_a { a -> b } c }");
+    let bb = cluster_bb(&g, "cluster_a");
+    let cbb = node_bb_named(&g, "c");
+    assert!(
+        !boxes_overlap(bb, cbb),
+        "cluster {bb:?} overlaps isolated c {cbb:?}"
+    );
+    assert_cluster_member_margins(&g, "cluster_a", &["a", "b"]);
+}
+
+#[test]
+fn cluster_label_only_box_has_measured_padding() {
+    let g = run(
+        "digraph G { \"tala-seeds\"=\"1\"; subgraph cluster_note { label=\"note only\" } a -> b }",
+    );
+    let ci = cluster_index(&g, "cluster_note");
+    let geom = &g.layout.clusters[ci];
+    let bb = geom.bb;
+    let dim = geom.label_dimen.expect("label-only cluster dims");
+    let pos = geom.label_pos.expect("label-only cluster pos");
+    assert!(dim.0 > 0.0 && dim.1 > 0.0);
+    assert!(
+        bb.1.0 - bb.0.0 >= dim.0 + 120.0 - 1e-5,
+        "label-only width {} < label {} + 120",
+        bb.1.0 - bb.0.0,
+        dim.0
+    );
+    assert!(
+        bb.1.1 - bb.0.1 >= dim.1 + 120.0 - 1e-5,
+        "label-only height {} < label {} + 120",
+        bb.1.1 - bb.0.1,
+        dim.1
+    );
+    let lr = label_rect(pos, dim);
+    assert!(
+        lr.0.0 >= bb.0.0 - 1e-5
+            && lr.1.0 <= bb.1.0 + 1e-5
+            && lr.0.1 >= bb.0.1 - 1e-5
+            && lr.1.1 <= bb.1.1 + 1e-5,
+        "label rect {lr:?} inside box {bb:?}"
+    );
+    // A graph consisting solely of a label-only cluster still publishes it.
+    let only = run("digraph G { subgraph cluster_note { label=\"note only\" } }");
+    assert_eq!(only.layout.cluster_paths.len(), 1);
+    let obb = only.layout.clusters[0].bb;
+    let root = only.layout.bb;
+    assert!(root.0.0 <= obb.0.0 + 1e-5 && root.1.0 >= obb.1.0 - 1e-5);
+}
+
+#[test]
+fn cluster_layout_is_deterministic_and_seed_selection_sound() {
+    let source = "digraph G { \"tala-seeds\"=\"1\"; \
+        subgraph cluster_a { label=\"A\"; a -> b; a -> c; a -> d } \
+        subgraph cluster_b { label=\"B\"; e -> f; e -> g } \
+        b -> f; c -> g; d -> e }";
+    let a = run(source);
+    let b = run(source);
+    assert_same_positions(&a, &b);
+    assert_eq!(a.layout.cluster_paths, b.layout.cluster_paths);
+    assert_eq!(a.layout.clusters.len(), b.layout.clusters.len());
+    for (ca, cb) in a.layout.clusters.iter().zip(b.layout.clusters.iter()) {
+        assert_eq!(ca.bb, cb.bb);
+        assert_eq!(ca.label_pos, cb.label_pos);
+        assert_eq!(ca.label_dimen, cb.label_dimen);
+    }
+    for ei in 0..a.edges.len() {
+        assert_eq!(route_vertices(&a, ei), route_vertices(&b, ei));
+    }
+
+    let template = "digraph G { \"tala-seeds\"=\"SEEDS\"; \
+        subgraph cluster_x { a -> b; a -> c; b -> d; c -> d } }";
+    let s1 = run(&template.replace("SEEDS", "1"));
+    let s3 = run(&template.replace("SEEDS", "3"));
+    assert_diff_positions(&s1, &s3);
+    let later_3 = run(&template.replace("SEEDS", "1,3"));
+    assert_same_positions(&later_3, &s3);
+    let later_1 = run(&template.replace("SEEDS", "3,1"));
+    assert_same_positions(&later_1, &s1);
+    assert_eq!(
+        cluster_bb(&s1, "cluster_x"),
+        cluster_bb(&later_1, "cluster_x")
+    );
+}
+
+#[test]
+fn cli_renders_tala_svg_with_clusters() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Ktala", "-Tsvg"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(b"digraph G { subgraph cluster_a { label=\"Cluster A\"; a -> b } c -> a }")
+        .expect("write dot");
+    let out = child.wait_with_output().expect("dot output");
+    assert!(
+        out.status.success(),
+        "dot failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let svg = String::from_utf8_lossy(&out.stdout);
+    assert!(svg.contains("<svg"), "expected SVG output");
+    assert!(
+        svg.contains("class=\"cluster\"") && svg.contains("cluster_a"),
+        "expected cluster group in SVG: {svg}"
+    );
+    assert!(
+        svg.contains("Cluster A"),
+        "expected cluster label in SVG: {svg}"
+    );
+    assert!(
+        svg.contains("<polygon"),
+        "expected cluster box polygon in SVG: {svg}"
+    );
+}

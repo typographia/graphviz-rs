@@ -1755,7 +1755,14 @@ fn pack_path(
             let info = &router_tables.nodes[n];
             (info.lw + info.rw, info.ht)
         });
-        let bb = compute_bb_engine(&coords, &node_hw, &outcome.splines, &[], &g.node_live());
+        let cluster_bbs: Vec<(Pt, Pt)> = outcome.clusters.iter().map(|c| c.bb).collect();
+        let bb = compute_bb_engine(
+            &coords,
+            &node_hw,
+            &outcome.splines,
+            &cluster_bbs,
+            &g.node_live(),
+        );
         let mut bb = bb;
         for ei in 0..outcome.label_pos.len() {
             grow_bb_by_set_edge_labels(router_tables, &outcome, ei, &mut bb);
@@ -1928,6 +1935,18 @@ fn postprocess(
     if tables.nodes.iter().any(|n| n.xlabel.is_some()) {
         st_has_labels |= crate::cgraph::model::has_labels::NODE_XLABEL;
     }
+    let mut supplied_clusters: Vec<crate::layout::SuppliedCluster> = Vec::new();
+    for outcome in all_outcomes.iter().chain(outcome) {
+        if !outcome.clusters.is_empty() {
+            supplied_clusters = outcome.clusters.clone();
+            break;
+        }
+    }
+    let effective_cluster_paths: Vec<Vec<usize>> = if supplied_clusters.is_empty() {
+        cluster_paths.to_vec()
+    } else {
+        supplied_clusters.iter().map(|c| c.path.clone()).collect()
+    };
     let mut paths: Vec<Vec<usize>> = Vec::new();
     let mut children: Vec<Vec<usize>> = Vec::new();
     fn preorder(
@@ -1949,50 +1968,56 @@ fn postprocess(
     }
     let _root = preorder(g, &mut Vec::new(), &mut paths, &mut children);
     debug_assert_eq!(_root, 0);
-    let cluster_slots: Vec<(usize, (Pt, Pt))> = cluster_paths.iter().map_collect(|path| {
-        let slot = paths
-            .iter()
-            .position(|p| p == path)
-            .unwrap_or_else(|| panic!("addCluster path {path:?} missing from the preorder"));
-        let scope = scope_from_path(g, path);
-        let members = scope.nodes(g);
-        let mut bb: (Pt, Pt) = if members.is_empty() {
-            ((0.0, 0.0), (0.0, 0.0))
-        } else {
-            ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN))
-        };
-        for &n in &members {
-            let info = &tables.nodes[n];
-            let xsize = info.lw + info.rw;
-            let c = if pos_inches.is_empty() {
-                coords[n]
+    let cluster_slots: Vec<(usize, (Pt, Pt))> = effective_cluster_paths
+        .iter()
+        .enumerate()
+        .map_collect(|(ci, path)| {
+            let slot = paths
+                .iter()
+                .position(|p| p == path)
+                .unwrap_or_else(|| panic!("addCluster path {path:?} missing from the preorder"));
+            if let Some(sup) = supplied_clusters.get(ci) {
+                return (slot, sup.bb);
+            }
+            let scope = scope_from_path(g, path);
+            let members = scope.nodes(g);
+            let mut bb: (Pt, Pt) = if members.is_empty() {
+                ((0.0, 0.0), (0.0, 0.0))
             } else {
-                (
-                    crate::common::shape::POINTS_PER_INCH as f64 * pos_inches[n][0],
-                    crate::common::shape::POINTS_PER_INCH as f64 * pos_inches[n][1],
-                )
+                ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN))
             };
-            bb.0.0 = bb.0.0.min(c.0 - xsize / 2.0);
-            bb.0.1 = bb.0.1.min(c.1 - info.ht / 2.0);
-            bb.1.0 = bb.1.0.max(c.0 + xsize / 2.0);
-            bb.1.1 = bb.1.1.max(c.1 + info.ht / 2.0);
-        }
-        for &n in &members {
-            for ei in scope.out_edges(g, n) {
-                if let Some(sp) = &splines[ei] {
-                    for bez in &sp.list {
-                        for p in &bez.list {
-                            bb.0.0 = bb.0.0.min(p.0);
-                            bb.0.1 = bb.0.1.min(p.1);
-                            bb.1.0 = bb.1.0.max(p.0);
-                            bb.1.1 = bb.1.1.max(p.1);
+            for &n in &members {
+                let info = &tables.nodes[n];
+                let xsize = info.lw + info.rw;
+                let c = if pos_inches.is_empty() {
+                    coords[n]
+                } else {
+                    (
+                        crate::common::shape::POINTS_PER_INCH as f64 * pos_inches[n][0],
+                        crate::common::shape::POINTS_PER_INCH as f64 * pos_inches[n][1],
+                    )
+                };
+                bb.0.0 = bb.0.0.min(c.0 - xsize / 2.0);
+                bb.0.1 = bb.0.1.min(c.1 - info.ht / 2.0);
+                bb.1.0 = bb.1.0.max(c.0 + xsize / 2.0);
+                bb.1.1 = bb.1.1.max(c.1 + info.ht / 2.0);
+            }
+            for &n in &members {
+                for ei in scope.out_edges(g, n) {
+                    if let Some(sp) = &splines[ei] {
+                        for bez in &sp.list {
+                            for p in &bez.list {
+                                bb.0.0 = bb.0.0.min(p.0);
+                                bb.0.1 = bb.0.1.min(p.1);
+                                bb.1.0 = bb.1.0.max(p.0);
+                                bb.1.1 = bb.1.1.max(p.1);
+                            }
                         }
                     }
                 }
             }
-        }
-        (slot, bb)
-    });
+            (slot, bb)
+        });
     let st = crate::layout::neato::postproc::PostState {
         graphs: paths.iter().enumerate().map_collect(|(gi, _)| {
             crate::layout::neato::postproc::GraphPost {
@@ -2125,8 +2150,26 @@ fn postprocess(
         st_has_labels |= crate::cgraph::model::has_labels::GRAPH_LABEL;
         st.has_labels = st_has_labels;
     }
-    for (ci, path) in cluster_paths.iter().enumerate() {
+    for (ci, path) in effective_cluster_paths.iter().enumerate() {
         let slot = cluster_slots[ci].0;
+        if let Some(sup) = supplied_clusters.get(ci) {
+            if let (Some(pos), Some(dimen)) = (sup.label_pos, sup.label_dimen) {
+                st.graphs[slot].label = Some(crate::layout::neato::postproc::LabelPost {
+                    text: String::new(),
+                    pos,
+                    dimen,
+                    set: true,
+                });
+                st.graphs[slot].label_pos = 1;
+                st.graphs[slot].border[crate::common::postproc::TOP_IX] = (
+                    dimen.0 + 4.0 * crate::common::shape::GAP,
+                    dimen.1 + 2.0 * crate::common::shape::GAP,
+                );
+                st_has_labels |= crate::cgraph::model::has_labels::GRAPH_LABEL;
+                st.has_labels = st_has_labels;
+            }
+            continue;
+        }
         if let Some(raw) = g
             .attr(path, AttrCat::Graph, "label")
             .filter(|l| !l.is_empty())
@@ -2273,16 +2316,19 @@ fn postprocess(
         g.layout.root_label_pos = Some(l.pos);
         g.layout.root_label_dimen = Some(l.dimen);
     }
-    g.layout.cluster_paths = cluster_paths.to_vec();
-    g.layout.clusters = cluster_paths.iter().enumerate().map_collect(|(i, _)| {
-        let slot = cluster_slots[i].0;
-        let placed = st.graphs[slot].label.as_ref().filter(|l| l.set);
-        crate::cgraph::model::ClusterGeom {
-            bb: st.graphs[slot].bb,
-            label_pos: placed.map(|l| l.pos),
-            label_dimen: placed.map(|l| l.dimen),
-        }
-    });
+    g.layout.cluster_paths = effective_cluster_paths.clone();
+    g.layout.clusters = effective_cluster_paths
+        .iter()
+        .enumerate()
+        .map_collect(|(i, _)| {
+            let slot = cluster_slots[i].0;
+            let placed = st.graphs[slot].label.as_ref().filter(|l| l.set);
+            crate::cgraph::model::ClusterGeom {
+                bb: st.graphs[slot].bb,
+                label_pos: placed.map(|l| l.pos),
+                label_dimen: placed.map(|l| l.dimen),
+            }
+        });
     g.layout.has_labels = st.has_labels;
     Ok(())
 }
@@ -2298,6 +2344,7 @@ pub(crate) struct GeometryOutcome {
     pub label_set: Vec<bool>,
     pub xlabel_pos: Vec<Option<Pt>>,
     pub xlabel_set: Vec<bool>,
+    pub clusters: Vec<crate::layout::SuppliedCluster>,
 }
 pub(crate) fn geometry_stage(
     g: &mut Graph,
@@ -2364,8 +2411,26 @@ pub(crate) fn geometry_stage(
         concentrate,
         diag,
     );
+    let mut supplied_clusters: Vec<crate::layout::SuppliedCluster> = Vec::new();
     if let Some(sup) = supplied {
         let mk = |p: (f64, f64)| (p.0 - translate.0, p.1 - translate.1);
+        if let Some(clusters) = sup.clusters {
+            for mut c in clusters {
+                let ll = mk(c.bb.0);
+                let ur = mk(c.bb.1);
+                c.bb = (
+                    (ll.0.min(ur.0), ll.1.min(ur.1)),
+                    (ll.0.max(ur.0), ll.1.max(ur.1)),
+                );
+                c.label_pos = c.label_pos.map(mk);
+                let obb = &mut outcome.bb;
+                obb.0.0 = obb.0.0.min(c.bb.0.0);
+                obb.0.1 = obb.0.1.min(c.bb.0.1);
+                obb.1.0 = obb.1.0.max(c.bb.1.0);
+                obb.1.1 = obb.1.1.max(c.bb.1.1);
+                supplied_clusters.push(c);
+            }
+        }
         for (ei, spl) in sup.splines.into_iter().enumerate() {
             if ei >= outcome.splines.len() {
                 break;
@@ -2491,6 +2556,7 @@ pub(crate) fn geometry_stage(
         label_set: outcome.label_set,
         xlabel_pos: outcome.xlabel_pos,
         xlabel_set: outcome.xlabel_set,
+        clusters: supplied_clusters,
     })
 }
 pub(crate) fn grow_bb_by_set_edge_labels(

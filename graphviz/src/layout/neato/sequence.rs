@@ -223,6 +223,7 @@ pub(crate) fn sequence_solve(
         head_label_set: None,
         tail_label_pos: None,
         tail_label_set: None,
+        clusters: None,
     });
     Ok(())
 }
