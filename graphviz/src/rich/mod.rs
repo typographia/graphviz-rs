@@ -1126,6 +1126,11 @@ pub struct TalaIcon {
 pub struct TalaTable {
     pub kind: String,
     pub header_cells: Vec<(Pt, Pt)>,
+    pub cells: Vec<(Pt, Pt)>,
+    pub cols: usize,
+    pub header_fill: Option<String>,
+    pub compartment_fills: Vec<String>,
+    pub compartment_rows: Vec<(usize, usize)>,
 }
 #[derive(Clone, Debug)]
 pub struct NodeImage {
@@ -1686,9 +1691,40 @@ fn parse_tala_table(graph: &Graph, id: NodeId) -> Option<TalaTable> {
         .filter(|v| *v > 0)
         .unwrap_or(1)
         .min(cells.len());
+    let header_fill = graph
+        .node_attr(id, "tala-table-header-fill")
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let compartment_fills = graph
+        .node_attr(id, "tala-table-compartment-fills")
+        .map(|raw| {
+            raw.split(';')
+                .map(|s| s.trim().to_string())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let compartment_rows = graph
+        .node_attr(id, "tala-table-compartment-rows")
+        .map(|raw| {
+            raw.split(';')
+                .filter_map(|part| {
+                    let (s, e) = part.trim().split_once(':')?;
+                    Some((
+                        s.trim().parse::<usize>().ok()?,
+                        e.trim().parse::<usize>().ok()?,
+                    ))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     Some(TalaTable {
         kind,
         header_cells: cells[..cols].to_vec(),
+        cells,
+        cols,
+        header_fill,
+        compartment_fills,
+        compartment_rows,
     })
 }
 fn setup_node(
@@ -6255,27 +6291,65 @@ fn emit_tala_icon_placeholder(out: &mut Vec<Prim>, icon: &TalaIcon, n: &NodeRt) 
 /// from published tala-table-cells and follow the node's fill style; the
 /// separator grid itself is emitted from tala-table-*-separators.
 fn emit_tala_table_styles(out: &mut Vec<Prim>, table: &TalaTable, n: &NodeRt) {
-    if n.style.invisible || !n.style.filled || table.header_cells.is_empty() {
+    if n.style.invisible {
         return;
     }
-    let style = Style::shape(
-        n.colors.fill.clone(),
-        Paint::Str("none".into()),
-        0.0,
-        Pen::None,
-    );
-    for &(ll, ur) in &table.header_cells {
+    let header_fill_raw = table
+        .header_fill
+        .as_deref()
+        .or_else(|| table.compartment_fills.first().map(String::as_str))
+        .filter(|s| !s.trim().is_empty());
+    let explicit_header_fill = header_fill_raw.map(|raw| to_paint(color::resolve(&n.scheme, raw)));
+    let header_style =
+        if table.header_cells.is_empty() || (!n.style.filled && explicit_header_fill.is_none()) {
+            None
+        } else {
+            Some(Style::shape(
+                explicit_header_fill.unwrap_or_else(|| n.colors.fill.clone()),
+                Paint::Str("none".into()),
+                0.0,
+                Pen::None,
+            ))
+        };
+    let push_cell = |out: &mut Vec<Prim>, (ll, ur): (Pt, Pt), style: &Style| {
         if !(ll.0.is_finite() && ll.1.is_finite() && ur.0.is_finite() && ur.1.is_finite())
             || ur.0 <= ll.0
             || ur.1 <= ll.1
         {
-            continue;
+            return;
         }
         out.push(Prim::Polygon {
             pts: vec![ll, (ur.0, ll.1), ur, (ll.0, ur.1)],
             style: style.clone(),
             filled: true,
         });
+    };
+    if let Some(style) = &header_style {
+        for &cell in &table.header_cells {
+            push_cell(out, cell, style);
+        }
+    }
+    // Class/SQL compartment fills: fill all cells in each authored compartment
+    // row range using the published compartment fill palette.
+    if table.cols == 0 || table.compartment_rows.is_empty() {
+        return;
+    }
+    for (idx, &(start, end)) in table.compartment_rows.iter().enumerate() {
+        let Some(fill) = table.compartment_fills.get(idx) else {
+            continue;
+        };
+        if fill.trim().is_empty() || (idx == 0 && header_style.is_some()) {
+            continue;
+        }
+        let paint = to_paint(color::resolve(&n.scheme, fill));
+        let style = Style::shape(paint, Paint::Str("none".into()), 0.0, Pen::None);
+        for row in start..end {
+            for col in 0..table.cols {
+                if let Some(cell) = table.cells.get(row * table.cols + col) {
+                    push_cell(out, *cell, &style);
+                }
+            }
+        }
     }
 }
 fn emit_node_xlabel(out: &mut Vec<Prim>, n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) {

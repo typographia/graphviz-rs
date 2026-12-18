@@ -741,6 +741,14 @@ fn lerp_opt_f64(a: Option<f64>, b: Option<f64>, u: f64) -> Option<f64> {
     }
 }
 
+fn channel_effective_opacity(ch: Option<crate::cgraph::model::RenderChannel>) -> Option<f64> {
+    match ch {
+        None => None,
+        Some(c) if c.is_hidden() => Some(0.0),
+        Some(c) => c.opacity,
+    }
+}
+
 fn lerp_channel(
     a: Option<crate::cgraph::model::RenderChannel>,
     b: Option<crate::cgraph::model::RenderChannel>,
@@ -748,12 +756,29 @@ fn lerp_channel(
 ) -> Option<crate::cgraph::model::RenderChannel> {
     match (a, b) {
         (None, None) => None,
-        (Some(a), Some(b)) => Some(crate::cgraph::model::RenderChannel {
-            opacity: lerp_opt_f64(a.opacity, b.opacity, u),
-            visible: b.visible.or(a.visible),
-        }),
-        (None, Some(b)) => Some(b),
-        (Some(a), None) => Some(a),
+        _ => {
+            let oa = channel_effective_opacity(a);
+            let ob = channel_effective_opacity(b);
+            let opacity = match (oa, ob) {
+                (None, None) => None,
+                (Some(x), Some(y)) => Some(lerp_f64(x, y, u)),
+                (Some(x), None) => Some(lerp_f64(x, 1.0, u)),
+                (None, Some(y)) => Some(lerp_f64(1.0, y, u)),
+            };
+            let va = a.and_then(|c| c.visible);
+            let vb = b.and_then(|c| c.visible);
+            let visible = match (va, vb) {
+                (None, None) => None,
+                (Some(false), Some(false)) => Some(false),
+                // A hidden endpoint fading toward a visible one stays rendered
+                // through the transition (opacity carries the crossfade).
+                (Some(false), None) | (None, Some(false)) => None,
+                (Some(true), Some(false)) | (Some(false), Some(true)) => None,
+                (Some(true), Some(true)) => None,
+                (Some(true), None) | (None, Some(true)) => None,
+            };
+            Some(crate::cgraph::model::RenderChannel { opacity, visible })
+        }
     }
 }
 
@@ -1694,8 +1719,197 @@ pub fn tween_graph(
     Ok(frame)
 }
 
+/// One sampled frame of an N-frame tween sequence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TweenFrame {
+    pub progress: f64,
+    pub geometry: TweenGeometry,
+}
+
+/// Sample an N-frame sequence between two completed TALA layouts.
+///
+/// `frame_count` is the number of samples including both held endpoints:
+/// `frame_count >= 2` produces progress values `i / (frame_count - 1)` in
+/// `[0, 1]` in playback order (so 5 samples give 0, 0.25, 0.5, 0.75, 1).
+/// A single-sample sequence returns progress 0. `frame_count == 0` is
+/// rejected with Aborted. Every frame is the complete [TweenGeometry],
+/// including entering/exiting crossfade records.
+pub fn tween_frame_geometries<S: TweenFrameSpec>(
+    start: &Graph,
+    end: &Graph,
+    spec: S,
+    easing: TweenEasing,
+) -> Result<Vec<TweenFrame>, LayoutFailure> {
+    let progresses = spec.tween_progresses()?;
+    let mut frames = Vec::with_capacity(progresses.len());
+    for progress in progresses {
+        frames.push(TweenFrame {
+            progress,
+            geometry: tween_geometry(start, end, progress, easing)?,
+        });
+    }
+    Ok(frames)
+}
+
+/// Sample an N-frame tween sequence at explicit progress values (in [0, 1]).
+pub fn tween_frames_at(
+    start: &Graph,
+    end: &Graph,
+    progresses: &[f64],
+    easing: TweenEasing,
+) -> Result<Vec<Graph>, LayoutFailure> {
+    if progresses.is_empty() {
+        return Err(tween_fail(
+            "tala tween frame sequence requires at least one progress",
+        ));
+    }
+    let mut frames = Vec::with_capacity(progresses.len());
+    for &progress in progresses {
+        frames.push(tween_graph(start, end, progress, easing)?);
+    }
+    Ok(frames)
+}
+
+/// Frame sampling specification accepted by [tween_frames]: either a sample
+/// count (including both endpoints) or an explicit progress slice.
+pub trait TweenFrameSpec {
+    fn tween_progresses(self) -> Result<Vec<f64>, LayoutFailure>;
+}
+
+impl TweenFrameSpec for usize {
+    fn tween_progresses(self) -> Result<Vec<f64>, LayoutFailure> {
+        if self == 0 {
+            return Err(tween_fail(
+                "tala tween frame sequence requires at least one frame",
+            ));
+        }
+        if self == 1 {
+            return Ok(vec![0.0]);
+        }
+        Ok((0..self).map(|i| i as f64 / (self - 1) as f64).collect())
+    }
+}
+
+impl TweenFrameSpec for &[f64] {
+    fn tween_progresses(self) -> Result<Vec<f64>, LayoutFailure> {
+        if self.is_empty() {
+            return Err(tween_fail(
+                "tala tween frame sequence requires at least one progress",
+            ));
+        }
+        Ok(self.to_vec())
+    }
+}
+
+impl<const N: usize> TweenFrameSpec for [f64; N] {
+    fn tween_progresses(self) -> Result<Vec<f64>, LayoutFailure> {
+        self.as_slice().tween_progresses()
+    }
+}
+
+impl<const N: usize> TweenFrameSpec for &[f64; N] {
+    fn tween_progresses(self) -> Result<Vec<f64>, LayoutFailure> {
+        self.as_slice().tween_progresses()
+    }
+}
+
+/// Sample an N-frame sequence of renderable graphs (end topology plus the
+/// interpolated layout for each sample). The spec can be a frame count
+/// (`usize`, including both held endpoints) or an explicit progress slice /
+/// array. With 5 samples the progress values are 0, 0.25, 0.5, 0.75, 1.
+pub fn tween_frames<S: TweenFrameSpec>(
+    start: &Graph,
+    end: &Graph,
+    spec: S,
+    easing: TweenEasing,
+) -> Result<Vec<Graph>, LayoutFailure> {
+    let progresses = spec.tween_progresses()?;
+    let mut frames = Vec::with_capacity(progresses.len());
+    for progress in progresses {
+        frames.push(tween_graph(start, end, progress, easing)?);
+    }
+    Ok(frames)
+}
+
+/// Alias for [tween_frames].
+pub fn tween_sequence<S: TweenFrameSpec>(
+    start: &Graph,
+    end: &Graph,
+    spec: S,
+    easing: TweenEasing,
+) -> Result<Vec<Graph>, LayoutFailure> {
+    tween_frames(start, end, spec, easing)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TweenDimUnit {
+    Point,
+    Percent,
+}
+
+fn node_dim_attr(g: &Graph, id: usize, names: &[&str]) -> Option<(f64, TweenDimUnit)> {
+    for name in names {
+        for cand in attr_variants(name) {
+            let Some(raw) = g
+                .node(id)
+                .attrs
+                .get(&cand)
+                .or_else(|| g.attr(&[], AttrCat::Node, &cand))
+            else {
+                continue;
+            };
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(body) = trimmed.strip_suffix('%') {
+                if body.trim().parse::<f64>().is_ok_and(|v| v.is_finite()) {
+                    return Some((body.trim().parse::<f64>().ok()?, TweenDimUnit::Percent));
+                }
+            } else if let Ok(v) = trimmed.parse::<f64>() {
+                if v.is_finite() {
+                    return Some((v, TweenDimUnit::Point));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn tween_axis_interpolates(
+    start: &Graph,
+    sid: usize,
+    end: &Graph,
+    eid: usize,
+    names: &[&str],
+) -> bool {
+    match (
+        node_dim_attr(start, sid, names),
+        node_dim_attr(end, eid, names),
+    ) {
+        (Some((_, ua)), Some((_, ub))) => ua == ub,
+        (Some((_, TweenDimUnit::Percent)), None) | (None, Some((_, TweenDimUnit::Percent))) => {
+            false
+        }
+        _ => true,
+    }
+}
+
+fn tween_shape_equal_sided(start: &Graph, sid: usize, end: &Graph, eid: usize) -> bool {
+    let end_shape = node_attr_any(end, eid, &["shape", "tala-shape"]).unwrap_or("");
+    let start_shape = node_attr_any(start, sid, &["shape", "tala-shape"]).unwrap_or("");
+    let is_equal = |raw: &str| {
+        let norm = raw.trim().to_ascii_lowercase().replace(['-', ' '], "_");
+        matches!(
+            norm.as_str(),
+            "circle" | "doublecircle" | "mcircle" | "square"
+        )
+    };
+    is_equal(end_shape) || is_equal(start_shape)
+}
+
 fn tween_layout_geometries(
-    _start: &Graph,
+    start: &Graph,
     start_layout: &Layout,
     end: &Graph,
     end_layout: &Layout,
@@ -1727,8 +1941,30 @@ fn tween_layout_geometries(
         match (sid, start_pos, start_geom, end_pos, end_geom) {
             (Some(s), Some(sp), Some(sg), Some(ep), Some(eg)) => {
                 out.pos[eid] = Some(lerp_pt(sp, ep, u));
+                let (sw, sh) = box_size(sg.bb);
+                let (ew, eh) = box_size(eg.bb);
+                // d2 TweenResize rules: percentage and point values do not
+                // mix, and equal-sided shapes hold their authored endpoint
+                // size when the start dimensions are unequal so intermediate
+                // circle/square frames stay valid.
+                let authored_start_unequal = match (
+                    node_dim_attr(start, s, &["width", "tala-width"]),
+                    node_dim_attr(start, s, &["height", "tala-height"]),
+                ) {
+                    (Some((w0, uw)), Some((h0, uh))) => uw == uh && (w0 - h0).abs() > 1e-6,
+                    _ => false,
+                };
+                let equal_hold = tween_shape_equal_sided(start, s, end, eid)
+                    && ((sw - sh).abs() > 1e-6 || authored_start_unequal);
+                let hold_w = equal_hold
+                    || !tween_axis_interpolates(start, s, end, eid, &["width", "tala-width"]);
+                let hold_h = equal_hold
+                    || !tween_axis_interpolates(start, s, end, eid, &["height", "tala-height"]);
+                let w = if hold_w { ew } else { lerp_f64(sw, ew, u) };
+                let h = if hold_h { eh } else { lerp_f64(sh, eh, u) };
+                let bb = box_from_center_size(lerp_pt(sp, ep, u), (w, h));
                 out.node_geom[eid] = Some(crate::cgraph::model::NodeGeom {
-                    bb: lerp_box(sg.bb, eg.bb, u),
+                    bb,
                     ht: lerp_f64(sg.ht, eg.ht, u),
                     lw: lerp_f64(sg.lw, eg.lw, u),
                     rw: lerp_f64(sg.rw, eg.rw, u),
@@ -2141,6 +2377,12 @@ struct TableModel {
     cols: usize,
     rows: usize,
     col_names: Vec<String>,
+    column_types: Vec<String>,
+    primary_key: Vec<String>,
+    foreign_keys: Vec<String>,
+    header_fill: Option<String>,
+    compartment_fills: Vec<String>,
+    compartment_rows: Vec<(usize, usize)>,
     cell_texts: Vec<Vec<String>>,
     cells: Vec<TableCell>,
     separator_x: Vec<f64>,
@@ -2282,6 +2524,73 @@ fn numbered_row_attrs(g: &Graph, id: usize) -> Vec<String> {
     rows.into_iter().map(|(_, text)| text).collect()
 }
 
+fn split_column_defs(raw: &str) -> Vec<(String, Option<String>)> {
+    let sql_words = [
+        "int",
+        "integer",
+        "bigint",
+        "smallint",
+        "tinyint",
+        "serial",
+        "bigserial",
+        "varchar",
+        "char",
+        "character",
+        "nvarchar",
+        "nchar",
+        "text",
+        "boolean",
+        "bool",
+        "date",
+        "time",
+        "timestamp",
+        "timestamptz",
+        "datetime",
+        "numeric",
+        "decimal",
+        "real",
+        "double",
+        "float",
+        "uuid",
+        "json",
+        "jsonb",
+        "blob",
+        "bytea",
+        "binary",
+        "enum",
+        "money",
+    ];
+    split_cell_text(raw)
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .map(|entry| {
+            if let Some((name, ty)) = entry.split_once(':') {
+                let name = name.trim();
+                let ty = ty.trim();
+                if !name.is_empty() && !ty.is_empty() {
+                    return (name.to_string(), Some(ty.to_string()));
+                }
+            }
+            let mut parts = entry.split_whitespace();
+            if let (Some(first), Some(second)) = (parts.next(), parts.next()) {
+                let second_l = second.to_ascii_lowercase();
+                let rest_ok = parts.next().is_none();
+                if rest_ok
+                    && sql_words
+                        .iter()
+                        .any(|w| second_l == *w || second_l.starts_with(&format!("{w}(")))
+                {
+                    return (
+                        first.to_string(),
+                        Some(entry[first.len()..].trim().to_string()),
+                    );
+                }
+            }
+            (entry, None)
+        })
+        .collect()
+}
+
 fn rows_from_attr_text(raw: &str) -> Vec<Vec<String>> {
     let parts = if raw.contains([';', '\n', '\r']) {
         split_row_text(raw)
@@ -2326,7 +2635,7 @@ fn load_table_model(g: &Graph, id: usize) -> Option<TableModel> {
         pad_y = v.max(0.0);
     }
 
-    let columns: Vec<String> = node_attr_any(
+    let column_defs: Vec<(String, Option<String>)> = node_attr_any(
         g,
         id,
         &[
@@ -2337,8 +2646,111 @@ fn load_table_model(g: &Graph, id: usize) -> Option<TableModel> {
             "sql-columns",
         ],
     )
+    .map(split_column_defs)
+    .unwrap_or_default();
+    let columns: Vec<String> = column_defs.iter().map(|(name, _)| name.clone()).collect();
+    let mut column_types: Vec<String> = column_defs
+        .iter()
+        .map(|(_, ty)| ty.clone().unwrap_or_default())
+        .collect();
+    let explicit_types: Vec<String> = node_attr_any(
+        g,
+        id,
+        &[
+            "column-types",
+            "column_types",
+            "col-types",
+            "sql-types",
+            "sql-types-list",
+            "types",
+            "tala-column-types",
+            "tala-table-types",
+        ],
+    )
     .map(split_cell_text)
     .unwrap_or_default();
+    if !explicit_types.is_empty() {
+        if column_types.len() < explicit_types.len() {
+            column_types.resize(explicit_types.len(), String::new());
+        }
+        for (i, ty) in explicit_types.into_iter().enumerate() {
+            column_types[i] = ty;
+        }
+    }
+    let primary_key: Vec<String> = node_attr_any(
+        g,
+        id,
+        &[
+            "primary-key",
+            "primary-keys",
+            "primary_key",
+            "pk",
+            "tala-primary-key",
+            "tala-table-primary-key",
+        ],
+    )
+    .map(split_cell_text)
+    .into_iter()
+    .flatten()
+    .filter(|s| !s.is_empty())
+    .collect();
+    let foreign_keys: Vec<String> = node_attr_any(
+        g,
+        id,
+        &[
+            "foreign-keys",
+            "foreign_keys",
+            "foreign-key",
+            "fks",
+            "sql-foreign-keys",
+            "tala-foreign-keys",
+            "tala-table-foreign-keys",
+        ],
+    )
+    .map(split_cell_text)
+    .into_iter()
+    .flatten()
+    .filter(|s| !s.is_empty())
+    .collect();
+    let header_fill = node_attr_any(
+        g,
+        id,
+        &[
+            "header-fill",
+            "header-fillcolor",
+            "header-fill-color",
+            "header-background",
+            "header-bgcolor",
+            "tala-table-header-fill",
+        ],
+    )
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty());
+    let compartment_fill_attr = node_attr_any(
+        g,
+        id,
+        &[
+            "compartment-fills",
+            "compartment-fillcolors",
+            "compartment-fill",
+            "section-fills",
+            "tala-table-compartment-fills",
+        ],
+    )
+    .map(|raw| {
+        raw.split([';', ',', '|'])
+            .map(|s| s.trim().to_string())
+            .collect::<Vec<_>>()
+    });
+    let fields_fill = node_attr_any(g, id, &["fields-fill", "field-fill", "attributes-fill"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let methods_fill = node_attr_any(g, id, &["methods-fill", "method-fill", "operations-fill"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let body_fill = node_attr_any(g, id, &["body-fill", "body-fillcolor", "table-fill"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let headers: Vec<String> = node_attr_any(
         g,
         id,
@@ -2588,17 +3000,80 @@ fn load_table_model(g: &Graph, id: usize) -> Option<TableModel> {
     } else {
         header_row
     };
+    column_types.resize(ncols, String::new());
+    let compartments = compartments.max(1);
+    // Compartment row ranges use half-open [start, end) rows over the cell
+    // grid (row 0 is the header). Class ranges follow class_sections when
+    // present; tables expose the header followed by the body.
+    let mut compartment_rows: Vec<(usize, usize)> = Vec::new();
+    if kind == TableKind::Class && compartments > 1 {
+        let mut starts: Vec<usize> = vec![0];
+        starts.extend(class_sections.iter().copied());
+        starts.sort_unstable();
+        starts.dedup();
+        for i in 0..starts.len() {
+            let end = starts.get(i + 1).copied().unwrap_or(total_rows);
+            if starts[i] < end {
+                compartment_rows.push((starts[i], end));
+            }
+        }
+    } else {
+        compartment_rows.push((0, 1));
+        if total_rows > 1 {
+            compartment_rows.push((1, total_rows));
+        }
+    }
+    while compartment_rows.len() < compartments {
+        let start = compartment_rows.last().map(|&(_, e)| e).unwrap_or(0);
+        compartment_rows.push((start, total_rows));
+    }
+    compartment_rows.truncate(compartments);
+    let mut compartment_fills = vec![String::new(); compartments];
+    if let Some(fill) = &header_fill {
+        compartment_fills[0] = fill.clone();
+    }
+    if let Some(list) = &compartment_fill_attr {
+        for (i, fill) in list.iter().enumerate() {
+            if i < compartment_fills.len() {
+                compartment_fills[i] = fill.clone();
+            }
+        }
+    }
+    if kind == TableKind::Class {
+        let field_idx = if compartments >= 3 { 1 } else { 1 };
+        if let Some(fill) = &fields_fill {
+            if field_idx < compartment_fills.len() {
+                compartment_fills[field_idx] = fill.clone();
+            }
+        }
+        if let Some(fill) = &methods_fill {
+            let method_idx = field_idx + 1;
+            if method_idx < compartment_fills.len() {
+                compartment_fills[method_idx] = fill.clone();
+            }
+        }
+    } else if compartments > 1 {
+        if let Some(fill) = &body_fill {
+            compartment_fills[1] = fill.clone();
+        }
+    }
     Some(TableModel {
         kind,
         cols: ncols,
         rows: total_rows,
         col_names,
+        column_types,
+        primary_key,
+        foreign_keys,
+        header_fill,
+        compartment_fills,
+        compartment_rows,
         cell_texts,
         cells,
         separator_x,
         separator_y,
         compartment_boundaries,
-        compartments: compartments.max(1),
+        compartments,
         width,
         height,
     })
@@ -3927,6 +4402,38 @@ pub(crate) fn publish_tala_geometry(g: &mut Graph) {
             attr_updates.push(("tala-table-column-count", model.cols.to_string()));
             attr_updates.push(("tala-table-row-count", model.rows.to_string()));
             attr_updates.push(("tala-table-compartments", model.compartments.to_string()));
+            if model.column_types.iter().any(|t| !t.is_empty()) {
+                attr_updates.push(("tala-table-column-types", model.column_types.join(",")));
+            }
+            if !model.primary_key.is_empty() {
+                attr_updates.push(("tala-table-primary-key", model.primary_key.join(",")));
+            }
+            if !model.foreign_keys.is_empty() {
+                attr_updates.push(("tala-table-foreign-keys", model.foreign_keys.join(",")));
+            }
+            if let Some(fill) = &model.header_fill {
+                attr_updates.push(("tala-table-header-fill", fill.clone()));
+            }
+            if model.compartment_fills.iter().any(|f| !f.is_empty()) {
+                attr_updates.push((
+                    "tala-table-compartment-fills",
+                    model.compartment_fills.join(";"),
+                ));
+            }
+            if model.compartment_rows.len() > 1
+                || model
+                    .compartment_rows
+                    .first()
+                    .is_some_and(|&(s, e)| s != 0 || e != model.rows)
+            {
+                let ranges = model
+                    .compartment_rows
+                    .iter()
+                    .map(|(s, e)| format!("{s}:{e}"))
+                    .collect::<Vec<_>>()
+                    .join(";");
+                attr_updates.push(("tala-table-compartment-rows", ranges));
+            }
             attr_updates.push(("tala-table-cells", cell_text));
             attr_updates.push(("tala-table-separators", sep_text.clone()));
             attr_updates.push((
@@ -4708,7 +5215,7 @@ fn tala_solve_impl(
     }
     let mut best = best.expect("parse_seeds returns a non-empty seed list");
     if options.paint
-        && paint_visibility_postprocess(g, nlist, &best.boxes, &mut best.routes, &edges, None)
+        && paint_visibility_postprocess(g, nlist, &best.boxes, &mut best.routes, &edges, None, None)
     {
         best.labels = place_labels(&best.boxes, &best.routes, &edges);
         best.score = score_candidate(&best.boxes, &best.routes, &best.labels, &edges);
@@ -4845,6 +5352,7 @@ fn tala_solve_impl(
         tail_label_anchors: Some(tail_label_anchor),
         node_channels: Some(attr_node_channels.clone()),
         edge_channels: Some(attr_edge_channels.clone()),
+        root_label_channel: label_channel_for_graph(g, &[]),
         clusters: None,
         ..crate::layout::SuppliedRoutes::default()
     });
@@ -5562,6 +6070,48 @@ fn parse_solid_rgba(raw: &str) -> Option<Rgba> {
     named_rgba(s)
 }
 
+fn label_channel_for_graph(
+    g: &Graph,
+    path: &[usize],
+) -> Option<crate::cgraph::model::RenderChannel> {
+    let sub = g.subgraph(path);
+    let get = |name: &str| -> Option<&str> { sub.attrs.graph.get(name) };
+    let mut channel =
+        crate::layout::channel_from_attrs(get("opacity"), get("style"), get("visible"));
+    let label_opacity = get("label-opacity")
+        .or_else(|| get("tala-label-opacity"))
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.0, 1.0));
+    if let Some(lo) = label_opacity {
+        let prev = channel.and_then(|c| c.opacity).unwrap_or(1.0);
+        let c = channel.get_or_insert(crate::cgraph::model::RenderChannel {
+            opacity: None,
+            visible: None,
+        });
+        c.opacity = Some((prev * lo).clamp(0.0, 1.0));
+    }
+    let font_hidden = get("fontcolor").is_some_and(|c| paint_alpha_range(Some(c)).1 == 0);
+    let label_hidden = get("visible")
+        .map(|v| !crate::common::map_bool(v.trim()))
+        .unwrap_or(false)
+        || font_hidden
+        || get("style").is_some_and(|s| {
+            s.split(',').any(|w| {
+                let w = w.trim();
+                w == "invis" || w == "invisible"
+            })
+        });
+    if label_hidden {
+        let prev = channel.and_then(|c| c.opacity);
+        channel = Some(crate::cgraph::model::RenderChannel {
+            opacity: prev,
+            visible: Some(false),
+        });
+    }
+    channel
+}
+
 fn paint_alpha_range(raw: Option<&str>) -> (u8, u8) {
     let Some(raw) = raw else {
         return (255, 255);
@@ -5683,6 +6233,29 @@ fn edge_is_paint_hidden(g: &Graph, ei: usize) -> bool {
     paint_alpha_range(edge.attrs.get("color")).1 == 0
 }
 
+fn cluster_paint_hidden(g: &Graph, path: &[usize]) -> bool {
+    let sub = g.subgraph(path);
+    let get = |name: &str| -> Option<&str> { sub.attrs.graph.get(name) };
+    let style = get("style").unwrap_or("").to_ascii_lowercase();
+    let words: Vec<&str> = style.split(',').map(str::trim).collect();
+    if words.iter().any(|w| *w == "invis" || *w == "invisible") {
+        return true;
+    }
+    if get("opacity")
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .is_some_and(|v| v <= 0.0)
+    {
+        return true;
+    }
+    if get("visible").is_some_and(|v| !crate::common::map_bool(v.trim())) {
+        return true;
+    }
+    let stroke_clear = paint_alpha_range(get("color").or_else(|| get("pencolor"))).1 == 0;
+    let fill_clear = !words.contains(&"filled") || paint_alpha_range(get("fillcolor")).1 == 0;
+    let label_clear = get("label").is_none_or(|v| v.trim().is_empty());
+    stroke_clear && fill_clear && label_clear
+}
+
 /// Deterministic talapaint-style visibility pass: an unpainted body-only
 /// object, a body whose fill/outline match its enclosing painted background,
 /// or a fully hidden object may be ignored by routing.  Visible edges are
@@ -5695,6 +6268,7 @@ fn paint_visibility_postprocess(
     routes: &mut [Vec<Pt>],
     edges: &[EdgeSpec],
     clusters: Option<&[ClusterInfo]>,
+    cluster_boxes: Option<&[Rect]>,
 ) -> bool {
     let n_nodes = boxes.len();
     let mut has_edges = vec![false; n_nodes];
@@ -5797,14 +6371,41 @@ fn paint_visibility_postprocess(
     if !ignored.iter().any(|&b| b) {
         return false;
     }
+    let visible_cluster_frames: Vec<Rect> = match (clusters, cluster_boxes) {
+        (Some(clusters), Some(cbs)) => clusters
+            .iter()
+            .enumerate()
+            .filter(|(ci, c)| cbs.get(*ci).is_some() && !cluster_paint_hidden(g, &c.path))
+            .filter_map(|(ci, _)| cbs.get(ci).copied())
+            .collect(),
+        _ => Vec::new(),
+    };
     let visible_clear = |pts: &[Pt], u: usize, v: usize| -> bool {
+        let endpoint_centers = [
+            (boxes[u].cx(), boxes[u].cy()),
+            (boxes[v].cx(), boxes[v].cy()),
+        ];
+        let frames: Vec<Rect> = visible_cluster_frames
+            .iter()
+            .filter(|frame| {
+                !endpoint_centers.iter().any(|&c| {
+                    c.0 >= frame.x - EPS
+                        && c.0 <= frame.right() + EPS
+                        && c.1 >= frame.y - EPS
+                        && c.1 <= frame.bottom() + EPS
+                })
+            })
+            .copied()
+            .collect();
         pts.windows(2).all(|seg| {
             boxes.iter().enumerate().all(|(ni, b)| {
                 if ignored[ni] || ni == u || ni == v {
                     return true;
                 }
                 !segment_enters_box(seg[0], seg[1], &b.inflated(MIN_ROUTE_NODE_CLEARANCE))
-            })
+            }) && frames
+                .iter()
+                .all(|frame| !segment_enters_box(seg[0], seg[1], frame))
         })
     };
     let mut changed = false;
@@ -13018,6 +13619,192 @@ impl NestedHints {
     }
 }
 
+/// Captured anchor inside a nested hint host (graphviz layout points, y-up).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NestedHintAnchor {
+    pub node: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Captured frame + child anchors of one nested hint host container.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NestedHintHost {
+    pub path: String,
+    pub path_indices: Vec<usize>,
+    pub width: f64,
+    pub height: f64,
+    pub rigid: bool,
+    pub reuse: bool,
+    pub anchors: Vec<NestedHintAnchor>,
+}
+
+/// Extracted nested-graph state that can be reused across layout runs
+/// (`tala-nested-hints` attribute state or the explicit capture/apply API).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NestedGraphInfo {
+    pub hosts: Vec<NestedHintHost>,
+}
+
+impl NestedGraphInfo {
+    pub fn is_empty(&self) -> bool {
+        self.hosts.is_empty()
+    }
+
+    pub fn host(&self, path: &str) -> Option<&NestedHintHost> {
+        self.hosts.iter().find(|h| h.path == path)
+    }
+}
+
+fn nested_path_name(g: &Graph, path: &[usize]) -> String {
+    let mut parts: Vec<String> = Vec::with_capacity(path.len());
+    for (depth, &ix) in path.iter().enumerate() {
+        let mut prefix = path[..depth].to_vec();
+        prefix.push(ix);
+        let name = g.subgraph(&prefix).name.clone();
+        if !name.is_empty() {
+            parts.push(name);
+        } else {
+            parts.push(
+                prefix
+                    .iter()
+                    .map(|v| v.to_string())
+                    .collect::<Vec<_>>()
+                    .join("."),
+            );
+        }
+    }
+    parts.join(".")
+}
+
+fn graph_path_exists(g: &Graph, path: &[usize]) -> bool {
+    let mut cur = g;
+    for &ix in path {
+        let Some(sub) = cur.subgraphs.get(ix) else {
+            return false;
+        };
+        cur = sub;
+    }
+    true
+}
+
+/// Extract nested hint host frames and anchor placements from a completed
+/// TALA layout (or any graph with published node/cluster geometry).
+pub fn extract_nested_graph_info(g: &Graph) -> NestedGraphInfo {
+    let nlist: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
+    let n_all = g.iter_nodes().count();
+    let mut local_of = vec![usize::MAX; n_all];
+    for (i, &gid) in nlist.iter().enumerate() {
+        if gid < n_all {
+            local_of[gid] = i;
+        }
+    }
+    let Ok(clusters) = discover_clusters(g, &nlist, &local_of) else {
+        return NestedGraphInfo::default();
+    };
+    let mut hosts = Vec::new();
+    for (ci, c) in clusters.iter().enumerate() {
+        let Some(cg) = g.layout.clusters.get(ci) else {
+            continue;
+        };
+        let bb = cg.bb;
+        let width = (bb.1.0 - bb.0.0).max(0.0);
+        let height = (bb.1.1 - bb.0.1).max(0.0);
+        let mut anchors = Vec::new();
+        for &local in &c.direct_nodes {
+            let Some(&gid) = nlist.get(local) else {
+                continue;
+            };
+            let Some(geom) = g.layout.node_geom.get(gid).copied().flatten() else {
+                continue;
+            };
+            let (x, y) = (
+                (geom.bb.0.0 + geom.bb.1.0) / 2.0,
+                (geom.bb.0.1 + geom.bb.1.1) / 2.0,
+            );
+            anchors.push(NestedHintAnchor {
+                node: g.node(gid).name.clone(),
+                x,
+                y,
+                width: (geom.bb.1.0 - geom.bb.0.0).max(0.0),
+                height: (geom.bb.1.1 - geom.bb.0.1).max(0.0),
+            });
+        }
+        if width <= 0.0 && height <= 0.0 && anchors.is_empty() {
+            continue;
+        }
+        hosts.push(NestedHintHost {
+            path: nested_path_name(g, &c.path),
+            path_indices: c.path.clone(),
+            width,
+            height,
+            rigid: own_bool_attr(g, &c.path, "tala-hint-rigid").unwrap_or(false),
+            reuse: own_bool_attr(g, &c.path, "tala-hint-reuse").unwrap_or(false),
+            anchors,
+        });
+    }
+    NestedGraphInfo { hosts }
+}
+
+/// Alias for capturing nested hint state for later reuse.
+pub fn capture_nested_hint_state(g: &Graph) -> NestedGraphInfo {
+    extract_nested_graph_info(g)
+}
+
+/// Apply captured nested hint state by authoring deterministic
+/// `tala-hint-*` container attrs and child anchor `pos` attrs. Returns the
+/// number of hosts matched in the target graph.
+pub fn apply_nested_graph_info(g: &mut Graph, info: &NestedGraphInfo) -> usize {
+    if info.hosts.is_empty() {
+        return 0;
+    }
+    g.subgraph_mut(&[])
+        .attrs
+        .own
+        .set("tala-nested-hints", "true");
+    let mut applied = 0usize;
+    for host in &info.hosts {
+        if host.path_indices.is_empty() || !graph_path_exists(g, &host.path_indices) {
+            continue;
+        }
+        {
+            let sub = g.subgraph_mut(&host.path_indices);
+            let mut set_hint = |name: &str, value: &str| {
+                sub.attrs.graph.set(name, value);
+                sub.attrs.own.set(name, value);
+            };
+            if host.width > 0.0 {
+                set_hint("tala-hint-width", &format_num(host.width));
+            }
+            if host.height > 0.0 {
+                set_hint("tala-hint-height", &format_num(host.height));
+            }
+            set_hint("tala-hint-rigid", if host.rigid { "true" } else { "false" });
+            set_hint("tala-hint-reuse", "true");
+            applied += 1;
+        }
+        let anchor_names: BTreeMap<&str, &NestedHintAnchor> =
+            host.anchors.iter().map(|a| (a.node.as_str(), a)).collect();
+        let node_ids: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
+        for id in node_ids {
+            let name = g.node(id).name.clone();
+            if let Some(anchor) = anchor_names.get(name.as_str()) {
+                let x_in = anchor.x / POINTS_PER_INCH;
+                let y_in = anchor.y / POINTS_PER_INCH;
+                g.node_mut(id).attrs.set("pos", &format!("{x_in},{y_in}"));
+            }
+        }
+    }
+    applied
+}
+
+/// Alias for applying captured nested hint state.
+pub fn restore_nested_hint_state(g: &mut Graph, info: &NestedGraphInfo) -> usize {
+    apply_nested_graph_info(g, info)
+}
+
 fn own_f64_attr(g: &Graph, path: &[usize], names: &[&str]) -> Option<f64> {
     for name in names {
         if let Some(v) = explicit_graph_attr(g, path, name).and_then(parse_f64_attr) {
@@ -13994,68 +14781,10 @@ fn route_all_edges_clustered(
         for &ei in &order {
             let edge = &edges[ei];
             if edge.tail_cluster.is_some() || edge.head_cluster.is_some() {
-                let src_center = if let Some(ci) = edge.tail_cluster {
-                    cluster_boxes
-                        .get(ci)
-                        .map(|b| (b.cx(), b.cy()))
-                        .unwrap_or((0.0, 0.0))
-                } else {
-                    boxes
-                        .get(edge.u)
-                        .map(|b| (b.cx(), b.cy()))
-                        .unwrap_or((0.0, 0.0))
-                };
-                let dst_center = if let Some(ci) = edge.head_cluster {
-                    cluster_boxes
-                        .get(ci)
-                        .map(|b| (b.cx(), b.cy()))
-                        .unwrap_or((0.0, 0.0))
-                } else {
-                    boxes
-                        .get(edge.v)
-                        .map(|b| (b.cx(), b.cy()))
-                        .unwrap_or((0.0, 0.0))
-                };
-                let (start, src_side) = if let Some(ci) = edge.tail_cluster {
-                    let bb = &cluster_boxes[ci];
-                    let p = cluster_boundary_point(bb, dst_center);
-                    (p, side_from_boundary_point(bb, p))
-                } else if let Some(bb) = boxes.get(edge.u) {
-                    if edge.tail_anchor.is_some() {
-                        (ports[ei].src_port, ports[ei].src_side)
-                    } else {
-                        let side = side_facing_center(bb, dst_center);
-                        let p = shapes
-                            .get(edge.u)
-                            .map(|s| shape_side_center_point(s, bb, side))
-                            .unwrap_or_else(|| side.point(bb));
-                        (p, side)
-                    }
-                } else {
-                    ((0.0, 0.0), Side::Right)
-                };
-                let (end, dst_side) = if let Some(ci) = edge.head_cluster {
-                    let bb = &cluster_boxes[ci];
-                    let p = cluster_boundary_point(bb, src_center);
-                    (p, side_from_boundary_point(bb, p))
-                } else if let Some(bb) = boxes.get(edge.v) {
-                    if edge.head_anchor.is_some() {
-                        (ports[ei].dst_port, ports[ei].dst_side)
-                    } else {
-                        let side = side_facing_center(bb, src_center);
-                        let p = shapes
-                            .get(edge.v)
-                            .map(|s| shape_side_center_point(s, bb, side))
-                            .unwrap_or_else(|| side.point(bb));
-                        (p, side)
-                    }
-                } else {
-                    ((0.0, 0.0), Side::Left)
-                };
-                let same_cluster =
-                    edge.tail_cluster.is_some() && edge.tail_cluster == edge.head_cluster;
-                if same_cluster {
-                    let ci = edge.tail_cluster.unwrap();
+                let tail_ci = edge.tail_cluster;
+                let head_ci = edge.head_cluster;
+                if tail_ci.is_some() && tail_ci == head_ci {
+                    let ci = tail_ci.unwrap();
                     let route = simplify_polyline(self_loop_route_with(
                         &cluster_boxes[ci],
                         0,
@@ -14071,31 +14800,212 @@ fn route_all_edges_clustered(
                     routes[ei] = route;
                     continue;
                 }
-                let src_chain = match edge.tail_cluster {
+                let src_chain = match tail_ci {
                     Some(ci) => cluster_ancestor_chain(ci, clusters),
                     None => node_chains.get(edge.u).cloned().unwrap_or_default(),
                 };
-                let dst_chain = match edge.head_cluster {
+                let dst_chain = match head_ci {
                     Some(ci) => cluster_ancestor_chain(ci, clusters),
                     None => node_chains.get(edge.v).cloned().unwrap_or_default(),
                 };
+                let lca = src_chain.iter().find(|c| dst_chain.contains(c)).copied();
+                let src_center = if let Some(ci) = tail_ci {
+                    cluster_boxes
+                        .get(ci)
+                        .map(|b| (b.cx(), b.cy()))
+                        .unwrap_or((0.0, 0.0))
+                } else {
+                    boxes
+                        .get(edge.u)
+                        .map(|b| (b.cx(), b.cy()))
+                        .unwrap_or((0.0, 0.0))
+                };
+                let dst_center = if let Some(ci) = head_ci {
+                    cluster_boxes
+                        .get(ci)
+                        .map(|b| (b.cx(), b.cy()))
+                        .unwrap_or((0.0, 0.0))
+                } else {
+                    boxes
+                        .get(edge.v)
+                        .map(|b| (b.cx(), b.cy()))
+                        .unwrap_or((0.0, 0.0))
+                };
+                let anchor_point =
+                    |ci: usize, node: usize, clusters_chain: &[usize]| -> Option<Pt> {
+                        let host = hints?.host(ci)?;
+                        let anchor = host.anchors.get(&node)?;
+                        if !clusters_chain.contains(&ci) {
+                            return None;
+                        }
+                        let bb = &cluster_boxes[ci];
+                        Some((bb.x + anchor.fx * bb.w, bb.y + anchor.fy * bb.h))
+                    };
+                let dst_toward = if head_ci.is_some() {
+                    dst_center
+                } else {
+                    dst_chain
+                        .iter()
+                        .find_map(|&ci| anchor_point(ci, edge.v, &dst_chain))
+                        .unwrap_or(dst_center)
+                };
+                let src_toward = if tail_ci.is_some() {
+                    src_center
+                } else {
+                    src_chain
+                        .iter()
+                        .find_map(|&ci| anchor_point(ci, edge.u, &src_chain))
+                        .unwrap_or(src_center)
+                };
+                let (start, src_side, src_inward) = if let Some(ci) = tail_ci {
+                    let bb = &cluster_boxes[ci];
+                    let p = cluster_boundary_point(bb, dst_toward);
+                    (p, side_from_boundary_point(bb, p), lca == Some(ci))
+                } else if let Some(bb) = boxes.get(edge.u) {
+                    if edge.tail_anchor.is_some() {
+                        (ports[ei].src_port, ports[ei].src_side, false)
+                    } else {
+                        let side = side_facing_center(bb, dst_center);
+                        let p = shapes
+                            .get(edge.u)
+                            .map(|s| shape_side_center_point(s, bb, side))
+                            .unwrap_or_else(|| side.point(bb));
+                        (p, side, false)
+                    }
+                } else {
+                    ((0.0, 0.0), Side::Right, false)
+                };
+                let (end, dst_side, dst_inward) = if let Some(ci) = head_ci {
+                    let bb = &cluster_boxes[ci];
+                    let p = cluster_boundary_point(bb, src_toward);
+                    (p, side_from_boundary_point(bb, p), lca == Some(ci))
+                } else if let Some(bb) = boxes.get(edge.v) {
+                    if edge.head_anchor.is_some() {
+                        (ports[ei].dst_port, ports[ei].dst_side, false)
+                    } else {
+                        let side = side_facing_center(bb, src_center);
+                        let p = shapes
+                            .get(edge.v)
+                            .map(|s| shape_side_center_point(s, bb, side))
+                            .unwrap_or_else(|| side.point(bb));
+                        (p, side, false)
+                    }
+                } else {
+                    ((0.0, 0.0), Side::Left, false)
+                };
+                let exit_clusters: Vec<usize> = {
+                    let base = match lca {
+                        Some(l) => {
+                            let pos = src_chain.iter().position(|&x| x == l).unwrap_or(0);
+                            src_chain[..pos].to_vec()
+                        }
+                        None => src_chain.clone(),
+                    };
+                    base.into_iter().filter(|ci| Some(*ci) != tail_ci).collect()
+                };
+                let entry_clusters: Vec<usize> = {
+                    let base = match lca {
+                        Some(l) => {
+                            let pos = dst_chain.iter().position(|&x| x == l).unwrap_or(0);
+                            dst_chain[..pos].to_vec()
+                        }
+                        None => dst_chain.clone(),
+                    };
+                    base.into_iter()
+                        .rev()
+                        .filter(|ci| Some(*ci) != head_ci)
+                        .collect()
+                };
+                let mut waypoints: Vec<Pt> = Vec::new();
+                for &ci in &exit_clusters {
+                    waypoints.push(cluster_boundary_point(&cluster_boxes[ci], dst_toward));
+                }
+                for &ci in &entry_clusters {
+                    waypoints.push(cluster_boundary_point(&cluster_boxes[ci], src_toward));
+                }
                 let mut hard: Vec<Rect> = boxes.to_vec();
                 for (ci, b) in cluster_boxes.iter().enumerate() {
-                    if !src_chain.contains(&ci) && !dst_chain.contains(&ci) {
+                    let in_chain = src_chain.contains(&ci) || dst_chain.contains(&ci);
+                    let container_endpoint_box =
+                        (Some(ci) == tail_ci || Some(ci) == head_ci) && lca != Some(ci);
+                    if !in_chain || container_endpoint_box {
                         hard.push(*b);
                     }
                 }
-                let (route, edge_relaxed, edge_blind) = route_segment(
+                let mut anchors: Vec<(Pt, Option<Pt>)> = Vec::new();
+                anchors.push((
                     start,
-                    Some(src_side.normal()),
+                    if src_inward {
+                        None
+                    } else {
+                        Some(src_side.normal())
+                    },
+                ));
+                for &w in &waypoints {
+                    anchors.push((w, None));
+                }
+                anchors.push((
                     end,
-                    Some(dst_side.normal()),
-                    &hard,
-                    &[],
-                    None,
-                    &costs,
-                    &routed_segments,
-                );
+                    if dst_inward {
+                        None
+                    } else {
+                        Some(dst_side.normal())
+                    },
+                ));
+                let n_segments = anchors.len() - 1;
+                let contains_inclusive = |r: &Rect, p: Pt| -> bool {
+                    p.0 >= r.x - 1e-4
+                        && p.0 <= r.right() + 1e-4
+                        && p.1 >= r.y - 1e-4
+                        && p.1 <= r.bottom() + 1e-4
+                };
+                let mut seg_bounds: Vec<Option<Rect>> = Vec::with_capacity(n_segments);
+                for k in 0..n_segments {
+                    let pa = anchors[k].0;
+                    let pb = anchors[k + 1].0;
+                    let mut best: Option<(f64, Rect)> = None;
+                    for cb in cluster_boxes.iter() {
+                        if contains_inclusive(cb, pa) && contains_inclusive(cb, pb) {
+                            let area = cb.w * cb.h;
+                            if best
+                                .as_ref()
+                                .is_none_or(|(best_area, _)| area < *best_area - 1e-9)
+                            {
+                                best = Some((area, *cb));
+                            }
+                        }
+                    }
+                    seg_bounds.push(best.map(|(_, r)| r));
+                }
+                let mut full: Vec<Pt> = Vec::new();
+                let mut edge_relaxed = false;
+                let mut edge_blind = false;
+                for k in 0..n_segments {
+                    let (a, an) = anchors[k];
+                    let (b, bn) = anchors[k + 1];
+                    let (seg, rel, blind_seg) = route_segment(
+                        a,
+                        an,
+                        b,
+                        bn,
+                        &hard,
+                        &[],
+                        seg_bounds[k],
+                        &costs,
+                        &routed_segments,
+                    );
+                    edge_relaxed |= rel;
+                    edge_blind |= blind_seg;
+                    for pt_ in seg {
+                        if full
+                            .last()
+                            .is_none_or(|&last| !point_nearly_equal(last, pt_))
+                        {
+                            full.push(pt_);
+                        }
+                    }
+                }
+                let route = simplify_polyline(full);
                 if edge_relaxed {
                     relaxed += 1;
                 }
@@ -14177,6 +15087,8 @@ fn route_all_edges_clustered(
                 .filter(|&ci| !cs.contains(&ci) && !ct.contains(&ci))
                 .map(|ci| cluster_boxes[ci])
                 .collect();
+            let mut hard_obstacles: Vec<Rect> = boxes.to_vec();
+            hard_obstacles.extend_from_slice(&soft_clusters);
             let mut anchors: Vec<(Pt, Option<Pt>)> = Vec::new();
             anchors.push((ps, Some(ns)));
             for &w in &waypoints {
@@ -14224,8 +15136,8 @@ fn route_all_edges_clustered(
                     an,
                     b,
                     bn,
-                    boxes,
-                    &soft_clusters,
+                    &hard_obstacles,
+                    &[],
                     seg_bounds[k],
                     &costs,
                     &routed_segments,
@@ -14431,6 +15343,7 @@ fn tala_solve_clustered(
             &mut best.routes,
             edges,
             Some(clusters),
+            Some(&best.cluster_boxes),
         )
     {
         best.labels = place_labels(&best.node_boxes, &best.routes, edges);
@@ -14586,6 +15499,10 @@ fn tala_solve_clustered(
             label_dimen,
         });
     }
+    let cluster_label_channels: Vec<Option<crate::cgraph::model::RenderChannel>> = clusters
+        .iter()
+        .map(|c| label_channel_for_graph(g, &c.path))
+        .collect();
     let (attr_node_channels, attr_edge_channels) = crate::layout::attr_visual_channels(g);
     crate::layout::supply_routes(SuppliedRoutes {
         splines,
@@ -14603,6 +15520,8 @@ fn tala_solve_clustered(
         tail_label_anchors: Some(tail_label_anchor),
         node_channels: Some(attr_node_channels),
         edge_channels: Some(attr_edge_channels),
+        root_label_channel: label_channel_for_graph(g, &[]),
+        cluster_label_channels: Some(cluster_label_channels),
         clusters: Some(supplied_clusters),
         ..crate::layout::SuppliedRoutes::default()
     });

@@ -4,6 +4,9 @@
 use graphviz::cgraph::model::{AttrCat, Graph};
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::gvc::{self, Engine};
+use graphviz::layout::neato::tala::{
+    apply_nested_graph_info, extract_nested_graph_info, restore_nested_hint_state,
+};
 use std::collections::BTreeMap;
 
 type Pt = (f64, f64);
@@ -71,6 +74,11 @@ fn cluster_index(g: &Graph, name: &str) -> usize {
 
 fn cluster_bb(g: &Graph, name: &str) -> (Pt, Pt) {
     g.layout.clusters[cluster_index(g, name)].bb
+}
+
+fn node_bb(g: &Graph, name: &str) -> (Pt, Pt) {
+    let id = node_id(g, name);
+    g.layout.node_geom[id].expect("node geometry").bb
 }
 
 fn node_id(g: &Graph, name: &str) -> usize {
@@ -523,4 +531,158 @@ fn nested_container_continuity_retains_geometry_and_expands_for_added_leaf() {
         .expect("e geometry");
     assert_box_contains(added_inner, e_box);
     assert_box_contains(added_outer, added_inner);
+}
+
+#[test]
+fn nested_graph_info_capture_apply_reuses_container_frames_and_anchors() {
+    let src = r#"digraph G {
+        "tala-seeds"="1";
+        "tala-nested-hints"=true;
+        "tala-hint-rigid"=true;
+        "tala-hint-reuse"=true;
+        subgraph cluster_outer {
+            label="outer";
+            "tala-hint-width"=600;
+            "tala-hint-height"=560;
+            subgraph cluster_inner {
+                label="inner";
+                a [pos="0,0"];
+                b [pos="2,0"];
+                a -> b;
+            }
+            c -> a;
+        }
+        d -> c;
+    }"#;
+    let first = run(src);
+    let info = extract_nested_graph_info(&first);
+    assert!(!info.is_empty(), "expected captured hosts");
+    let outer = info.host("cluster_outer").expect("outer host");
+    assert!((outer.width - 600.0).abs() < 1e-3);
+    assert!((outer.height - 560.0).abs() < 1e-3);
+    let inner = info
+        .host("cluster_outer.cluster_inner")
+        .expect("inner host");
+    let anchor_a = inner
+        .anchors
+        .iter()
+        .find(|a| a.node == "a")
+        .expect("a anchor");
+    let anchor_b = inner
+        .anchors
+        .iter()
+        .find(|a| a.node == "b")
+        .expect("b anchor");
+    assert!(((anchor_b.x - anchor_a.x).abs() - 144.0).abs() < 1e-3);
+    assert!((anchor_a.y - anchor_b.y).abs() < 1e-3);
+
+    // Re-apply captured state into a fresh graph with the same topology.
+    let fresh_src = r#"digraph G {
+        "tala-seeds"="1";
+        "tala-nested-hints"=true;
+        subgraph cluster_outer {
+            label="outer";
+            subgraph cluster_inner {
+                label="inner";
+                a; b; a -> b;
+            }
+            c -> a;
+        }
+        d -> c;
+    }"#;
+    let mut fresh = parse_dot(fresh_src).expect("parse fresh");
+    let applied = apply_nested_graph_info(&mut fresh, &info);
+    assert_eq!(applied, info.hosts.len());
+    gvc::layout(&mut fresh, Engine::Tala).expect("relayout fresh");
+    let fo = cluster_bb(&fresh, "cluster_outer");
+    let fi = cluster_bb(&fresh, "cluster_inner");
+    assert!(((fo.1.0 - fo.0.0) - 600.0).abs() < 1e-3);
+    assert!(((fo.1.1 - fo.0.1) - 560.0).abs() < 1e-3);
+    assert_box_contains(fo, fi);
+    let ca = node_center_points(&fresh, "a");
+    let cb = node_center_points(&fresh, "b");
+    assert!(((cb.0 - ca.0).abs() - 144.0).abs() < 1e-3);
+    assert!((ca.1 - cb.1).abs() < 1e-3);
+
+    // Alias entry point and deterministic re-application.
+    let mut fresh2 = parse_dot(fresh_src).expect("parse fresh2");
+    assert_eq!(
+        restore_nested_hint_state(&mut fresh2, &info),
+        info.hosts.len()
+    );
+    gvc::layout(&mut fresh2, Engine::Tala).expect("relayout fresh2");
+    assert_center_eq(&fresh, &fresh2, &["a", "b", "c", "d"]);
+}
+
+#[test]
+fn talapaint_extended_to_cluster_labels_frames_and_reparent_continuity() {
+    let g = run(r#"digraph G {
+        "tala-seeds"="1";
+        "tala-paint"=true;
+        label="root";
+        "label-opacity"=0.5;
+        subgraph cluster_a {
+            label="A";
+            opacity=0.25;
+            a -> b;
+        }
+        subgraph cluster_b { label="B"; c; }
+        b -> c;
+    }"#);
+    assert_eq!(
+        g.layout.root_label_channel.and_then(|c| c.opacity),
+        Some(0.5)
+    );
+    let ca = cluster_index(&g, "cluster_a");
+    let ch = g.layout.cluster_label_channels[ca].expect("cluster label channel");
+    assert!((ch.opacity.expect("cluster label opacity") - 0.25).abs() < 1e-6);
+    let text = {
+        let mut g2 = g.clone();
+        let job = gvc::Job {
+            engine: Engine::Tala,
+            format: gvc::Format::Svg,
+            diagnostics: std::cell::RefCell::new(graphviz::layout::Diagnostics::default()),
+            y_invert: false,
+            subgraph_layouts: false,
+        };
+        let mut out = Vec::new();
+        job.render(&mut g2, &mut out).expect("render");
+        String::from_utf8(out).expect("utf8")
+    };
+    assert!(
+        text.contains(r#"opacity="0.25""#),
+        "cluster label opacity in SVG"
+    );
+
+    // Reparent b from cluster_a into cluster_b using exported previous geometry.
+    let first = run(r#"digraph G {
+        "tala-seeds"="1"; "tala-export-previous"=true;
+        subgraph cluster_a { label="A"; a -> b; }
+        subgraph cluster_b { label="B"; c; }
+        b -> c;
+    }"#);
+    let pa = prev_pos(&first, "a");
+    let pb = prev_pos(&first, "b");
+    let pc = prev_pos(&first, "c");
+    let r0 = prev_route(&first, 0);
+    let r1 = prev_route(&first, 1);
+    let prev_seeds = prev_graph_attr(&first, "tala-prev-seeds");
+    let prev_dir = prev_graph_attr(&first, "tala-prev-direction");
+    let second = run(&format!(
+        r#"digraph G {{
+            "tala-seeds"="1"; "tala-continuity"=true;
+            "tala-prev-seeds"="{prev_seeds}"; "tala-prev-direction"="{prev_dir}";
+            subgraph cluster_a {{ label="A"; a [pos="{pa}"]; }}
+            subgraph cluster_b {{ label="B"; c [pos="{pc}"]; b [pos="{pb}"]; }}
+            a -> b ["tala-prev-route"="{r0}"];
+            b -> c ["tala-prev-route"="{r1}"];
+        }}"#
+    ));
+    assert_center_eq(&first, &second, &["a", "b", "c"]);
+    assert_no_node_overlaps(&second);
+    let ca = cluster_bb(&second, "cluster_a");
+    let cb = cluster_bb(&second, "cluster_b");
+    assert_box_contains(ca, node_bb(&second, "a"));
+    assert_box_contains(cb, node_bb(&second, "b"));
+    assert_box_contains(cb, node_bb(&second, "c"));
 }

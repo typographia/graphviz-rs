@@ -664,3 +664,191 @@ fn explicit_container_attr_and_dot_port_syntax() {
     let br = route_vertices(&g, box_edge);
     assert!(point_on_rect_boundary(*br.last().unwrap(), box_bb, 1e-3));
 }
+
+#[test]
+fn nested_three_level_clusters_and_container_endpoint_topology() {
+    let g = run(r#"digraph G {
+        "tala-seeds"="1";
+        direction=down;
+        subgraph cluster_outer {
+            label="outer";
+            subgraph cluster_mid {
+                label="mid";
+                subgraph cluster_inner {
+                    label="inner";
+                    a; b; a -> b;
+                }
+                c; c -> a;
+            }
+            d; d -> c;
+        }
+        subgraph cluster_other {
+            label="other";
+            x -> y;
+        }
+        e; e -> d;
+        a -> x ["tail-cluster"="cluster_inner", "head-cluster"="cluster_other"];
+        b -> e ["tail-cluster"="cluster_mid"];
+        e -> a ["head-cluster"="cluster_inner"];
+    }"#);
+    let outer = cluster_bb(&g, "cluster_outer");
+    let mid = cluster_bb(&g, "cluster_mid");
+    let inner = cluster_bb(&g, "cluster_inner");
+    let other = cluster_bb(&g, "cluster_other");
+    assert!(
+        inner.0.0 >= mid.0.0 + 59.0
+            && inner.1.0 <= mid.1.0 - 59.0
+            && inner.0.1 >= mid.0.1 + 59.0
+            && inner.1.1 <= mid.1.1 - 59.0,
+        "inner {inner:?} nested in mid {mid:?}"
+    );
+    assert!(
+        mid.0.0 >= outer.0.0 + 59.0
+            && mid.1.0 <= outer.1.0 - 59.0
+            && mid.0.1 >= outer.0.1 + 59.0
+            && mid.1.1 <= outer.1.1 - 59.0,
+        "mid {mid:?} nested in outer {outer:?}"
+    );
+    let a = node_id(&g, "a");
+    let x = node_id(&g, "x");
+    let b = node_id(&g, "b");
+    let e = node_id(&g, "e");
+    let cc = g
+        .edges
+        .iter()
+        .position(|ed| ed.tail == a && ed.head == x)
+        .expect("inner -> other edge");
+    let ce = g
+        .edges
+        .iter()
+        .position(|ed| ed.tail == b && ed.head == e)
+        .expect("mid -> root edge");
+    let nc = g
+        .edges
+        .iter()
+        .position(|ed| ed.tail == e && ed.head == a)
+        .expect("root -> inner edge");
+    for (ei, start_cluster, end_cluster) in [
+        (cc, Some(inner), Some(other)),
+        (ce, Some(mid), None),
+        (nc, None, Some(inner)),
+    ] {
+        let route = route_vertices(&g, ei);
+        assert_orthogonal(&route);
+        if let Some(cl) = start_cluster {
+            assert!(
+                point_on_rect_boundary(route[0], cl, 1e-3),
+                "edge {ei} start {:?} not on cluster boundary {cl:?}",
+                route[0]
+            );
+        } else {
+            assert!(point_on_rect_boundary(route[0], node_bb(&g, "e"), 1e-3));
+        }
+        if let Some(cl) = end_cluster {
+            assert!(
+                point_on_rect_boundary(*route.last().unwrap(), cl, 1e-3),
+                "edge {ei} end {:?} not on cluster boundary {cl:?}",
+                *route.last().unwrap()
+            );
+        } else {
+            assert!(point_on_rect_boundary(
+                *route.last().unwrap(),
+                node_bb(&g, "e"),
+                1e-3
+            ));
+        }
+        // Every segment stays on the correct side of unrelated clusters.
+        if ei == cc {
+            // Nested ancestors are traversed on the way out; the route must
+            // still cross each nested boundary at the facing side and not
+            // re-enter the source container body.
+            let inner_body = (
+                (inner.0.0 + 1.0, inner.0.1 + 1.0),
+                (inner.1.0 - 1.0, inner.1.1 - 1.0),
+            );
+            for seg in route.windows(2) {
+                assert!(!segment_intersects_rect(seg[0], seg[1], inner_body));
+            }
+        } else if ei == ce {
+            for seg in route.windows(2) {
+                assert!(!segment_intersects_rect(seg[0], seg[1], inner));
+                assert!(!segment_intersects_rect(seg[0], seg[1], other));
+            }
+        } else {
+            for seg in route.windows(2) {
+                assert!(!segment_intersects_rect(seg[0], seg[1], other));
+            }
+        }
+        for name in ["a", "b", "c", "d", "e", "x", "y"] {
+            let bb = node_bb(&g, name);
+            for seg in route.windows(2) {
+                // Endpoint node borders are traversed only at the stub;
+                // intermediate segments must clear every body.
+                assert!(
+                    !segment_intersects_rect(seg[0], seg[1], bb),
+                    "edge {ei} enters node {name}: {route:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sql_table_metadata_class_compartment_styles_render_svg() {
+    let src = r#"digraph G {
+        "tala-seeds"="1";
+        t [shape=sql_table, columns="id:int,name:varchar(64)",
+           headers="ID,Name", rows="1,Alice", types="integer,text",
+           "primary-key"="id", "foreign-keys"="owner_id->users.id",
+           "header-fill"="lightblue", style=filled, fillcolor=white];
+        p [shape=class, label="Person", fields="name:string;age:int",
+           methods="greet();sleep()", "header-fill"="lightyellow",
+           "fields-fill"="lightblue", "methods-fill"="lightgreen",
+           style=filled, fillcolor=white];
+    }"#;
+    let g = run(src);
+    let t_attrs = &g.node(node_id(&g, "t")).attrs;
+    assert_eq!(t_attrs.get("tala-table-column-types"), Some("integer,text"));
+    assert_eq!(t_attrs.get("tala-table-primary-key"), Some("id"));
+    assert_eq!(
+        t_attrs.get("tala-table-foreign-keys"),
+        Some("owner_id->users.id")
+    );
+    assert_eq!(t_attrs.get("tala-table-header-fill"), Some("lightblue"));
+    let p_attrs = &g.node(node_id(&g, "p")).attrs;
+    assert_eq!(
+        p_attrs.get("tala-table-compartment-fills"),
+        Some("lightyellow;lightblue;lightgreen")
+    );
+    assert_eq!(
+        p_attrs.get("tala-table-compartment-rows"),
+        Some("0:1;1:3;3:5")
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Ktala", "-Tsvg"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(src.as_bytes())
+        .expect("write dot");
+    let out = child.wait_with_output().expect("dot output");
+    assert!(
+        out.status.success(),
+        "dot failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let svg = String::from_utf8_lossy(&out.stdout);
+    for fill in ["lightblue", "lightyellow", "lightgreen"] {
+        assert!(
+            svg.contains(&format!(r#"fill="{fill}""#)),
+            "missing {fill} fill"
+        );
+    }
+    assert!(svg.matches("<polyline").count() >= 4);
+}

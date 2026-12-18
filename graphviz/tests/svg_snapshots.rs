@@ -235,3 +235,73 @@ fn tala_tween_frames_svg_snapshots() {
         check_snapshot(name, &svg);
     }
 }
+
+const NESTED_CONTAINERS_SRC: &str = r#"digraph G {
+    "tala-seeds"="1";
+    direction=down;
+    subgraph cluster_outer {
+        label="outer";
+        subgraph cluster_mid {
+            label="mid";
+            subgraph cluster_inner {
+                label="inner";
+                a; b; a -> b;
+            }
+            c; c -> a;
+        }
+        d; d -> c;
+    }
+    subgraph cluster_other { label="other"; x -> y; }
+    e; e -> d;
+    a -> x ["tail-cluster"="cluster_inner", "head-cluster"="cluster_other"];
+    b -> e ["tail-cluster"="cluster_mid"];
+    e -> a ["head-cluster"="cluster_inner"];
+}"#;
+
+const PAINT_SRC: &str = r#"digraph G {
+    "tala-seeds"="1";
+    "tala-continuity"=true;
+    "tala-paint"=true;
+    bgcolor="white";
+    subgraph cluster_frame {
+        label="Frame";
+        opacity=0.5;
+        a [pos="0,2"];
+        b [pos="0,0"];
+        s [pos="0,1", label="", style=filled, fillcolor="transparent", color="transparent", penwidth=0];
+        a -> s -> b;
+    }
+    h [pos="2,1", style=invis, label=""];
+    c [pos="2,2"];
+    d [pos="2,0"];
+    c -> d;
+}"#;
+
+#[test]
+fn tala_nested_containers_svg_snapshot() {
+    let svg = render_layout(NESTED_CONTAINERS_SRC);
+    assert_eq!(
+        svg,
+        render_layout(NESTED_CONTAINERS_SRC),
+        "nested containers: deterministic"
+    );
+    for name in ["outer", "mid", "inner", "other"] {
+        assert!(
+            svg.contains(&format!(">{name}<")),
+            "missing cluster label {name}"
+        );
+    }
+    check_snapshot("tala_nested_containers", &svg);
+}
+
+#[test]
+fn tala_paint_visibility_svg_snapshot() {
+    let svg = render_layout(PAINT_SRC);
+    assert_eq!(svg, render_layout(PAINT_SRC), "paint: deterministic");
+    assert!(
+        svg.contains(r#"opacity="0.5""#),
+        "cluster label opacity missing"
+    );
+    assert!(!svg.contains("NaN"));
+    check_snapshot("tala_paint_visibility", &svg);
+}

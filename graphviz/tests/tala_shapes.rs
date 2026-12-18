@@ -492,3 +492,54 @@ fn pure_rectangles_unchanged_and_enabled_shapes_deterministic() {
         );
     }
 }
+
+#[test]
+fn icon_label_and_port_bank_mixed_fixture_renders_placeholders() {
+    let src = r#"digraph G {
+        "tala-seeds"="1";
+        a [label="Line one\nLine two", icon="badge.png",
+           "icon-position"="outside-top", "icon-width"="48", "icon-height"="20",
+           ports="p0:right p1:right p2:right", "border-spacing"="6,4"];
+        b; c; a -> b; a -> c;
+    }"#;
+    let g = run(src);
+    let bb = node_bb(&g, "a");
+    assert!(
+        bb.1.1 - bb.0.1 > 60.0,
+        "multiline label + port bank height: {bb:?}"
+    );
+    let icon_boxes = parse_boxes(node_attr(&g, "a", "tala-icon-box").expect("icon box"));
+    let (lo, hi) = icon_boxes[0];
+    assert!((hi.0 - lo.0 - 48.0).abs() < 0.2);
+    assert!((hi.1 - lo.1 - 20.0).abs() < 0.2);
+    assert!(
+        lo.1 >= bb.0.1 - 1e-3 && hi.1 <= bb.1.1 + 1e-3,
+        "outside-top icon remains inside allocated node box {bb:?}"
+    );
+    let label_boxes = parse_boxes(node_attr(&g, "a", "tala-label-box").expect("label box"));
+    assert!(label_boxes[0].1.1 <= lo.1 + 1e-3, "label box below icon");
+    for head in ["b", "c"] {
+        let route = route_vertices(&g, edge_index(&g, "a", head));
+        assert!(route.len() >= 2);
+        assert!(point_on_rect_boundary(route[0], bb, 1e-3));
+    }
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Ktala", "-Tsvg"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn dot");
+    use std::io::Write;
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(src.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let svg = String::from_utf8_lossy(&out.stdout);
+    assert!(svg.contains("<!-- tala icon badge.png -->"));
+    assert!(!svg.contains("NaN"));
+}

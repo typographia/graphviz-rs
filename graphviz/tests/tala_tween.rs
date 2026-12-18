@@ -7,7 +7,8 @@ use graphviz::cgraph::model::{AttrCat, Graph, Spline};
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::gvc::{self, Engine};
 use graphviz::layout::neato::tala::{
-    TweenEasing, TweenGeometry, tween_geometry, tween_graph, tween_layouts,
+    TweenEasing, TweenGeometry, tween_frame_geometries, tween_frames, tween_frames_at,
+    tween_geometry, tween_graph, tween_layouts,
 };
 use std::cell::RefCell;
 
@@ -669,4 +670,118 @@ fn tween_is_deterministic_and_bounded_on_different_route_shapes() {
         );
         let _ = (sa, eb);
     }
+}
+
+#[test]
+fn tween_frames_sequence_has_quarter_frames_monotonic_and_deterministic() {
+    let start = run(RESIZE_START);
+    let end = run(RESIZE_END);
+    let frames = tween_frames(&start, &end, 5, TweenEasing::Linear).expect("frames");
+    assert_eq!(frames.len(), 5);
+    assert_eq!(frames[0].layout, start.layout);
+    assert_eq!(frames[4].layout, end.layout);
+    let geos = tween_frame_geometries(&start, &end, 5, TweenEasing::Linear).expect("stepped");
+    let progresses: Vec<f64> = geos.iter().map(|f| f.progress).collect();
+    assert_eq!(progresses, vec![0.0, 0.25, 0.5, 0.75, 1.0]);
+    for (frame, geo) in frames.iter().zip(geos.iter()) {
+        assert_eq!(frame.layout, geo.geometry.layout);
+    }
+    let bid = node_index(&end, "b");
+    let sb = start.layout.pos[bid].expect("start b pos");
+    let eb = end.layout.pos[bid].expect("end b pos");
+    let total = ((eb.0 - sb.0).powi(2) + (eb.1 - sb.1).powi(2)).sqrt();
+    let mut prev = 0.0f64;
+    for frame in &frames {
+        let p = frame.layout.pos[bid].expect("frame b pos");
+        let d = ((p.0 - sb.0).powi(2) + (p.1 - sb.1).powi(2)).sqrt();
+        assert!(
+            d >= prev - 1e-6,
+            "frame travel must be monotonic: {prev} -> {d}"
+        );
+        assert!(d <= total + 1e-6);
+        prev = d;
+    }
+    assert!((prev - total).abs() < 1e-6);
+    // Determinism and explicit progress sampling.
+    let again = tween_frames(&start, &end, 5, TweenEasing::Linear).unwrap();
+    for (a, b) in frames.iter().zip(again.iter()) {
+        assert_eq!(a.layout, b.layout);
+    }
+    let explicit = tween_frames_at(
+        &start,
+        &end,
+        &[0.0, 0.25, 0.5, 0.75, 1.0],
+        TweenEasing::Linear,
+    )
+    .unwrap();
+    for (a, b) in frames.iter().zip(explicit.iter()) {
+        assert_eq!(a.layout, b.layout);
+    }
+    assert!(tween_frames(&start, &end, 0, TweenEasing::Linear).is_err());
+}
+
+#[test]
+fn tween_resize_holds_equal_sided_and_mixed_unit_dimensions() {
+    let start = run(
+        r#"digraph G { "tala-seeds"="1"; a [shape=circle, width=1.0, height=0.6]; b; a -> b; }"#,
+    );
+    let end = run(
+        r#"digraph G { "tala-seeds"="1"; a [shape=circle, width=1.5, height=1.5]; b; a -> b; }"#,
+    );
+    let aid = node_index(&end, "a");
+    let end_bb = end.layout.node_geom[aid].unwrap().bb;
+    let end_w = end_bb.1.0 - end_bb.0.0;
+    let end_h = end_bb.1.1 - end_bb.0.1;
+    let frame = tween_graph(&start, &end, 0.5, TweenEasing::Linear).expect("circle frame");
+    let bb = frame.layout.node_geom[aid].unwrap().bb;
+    let w = bb.1.0 - bb.0.0;
+    let h = bb.1.1 - bb.0.1;
+    assert!(
+        (w - end_w).abs() < 1e-4 && (h - end_h).abs() < 1e-4,
+        "equal-sided shape holds endpoint size: {w}x{h} vs {end_w}x{end_h}"
+    );
+    assert!((w - h).abs() < 1e-4);
+
+    // Mixed percentage vs point width attrs do not interpolate: hold the end axis.
+    let mut start2 =
+        run(r#"digraph G { "tala-seeds"="1"; a [width=1.0, height=0.6]; b; a -> b; }"#);
+    let mut end2 = run(r#"digraph G { "tala-seeds"="1"; a [width=2.0, height=0.6]; b; a -> b; }"#);
+    start2
+        .node_mut(node_index(&start2, "a"))
+        .attrs
+        .set("width", "50%");
+    end2.node_mut(node_index(&end2, "a"))
+        .attrs
+        .set("tala-width", "200");
+    let e_bb = end2.layout.node_geom[node_index(&end2, "a")].unwrap().bb;
+    let frame2 = tween_graph(&start2, &end2, 0.5, TweenEasing::Linear).expect("mixed unit frame");
+    let f_bb = frame2.layout.node_geom[node_index(&end2, "a")].unwrap().bb;
+    assert!(
+        ((f_bb.1.0 - f_bb.0.0) - (e_bb.1.0 - e_bb.0.0)).abs() < 1e-4,
+        "mixed percent/point width holds end size"
+    );
+}
+
+#[test]
+fn tween_opacity_and_visibility_channels_crossfade() {
+    let start = run(r#"digraph G { "tala-seeds"="1"; a [opacity=0]; b; a -> b; }"#);
+    let end = run(r#"digraph G { "tala-seeds"="1"; a [opacity=1]; b; a -> b; }"#);
+    let frame = tween_graph(&start, &end, 0.5, TweenEasing::Linear).expect("opacity frame");
+    let ch = frame.layout.node_channel[node_index(&end, "a")].expect("node channel");
+    let op = ch.opacity.expect("opacity");
+    assert!((op - 0.5).abs() < 1e-6, "midpoint opacity {op}");
+    let hidden_start = run(r#"digraph G { "tala-seeds"="1"; a [style=invis]; b; a -> b; }"#);
+    let visible_end = run(r#"digraph G { "tala-seeds"="1"; a; b; a -> b; }"#);
+    let mid = tween_graph(&hidden_start, &visible_end, 0.5, TweenEasing::Linear).unwrap();
+    let ch =
+        mid.layout.node_channel[node_index(&visible_end, "a")].expect("hidden crossfade channel");
+    assert_ne!(ch.visible, Some(false), "midpoint must not stay hidden");
+    let op = ch.opacity.expect("crossfade opacity");
+    assert!((op - 0.5).abs() < 1e-6, "hidden->visible opacity {op}");
+    let start_zero = tween_geometry(&hidden_start, &visible_end, 0.0, TweenEasing::Linear).unwrap();
+    assert!(
+        start_zero.layout.node_channel[node_index(&visible_end, "a")]
+            .expect("start channel")
+            .is_hidden()
+    );
 }
