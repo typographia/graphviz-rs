@@ -6,9 +6,15 @@ pub mod compute_hierarchy;
 pub mod constrained_majorization;
 pub mod constrained_majorization_ipsep;
 pub mod constraint;
+pub mod elk_common;
+#[cfg(feature = "layout-elk-graph")]
+pub mod elk_graph;
 #[cfg(feature = "layout-elk-layered")]
 pub mod elk_layered;
+pub mod elk_mrtree;
 pub mod elk_pack;
+pub mod elk_rectpack;
+pub mod elk_spore;
 pub mod embed;
 pub mod engine;
 #[cfg(feature = "layout-fm3")]

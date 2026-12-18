@@ -51,8 +51,28 @@ def DagreAcyclicerAttr : EnumAttr<"dagre_acyclicer", ["greedy", "dfs"]> { let su
 def DagreRankalignAttr : EnumAttr<"dagre_rankalign", ["center", "top", "bottom", "left", "right", "TL", "TR", "BL", "BR"], open = 1> { let summary = "dagre rank alignment vocabulary (open for graphviz/dagre extensions)"; }
 def TweenEasingAttr : EnumAttr<"tween_easing", ["linear", "ease-in-out"]> { let summary = "deterministic tween easing function"; }
 def ElkDirectionAttr : EnumAttr<"elk_direction", ["DOWN", "RIGHT", "UP", "LEFT", "UNDEFINED"], open = 1> { let summary = "ELK direction vocabulary (open for ELK extensions)"; }
-def ElkEdgeRoutingAttr : EnumAttr<"elk_edge_routing", ["ORTHOGONAL", "POLYLINE", "SPLINES"], open = 1> { let summary = "ELK edge routing vocabulary"; }
+def ElkEdgeRoutingAttr : EnumAttr<"elk_edge_routing", ["UNDEFINED", "ORTHOGONAL", "POLYLINE", "SPLINES"], open = 1> { let summary = "ELK edge routing vocabulary"; }
 def ElkPortConstraintsAttr : EnumAttr<"elk_port_constraints", ["FREE", "FIXED_SIDE", "FIXED_ORDER", "FIXED_POS"], open = 1> { let summary = "ELK port constraint vocabulary"; }
+
+def ElkForceModelAttr : EnumAttr<"elk_force_model", ["FRUCHTERMAN_REINGOLD", "EADES"], open = 1> { let summary = "ELK force model vocabulary"; }
+def ElkStressDimensionAttr : EnumAttr<"elk_stress_dimension", ["XY", "X", "Y"], open = 1> { let summary = "ELK stress majorization dimension vocabulary"; }
+def ElkRadialCompactorAttr : EnumAttr<"elk_radial_compactor", ["NONE", "RADIAL_COMPACTION", "WEDGE_COMPACTION"], open = 1> { let summary = "ELK radial compactor vocabulary"; }
+def ElkRadialSorterAttr : EnumAttr<"elk_radial_sorter", ["NONE", "POLAR_COORDINATE", "ID"], open = 1> { let summary = "ELK radial sibling sorter vocabulary"; }
+def ElkRadialWedgeCriteriaAttr : EnumAttr<"elk_radial_wedge_criteria", ["LEAF_NUMBER", "NODE_SIZE"], open = 1> { let summary = "ELK radial wedge allocation criteria"; }
+def ElkRadialOptimizationCriteriaAttr : EnumAttr<"elk_radial_optimization_criteria", ["NONE", "EDGE_LENGTH", "EDGE_LENGTH_BY_POSITION", "CROSSING_MINIMIZATION_BY_POSITION"], open = 1> { let summary = "ELK radial rotation optimization criteria"; }
+def ElkMrTreeWeightingAttr : EnumAttr<"elk_mrtree_weighting", ["MODEL_ORDER", "DESCENDANTS", "FAN", "CONSTRAINT"], open = 1> { let summary = "ELK Mr. Tree node ordering weighting"; }
+def ElkMrTreeSearchOrderAttr : EnumAttr<"elk_mrtree_search_order", ["DFS", "BFS"], open = 1> { let summary = "ELK Mr. Tree treeification search order"; }
+def ElkMrTreeEdgeRoutingModeAttr : EnumAttr<"elk_mrtree_edge_routing_mode", ["NONE", "MIDDLE_TO_MIDDLE", "AVOID_OVERLAP"], open = 1> { let summary = "ELK Mr. Tree edge routing mode"; }
+def ElkSporeStructureAttr : EnumAttr<"elk_spore_structure", ["DELAUNAY_TRIANGULATION"], open = 1> { let summary = "ELK SPOrE structure extraction strategy"; }
+def ElkSporeTreeConstructionAttr : EnumAttr<"elk_spore_tree_construction", ["MINIMUM_SPANNING_TREE", "MAXIMUM_SPANNING_TREE"], open = 1> { let summary = "ELK SPOrE spanning tree construction"; }
+def ElkSporeSpanningTreeCostAttr : EnumAttr<"elk_spore_spanning_tree_cost", ["CENTER_DISTANCE", "CIRCLE_UNDERLAP", "RECTANGLE_UNDERLAP", "INVERTED_OVERLAP", "MINIMUM_ROOT_DISTANCE"], open = 1> { let summary = "ELK SPOrE spanning tree cost function"; }
+def ElkSporeRootSelectionAttr : EnumAttr<"elk_spore_root_selection", ["FIXED", "CENTER_NODE"], open = 1> { let summary = "ELK SPOrE preferred root selection"; }
+def ElkSporeCompactionAttr : EnumAttr<"elk_spore_compaction", ["DEPTH_FIRST"], open = 1> { let summary = "ELK SPOrE compaction strategy"; }
+def ElkRectPackingOptimizationGoalAttr : EnumAttr<"elk_rectpacking_optimization_goal", ["MAX_SCALE_DRIVEN", "ASPECT_RATIO_DRIVEN", "AREA_DRIVEN"], open = 1> { let summary = "ELK rectangle packing width approximation goal"; }
+def ElkRectPackingWidthStrategyAttr : EnumAttr<"elk_rectpacking_width_strategy", ["GREEDY", "TARGET_WIDTH"], open = 1> { let summary = "ELK rectangle packing width approximation strategy"; }
+def ElkRectPackingStrategyAttr : EnumAttr<"elk_rectpacking_strategy", ["COMPACTION", "SIMPLE", "NONE"], open = 1> { let summary = "ELK rectangle packing strategy"; }
+def ElkRectPackingWhiteSpaceAttr : EnumAttr<"elk_rectpacking_white_space", ["EQUAL_BETWEEN_STRUCTURES", "TO_ASPECT_RATIO", "NONE"], open = 1> { let summary = "ELK rectangle packing whitespace elimination strategy"; }
+def ElkBoxPackingModeAttr : EnumAttr<"elk_box_packing_mode", ["SIMPLE", "GROUP_DEC", "GROUP_MIXED", "GROUP_INC"], open = 1> { let summary = "ELK box packing mode"; }
 
 // Unified semantic/coverage attributes (all structured values are Attr::Dict).
 def ElementKindAttr : EnumAttr<"element_kind", ["actor", "class", "state", "entity", "lifeline", "note", "task", "cluster", "container", "group", "combined_fragment", "connection", "message", "relation", "packet"], open = 1> { let summary = "semantic element kind (actor/class/state/entity/lifeline/note/task/...)" ; }

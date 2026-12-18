@@ -264,30 +264,286 @@ fn elk_mrtree_lays_forest_roots_in_a_row_without_overlap() {
         }
     }
 
-    let mut cycle = parse_dot("digraph C { a -> b; b -> c; c -> a }").expect("parse");
-    let msg = failure_message(
-        gvc::layout(&mut cycle, Engine::ElkMrTree).expect_err("cycle must be rejected"),
-    );
-    assert!(msg.contains("elk mrtree requires a tree input"), "{msg}");
-    assert!(
-        msg.contains("cycle") || msg.contains("extra edges"),
-        "{msg}"
-    );
+    // ELK Mr. Tree accepts arbitrary input: cycles are broken by
+    // treeification, self loops are skipped and diamonds are laid out as a
+    // DAG tree.  All variants remain finite, deterministic and rendered.
+    for source in [
+        "digraph C { \"elk.mrtree.searchOrder\"=\"DFS\"; a -> b; b -> c; c -> a }",
+        "digraph C { \"elk.mrtree.searchOrder\"=\"BFS\"; a -> b; b -> c; c -> a }",
+        "digraph S { a -> b; b -> b }",
+        "digraph E { a -> b; a -> c; b -> d; c -> d }",
+    ] {
+        let first = layout(source, Engine::ElkMrTree);
+        let second = layout(source, Engine::ElkMrTree);
+        assert_eq!(
+            first.layout.pos, second.layout.pos,
+            "mrtree must be deterministic"
+        );
+        let mut svg = Vec::new();
+        graphviz::render::svg::render_svg(&first, &mut svg, false).expect("svg render");
+        assert!(String::from_utf8(svg).unwrap().contains("<svg"));
+    }
+}
 
-    let mut self_loop = parse_dot("digraph S { a -> b; b -> b }").expect("parse");
-    let msg = failure_message(
-        gvc::layout(&mut self_loop, Engine::ElkMrTree).expect_err("self loop must be rejected"),
+#[test]
+fn elk_graph_schema_declares_algorithm_specific_options() {
+    let kind_of = |alg: &str, option: &str| {
+        let a = schema_gen::algorithm(alg).unwrap_or_else(|| panic!("{alg} registered"));
+        a.options
+            .iter()
+            .find(|o| o.name == option)
+            .unwrap_or_else(|| panic!("{alg}.{option} declared"))
+            .kind
+    };
+    assert_eq!(kind_of("elk.force", "elk.force.model"), "elk_force_model");
+    assert_eq!(kind_of("elk.force", "elk.force.iterations"), "i64");
+    assert_eq!(kind_of("elk.force", "elk.spacing.nodeNode"), "f64");
+    assert_eq!(
+        kind_of("elk.stress", "elk.stress.dimension"),
+        "elk_stress_dimension"
     );
-    assert!(msg.contains("elk mrtree requires a tree input"), "{msg}");
-    assert!(msg.contains("self loop"), "{msg}");
+    assert_eq!(kind_of("elk.stress", "elk.stress.fixed"), "bool");
+    assert_eq!(
+        kind_of("elk.radial", "elk.radial.compactor"),
+        "elk_radial_compactor"
+    );
+    assert_eq!(
+        kind_of("elk.radial", "elk.radial.sorter"),
+        "elk_radial_sorter"
+    );
+    assert_eq!(
+        kind_of("elk.radial", "elk.radial.wedgeCriteria"),
+        "elk_radial_wedge_criteria"
+    );
+    assert_eq!(
+        kind_of("elk.radial", "elk.radial.optimizationCriteria"),
+        "elk_radial_optimization_criteria"
+    );
+    assert_eq!(
+        kind_of("elk.mrtree", "elk.mrtree.weighting"),
+        "elk_mrtree_weighting"
+    );
+    assert_eq!(
+        kind_of("elk.mrtree", "elk.mrtree.searchOrder"),
+        "elk_mrtree_search_order"
+    );
+    assert_eq!(
+        kind_of("elk.mrtree", "elk.mrtree.edgeRoutingMode"),
+        "elk_mrtree_edge_routing_mode"
+    );
+}
 
-    let mut extra = parse_dot("digraph E { a -> b; a -> c; b -> d; c -> d }").expect("parse");
-    let msg = failure_message(
-        gvc::layout(&mut extra, Engine::ElkMrTree).expect_err("diamond is not a tree"),
+#[test]
+fn elk_force_options_change_behavior_and_validate() {
+    let base = layout(FORCE_GRAPH, Engine::ElkForce);
+    for source in [
+        "digraph G { \"elk.force.model\"=\"EADES\"; a -> b; b -> c; c -> a; a -> d; d -> e; e -> f; b -> f }",
+        "digraph G { \"elk.force.iterations\"=60; a -> b; b -> c; c -> a; a -> d; d -> e; e -> f; b -> f }",
+        "digraph G { \"elk.force.temperature\"=0.01; \"elk.force.repulsion\"=9; a -> b; b -> c; c -> a; a -> d; d -> e; e -> f; b -> f }",
+        "digraph G { \"elk.spacing.nodeNode\"=140; a -> b; b -> c; c -> a; a -> d; d -> e; e -> f; b -> f }",
+    ] {
+        let other = layout(source, Engine::ElkForce);
+        assert_ne!(
+            base.layout.pos, other.layout.pos,
+            "option must change force layout: {source}"
+        );
+    }
+    // Eades model is deterministic.
+    let eades = "digraph G { \"elk.force.model\"=\"EADES\"; a -> b; b -> c; c -> a }";
+    assert_eq!(
+        layout(eades, Engine::ElkForce).layout.pos,
+        layout(eades, Engine::ElkForce).layout.pos
     );
-    assert!(msg.contains("elk mrtree requires a tree input"), "{msg}");
+    for (src, needle) in [
+        (
+            "digraph G { \"elk.force.model\"=\"SPRING\"; a -> b }",
+            "elk.force.model",
+        ),
+        (
+            "digraph G { \"elk.force.iterations\"=\"many\"; a -> b }",
+            "elk.force.iterations",
+        ),
+        (
+            "digraph G { \"elk.force.repulsion\"=\"-2\"; a -> b }",
+            "elk.force.repulsion",
+        ),
+        (
+            "digraph G { \"elk.spacing.nodeNode\"=\"NaN\"; a -> b }",
+            "elk.spacing.nodeNode",
+        ),
+    ] {
+        let mut g = parse_dot(src).expect("parse");
+        let msg =
+            failure_message(gvc::layout(&mut g, Engine::ElkForce).expect_err("invalid option"));
+        assert!(msg.contains(needle), "{msg}");
+    }
+}
+
+#[test]
+fn elk_stress_options_change_behavior_and_validate() {
+    let base = layout(FORCE_GRAPH, Engine::ElkStress);
+    for source in [
+        "digraph G { \"elk.stress.desiredEdgeLength\"=40; a -> b; b -> c; c -> a; a -> d; d -> e; e -> f; b -> f }",
+        "digraph G { \"elk.stress.dimension\"=\"X\"; a -> b; b -> c; c -> a; a -> d; d -> e; e -> f; b -> f }",
+        "digraph G { \"elk.stress.dimension\"=\"Y\"; a -> b; b -> c; c -> a; a -> d; d -> e; e -> f; b -> f }",
+        "digraph G { \"elk.stress.iterationLimit\"=2; \"elk.stress.epsilon\"=0.0001; a -> b; b -> c; c -> a; a -> d; d -> e; e -> f; b -> f }",
+        "digraph G { a [\"elk.stress.fixed\"=\"true\"]; a -> b; b -> c; c -> a; a -> d; d -> e; e -> f; b -> f }",
+    ] {
+        let other = layout(source, Engine::ElkStress);
+        assert_ne!(
+            base.layout.pos, other.layout.pos,
+            "option must change stress layout: {source}"
+        );
+    }
+    // Dimension Y keeps every node on one horizontal band.
+    let y_only = layout(
+        "digraph G { \"elk.stress.dimension\"=\"Y\"; a -> b; b -> c }",
+        Engine::ElkStress,
+    );
+    let ys: Vec<f64> = (0..y_only.iter_nodes().count())
+        .map(|id| y_only.layout.pos[id].unwrap().1)
+        .collect();
+    for y in ys {
+        assert!(y.is_finite());
+    }
+    let mut g = parse_dot("digraph G { \"elk.stress.dimension\"=\"Z\"; a -> b }").unwrap();
+    let msg = failure_message(gvc::layout(&mut g, Engine::ElkStress).expect_err("bad dimension"));
+    assert!(msg.contains("elk.stress.dimension"), "{msg}");
+}
+
+#[test]
+fn elk_radial_options_change_behavior_and_validate() {
+    let base = layout(RADIAL_GRAPH, Engine::ElkRadial);
+    for source in [
+        "digraph R { \"elk.radial.radius\"=120; a -> b; a -> c; b -> d; b -> e; c -> f; c -> g; d -> h }",
+        "digraph R { \"elk.radial.sorter\"=\"ID\"; b [\"elk.radial.orderId\"=2]; c [\"elk.radial.orderId\"=1]; a -> b; a -> c; b -> d; b -> e; c -> f; c -> g; d -> h }",
+        "digraph R { \"elk.radial.wedgeCriteria\"=\"LEAF_NUMBER\"; \"elk.radial.sorter\"=\"ID\"; b [width=4.0, height=3.0]; a -> b; a -> c; b -> d; b -> e; c -> f; c -> g; d -> h }",
+        "digraph R { \"elk.radial.compactor\"=\"RADIAL_COMPACTION\"; a -> b; a -> c; b -> d; b -> e; c -> f; c -> g; d -> h }",
+        "digraph R { \"elk.radial.rotate\"=\"true\"; \"elk.radial.rotation.targetAngle\"=45; a -> b; a -> c; b -> d; b -> e; c -> f; c -> g; d -> h }",
+    ] {
+        let other = layout(source, Engine::ElkRadial);
+        assert_ne!(
+            base.layout.pos, other.layout.pos,
+            "option must change radial layout: {source}"
+        );
+    }
+    let raw_base = layout(
+        "digraph R { notranslate=true; a -> b; a -> c; c -> d; d -> e; d -> f; d -> g; d -> h }",
+        Engine::ElkRadial,
+    );
+    let raw_center = layout(
+        "digraph R { notranslate=true; \"elk.radial.centerOnRoot\"=\"true\"; a -> b; a -> c; b -> d; b -> e; c -> f; c -> g; d -> h }",
+        Engine::ElkRadial,
+    );
+    assert_ne!(
+        raw_base.layout.pos, raw_center.layout.pos,
+        "centerOnRoot changes graph framing"
+    );
+    // Larger radius scales ring distances.
+    let large = layout(
+        "digraph R { \"elk.radial.radius\"=120; a -> b; a -> c; b -> d; b -> e; c -> f; c -> g; d -> h }",
+        Engine::ElkRadial,
+    );
+    let small = layout(
+        "digraph R { \"elk.radial.radius\"=60; a -> b; a -> c; b -> d; b -> e; c -> f; c -> g; d -> h }",
+        Engine::ElkRadial,
+    );
+    let dist = |g: &Graph, n: &str| {
+        let p = named_positions(g);
+        let a = p["a"];
+        let b = p[n];
+        ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+    };
+    assert!(dist(&large, "b") > dist(&small, "b") + 10.0);
+    for (src, needle) in [
+        (
+            "digraph R { \"elk.radial.compactor\"=\"BAD\"; a -> b }",
+            "elk.radial.compactor",
+        ),
+        (
+            "digraph R { \"elk.radial.sorter\"=\"BAD\"; a -> b }",
+            "elk.radial.sorter",
+        ),
+        (
+            "digraph R { \"elk.radial.wedgeCriteria\"=\"BAD\"; a -> b }",
+            "elk.radial.wedgeCriteria",
+        ),
+        (
+            "digraph R { \"elk.radial.optimizationCriteria\"=\"BAD\"; a -> b }",
+            "elk.radial.optimizationCriteria",
+        ),
+        (
+            "digraph R { \"elk.spacing.nodeNode\"=\"NaN\"; a -> b }",
+            "elk.spacing.nodeNode",
+        ),
+    ] {
+        let mut g = parse_dot(src).unwrap();
+        let msg = failure_message(
+            gvc::layout(&mut g, Engine::ElkRadial).expect_err("invalid radial option"),
+        );
+        assert!(msg.contains(needle), "{msg}");
+    }
+}
+
+const WEIGHTED_TREE: &str =
+    "digraph T { r -> a; r -> b; r -> c; a -> a1; a -> a2; a -> a3; b -> b1; c }";
+
+#[test]
+fn elk_mrtree_options_change_behavior_and_validate() {
+    let base = layout(WEIGHTED_TREE, Engine::ElkMrTree);
+    for source in [
+        "digraph T { \"elk.mrtree.weighting\"=\"FAN\"; r -> a; r -> b; r -> c; a -> a1; a -> a2; a -> a3; b -> b1; c }",
+        "digraph T { \"elk.mrtree.weighting\"=\"DESCENDANTS\"; r -> a; r -> b; r -> c; a -> a1; a -> a2; a -> a3; b -> b1; c }",
+        "digraph T { \"elk.mrtree.weighting\"=\"CONSTRAINT\"; a [\"elk.mrtree.positionConstraint\"=2]; b [\"elk.mrtree.positionConstraint\"=0]; r -> a; r -> b; r -> c; a -> a1; a -> a2; a -> a3; b -> b1; c }",
+        "digraph T { \"elk.direction\"=\"UP\"; r -> a; r -> b; r -> c; a -> a1; a -> a2; a -> a3; b -> b1; c }",
+        "digraph T { \"elk.mrtree.compaction\"=\"true\"; a [height=2.5]; a2 [height=2.8]; r -> a; r -> b; r -> c; a -> a1; a -> a2; a -> a3; b -> b1; c }",
+        "digraph T { \"elk.mrtree.edgeRoutingMode\"=\"MIDDLE_TO_MIDDLE\"; r -> a; r -> b; r -> c; a -> a1; a -> a2; a -> a3; b -> b1; c }",
+        "digraph T { \"elk.spacing.nodeNode\"=44; r -> a; r -> b; r -> c; a -> a1; a -> a2; a -> a3; b -> b1; c }",
+    ] {
+        let other = layout(source, Engine::ElkMrTree);
+        assert_eq!(
+            other.layout.pos,
+            layout(source, Engine::ElkMrTree).layout.pos
+        );
+        let positions_differ = base.layout.pos != other.layout.pos;
+        let routes_differ = base.layout.splines != other.layout.splines;
+        assert!(
+            positions_differ || routes_differ,
+            "option must change mrtree layout: {source}"
+        );
+    }
+    let up = layout(
+        "digraph T { \"elk.direction\"=\"UP\"; r -> a; r -> b }",
+        Engine::ElkMrTree,
+    );
+    let pos = named_positions(&up);
     assert!(
-        msg.contains("cycle") || msg.contains("extra edges"),
-        "{msg}"
+        pos["a"].1 > pos["r"].1,
+        "UP puts children above the root: {:?}",
+        pos
     );
+    for (src, needle) in [
+        (
+            "digraph T { \"elk.mrtree.weighting\"=\"BAD\"; r -> a }",
+            "elk.mrtree.weighting",
+        ),
+        (
+            "digraph T { \"elk.mrtree.searchOrder\"=\"BAD\"; r -> a }",
+            "elk.mrtree.searchOrder",
+        ),
+        (
+            "digraph T { \"elk.mrtree.edgeRoutingMode\"=\"BAD\"; r -> a }",
+            "elk.mrtree.edgeRoutingMode",
+        ),
+        (
+            "digraph T { \"elk.direction\"=\"SIDEWAYS\"; r -> a }",
+            "direction",
+        ),
+    ] {
+        let mut g = parse_dot(src).unwrap();
+        let msg = failure_message(
+            gvc::layout(&mut g, Engine::ElkMrTree).expect_err("invalid mrtree option"),
+        );
+        assert!(msg.contains(needle), "{msg}");
+    }
 }

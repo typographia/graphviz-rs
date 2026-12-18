@@ -164,79 +164,173 @@ def ElkLayeredAlgorithm : Algorithm<"elk.layered", "layered", ["elk-layered"],
 
 def ElkForceAlgorithm : Algorithm<"elk.force", "force", [],
     [(opt "profile", "profile", "d2"),
-     (opt "elk.direction", "elk_direction", "UNDEFINED"),
-     (opt "elk.spacing.nodeNode", "f64", "72.0"),
-     (opt "elk.force.iterations", "i64", "300")], [], ["force"],
+     (opt "elk.force.model", "elk_force_model", "FRUCHTERMAN_REINGOLD"),
+     (opt "elk.force.iterations", "i64", "300"),
+     (opt "elk.force.repulsivePower", "i64", "0"),
+     (opt "elk.force.temperature", "f64", "0.001"),
+     (opt "elk.force.repulsion", "f64", "5.0"),
+     (opt "elk.priority", "i64", "1"),
+     (opt "elk.spacing.nodeNode", "f64", "80.0"),
+     (opt "elk.spacing.edgeLabel", "f64", "5.0"),
+     (opt "elk.aspectRatio", "f64", "1.6"),
+     (opt "elk.randomSeed", "i64", "1"),
+     (opt "elk.separateConnectedComponents", "bool", "true"),
+     (opt "elk.interactive", "bool", "false"),
+     (opt "elk.omitNodeMicroLayout", "bool", "false"),
+     (opt "elk.edgeLabels.inline", "bool", "false"),
+     (opt "elk.padding", "str", "[top=50,left=50,bottom=50,right=50]"),
+     (opt "elk.direction", "elk_direction", "UNDEFINED")], [], ["force"],
     "layout-elk-graph", 1> {
-  let summary = "ELK force layout: deterministic Fruchterman-Reingold";
+  let summary = "ELK 0.12.0 force layout: FR/Eades models, iterations, repulsion, temperature, priority, fixed seed, connected-component splitting and packing";
 }
 
 def ElkStressAlgorithm : Algorithm<"elk.stress", "stress", [],
     [(opt "profile", "profile", "d2"),
-     (opt "elk.direction", "elk_direction", "UNDEFINED"),
-     (opt "elk.spacing.nodeNode", "f64", "72.0")], [], ["stress"],
+     (opt "elk.stress.fixed", "bool", "false"),
+     (opt "elk.stress.desiredEdgeLength", "f64", "100.0"),
+     (opt "elk.stress.dimension", "elk_stress_dimension", "XY"),
+     (opt "elk.stress.epsilon", "f64", "0.001"),
+     (opt "elk.stress.iterationLimit", "i64", "2147483647"),
+     (opt "elk.spacing.nodeNode", "f64", "80.0"),
+     (opt "elk.aspectRatio", "f64", "1.6"),
+     (opt "elk.randomSeed", "i64", "1"),
+     (opt "elk.separateConnectedComponents", "bool", "true"),
+     (opt "elk.interactive", "bool", "false"),
+     (opt "elk.padding", "str", "[top=50,left=50,bottom=50,right=50]"),
+     (opt "elk.direction", "elk_direction", "UNDEFINED")], [], ["stress"],
     "layout-elk-graph", 1> {
-  let summary = "ELK stress minimization layout on the stress-majorization path";
+  let summary = "ELK 0.12.0 stress layout: force initial layout + localized stress majorization with dimension, desired edge length, epsilon, iteration limit and fixed nodes";
 }
 
 def ElkRadialAlgorithm : Algorithm<"elk.radial", "radial", [],
     [(opt "profile", "profile", "d2"),
-     (opt "elk.direction", "elk_direction", "UNDEFINED"),
-     (opt "elk.spacing.nodeNode", "f64", "72.0")], [], ["radial"],
+     (opt "elk.spacing.nodeNode", "f64", "20.0"),
+     (opt "elk.padding", "str", "[top=12,left=12,bottom=12,right=12]"),
+     (opt "elk.omitNodeMicroLayout", "bool", "false"),
+     (opt "elk.radial.orderId", "i64", "0"),
+     (opt "elk.radial.radius", "f64", "0.0"),
+     (opt "elk.radial.compactor", "elk_radial_compactor", "NONE"),
+     (opt "elk.radial.compactionStepSize", "i64", "1"),
+     (opt "elk.radial.sorter", "elk_radial_sorter", "NONE"),
+     (opt "elk.radial.wedgeCriteria", "elk_radial_wedge_criteria", "NODE_SIZE"),
+     (opt "elk.radial.optimizationCriteria", "elk_radial_optimization_criteria", "NONE"),
+     (opt "elk.radial.centerOnRoot", "bool", "false"),
+     (opt "elk.radial.rotate", "bool", "false"),
+     (opt "elk.radial.rotation.targetAngle", "f64", "0.0"),
+     (opt "elk.radial.rotation.computeAdditionalWedgeSpace", "bool", "false"),
+     (opt "elk.radial.rotation.outgoingEdgeAngles", "bool", "false"),
+     (opt "elk.direction", "elk_direction", "UNDEFINED")], [], ["radial"],
     "layout-elk-graph", 1> {
-  let summary = "ELK radial layout: BFS depth rings with evenly spaced angles";
+  let summary = "ELK 0.12.0 radial layout: wedge allocation, sibling sorting, overlap removal, radial/wedge compaction, rotation optimization and straight clipped edge routing";
 }
 
 def ElkMrTreeAlgorithm : Algorithm<"elk.mrtree", "tree", [],
     [(opt "profile", "profile", "d2"),
      (opt "elk.direction", "elk_direction", "DOWN"),
      (opt "elk.spacing.nodeNode", "f64", "20.0"),
-     (opt "elk.spacing.nodeNodeBetweenLayers", "f64", "40.0")],
-    ["tree_input"], ["tree"], "layout-elk-graph", 1> {
-  let summary = "ELK multi-rooted tree layout: forest of trees, roots side by side";
+     (opt "elk.spacing.edgeNode", "f64", "3.0"),
+     (opt "elk.aspectRatio", "f64", "1.6"),
+     (opt "elk.priority", "i64", "1"),
+     (opt "elk.separateConnectedComponents", "bool", "true"),
+     (opt "elk.omitNodeMicroLayout", "bool", "false"),
+     (opt "elk.interactive", "bool", "false"),
+     (opt "elk.padding", "str", "[top=20,left=20,bottom=20,right=20]"),
+     (opt "elk.mrtree.weighting", "elk_mrtree_weighting", "MODEL_ORDER"),
+     (opt "elk.mrtree.searchOrder", "elk_mrtree_search_order", "DFS"),
+     (opt "elk.mrtree.positionConstraint", "i64", "-1"),
+     (opt "elk.mrtree.edgeRoutingMode", "elk_mrtree_edge_routing_mode", "AVOID_OVERLAP"),
+     (opt "elk.mrtree.treeLevel", "i64", "0"),
+     (opt "elk.mrtree.compaction", "bool", "false"),
+     (opt "elk.mrtree.edgeEndTextureLength", "f64", "7.0")], [], ["tree"],
+    "layout-elk-graph", 1> {
+  let summary = "ELK 0.12.0 multi-rooted tree layout: treeification DFS/BFS, FAN/DESCENDANTS/CONSTRAINT ordering, contour placement, compaction, component packing and edge routing";
 }
 
 def ElkBoxAlgorithm : Algorithm<"elk.box", "packing", [],
     [(opt "profile", "profile", "d2"),
-     (opt "elk.spacing.nodeNode", "f64", "20.0"),
-     (opt "elk.aspectRatio", "f64", "1.0")],
+     (opt "elk.spacing.nodeNode", "f64", "15.0"),
+     (opt "elk.aspectRatio", "f64", "1.3"),
+     (opt "elk.padding", "str", "[top=15,left=15,bottom=15,right=15]"),
+     (opt "elk.priority", "i64", "0"),
+     (opt "elk.expandNodes", "bool", "false"),
+     (opt "elk.interactive", "bool", "false"),
+     (opt "elk.box.packingMode", "elk_box_packing_mode", "SIMPLE")],
     [], ["packing"], "layout-elk-pack", 1> {
-  let summary = "ELK box packing: shelf rows wrapped near-square in input order";
+  let summary = "ELK 0.12.0 box packing: priority/area shelf rows with aspect target, grouping modes and optional expansion";
 }
 
 def ElkFixedAlgorithm : Algorithm<"elk.fixed", "packing", [],
-    [(opt "profile", "profile", "d2")], [], ["packing"], "layout-elk-pack", 1> {
-  let summary = "ELK fixed layout: keeps each node's pos attribute (0 when missing)";
+    [(opt "profile", "profile", "d2"),
+     (opt "elk.padding", "str", "[top=15,left=15,bottom=15,right=15]"),
+     (opt "elk.edgeRouting", "elk_edge_routing", "UNDEFINED")],
+    [], ["packing"], "layout-elk-pack", 1> {
+  let summary = "ELK fixed layout: keeps each node's ELK point position from the pos attribute (origin when missing)";
 }
 
 def ElkRandomAlgorithm : Algorithm<"elk.random", "packing", [],
     [(opt "profile", "profile", "d2"),
-     (opt "elk.randomSeed", "i64", "1"),
-     (opt "elk.spacing.nodeNode", "f64", "20.0")],
+     (opt "elk.randomSeed", "i64", "0"),
+     (opt "elk.spacing.nodeNode", "f64", "15.0"),
+     (opt "elk.aspectRatio", "f64", "1.6"),
+     (opt "elk.padding", "str", "[top=15,left=15,bottom=15,right=15]")],
     [], ["packing"], "layout-elk-pack", 1> {
-  let summary = "ELK random placement: deterministic LCG scatter over a square";
+  let summary = "ELK 0.12.0 random placement: seeded java.util.Random scatter in an aspect-sized drawing";
 }
 
 def ElkSporeOverlapAlgorithm : Algorithm<"elk.spore-overlap", "packing", [],
     [(opt "profile", "profile", "d2"),
-     (opt "elk.spacing.nodeNode", "f64", "20.0")],
+     (opt "elk.spacing.nodeNode", "f64", "8.0"),
+     (opt "elk.padding", "str", "[top=8,left=8,bottom=8,right=8]"),
+     (opt "elk.randomSeed", "i64", "1"),
+     (opt "elk.underlyingLayoutAlgorithm", "str", ""),
+     (opt "elk.structure.structureExtractionStrategy", "elk_spore_structure", "DELAUNAY_TRIANGULATION"),
+     (opt "elk.overlapRemoval.maxIterations", "i64", "64"),
+     (opt "elk.overlapRemoval.runScanline", "bool", "true"),
+     (opt "elk.debugMode", "bool", "false")],
     [], ["packing"], "layout-elk-pack", 1> {
-  let summary = "ELK SPOrE overlap removal: iterative axis separation from pos or grid";
+  let summary = "ELK 0.12.0 SPOrE overlap removal: scanline detection, Delaunay triangulation and spanning-tree growth";
 }
 
 def ElkSporeCompactionAlgorithm : Algorithm<"elk.spore-compaction", "packing", [],
     [(opt "profile", "profile", "d2"),
-     (opt "elk.spacing.nodeNode", "f64", "20.0")],
+     (opt "elk.spacing.nodeNode", "f64", "8.0"),
+     (opt "elk.padding", "str", "[top=8,left=8,bottom=8,right=8]"),
+     (opt "elk.randomSeed", "i64", "1"),
+     (opt "elk.underlyingLayoutAlgorithm", "str", ""),
+     (opt "elk.structure.structureExtractionStrategy", "elk_spore_structure", "DELAUNAY_TRIANGULATION"),
+     (opt "elk.processingOrder.treeConstruction", "elk_spore_tree_construction", "MINIMUM_SPANNING_TREE"),
+     (opt "elk.processingOrder.spanningTreeCostFunction", "elk_spore_spanning_tree_cost", "CIRCLE_UNDERLAP"),
+     (opt "elk.processingOrder.preferredRoot", "str", ""),
+     (opt "elk.processingOrder.rootSelection", "elk_spore_root_selection", "CENTER_NODE"),
+     (opt "elk.compaction.compactionStrategy", "elk_spore_compaction", "DEPTH_FIRST"),
+     (opt "elk.compaction.orthogonal", "bool", "false"),
+     (opt "elk.debugMode", "bool", "false")],
     [], ["packing"], "layout-elk-pack", 1> {
-  let summary = "ELK SPOrE compaction: pull toward centroid preserving non-overlap";
+  let summary = "ELK 0.12.0 SPOrE compaction: spanning-tree selection and depth-first non-overlap compaction with deterministic coincident fallback";
 }
 
 def ElkRectanglePackingAlgorithm : Algorithm<"elk.rectangle-packing", "packing", [],
     [(opt "profile", "profile", "d2"),
-     (opt "elk.spacing.nodeNode", "f64", "20.0"),
-     (opt "elk.aspectRatio", "f64", "1.0")],
+     (opt "elk.spacing.nodeNode", "f64", "15.0"),
+     (opt "elk.aspectRatio", "f64", "1.3"),
+     (opt "elk.padding", "str", "[top=15,left=15,bottom=15,right=15]"),
+     (opt "elk.interactive", "bool", "false"),
+     (opt "elk.omitNodeMicroLayout", "bool", "false"),
+     (opt "elk.rectpacking.widthApproximation.optimizationGoal", "elk_rectpacking_optimization_goal", "MAX_SCALE_DRIVEN"),
+     (opt "elk.rectpacking.widthApproximation.lastPlaceShift", "bool", "true"),
+     (opt "elk.rectpacking.widthApproximation.strategy", "elk_rectpacking_width_strategy", "GREEDY"),
+     (opt "elk.rectpacking.widthApproximation.targetWidth", "f64", "-1.0"),
+     (opt "elk.rectpacking.packing.strategy", "elk_rectpacking_strategy", "COMPACTION"),
+     (opt "elk.rectpacking.packing.compaction.rowHeightReevaluation", "bool", "false"),
+     (opt "elk.rectpacking.packing.compaction.iterations", "i64", "1"),
+     (opt "elk.rectpacking.whiteSpaceElimination.strategy", "elk_rectpacking_white_space", "NONE"),
+     (opt "elk.rectpacking.orderBySize", "bool", "false"),
+     (opt "elk.rectpacking.trybox", "bool", "false"),
+     (opt "elk.rectpacking.currentPosition", "i64", "-1"),
+     (opt "elk.rectpacking.desiredPosition", "i64", "-1"),
+     (opt "elk.rectpacking.inNewRow", "bool", "false")],
     [], ["packing"], "layout-elk-pack", 1> {
-  let summary = "ELK rectangle packing: shelf pack sorted by height into a near-square";
+  let summary = "ELK 0.12.0 rectangle packing: greedy aspect width approximation, row compaction/compaction iterations, simple/none strategies, whitespace elimination and target width";
 }
 
 // ---- dagre (reference: dagrejs/dagre 3.1.1) ----------------------------
