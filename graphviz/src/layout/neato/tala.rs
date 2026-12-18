@@ -30,14 +30,45 @@
 //! sides with centre ports, and axis-aligned L fallbacks if no visibility
 //! path exists.
 //!
-//! Honest deviations from full TALA (documented scope): the annealing/free
-//! placement optimizer, prescale/side-port spreading (multiple edges from one
-//! side share a centre port), gap normalization, alignment/symmetry/equidistance
-//! passes, bin packing of disconnected components, labels' padding/collision
-//! repair optimizer, OVG port grids with 3 ports/side, slingshot/quick-route
-//! accelerators, crossing-aware routing cost, curve/spline post-processing,
-//! containers/clusters/sequences/grids/tables/icons, loops beyond a simple
-//! right-side rectangular loop, and exact D2 pixel parity are not ported.
+//! 4. Placement optimizer (feature scope): a deterministic per-seed
+//!    Freivalds-Glagolev annealing + compaction pass adapted to the layered
+//!    rank bands.  Passes, temperature schedule, compaction cadence/factor,
+//!    sized-phase work cap, quiet-pass stop, independent Lcg48 streams and the
+//!    collision-free move set (cross-axis shifts, sibling reposition between
+//!    existing neighbours, sibling swaps and adjacent-rank transposes) follow
+//!    d2 placement/tuning.go + stages.go.  The placement objective uses TALA
+//!    placementcost-inspired terms (boundary edge length, direction penalty,
+//!    bent-edge proxy, straight-line crossing proxy, mirror-symmetry and
+//!    alignment rewards).  Rank separation is preserved using the gap constants
+//!    above plus a MinRouteNodeClearance/2 collision margin; the final route,
+//!    label and candidate score are still computed after optimization and a
+//!    seed never publishes a candidate worse than its unoptimized baseline.
+//!
+//! Optimizer schedule (d2 placement/tuning.go + stages.go): integer-ceil
+//! 90*sqrt(n) passes, initial temperature 2*sqrt(n) cooled exponentially to
+//! 0.2 (cooling factor (0.2/temp)^(1/passes)), compaction every 9th pass with
+//! factor 3 (sizeless phase factor 3, then horizontal/vertical transition
+//! inflation, then a sized-phase factor schedule from 3 down to 1), sized-phase
+//! work cap 48000/(2*edges) passes, early stop after 20 consecutive quiet
+//! sized passes, and up to 10 temperature-0 improving polish passes.  The
+//! objective (evaluated with delta updates) sums boundary edge length,
+//! 1.5*compassDelta*0.25 direction penalty, a turnCost=0.125*E*maxEdgeLength
+//! bent-edge proxy, crossing proxies 0.110592*E*maxEdgeLength per crossing, a
+//! mirror-symmetry reward (cellSize per mirrored neighbour pair) and an
+//! aligned-edge reward (0.25*cellSize); cellSize follows TALA's
+//! ComputeCellSize.  Optimized positions are accepted only when improving or
+//! by Metropolis acceptance at the current temperature.
+//!
+//! Honest deviations from full TALA (documented scope): the free 2D point-grid
+//! annealing optimizer is adapted to rank bands (nodes move along the cross
+//! axis; rank bands shift along flow axis during compaction), prescale/side-port
+//! spreading (multiple edges from one side share a centre port), gap
+//! normalization, alignment/symmetry/equidistance passes, bin packing of
+//! disconnected components, labels' padding/collision repair optimizer, OVG port
+//! grids with 3 ports/side, slingshot/quick-route accelerators, crossing-aware
+//! routing cost, curve/spline post-processing, containers/clusters/sequences/
+//! grids/tables/icons, loops beyond a simple right-side rectangular loop, and
+//! exact D2 pixel parity are not ported.
 //! Rendering goes through the neato scaffold with supplied splines/labels and
 //! \`overlap=true\` so graphviz does not move the TALA coordinates.
 use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
@@ -59,6 +90,30 @@ const MAX_SEEDS: usize = 16;
 const MAX_SEED_ENTRIES: usize = 64;
 const DEFAULT_SEEDS: &str = "1,2,3";
 const EPS: f64 = 1e-7;
+
+// Placement optimizer tuning constants mirror d2 placement/tuning.go.
+const OPT_NODE_PLACEMENT_ITERATIONS: f64 = 90.0;
+const OPT_COMPACTION_FACTOR: f64 = 3.0;
+const OPT_COMPACTION_ITERATION: usize = 9;
+const OPT_MAX_SIZED_PHASE_WORK: usize = 48_000;
+const OPT_MAX_QUIET_SIZED_PASSES: usize = 20;
+const OPT_FINAL_TEMPERATURE: f64 = 0.2;
+const OPT_SWAP_NEIGHBOURHOOD: usize = 6;
+const OPT_FINAL_POLISH_PASSES: usize = 10;
+const OPT_MAX_COORD: f64 = 1.0e6;
+const OPT_ALIGN_EPS: f64 = 0.5;
+// placementcost weights (d2 internal/placementcost/geometry.go, graph.go).
+const OPT_CROSSING_COST_WEIGHT: f64 = 0.110592;
+const OPT_TURN_COST_FACTOR: f64 = 0.125;
+const OPT_DIRECTION_FACTOR: f64 = 1.5;
+const OPT_DIRECTION_DELTA_FACTOR: f64 = 0.25;
+const OPT_ALIGNMENT_REWARD_FACTOR: f64 = 0.25;
+const OPT_SYMMETRY_REWARD_FACTOR: f64 = 1.0;
+const OPT_BENT_EDGE_WEIGHT: f64 = 1.0;
+// Independent per-seed Lcg48 stream domain tags.
+const STREAM_PLACEMENT: u64 = 0x5441_4c41_0000_0001;
+const STREAM_COMPACTION: u64 = 0x5441_4c41_0000_0002;
+const STREAM_JITTER: u64 = 0x5441_4c41_0000_0003;
 
 type Pt = (f64, f64);
 
@@ -502,13 +557,45 @@ fn layout_seed(
             }
         })
         .collect();
+    normalize_boxes(&mut boxes);
+
+    let baseline_boxes = boxes.clone();
+    let optimized_boxes =
+        optimize_placement(&baseline_boxes, node_specs, edges, direction, &rank, seed);
+    let changed = optimized_boxes
+        .iter()
+        .zip(&baseline_boxes)
+        .any(|(a, b)| (a.x - b.x).abs() > 1e-6 || (a.y - b.y).abs() > 1e-6);
+    if !changed {
+        return finish_candidate(baseline_boxes, edges, direction);
+    }
+    // Keep the candidate score contract (hard defects, soft penalty, balanced
+    // area): only publish the optimized placement when it beats the unoptimized
+    // baseline for this seed (ties keep the baseline deterministically).
+    let mut optimized_boxes = optimized_boxes;
+    normalize_boxes(&mut optimized_boxes);
+    let baseline = finish_candidate(baseline_boxes, edges, direction);
+    let optimized = finish_candidate(optimized_boxes, edges, direction);
+    if compare_scores(&optimized.score, &baseline.score) == Ordering::Less {
+        optimized
+    } else {
+        baseline
+    }
+}
+
+fn normalize_boxes(boxes: &mut [Rect]) {
+    if boxes.is_empty() {
+        return;
+    }
     let bx = boxes.iter().map(|b| b.x).fold(f64::INFINITY, f64::min);
     let by = boxes.iter().map(|b| b.y).fold(f64::INFINITY, f64::min);
-    for b in &mut boxes {
+    for b in boxes {
         b.x -= bx;
         b.y -= by;
     }
+}
 
+fn finish_candidate(boxes: Vec<Rect>, edges: &[EdgeSpec], direction: Direction) -> Candidate {
     let max_edge_len = max_edge_length(&boxes, edges);
     let turn_cost = 0.125 * edges.len() as f64 * max_edge_len;
     let routes: Vec<Vec<Pt>> = edges
@@ -522,6 +609,1057 @@ fn layout_seed(
         routes,
         labels,
         score,
+    }
+}
+
+fn derive_stream_seed(seed: i64, tag: u64) -> i64 {
+    let mut z = (seed as u64) ^ tag.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (z ^ (z >> 31)) as i64
+}
+
+fn shuffle_fisher_yates<T>(values: &mut [T], rng: &mut Lcg48) {
+    for i in (1..values.len()).rev() {
+        let j = ((rng.next_f64() * (i + 1) as f64).floor() as usize).min(i);
+        values.swap(i, j);
+    }
+}
+
+fn median_of(values: &mut [f64]) -> f64 {
+    values.sort_by(|a, b| a.total_cmp(b));
+    let mid = values.len() / 2;
+    if values.len() % 2 == 1 {
+        values[mid]
+    } else {
+        (values[mid - 1] + values[mid]) / 2.0
+    }
+}
+
+fn compass_delta(first: i32, second: i32) -> i32 {
+    let mut delta = second - first;
+    if delta > 4 {
+        delta -= 8;
+    } else if delta < -4 {
+        delta += 8;
+    }
+    delta
+}
+
+fn opposite_signs(a: f64, b: f64) -> bool {
+    (a > EPS && b < -EPS) || (a < -EPS && b > EPS)
+}
+
+fn proper_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
+    let o1 = orientation(a, b, c);
+    let o2 = orientation(a, b, d);
+    if !opposite_signs(o1, o2) {
+        return false;
+    }
+    let o3 = orientation(c, d, a);
+    let o4 = orientation(c, d, b);
+    opposite_signs(o3, o4)
+}
+
+/// Deterministic TALA-like placement optimizer for the layered boxes.
+///
+/// The optimizer runs inside each seed attempt before routing/scoring and
+/// returns the best placement it visited (the unoptimized input when no
+/// improving placement exists).  It preserves rank membership and the
+/// TALA gap policy: siblings keep at least `NodeGap` (20, also the
+/// `MinRouteNodeClearance` routing margin, tested as boxes expanded by half
+/// the clearance) and different ranks keep at least `ConnectedNodeGap` (60)
+/// along the flow axis.
+struct PlacementOptimizer<'a> {
+    edges: &'a [EdgeSpec],
+    nbrs: Vec<Vec<usize>>,
+    ranks: Vec<usize>,
+    rank_cross_anchor: Vec<f64>,
+    flow_vertical: bool,
+    cell_unit: f64,
+    pref_compass: i32,
+    turn_unit: f64,
+    crossing_unit: f64,
+    alignment_reward: f64,
+    symmetry_unit: f64,
+}
+
+impl<'a> PlacementOptimizer<'a> {
+    fn new(
+        specs: &'a [NodeSpec],
+        edges: &'a [EdgeSpec],
+        direction: Direction,
+        ranks: &[usize],
+        boxes: &[Rect],
+    ) -> Self {
+        let n = specs.len();
+        let mut nbrs: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for edge in edges {
+            if edge.u != edge.v {
+                nbrs[edge.u].push(edge.v);
+                nbrs[edge.v].push(edge.u);
+            }
+        }
+        for list in &mut nbrs {
+            list.sort_unstable();
+            list.dedup();
+        }
+        let flow_vertical = direction.vertical();
+        let min_len = specs
+            .iter()
+            .map(|s| s.w.min(s.h))
+            .fold(f64::INFINITY, f64::min);
+        let max_len = specs.iter().map(|s| s.w.max(s.h)).fold(0.0f64, f64::max);
+        let cell_unit = if max_len < 3.0 * min_len {
+            max_len.ceil()
+        } else {
+            (1.5 * min_len).ceil()
+        }
+        .max(10.0);
+        let rank_count = ranks.iter().copied().max().map_or(0, |r| r + 1);
+        let mut cross_sum = vec![0.0f64; rank_count];
+        let mut cross_count = vec![0usize; rank_count];
+        for (u, b) in boxes.iter().enumerate() {
+            let r = ranks[u];
+            let cross = if flow_vertical { b.cx() } else { b.cy() };
+            cross_sum[r] += cross;
+            cross_count[r] += 1;
+        }
+        let rank_cross_anchor: Vec<f64> = (0..rank_count)
+            .map(|r| {
+                if cross_count[r] > 0 {
+                    cross_sum[r] / cross_count[r] as f64
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let max_edge_len = max_edge_length(boxes, edges);
+        let edge_count = edges.len() as f64;
+        let turn_unit = OPT_TURN_COST_FACTOR * edge_count * max_edge_len;
+        let crossing_unit = OPT_CROSSING_COST_WEIGHT * edge_count * max_edge_len;
+        let pref_compass = match direction {
+            Direction::Down => 4,
+            Direction::Up => 0,
+            Direction::Right => 2,
+            Direction::Left => -2,
+        };
+        Self {
+            edges,
+            nbrs,
+            ranks: ranks.to_vec(),
+            rank_cross_anchor,
+            flow_vertical,
+            cell_unit,
+            pref_compass,
+            turn_unit,
+            crossing_unit,
+            alignment_reward: OPT_ALIGNMENT_REWARD_FACTOR * cell_unit,
+            symmetry_unit: OPT_SYMMETRY_REWARD_FACTOR * cell_unit,
+        }
+    }
+
+    fn cross_center(&self, b: &Rect) -> f64 {
+        if self.flow_vertical { b.cx() } else { b.cy() }
+    }
+
+    fn cross_start(&self, b: &Rect) -> f64 {
+        if self.flow_vertical { b.x } else { b.y }
+    }
+
+    fn cross_end(&self, b: &Rect) -> f64 {
+        if self.flow_vertical {
+            b.right()
+        } else {
+            b.bottom()
+        }
+    }
+
+    fn cross_extent(&self, b: &Rect) -> f64 {
+        if self.flow_vertical { b.w } else { b.h }
+    }
+
+    fn rect_with_cross(&self, old: &Rect, cross_center: f64) -> Rect {
+        if self.flow_vertical {
+            Rect {
+                x: cross_center - old.w / 2.0,
+                y: old.y,
+                w: old.w,
+                h: old.h,
+            }
+        } else {
+            Rect {
+                x: old.x,
+                y: cross_center - old.h / 2.0,
+                w: old.w,
+                h: old.h,
+            }
+        }
+    }
+
+    fn rect_sane(r: &Rect) -> bool {
+        r.x.is_finite()
+            && r.y.is_finite()
+            && r.w.is_finite()
+            && r.h.is_finite()
+            && r.w >= 0.0
+            && r.h >= 0.0
+            && r.x.abs() <= OPT_MAX_COORD
+            && r.y.abs() <= OPT_MAX_COORD
+            && r.right().abs() <= OPT_MAX_COORD
+            && r.bottom().abs() <= OPT_MAX_COORD
+    }
+
+    fn same_rank_separated(&self, a: &Rect, b: &Rect) -> bool {
+        // 20pt sibling gap == MinRouteNodeClearance; testing boxes expanded
+        // by half the clearance is equivalent to requiring this boundary gap.
+        if self.flow_vertical {
+            a.right() + NODE_GAP <= b.x + EPS || b.right() + NODE_GAP <= a.x + EPS
+        } else {
+            a.bottom() + NODE_GAP <= b.y + EPS || b.bottom() + NODE_GAP <= a.y + EPS
+        }
+    }
+
+    fn diff_rank_separated(&self, a: &Rect, b: &Rect) -> bool {
+        if self.flow_vertical {
+            a.bottom() + CONNECTED_NODE_GAP <= b.y + EPS
+                || b.bottom() + CONNECTED_NODE_GAP <= a.y + EPS
+        } else {
+            a.right() + CONNECTED_NODE_GAP <= b.x + EPS
+                || b.right() + CONNECTED_NODE_GAP <= a.x + EPS
+        }
+    }
+
+    fn pair_separated(&self, i: usize, a: &Rect, j: usize, b: &Rect) -> bool {
+        if self.ranks[i] == self.ranks[j] {
+            self.same_rank_separated(a, b)
+        } else {
+            self.diff_rank_separated(a, b)
+        }
+    }
+
+    fn node_valid(&self, boxes: &[Rect], i: usize, cand: Rect) -> bool {
+        if !Self::rect_sane(&cand) {
+            return false;
+        }
+        for (j, b) in boxes.iter().enumerate() {
+            if j != i && !self.pair_separated(i, &cand, j, b) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn pair_valid(&self, boxes: &[Rect], changes: &[(usize, Rect)]) -> bool {
+        for &(_, cand) in changes {
+            if !Self::rect_sane(&cand) {
+                return false;
+            }
+        }
+        for &(i, a) in changes {
+            for (j, b) in boxes.iter().enumerate() {
+                if j == i {
+                    continue;
+                }
+                let other = changes
+                    .iter()
+                    .find(|&&(idx, _)| idx == j)
+                    .map_or(*b, |&(_, r)| r);
+                if !self.pair_separated(i, &a, j, &other) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn all_valid(&self, boxes: &[Rect]) -> bool {
+        for (i, a) in boxes.iter().enumerate() {
+            if !Self::rect_sane(a) {
+                return false;
+            }
+            for (j, b) in boxes.iter().enumerate().skip(i + 1) {
+                if !self.pair_separated(i, a, j, b) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn edge_compass(&self, a: &Rect, b: &Rect) -> i32 {
+        let dx = b.cx() - a.cx();
+        let dy = b.cy() - a.cy();
+        if dx.abs() <= EPS && dy.abs() <= EPS {
+            return self.pref_compass;
+        }
+        let angle = dy.atan2(dx);
+        let idx =
+            ((angle + std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_4).round() as i32;
+        let idx = idx.rem_euclid(8);
+        if idx <= 4 { idx } else { idx - 8 }
+    }
+
+    fn edge_cost(&self, boxes: &[Rect], edge: &EdgeSpec) -> f64 {
+        if edge.u == edge.v {
+            return 0.0;
+        }
+        let a = &boxes[edge.u];
+        let b = &boxes[edge.v];
+        let gap = box_gap_distance(a, b);
+        let compass = self.edge_compass(a, b);
+        let dir_delta = compass_delta(self.pref_compass, compass).abs() as f64;
+        let dir_cost = OPT_DIRECTION_FACTOR * dir_delta * OPT_DIRECTION_DELTA_FACTOR;
+        let cross_diff = if self.flow_vertical {
+            (a.cx() - b.cx()).abs()
+        } else {
+            (a.cy() - b.cy()).abs()
+        };
+        if cross_diff <= OPT_ALIGN_EPS {
+            gap + dir_cost - self.alignment_reward
+        } else {
+            gap + dir_cost + self.turn_unit * OPT_BENT_EDGE_WEIGHT
+        }
+    }
+
+    fn symmetry_node_cost(&self, boxes: &[Rect], u: usize) -> f64 {
+        let neigh = &self.nbrs[u];
+        if neigh.len() < 2 {
+            return 0.0;
+        }
+        let origin = &boxes[u];
+        let tol = NODE_GAP;
+        let mut reward = 0.0;
+        for ai in 0..neigh.len() {
+            for bi in ai + 1..neigh.len() {
+                let a = &boxes[neigh[ai]];
+                let b = &boxes[neigh[bi]];
+                let area_a = a.w * a.h;
+                let area_b = b.w * b.h;
+                if area_a > 2.0 * area_b || area_b > 2.0 * area_a {
+                    continue;
+                }
+                let mirror_x = ((a.cx() + b.cx()) / 2.0 - origin.cx()).abs() <= tol
+                    && (a.cy() - b.cy()).abs() <= tol;
+                let mirror_y = ((a.cy() + b.cy()) / 2.0 - origin.cy()).abs() <= tol
+                    && (a.cx() - b.cx()).abs() <= tol;
+                if mirror_x || mirror_y {
+                    reward += 2.0;
+                }
+            }
+        }
+        -reward * self.symmetry_unit
+    }
+
+    fn edge_segment(&self, boxes: &[Rect], edge: &EdgeSpec) -> (Pt, Pt) {
+        let a = &boxes[edge.u];
+        let b = &boxes[edge.v];
+        ((a.cx(), a.cy()), (b.cx(), b.cy()))
+    }
+
+    fn edges_share_endpoint(a: &EdgeSpec, b: &EdgeSpec) -> bool {
+        a.u == b.u || a.u == b.v || a.v == b.u || a.v == b.v
+    }
+
+    fn crossing_count_all(&self, boxes: &[Rect]) -> i64 {
+        let mut count = 0i64;
+        for i in 0..self.edges.len() {
+            let ei = &self.edges[i];
+            if ei.u == ei.v {
+                continue;
+            }
+            let seg_i = self.edge_segment(boxes, ei);
+            for j in i + 1..self.edges.len() {
+                let ej = &self.edges[j];
+                if ej.u == ej.v || Self::edges_share_endpoint(ei, ej) {
+                    continue;
+                }
+                let seg_j = self.edge_segment(boxes, ej);
+                if proper_cross(seg_i.0, seg_i.1, seg_j.0, seg_j.1) {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    fn global_cost(&self, boxes: &[Rect]) -> f64 {
+        let mut cost = 0.0;
+        for edge in self.edges {
+            cost += self.edge_cost(boxes, edge);
+        }
+        for u in 0..boxes.len() {
+            cost += self.symmetry_node_cost(boxes, u);
+        }
+        cost + self.crossing_count_all(boxes) as f64 * self.crossing_unit
+    }
+
+    fn incident_edges(&self, nodes: &[usize]) -> Vec<usize> {
+        let mut out = Vec::new();
+        for (ei, edge) in self.edges.iter().enumerate() {
+            if nodes.contains(&edge.u) || nodes.contains(&edge.v) {
+                out.push(ei);
+            }
+        }
+        out
+    }
+
+    fn affected_centers(&self, nodes: &[usize]) -> Vec<usize> {
+        let mut out = Vec::new();
+        for &u in nodes {
+            if !out.contains(&u) {
+                out.push(u);
+            }
+            for &v in &self.nbrs[u] {
+                if !out.contains(&v) {
+                    out.push(v);
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    fn local_cost(
+        &self,
+        boxes: &[Rect],
+        affected_edges: &[usize],
+        affected_centers: &[usize],
+    ) -> f64 {
+        let mut cost = 0.0;
+        for &ei in affected_edges {
+            cost += self.edge_cost(boxes, &self.edges[ei]);
+        }
+        for &u in affected_centers {
+            cost += self.symmetry_node_cost(boxes, u);
+        }
+        let mut crossings = 0i64;
+        for &ei in affected_edges {
+            let edge_i = &self.edges[ei];
+            if edge_i.u == edge_i.v {
+                continue;
+            }
+            let seg_i = self.edge_segment(boxes, edge_i);
+            for (ej, edge_j) in self.edges.iter().enumerate() {
+                if ej == ei
+                    || (affected_edges.binary_search(&ej).is_ok() && ej < ei)
+                    || edge_j.u == edge_j.v
+                    || Self::edges_share_endpoint(edge_i, edge_j)
+                {
+                    continue;
+                }
+                let seg_j = self.edge_segment(boxes, edge_j);
+                if proper_cross(seg_i.0, seg_i.1, seg_j.0, seg_j.1) {
+                    crossings += 1;
+                }
+            }
+        }
+        cost + crossings as f64 * self.crossing_unit
+    }
+
+    fn cross_candidates(
+        &self,
+        boxes: &[Rect],
+        i: usize,
+        temp: f64,
+        sized: bool,
+        jitter_rng: &mut Lcg48,
+        placement_rng: &mut Lcg48,
+    ) -> Vec<f64> {
+        let neighbors = &self.nbrs[i];
+        if neighbors.is_empty() {
+            return Vec::new();
+        }
+        let old = boxes[i];
+        let extent = self.cross_extent(&old);
+        let old_cross = self.cross_center(&old);
+        let mut neighbor_values: Vec<f64> = neighbors
+            .iter()
+            .map(|&w| self.cross_center(&boxes[w]))
+            .collect();
+        let median = median_of(&mut neighbor_values);
+        let jitter_amp = temp * if sized { extent } else { self.cell_unit };
+        let jitter = -jitter_amp + jitter_rng.next_f64() * (2.0 * jitter_amp);
+        // Sibling order defines the rank gap in which i may reposition
+        // without changing sibling order or overlapping existing neighbours.
+        let mut siblings: Vec<usize> = (0..boxes.len())
+            .filter(|&j| j != i && self.ranks[j] == self.ranks[i])
+            .collect();
+        siblings.sort_by(|&a, &b| {
+            self.cross_center(&boxes[a])
+                .total_cmp(&self.cross_center(&boxes[b]))
+                .then_with(|| a.cmp(&b))
+        });
+        let slot = siblings.partition_point(|&j| {
+            self.cross_center(&boxes[j]) < old_cross - EPS
+                || ((self.cross_center(&boxes[j]) - old_cross).abs() <= EPS && j < i)
+        });
+        let prev_sib = slot
+            .checked_sub(1)
+            .and_then(|idx| siblings.get(idx).copied());
+        let next_sib = siblings.get(slot).copied();
+        let lo = prev_sib.map(|p| self.cross_end(&boxes[p]) + NODE_GAP + extent / 2.0);
+        let hi = next_sib.map(|n| self.cross_start(&boxes[n]) - NODE_GAP - extent / 2.0);
+        let clamp_slot = |x: f64| -> f64 {
+            let mut v = x;
+            if let Some(l) = lo {
+                v = v.max(l);
+            }
+            if let Some(h) = hi {
+                v = v.min(h);
+            }
+            v
+        };
+        let mut raw: Vec<f64> = vec![
+            old_cross,
+            median,
+            median + jitter,
+            median - self.cell_unit,
+            median + self.cell_unit,
+            old_cross - self.cell_unit,
+            old_cross + self.cell_unit,
+        ];
+        for &w in neighbors {
+            raw.push(self.cross_center(&boxes[w]));
+        }
+        if let (Some(l), Some(h)) = (lo, hi) {
+            if l <= h + EPS {
+                raw.push((l + h) / 2.0);
+            }
+        }
+        let mut candidates: Vec<f64> = Vec::with_capacity(raw.len());
+        for value in raw {
+            let value = clamp_slot(value);
+            if value.is_finite() && candidates.iter().all(|c| (c - value).abs() > 1e-6) {
+                candidates.push(value);
+            }
+        }
+        shuffle_fisher_yates(&mut candidates, placement_rng);
+        candidates
+    }
+}
+
+struct OptimizerRun<'a> {
+    opt: PlacementOptimizer<'a>,
+    boxes: Vec<Rect>,
+    current_cost: f64,
+    best_boxes: Vec<Rect>,
+    best_cost: f64,
+}
+
+impl<'a> OptimizerRun<'a> {
+    fn new(
+        boxes: &[Rect],
+        specs: &'a [NodeSpec],
+        edges: &'a [EdgeSpec],
+        direction: Direction,
+        ranks: &[usize],
+    ) -> Self {
+        let opt = PlacementOptimizer::new(specs, edges, direction, ranks, boxes);
+        let current_cost = opt.global_cost(boxes);
+        Self {
+            opt,
+            boxes: boxes.to_vec(),
+            current_cost,
+            best_boxes: boxes.to_vec(),
+            best_cost: current_cost,
+        }
+    }
+
+    fn note_best(&mut self) {
+        if self.current_cost + EPS < self.best_cost {
+            self.best_cost = self.current_cost;
+            self.best_boxes = self.boxes.clone();
+        }
+    }
+
+    fn accept_delta(&self, delta: f64, temp: f64, rng: &mut Lcg48) -> bool {
+        if delta < -EPS {
+            return true;
+        }
+        if delta <= EPS || temp <= EPS {
+            return false;
+        }
+        let energy = temp * self.opt.cell_unit;
+        if energy <= EPS {
+            return false;
+        }
+        let probability = (-delta / energy).exp();
+        rng.next_f64() < probability
+    }
+
+    fn optimize_pass(
+        &mut self,
+        temp: f64,
+        sized: bool,
+        placement_rng: &mut Lcg48,
+        jitter_rng: &mut Lcg48,
+    ) -> bool {
+        let n = self.boxes.len();
+        let mut order: Vec<usize> = (0..n).collect();
+        shuffle_fisher_yates(&mut order, placement_rng);
+        let mut changed = false;
+        for i in order {
+            if self.opt.nbrs[i].is_empty() {
+                continue;
+            }
+            let candidates =
+                self.opt
+                    .cross_candidates(&self.boxes, i, temp, sized, jitter_rng, placement_rng);
+            if candidates.is_empty() {
+                continue;
+            }
+            let affected_edges = self.opt.incident_edges(&[i]);
+            let affected_centers = self.opt.affected_centers(&[i]);
+            let old_local = self
+                .opt
+                .local_cost(&self.boxes, &affected_edges, &affected_centers);
+            let old_box = self.boxes[i];
+            let mut best: Option<(f64, Rect)> = None;
+            for cross in candidates {
+                let cand = self.opt.rect_with_cross(&old_box, cross);
+                if !self.opt.node_valid(&self.boxes, i, cand) {
+                    continue;
+                }
+                if (cand.x - old_box.x).abs() <= 1e-9 && (cand.y - old_box.y).abs() <= 1e-9 {
+                    continue;
+                }
+                self.boxes[i] = cand;
+                let new_local =
+                    self.opt
+                        .local_cost(&self.boxes, &affected_edges, &affected_centers);
+                self.boxes[i] = old_box;
+                if best.is_none_or(|(c, _)| new_local < c - EPS) {
+                    best = Some((new_local, cand));
+                }
+            }
+            let mut moved = false;
+            if let Some((new_local, cand)) = best {
+                let delta = new_local - old_local;
+                if self.accept_delta(delta, temp, placement_rng) {
+                    self.boxes[i] = cand;
+                    self.current_cost += delta;
+                    self.note_best();
+                    changed = true;
+                    moved = true;
+                }
+            }
+            if !moved && self.try_swap(i, temp, placement_rng) {
+                changed = true;
+                moved = true;
+            }
+            if !moved && sized && self.try_transpose(i, temp, placement_rng) {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn try_swap(&mut self, i: usize, temp: f64, rng: &mut Lcg48) -> bool {
+        let ci = self.opt.cross_center(&self.boxes[i]);
+        let center = (self.boxes[i].cx(), self.boxes[i].cy());
+        let mut candidates: Vec<usize> = (0..self.boxes.len())
+            .filter(|&j| j != i && self.opt.ranks[j] == self.opt.ranks[i])
+            .collect();
+        candidates.sort_by(|&a, &b| {
+            let da =
+                (self.boxes[a].cx() - center.0).powi(2) + (self.boxes[a].cy() - center.1).powi(2);
+            let db =
+                (self.boxes[b].cx() - center.0).powi(2) + (self.boxes[b].cy() - center.1).powi(2);
+            da.total_cmp(&db).then_with(|| a.cmp(&b))
+        });
+        candidates.truncate(OPT_SWAP_NEIGHBOURHOOD);
+        let mut best: Option<(f64, usize, Rect, Rect)> = None;
+        for j in candidates {
+            let cj = self.opt.cross_center(&self.boxes[j]);
+            let plain_i = self.opt.rect_with_cross(&self.boxes[i], cj);
+            let plain_j = self.opt.rect_with_cross(&self.boxes[j], ci);
+            let (ci_smart, cj_smart) = if ci <= cj {
+                (
+                    self.opt.cross_end(&self.boxes[j])
+                        - self.opt.cross_extent(&self.boxes[i]) / 2.0,
+                    self.opt.cross_start(&self.boxes[i])
+                        + self.opt.cross_extent(&self.boxes[j]) / 2.0,
+                )
+            } else {
+                (
+                    self.opt.cross_start(&self.boxes[j])
+                        + self.opt.cross_extent(&self.boxes[i]) / 2.0,
+                    self.opt.cross_end(&self.boxes[i])
+                        - self.opt.cross_extent(&self.boxes[j]) / 2.0,
+                )
+            };
+            let smart_i = self.opt.rect_with_cross(&self.boxes[i], ci_smart);
+            let smart_j = self.opt.rect_with_cross(&self.boxes[j], cj_smart);
+            let affected_edges = self.opt.incident_edges(&[i, j]);
+            let affected_centers = self.opt.affected_centers(&[i, j]);
+            let old_local = self
+                .opt
+                .local_cost(&self.boxes, &affected_edges, &affected_centers);
+            let old_i = self.boxes[i];
+            let old_j = self.boxes[j];
+            for (ni, nj) in [(plain_i, plain_j), (smart_i, smart_j)] {
+                if !self.opt.pair_valid(&self.boxes, &[(i, ni), (j, nj)]) {
+                    continue;
+                }
+                if (ni.x - old_i.x).abs() <= 1e-9
+                    && (ni.y - old_i.y).abs() <= 1e-9
+                    && (nj.x - old_j.x).abs() <= 1e-9
+                    && (nj.y - old_j.y).abs() <= 1e-9
+                {
+                    continue;
+                }
+                self.boxes[i] = ni;
+                self.boxes[j] = nj;
+                let new_local =
+                    self.opt
+                        .local_cost(&self.boxes, &affected_edges, &affected_centers);
+                self.boxes[i] = old_i;
+                self.boxes[j] = old_j;
+                let delta = new_local - old_local;
+                if best.is_none_or(|(c, _, _, _)| delta < c - EPS) {
+                    best = Some((delta, j, ni, nj));
+                }
+            }
+        }
+        if let Some((delta, j, ni, nj)) = best {
+            if self.accept_delta(delta, temp, rng) {
+                self.boxes[i] = ni;
+                self.boxes[j] = nj;
+                self.current_cost += delta;
+                self.note_best();
+                return true;
+            }
+        }
+        false
+    }
+
+    fn try_transpose(&mut self, i: usize, temp: f64, rng: &mut Lcg48) -> bool {
+        let ci = self.opt.cross_center(&self.boxes[i]);
+        let center = (self.boxes[i].cx(), self.boxes[i].cy());
+        let mut candidates: Vec<usize> = self.opt.nbrs[i]
+            .iter()
+            .copied()
+            .filter(|&j| j != i && self.opt.ranks[j].abs_diff(self.opt.ranks[i]) == 1)
+            .collect();
+        if candidates.is_empty() {
+            return false;
+        }
+        candidates.sort_by(|&a, &b| {
+            let da =
+                (self.boxes[a].cx() - center.0).powi(2) + (self.boxes[a].cy() - center.1).powi(2);
+            let db =
+                (self.boxes[b].cx() - center.0).powi(2) + (self.boxes[b].cy() - center.1).powi(2);
+            da.total_cmp(&db).then_with(|| a.cmp(&b))
+        });
+        candidates.truncate(OPT_SWAP_NEIGHBOURHOOD);
+        let mut best: Option<(f64, usize, Rect, Rect)> = None;
+        for j in candidates {
+            let cj = self.opt.cross_center(&self.boxes[j]);
+            let ni = self.opt.rect_with_cross(&self.boxes[i], cj);
+            let nj = self.opt.rect_with_cross(&self.boxes[j], ci);
+            if !self.opt.pair_valid(&self.boxes, &[(i, ni), (j, nj)]) {
+                continue;
+            }
+            let old_i = self.boxes[i];
+            let old_j = self.boxes[j];
+            if (ni.x - old_i.x).abs() <= 1e-9
+                && (ni.y - old_i.y).abs() <= 1e-9
+                && (nj.x - old_j.x).abs() <= 1e-9
+                && (nj.y - old_j.y).abs() <= 1e-9
+            {
+                continue;
+            }
+            let affected_edges = self.opt.incident_edges(&[i, j]);
+            let affected_centers = self.opt.affected_centers(&[i, j]);
+            let old_local = self
+                .opt
+                .local_cost(&self.boxes, &affected_edges, &affected_centers);
+            self.boxes[i] = ni;
+            self.boxes[j] = nj;
+            let new_local = self
+                .opt
+                .local_cost(&self.boxes, &affected_edges, &affected_centers);
+            self.boxes[i] = old_i;
+            self.boxes[j] = old_j;
+            let delta = new_local - old_local;
+            if best.is_none_or(|(c, _, _, _)| delta < c - EPS) {
+                best = Some((delta, j, ni, nj));
+            }
+        }
+        if let Some((delta, j, ni, nj)) = best {
+            if self.accept_delta(delta, temp, rng) {
+                self.boxes[i] = ni;
+                self.boxes[j] = nj;
+                self.current_cost += delta;
+                self.note_best();
+                return true;
+            }
+        }
+        false
+    }
+
+    fn compact(
+        &mut self,
+        axis_vertical: bool,
+        factor: f64,
+        include_sizes: bool,
+        transition: bool,
+        rng: &mut Lcg48,
+    ) -> bool {
+        let _ = include_sizes;
+        if self.boxes.is_empty() || !factor.is_finite() || factor <= 0.0 {
+            return false;
+        }
+        let factor = factor.max(1.0);
+        // Consume the independent compaction stream for deterministic sweep
+        // tie breaking (the geometric sweep below is otherwise order-stable).
+        let _sweep_draw = rng.next_f64();
+        let flow_axis = self.opt.flow_vertical == axis_vertical;
+        let mut next = self.boxes.clone();
+        let rank_count = self.opt.rank_cross_anchor.len();
+        let mut groups: Vec<Vec<usize>> = vec![Vec::new(); rank_count];
+        for (u, &r) in self.opt.ranks.iter().enumerate() {
+            if r < rank_count {
+                groups[r].push(u);
+            }
+        }
+        if flow_axis {
+            let axis_start = |b: &Rect| if axis_vertical { b.y } else { b.x };
+            let axis_end = |b: &Rect| if axis_vertical { b.bottom() } else { b.right() };
+            let mut bands: Vec<(usize, f64, f64)> = Vec::new();
+            for (r, group) in groups.iter().enumerate() {
+                if group.is_empty() {
+                    continue;
+                }
+                let start = group
+                    .iter()
+                    .map(|&u| axis_start(&next[u]))
+                    .fold(f64::INFINITY, f64::min);
+                let end = group
+                    .iter()
+                    .map(|&u| axis_end(&next[u]))
+                    .fold(f64::NEG_INFINITY, f64::max);
+                bands.push((r, start, end));
+            }
+            bands.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+            let min_gap = CONNECTED_NODE_GAP;
+            let mut prev_end: Option<f64> = None;
+            for (r, start, mut end) in bands {
+                if let Some(prev) = prev_end {
+                    let target = prev + min_gap * factor;
+                    let shift = if transition {
+                        if start < target - EPS {
+                            target - start
+                        } else {
+                            0.0
+                        }
+                    } else if start > target + EPS {
+                        target - start
+                    } else {
+                        0.0
+                    };
+                    if shift.abs() > EPS {
+                        for &u in &groups[r] {
+                            if axis_vertical {
+                                next[u].y += shift;
+                            } else {
+                                next[u].x += shift;
+                            }
+                        }
+                        end += shift;
+                    }
+                }
+                prev_end = Some(end);
+            }
+        } else {
+            let min_gap = NODE_GAP;
+            let cross_coord = |b: &Rect| if axis_vertical { b.y } else { b.x };
+            let cross_size = |b: &Rect| if axis_vertical { b.h } else { b.w };
+            for group in &groups {
+                if group.len() < 2 {
+                    continue;
+                }
+                let mut ordered = group.clone();
+                ordered.sort_by(|&a, &b| {
+                    cross_coord(&next[a])
+                        .total_cmp(&cross_coord(&next[b]))
+                        .then_with(|| a.cmp(&b))
+                });
+                let mut prev_edge: Option<f64> = None;
+                for &u in &ordered {
+                    let old_start = cross_coord(&next[u]);
+                    let size = cross_size(&next[u]);
+                    let mut new_start = old_start;
+                    if let Some(prev) = prev_edge {
+                        if transition {
+                            let desired = prev + min_gap * factor;
+                            if old_start < desired - EPS {
+                                new_start = desired;
+                            }
+                        } else {
+                            let desired = prev + min_gap * factor;
+                            if old_start > desired + EPS {
+                                new_start = desired;
+                            }
+                        }
+                    }
+                    let delta = new_start - old_start;
+                    if delta.abs() > EPS {
+                        if axis_vertical {
+                            next[u].y += delta;
+                        } else {
+                            next[u].x += delta;
+                        }
+                    }
+                    prev_edge = Some(new_start + size);
+                }
+                // Recenter the rank around its original cross anchor so
+                // compaction preserves sibling symmetry and centering.
+                let r = self.opt.ranks[group[0]];
+                let anchor = self.opt.rank_cross_anchor[r];
+                let mean = group
+                    .iter()
+                    .map(|&u| {
+                        if axis_vertical {
+                            next[u].cy()
+                        } else {
+                            next[u].cx()
+                        }
+                    })
+                    .sum::<f64>()
+                    / group.len() as f64;
+                let shift = anchor - mean;
+                if shift.abs() > EPS {
+                    for &u in group {
+                        if axis_vertical {
+                            next[u].y += shift;
+                        } else {
+                            next[u].x += shift;
+                        }
+                    }
+                }
+            }
+        }
+        if !self.opt.all_valid(&next) {
+            return false;
+        }
+        let changed = next
+            .iter()
+            .zip(&self.boxes)
+            .any(|(a, b)| (a.x - b.x).abs() > 1e-6 || (a.y - b.y).abs() > 1e-6);
+        if !changed {
+            return false;
+        }
+        self.boxes = next;
+        self.current_cost = self.opt.global_cost(&self.boxes);
+        self.note_best();
+        true
+    }
+
+    fn run(&mut self, seed: i64) -> Vec<Rect> {
+        let n = self.boxes.len();
+        if n <= 1 || self.opt.edges.is_empty() {
+            return self.best_boxes.clone();
+        }
+        let passes = (OPT_NODE_PLACEMENT_ITERATIONS * (n as f64).sqrt()).ceil() as usize;
+        let passes = passes.max(2);
+        let mut temp = 2.0 * (n as f64).sqrt();
+        let mut cooling = (OPT_FINAL_TEMPERATURE / temp).powf(1.0 / passes as f64);
+        let mut placement_rng = Lcg48::new(derive_stream_seed(seed, STREAM_PLACEMENT));
+        let mut compaction_rng = Lcg48::new(derive_stream_seed(seed, STREAM_COMPACTION));
+        let mut jitter_rng = Lcg48::new(derive_stream_seed(seed, STREAM_JITTER));
+        let sizeless_passes = passes / 2;
+        let mut axis_vertical = false;
+        for i in 0..sizeless_passes {
+            self.optimize_pass(temp, false, &mut placement_rng, &mut jitter_rng);
+            if i % OPT_COMPACTION_ITERATION == 0 {
+                self.compact(
+                    axis_vertical,
+                    OPT_COMPACTION_FACTOR,
+                    false,
+                    false,
+                    &mut compaction_rng,
+                );
+                axis_vertical = !axis_vertical;
+            }
+            temp *= cooling;
+        }
+        // Transition compactions inflate along both axes before the sized
+        // phase, exactly as placeNodesOrthogonally does.
+        self.compact(
+            false,
+            OPT_COMPACTION_FACTOR,
+            true,
+            true,
+            &mut compaction_rng,
+        );
+        self.compact(true, OPT_COMPACTION_FACTOR, true, true, &mut compaction_rng);
+        let first_sized = passes / 2 + 1;
+        let mut end_sized = passes;
+        let edge_count = self.opt.edges.len();
+        if edge_count > 0
+            && end_sized.saturating_sub(first_sized) > OPT_MAX_SIZED_PHASE_WORK / (2 * edge_count)
+        {
+            let sized_passes = (OPT_MAX_SIZED_PHASE_WORK / (2 * edge_count)).max(1);
+            end_sized = first_sized + sized_passes;
+            cooling = (OPT_FINAL_TEMPERATURE / temp).powf(1.0 / sized_passes as f64);
+        }
+        let mut quiet_passes = 0usize;
+        for i in first_sized..end_sized {
+            let changed = self.optimize_pass(temp, true, &mut placement_rng, &mut jitter_rng);
+            if changed {
+                quiet_passes = 0;
+            } else {
+                quiet_passes += 1;
+                if quiet_passes >= OPT_MAX_QUIET_SIZED_PASSES {
+                    break;
+                }
+            }
+            if i % OPT_COMPACTION_ITERATION == 0 {
+                let vi = if end_sized < passes {
+                    first_sized
+                        + (i - first_sized) * (passes - first_sized) / (end_sized - first_sized)
+                } else {
+                    i
+                };
+                let factor = (1.0
+                    + 2.0 * (passes as f64 - vi as f64 - 30.0) / (0.5 * passes as f64))
+                    .max(1.0);
+                self.compact(axis_vertical, factor, true, false, &mut compaction_rng);
+                axis_vertical = !axis_vertical;
+            }
+            temp *= cooling;
+        }
+        self.compact(false, 1.0, true, false, &mut compaction_rng);
+        self.compact(true, 1.0, true, false, &mut compaction_rng);
+        for _ in 0..OPT_FINAL_POLISH_PASSES {
+            if !self.optimize_pass(0.0, true, &mut placement_rng, &mut jitter_rng) {
+                break;
+            }
+        }
+        self.best_boxes.clone()
+    }
+}
+
+fn optimize_placement(
+    boxes: &[Rect],
+    specs: &[NodeSpec],
+    edges: &[EdgeSpec],
+    direction: Direction,
+    ranks: &[usize],
+    seed: i64,
+) -> Vec<Rect> {
+    if boxes.len() <= 1 || edges.is_empty() {
+        return boxes.to_vec();
+    }
+    let mut run = OptimizerRun::new(boxes, specs, edges, direction, ranks);
+    let result = run.run(seed);
+    if result.len() == boxes.len() && result.iter().all(PlacementOptimizer::rect_sane) {
+        result
+    } else {
+        boxes.to_vec()
     }
 }
 
@@ -1272,5 +2410,114 @@ fn score_candidate(
         penalty,
         area,
         skew,
+    }
+}
+
+#[cfg(test)]
+mod optimizer_tests {
+    use super::*;
+
+    #[test]
+    fn compaction_preserves_sibling_order_rank_order_and_ranks() {
+        let specs = vec![NodeSpec { w: 54.0, h: 36.0 }; 4];
+        let edges: Vec<EdgeSpec> = Vec::new();
+        let ranks = vec![0usize, 0, 1, 1];
+        let boxes = vec![
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 54.0,
+                h: 36.0,
+            },
+            Rect {
+                x: 300.0,
+                y: 0.0,
+                w: 54.0,
+                h: 36.0,
+            },
+            Rect {
+                x: 0.0,
+                y: 400.0,
+                w: 54.0,
+                h: 36.0,
+            },
+            Rect {
+                x: 300.0,
+                y: 400.0,
+                w: 54.0,
+                h: 36.0,
+            },
+        ];
+        let mut rng = Lcg48::new(7);
+        let mut run = OptimizerRun::new(&boxes, &specs, &edges, Direction::Down, &ranks);
+        assert!(run.compact(false, 1.0, true, false, &mut rng));
+        let after_cross = run.boxes.clone();
+        for (left, right) in [(0, 1), (2, 3)] {
+            assert!(after_cross[left].cx() < after_cross[right].cx());
+            assert!(after_cross[left].right() + NODE_GAP <= after_cross[right].x + EPS);
+            assert!((after_cross[left].cy() - after_cross[right].cy()).abs() < EPS);
+        }
+        assert!(run.compact(true, 1.0, true, false, &mut rng));
+        let after_flow = run.boxes.clone();
+        assert_eq!(after_flow[0].cy(), after_flow[1].cy());
+        assert_eq!(after_flow[2].cy(), after_flow[3].cy());
+        assert!(after_flow[0].cy() < after_flow[2].cy());
+        assert!(after_flow[0].bottom() + CONNECTED_NODE_GAP <= after_flow[2].y + EPS);
+        assert!(after_flow[0].cx() < after_flow[1].cx());
+        assert!(after_flow[2].cx() < after_flow[3].cx());
+    }
+
+    #[test]
+    fn optimizer_result_never_worsens_placement_objective_or_overlaps() {
+        let specs = vec![NodeSpec { w: 54.0, h: 36.0 }; 5];
+        let ranks = vec![0usize, 1, 1, 2, 3];
+        let edges: Vec<EdgeSpec> = [(0, 1), (0, 2), (1, 3), (3, 4)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (u, v))| EdgeSpec {
+                global: i,
+                u,
+                v,
+                label: None,
+            })
+            .collect();
+        let boxes = vec![
+            Rect {
+                x: 37.0,
+                y: 0.0,
+                w: 54.0,
+                h: 36.0,
+            },
+            Rect {
+                x: 0.0,
+                y: 96.0,
+                w: 54.0,
+                h: 36.0,
+            },
+            Rect {
+                x: 74.0,
+                y: 96.0,
+                w: 54.0,
+                h: 36.0,
+            },
+            Rect {
+                x: 37.0,
+                y: 192.0,
+                w: 54.0,
+                h: 36.0,
+            },
+            Rect {
+                x: 37.0,
+                y: 288.0,
+                w: 54.0,
+                h: 36.0,
+            },
+        ];
+        let opt = PlacementOptimizer::new(&specs, &edges, Direction::Down, &ranks, &boxes);
+        let before = opt.global_cost(&boxes);
+        let result = optimize_placement(&boxes, &specs, &edges, Direction::Down, &ranks, 1);
+        let after = opt.global_cost(&result);
+        assert!(after <= before + EPS, "objective {after} > {before}");
+        assert!(opt.all_valid(&result));
     }
 }

@@ -270,20 +270,32 @@ fn tala_layout_is_deterministic() {
 
 #[test]
 fn seeds_differ_and_lower_score_selected() {
-    // On this asymmetric branch graph seed 1 routes with fewer bends than
-    // seed 2; a multi-seed run must publish the better candidate.
+    // Distinct seed streams still produce distinct placements.  The placement
+    // optimizer improves seed 2's candidate to tie seed 1's penalty (was 8
+    // bends before the optimizer, now 6); exact ties favour the later seed.
     let template = "digraph G { \"tala-seeds\"=\"SEEDS\"; a -> b; a -> c; a -> d; b [label=\"bbbbbbbb\"]; c -> f; b -> f; d -> g; f -> g }";
     let s1 = run(&template.replace("SEEDS", "1"));
     let s2 = run(&template.replace("SEEDS", "2"));
     assert_diff_positions(&s1, &s2);
     let p1 = recompute_penalty(&s1);
     let p2 = recompute_penalty(&s2);
-    assert!(p1 < p2, "seed1 penalty {p1} should beat seed2 {p2}");
-    let chosen = run(&template.replace("SEEDS", "2,1"));
-    assert_same_positions(&chosen, &s1);
-    let chosen_penalty = recompute_penalty(&chosen);
-    assert_eq!(chosen_penalty, p1);
-    assert!(chosen_penalty <= p2);
+    assert!(p1 <= p2, "seed1 penalty {p1} should not exceed seed2 {p2}");
+    let chosen_tie = run(&template.replace("SEEDS", "2,1"));
+    assert_same_positions(&chosen_tie, &s1);
+    assert_eq!(recompute_penalty(&chosen_tie), p1);
+
+    // On a graph where optimized candidates still differ, the lower-score
+    // candidate wins regardless of configured order.
+    let lower = "digraph G { \"tala-seeds\"=\"SEEDS\"; a -> b; a -> c; b -> d; c -> e; d -> f; e -> f; a -> g; g -> h }";
+    let l1 = run(&lower.replace("SEEDS", "1"));
+    let l2 = run(&lower.replace("SEEDS", "2"));
+    assert_diff_positions(&l1, &l2);
+    let pl1 = recompute_penalty(&l1);
+    let pl2 = recompute_penalty(&l2);
+    assert!(pl2 < pl1, "seed2 penalty {pl2} should beat seed1 {pl1}");
+    let chosen = run(&lower.replace("SEEDS", "1,2"));
+    assert_same_positions(&chosen, &l2);
+    assert_eq!(recompute_penalty(&chosen), pl2);
 }
 
 #[test]
@@ -487,4 +499,267 @@ fn cli_renders_tala_svg() {
     );
     let svg = String::from_utf8_lossy(&out.stdout);
     assert!(svg.contains("<svg"), "expected SVG output");
+}
+
+fn box_gap(a: (Pt, Pt), b: (Pt, Pt)) -> f64 {
+    let dx = if a.1.0 < b.0.0 {
+        b.0.0 - a.1.0
+    } else if b.1.0 < a.0.0 {
+        a.0.0 - b.1.0
+    } else {
+        0.0
+    };
+    let dy = if a.1.1 < b.0.1 {
+        b.0.1 - a.1.1
+    } else if b.1.1 < a.0.1 {
+        a.0.1 - b.1.1
+    } else {
+        0.0
+    };
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn proper_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
+    let opp = |x: f64, y: f64| (x > 1e-7 && y < -1e-7) || (x < -1e-7 && y > 1e-7);
+    let o1 = orientation(a, b, c);
+    let o2 = orientation(a, b, d);
+    let o3 = orientation(c, d, a);
+    let o4 = orientation(c, d, b);
+    opp(o1, o2) && opp(o3, o4)
+}
+
+/// Placement-proxy objective used to compare optimized geometry with an
+/// analytically reconstructed unoptimized baseline: edge boundary length,
+/// one turn-unit per cross-axis-misaligned edge, and straight-line crossings.
+fn placement_proxy(boxes: &[(usize, (Pt, Pt))], g: &Graph) -> f64 {
+    let mut map = BTreeMap::new();
+    for &(id, bb) in boxes {
+        map.insert(id, bb);
+    }
+    let centers: Vec<Pt> = (0..map.len())
+        .map(|id| {
+            let bb = map[&id];
+            ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0)
+        })
+        .collect();
+    let mut cost = 0.0;
+    for edge in &g.edges {
+        let a = map[&edge.tail];
+        let b = map[&edge.head];
+        if edge.tail != edge.head {
+            cost += box_gap(a, b);
+        }
+        if edge.tail != edge.head && (centers[edge.tail].0 - centers[edge.head].0).abs() > 0.5 {
+            cost += 60.0;
+        }
+    }
+    for i in 0..g.edges.len() {
+        let ei = &g.edges[i];
+        if ei.tail == ei.head {
+            continue;
+        }
+        for j in i + 1..g.edges.len() {
+            let ej = &g.edges[j];
+            if ej.tail == ej.head
+                || ej.tail == ei.tail
+                || ej.tail == ei.head
+                || ej.head == ei.tail
+                || ej.head == ei.head
+            {
+                continue;
+            }
+            if proper_cross(
+                centers[ei.tail],
+                centers[ei.head],
+                centers[ej.tail],
+                centers[ej.head],
+            ) {
+                cost += 60.0;
+            }
+        }
+    }
+    cost
+}
+
+/// Unoptimized baseline placement of `a -> b/c`, `b -> d -> e`: every rank is
+/// centred independently at cross 0 with NodeGap=20 and ConnectedNodeGap=60.
+fn analytic_baseline_boxes(g: &Graph, names: &[&str]) -> Vec<(usize, (Pt, Pt))> {
+    let mut ids = BTreeMap::new();
+    let mut dims = BTreeMap::new();
+    for (id, node) in g.iter_nodes() {
+        ids.insert(node.name.clone(), id);
+        let bb = g.layout.node_geom[id].expect("node geometry").bb;
+        dims.insert(node.name.clone(), (bb.1.0 - bb.0.0, bb.1.1 - bb.0.1));
+    }
+    let gap = 20.0;
+    let flow_gap = 60.0;
+    let rank_of = |name: &str| match name {
+        "a" => 0,
+        "b" | "c" => 1,
+        "d" => 2,
+        _ => 3,
+    };
+    let mut rank_height = [0.0f64; 4];
+    for &name in names {
+        let r = rank_of(name);
+        rank_height[r] = rank_height[r].max(dims[name].1);
+    }
+    let mut flow_center = [0.0f64; 4];
+    let mut cursor = 0.0;
+    for r in 0..4 {
+        flow_center[r] = cursor + rank_height[r] / 2.0;
+        cursor += rank_height[r] + flow_gap;
+    }
+    let (wb, wc) = (dims["b"].0, dims["c"].0);
+    let mut cross = BTreeMap::new();
+    cross.insert("a", 0.0);
+    cross.insert("b", -(wc + gap) / 2.0);
+    cross.insert("c", (wb + gap) / 2.0);
+    cross.insert("d", 0.0);
+    cross.insert("e", 0.0);
+    names
+        .iter()
+        .map(|&name| {
+            let (w, h) = dims[name];
+            let r = rank_of(name);
+            let cx = cross[name];
+            let cy = flow_center[r];
+            let id = ids[name];
+            (
+                id,
+                ((cx - w / 2.0, cy - h / 2.0), (cx + w / 2.0, cy + h / 2.0)),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn optimizer_improves_multirank_placement_objective() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; a -> b; a -> c; b -> d; d -> e }");
+    let optimized = node_boxes(&g);
+    let names = ["a", "b", "c", "d", "e"];
+    let baseline = analytic_baseline_boxes(&g, &names);
+    let baseline_cost = placement_proxy(&baseline, &g);
+    let optimized_cost = placement_proxy(&optimized, &g);
+    assert!(
+        optimized_cost < baseline_cost - 1e-6,
+        "optimizer objective {optimized_cost} should improve baseline {baseline_cost}"
+    );
+    // The chain branch aligns b -> d -> e into straight orthogonal routes.
+    let cf = centers(&g);
+    assert!((cf["d"].0 - cf["b"].0).abs() < 1e-6);
+    assert!((cf["e"].0 - cf["d"].0).abs() < 1e-6);
+    for ei in 2..4 {
+        let pts = route_vertices(&g, ei);
+        assert_eq!(pts.len(), 2, "aligned chain edge {ei} should be straight");
+    }
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn optimizer_keeps_boxes_clear_and_routes_orthogonal() {
+    let sources = [
+        "digraph G { \"tala-seeds\"=\"1\"; a -> b; a -> c; b -> d; d -> e; a [label=\"wide node\"] }",
+        "digraph G { direction=right; \"tala-seeds\"=\"1\"; a -> b; a -> c; b -> d; d -> e }",
+        "digraph G { \"tala-seeds\"=\"1,2,3\"; a -> b; a -> c; a -> d; b [label=\"bbbbbbbb\"]; c -> f; b -> f; d -> g; f -> g }",
+    ];
+    for source in sources {
+        let g = run(source);
+        let boxes = node_boxes(&g);
+        for i in 0..boxes.len() {
+            for &(id_b, bb_b) in &boxes[i + 1..] {
+                assert!(
+                    !boxes_overlap(boxes[i].1, bb_b),
+                    "nodes {} and {} overlap: {:?} {bb_b:?}",
+                    boxes[i].0,
+                    id_b,
+                    boxes[i].1
+                );
+            }
+        }
+        check_routes_orthogonal_and_clear(&g);
+    }
+}
+
+#[test]
+fn optimizer_is_deterministic_across_runs() {
+    let source = "digraph G { \"tala-seeds\"=\"1,2,3\"; a -> b; a -> c; a -> d; b [label=\"wide label\"]; c -> f; b -> f; d -> g; f -> g; e -> h }";
+    let a = run(source);
+    let b = run(source);
+    assert_same_positions(&a, &b);
+    for ei in 0..a.edges.len() {
+        let (va, vb) = (route_vertices(&a, ei), route_vertices(&b, ei));
+        assert_eq!(va.len(), vb.len());
+        for (pa, pb) in va.iter().zip(vb.iter()) {
+            assert!((pa.0 - pb.0).abs() < 1e-6 && (pa.1 - pb.1).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn optimizer_seed_streams_can_differ() {
+    let template = "digraph G { direction=right; \"tala-seeds\"=\"SEEDS\"; a -> b; a -> c; a -> d; b -> e; c -> e; d -> f; e -> f }";
+    let seed1 = run(&template.replace("SEEDS", "1"));
+    let seed2 = run(&template.replace("SEEDS", "2"));
+    let seed3 = run(&template.replace("SEEDS", "3"));
+    assert_diff_positions(&seed1, &seed2);
+    assert_diff_positions(&seed1, &seed3);
+}
+
+#[test]
+fn optimizer_preserves_rank_order_and_alignment() {
+    let g =
+        run("digraph G { \"tala-seeds\"=\"1\"; a -> b; a -> c; b -> d; c -> d; b -> e; e -> f }");
+    let c = centers(&g);
+    // Rank rows remain ordered and aligned after optimization/compaction.
+    assert!(c["a"].1 > c["b"].1 && c["b"].1 > c["d"].1 && c["d"].1 > c["f"].1);
+    assert!((c["b"].1 - c["c"].1).abs() < 1e-6);
+    assert!((c["d"].1 - c["e"].1).abs() < 1e-6);
+    let boxes = node_boxes(&g);
+    for i in 0..boxes.len() {
+        for &(_, bb_b) in &boxes[i + 1..] {
+            assert!(!boxes_overlap(boxes[i].1, bb_b));
+        }
+    }
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn optimizer_bounds_work_on_larger_graph() {
+    let mut source = String::from("digraph G { \"tala-seeds\"=\"1\";");
+    for i in 0..30 {
+        source.push_str(&format!("n{i};"));
+    }
+    for i in 0..30 {
+        if i + 1 < 30 {
+            source.push_str(&format!("n{i} -> n{};", i + 1));
+        }
+        if i + 2 < 30 && i % 3 != 0 {
+            source.push_str(&format!("n{i} -> n{};", i + 2));
+        }
+        if i + 5 < 30 && i % 4 == 0 {
+            source.push_str(&format!("n{i} -> n{};", i + 5));
+        }
+    }
+    source.push('}');
+    let start = std::time::Instant::now();
+    let g = run(&source);
+    let elapsed = start.elapsed();
+    assert_eq!(g.iter_nodes().count(), 30);
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "30-node TALA optimization/routing took {elapsed:?}"
+    );
+    let _ = centers(&g);
+    let boxes = node_boxes(&g);
+    for i in 0..boxes.len() {
+        let bb = boxes[i].1;
+        assert!(
+            bb.0.0.is_finite() && bb.0.1.is_finite() && bb.1.0.is_finite() && bb.1.1.is_finite()
+        );
+        for &(_, bb_b) in &boxes[i + 1..] {
+            assert!(!boxes_overlap(bb, bb_b));
+        }
+    }
+    check_routes_orthogonal_and_clear(&g);
 }
