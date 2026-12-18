@@ -155,6 +155,66 @@
 //!    shared by two sibling clusters is rejected; edge labels use the existing
 //!    node-box label model (cluster boxes are not label obstacles).
 //!
+//! 9. Nested layout hints (P7, `tala-nested-hints`, d2 nestedhints/TALA nested
+//!    hierarchy): cluster subgraphs marked `tala-hint-rigid`, `tala-hint-reuse`,
+//!    or carrying `tala-hint-width`/`tala-hint-height` (points; `width`/`height`
+//!    also accepted) are hint hosts.  Directives inherit through nested
+//!    clusters from root defaults `tala-hint-rigid`/`tala-hint-reuse`,
+//!    respecting `tala-hint-inherit=false`; sizes are explicit per cluster.
+//!    Direct members with standard node `pos` attrs supply deterministic child
+//!    anchors: a reuse-enabled leaf cluster places those nodes at their
+//!    anchored relative boxes and a rigid host box enforces its hinted minimum
+//!    size while containing the child layout (expanding only if content does
+//!    not fit).  Cross-host edges act as proxy edges; their cluster-boundary
+//!    waypoints aim through the target/source anchor fractions in the host box
+//!    when anchors are present.  Limitations: hints cover cluster subgraphs
+//!    (no graphviz node containers), sizes are minimums rather than shrinking
+//!    hosts, and anchors must cover every direct node of a childless cluster;
+//!    pipe/sequence extraction and detached-near placement are not ported.
+//!
+//! 10. Stateless board continuity/reuse (P7, `tala-continuity`,
+//!    `tala-export-previous`; d2 ContinueBoard/TweenResize): supplied previous
+//!    geometry is read from node `pos`/`tala-prev-pos` attrs (inches, y-up),
+//!    edge `tala-prev-route` attrs (points, y-up), cluster `tala-prev-box`
+//!    attrs (points, y-up), and optional graph metadata `tala-prev-seeds` /
+//!    `tala-prev-direction`.  When continuity is eligible and at least one
+//!    previous node box exists, surviving node boxes/routes are preserved
+//!    exactly (continuity layouts skip the scaffold's final translation so
+//!    add/remove edits keep absolute coordinates), new/surviving routes keep
+//!    prior polylines and eventually new edges/leaves are placed
+//!    deterministically adjacent to their host (or beyond the bounding box)
+//!    with collision checks; pinned nodes (`!` pos marker, `pin=true`,
+//!    `tala-pin=true`) keep their authored positions.  Cluster boxes reuse
+//!    `tala-prev-box` when it still contains members and expand by union
+//!    otherwise (nested clusters processed bottom-up).  Continuity declines
+//!    to ordinary layout when direction or seed settings differ from the
+//!    supplied previous metadata or when grid/sequence markers are authored
+//!    (`tala-grid`, `tala-sequence`, or `layout`/`tala-layout` = grid/sequence
+//!    on a graph/subgraph/node), mirroring d2's ordinary-layout fallbacks.
+//!    `tala-export-previous=true` writes normalized `pos`, `tala-prev-route`,
+//!    `tala-prev-box`, `tala-prev-direction` and `tala-prev-seeds` attrs after
+//!    layout for the next stateless call.  Limitations: no in-process layout
+//!    history cache, leaf-add placement is a single deterministic adjacent
+//!    search rather than d2's full port/corridor search, TweenResize does not
+//!    synthesize frame sequences or resize interpolation, and labels are
+//!    re-placed rather than geometrically versioned.
+//!
+//! 11. Talapaint visibility postprocess (P7, `tala-paint`; d2 talapaint
+//!    paint.go/visibility.go): deterministic paint classification parses
+//!    style flags (`filled`, `invis`), `fillcolor`/`color`/`fontcolor` alpha
+//!    (hex, named, transparent, colon gradients), `penwidth`, `opacity`,
+//!    `fillpattern`/`tala-fill-pattern`, image/icon non-body visuals and
+//!    enclosing cluster/root background fills.  Body-only unpainted objects,
+//!    camouflaged leaves whose fill/outline match a painted ancestor (no
+//!    incident edges), and fully hidden objects are ignored by a deterministic
+//!    visibility pass that replaces detouring visible-edge routes with shorter
+//!    orthogonal straight/L routes clear of remaining visible node boxes; all
+//!    node, cluster and ignored-edge geometry stays otherwise unchanged and
+//!    labels are recomputed when a route changes.  Limitations: graphviz has
+//!    no d2 theme/icon/SQL-table paint model, gradient parsing is simplified,
+//!    and the pass adjusts routes only (not placement, cluster boxes or label
+//!    obstacle sets).
+//!
 //! Honest deviations from full TALA (documented scope): the free 2D point-grid
 //! annealing optimizer is adapted to rank bands (nodes move along the cross
 //! axis; rank bands shift along flow axis during compaction), component packing
@@ -329,6 +389,141 @@ impl Direction {
     fn vertical(self) -> bool {
         matches!(self, Direction::Down | Direction::Up)
     }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Direction::Down => "down",
+            Direction::Up => "up",
+            Direction::Right => "right",
+            Direction::Left => "left",
+        }
+    }
+}
+
+fn parse_bool_attr(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "yes" | "1" | "on" => Some(true),
+        "false" | "no" | "0" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn graph_bool_attr(g: &Graph, name: &str) -> bool {
+    g.attr(&[], AttrCat::Graph, name)
+        .and_then(parse_bool_attr)
+        .unwrap_or(false)
+}
+
+fn explicit_graph_attr<'a>(g: &'a Graph, path: &[usize], name: &str) -> Option<&'a str> {
+    let sub = g.subgraph(path);
+    sub.attrs.graph.get(name).or_else(|| {
+        if path.is_empty() {
+            sub.attrs.own.get(name)
+        } else {
+            None
+        }
+    })
+}
+
+fn own_bool_attr(g: &Graph, path: &[usize], name: &str) -> Option<bool> {
+    explicit_graph_attr(g, path, name).and_then(parse_bool_attr)
+}
+
+fn node_bool_attr(g: &Graph, id: usize, name: &str) -> bool {
+    g.node(id)
+        .attrs
+        .get(name)
+        .and_then(parse_bool_attr)
+        .unwrap_or(false)
+}
+
+fn parse_f64_attr(raw: &str) -> Option<f64> {
+    let v = raw.trim().parse::<f64>().ok()?;
+    v.is_finite().then_some(v)
+}
+
+fn parse_numbers(raw: &str) -> Vec<f64> {
+    raw.split(|c: char| c == ',' || c.is_whitespace() || c == '!')
+        .filter_map(|part| part.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .collect()
+}
+
+fn parse_point_list(raw: &str) -> Vec<Pt> {
+    let values = parse_numbers(raw);
+    let mut pts = Vec::with_capacity(values.len() / 2);
+    let mut i = 0;
+    while i + 1 < values.len() {
+        pts.push((values[i], values[i + 1]));
+        i += 2;
+    }
+    pts
+}
+
+fn parse_node_prev_pos(g: &Graph, id: usize) -> Option<(Pt, bool)> {
+    let node = g.node(id);
+    let (raw, pinned) = if let Some(raw) = node.attrs.get("tala-prev-pos") {
+        (raw, raw.contains('!'))
+    } else if let Some(raw) = node.attrs.get("pos") {
+        (raw, raw.contains('!'))
+    } else {
+        return None;
+    };
+    let values = parse_numbers(raw);
+    if values.len() < 2 {
+        return None;
+    }
+    // Standard graphviz node positions are in inches (matching the neato
+    // scaffold's inputscale handling); pinned nodes carry the `!` marker or
+    // `pin=true`.
+    let pin = pinned || node_bool_attr(g, id, "pin") || node_bool_attr(g, id, "tala-pin");
+    Some(((values[0], values[1]), pin))
+}
+
+fn parse_edge_prev_route(g: &Graph, ei: usize) -> Option<Vec<Pt>> {
+    let edge = g.edges.get(ei)?;
+    let raw = edge.attrs.get("tala-prev-route")?;
+    let pts = parse_point_list(raw);
+    (pts.len() >= 2).then_some(pts)
+}
+
+fn parse_cluster_prev_box(g: &Graph, path: &[usize]) -> Option<Rect> {
+    let raw = explicit_graph_attr(g, path, "tala-prev-box")
+        .or_else(|| g.subgraph(path).attrs.own.get("tala-prev-box"))?;
+    let values = parse_numbers(raw);
+    if values.len() < 4 {
+        return None;
+    }
+    let (min_x, min_y, max_x, max_y) = (values[0], values[1], values[2], values[3]);
+    if max_x <= min_x || max_y <= min_y {
+        return None;
+    }
+    // Previous boxes are stored in graphviz points, y-up. TALA works y-down.
+    Some(Rect {
+        x: min_x,
+        y: -max_y,
+        w: max_x - min_x,
+        h: max_y - min_y,
+    })
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct TalaOptions {
+    continuity: bool,
+    paint: bool,
+    nested_hints: bool,
+    export_previous: bool,
+}
+
+impl TalaOptions {
+    fn parse(g: &Graph) -> Self {
+        TalaOptions {
+            continuity: graph_bool_attr(g, "tala-continuity"),
+            paint: graph_bool_attr(g, "tala-paint"),
+            nested_hints: graph_bool_attr(g, "tala-nested-hints"),
+            export_previous: graph_bool_attr(g, "tala-export-previous"),
+        }
+    }
 }
 
 fn parse_seeds(raw: Option<&str>) -> Result<Vec<i64>, LayoutFailure> {
@@ -460,10 +655,29 @@ fn compare_scores(a: &Score, b: &Score) -> Ordering {
 
 /// Entry point called by the neato scaffold for \`-Ktala\`.
 pub(crate) fn tala_solve(
+    g: &mut Graph,
+    tables: &RouterTables,
+    nlist: &[usize],
+    pos_by_id: &mut [Vec<f64>],
+) -> Result<(), LayoutFailure> {
+    let options = TalaOptions::parse(g);
+    let mut export: Option<ExportPrev> = None;
+    tala_solve_impl(g, tables, nlist, pos_by_id, options, &mut export)?;
+    if options.export_previous {
+        if let Some(exp) = export.as_ref() {
+            apply_export_previous(g, exp);
+        }
+    }
+    Ok(())
+}
+
+fn tala_solve_impl(
     g: &Graph,
     tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    options: TalaOptions,
+    export: &mut Option<ExportPrev>,
 ) -> Result<(), LayoutFailure> {
     let seeds = parse_seeds(g.attr(&[], AttrCat::Graph, "tala-seeds"))?;
     let n_nodes = nlist.len();
@@ -522,6 +736,12 @@ pub(crate) fn tala_solve(
     }
 
     let clusters = discover_clusters(g, nlist, &local_of)?;
+    let hints = if options.nested_hints && !clusters.is_empty() {
+        discover_nested_hints(g, &clusters, nlist, &node_specs)
+    } else {
+        NestedHints::default()
+    };
+    let hints_opt = options.nested_hints.then_some(&hints);
     if !clusters.is_empty() {
         return tala_solve_clustered(
             g,
@@ -531,6 +751,10 @@ pub(crate) fn tala_solve(
             &node_specs,
             &edges,
             &clusters,
+            nlist,
+            options,
+            hints_opt,
+            export,
         );
     }
     if n_nodes == 0 {
@@ -539,17 +763,44 @@ pub(crate) fn tala_solve(
 
     let components = connected_components(n_nodes, &edges);
     let mut best: Option<Candidate> = None;
-    for &seed in &seeds {
-        let candidate = layout_attempt(&node_specs, &edges, direction, seed, &components);
-        let replace = match &best {
-            None => true,
-            Some(current) => compare_scores(&candidate.score, &current.score) != Ordering::Greater,
-        };
-        if replace {
-            best = Some(candidate);
+    let mut reused_previous = false;
+    if options.continuity && continuity_eligible(g, direction, &seeds) {
+        let geo = collect_continuity(g, nlist, &node_specs, &edges);
+        if geo.prev_present.iter().any(|&p| p) {
+            let boxes = resolve_continuity_boxes(&geo, &node_specs, &edges, direction);
+            let routes = continuity_routes(&boxes, &edges, direction, &[], &[], hints_opt, &geo);
+            let labels = place_labels(&boxes, &routes, &edges);
+            let score = score_candidate(&boxes, &routes, &labels, &edges);
+            best = Some(Candidate {
+                boxes,
+                routes,
+                labels,
+                score,
+            });
+            reused_previous = true;
         }
     }
-    let best = best.expect("parse_seeds returns a non-empty seed list");
+    if best.is_none() {
+        for &seed in &seeds {
+            let candidate = layout_attempt(&node_specs, &edges, direction, seed, &components);
+            let replace = match &best {
+                None => true,
+                Some(current) => {
+                    compare_scores(&candidate.score, &current.score) != Ordering::Greater
+                }
+            };
+            if replace {
+                best = Some(candidate);
+            }
+        }
+    }
+    let mut best = best.expect("parse_seeds returns a non-empty seed list");
+    if options.paint
+        && paint_visibility_postprocess(g, nlist, &best.boxes, &mut best.routes, &edges, None)
+    {
+        best.labels = place_labels(&best.boxes, &best.routes, &edges);
+        best.score = score_candidate(&best.boxes, &best.routes, &best.labels, &edges);
+    }
 
     // Convert d2's y-down point frame to graphviz's y-up point frame, centred
     // on the placed node bounding box; positions are published in inches.
@@ -563,8 +814,11 @@ pub(crate) fn tala_solve(
         min_y = min_y.min(b.y);
         max_y = max_y.max(b.bottom());
     }
-    let shift_x = (min_x + max_x) / 2.0;
-    let shift_y = (min_y + max_y) / 2.0;
+    let (shift_x, shift_y) = if reused_previous {
+        (0.0, 0.0)
+    } else {
+        ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0)
+    };
     let to_gv = |p: Pt| -> Pt { (p.0 - shift_x, shift_y - p.1) };
 
     for (i, b) in best.boxes.iter().enumerate() {
@@ -648,6 +902,43 @@ pub(crate) fn tala_solve(
         tail_label_pos: Some(tail_label_pos),
         tail_label_set: Some(tail_label_set),
         clusters: None,
+    });
+    let export_pt = |p: Pt| -> Pt {
+        if reused_previous {
+            (p.0, -p.1)
+        } else {
+            (p.0 - min_x, max_y - p.1)
+        }
+    };
+    let mut exp_nodes = Vec::with_capacity(n_nodes);
+    for (i, b) in best.boxes.iter().enumerate() {
+        if let Some(&gid) = nlist.get(i) {
+            exp_nodes.push((gid, export_pt((b.cx(), b.cy()))));
+        }
+    }
+    let exp_edges = edges
+        .iter()
+        .enumerate()
+        .filter_map(|(li, edge)| {
+            let route = best.routes.get(li)?;
+            (route.len() >= 2).then(|| {
+                (
+                    edge.global,
+                    route.iter().map(|&p| export_pt(p)).collect::<Vec<Pt>>(),
+                )
+            })
+        })
+        .collect();
+    *export = Some(ExportPrev {
+        nodes: exp_nodes,
+        edges: exp_edges,
+        clusters: Vec::new(),
+        direction,
+        seeds: seeds
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+            .join(","),
     });
     Ok(())
 }
@@ -1200,6 +1491,845 @@ fn normalize_boxes(boxes: &mut [Rect]) {
         b.x -= bx;
         b.y -= by;
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rgba {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+}
+
+fn named_rgba(name: &str) -> Option<Rgba> {
+    let rgba = match name.trim().to_ascii_lowercase().as_str() {
+        "transparent" | "none" => Rgba {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 0,
+        },
+        "white" => Rgba {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: 255,
+        },
+        "black" => Rgba {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 255,
+        },
+        "red" => Rgba {
+            r: 255,
+            g: 0,
+            b: 0,
+            a: 255,
+        },
+        "green" => Rgba {
+            r: 0,
+            g: 128,
+            b: 0,
+            a: 255,
+        },
+        "blue" => Rgba {
+            r: 0,
+            g: 0,
+            b: 255,
+            a: 255,
+        },
+        "yellow" => Rgba {
+            r: 255,
+            g: 255,
+            b: 0,
+            a: 255,
+        },
+        "gray" | "grey" => Rgba {
+            r: 128,
+            g: 128,
+            b: 128,
+            a: 255,
+        },
+        "lightgray" | "lightgrey" => Rgba {
+            r: 211,
+            g: 211,
+            b: 211,
+            a: 255,
+        },
+        _ => return None,
+    };
+    Some(rgba)
+}
+
+fn parse_solid_rgba(raw: &str) -> Option<Rgba> {
+    let s = raw.trim();
+    if let Some(hex) = s.strip_prefix('#') {
+        let digits: Vec<u8> = hex
+            .chars()
+            .map(|c| c.to_digit(16).map(|v| v as u8))
+            .collect::<Option<Vec<u8>>>()?;
+        return match digits.len() {
+            3 => Some(Rgba {
+                r: digits[0] * 17,
+                g: digits[1] * 17,
+                b: digits[2] * 17,
+                a: 255,
+            }),
+            4 => Some(Rgba {
+                r: digits[0] * 17,
+                g: digits[1] * 17,
+                b: digits[2] * 17,
+                a: digits[3] * 17,
+            }),
+            6 => Some(Rgba {
+                r: digits[0] * 16 + digits[1],
+                g: digits[2] * 16 + digits[3],
+                b: digits[4] * 16 + digits[5],
+                a: 255,
+            }),
+            8 => Some(Rgba {
+                r: digits[0] * 16 + digits[1],
+                g: digits[2] * 16 + digits[3],
+                b: digits[4] * 16 + digits[5],
+                a: digits[6] * 16 + digits[7],
+            }),
+            _ => None,
+        };
+    }
+    named_rgba(s)
+}
+
+fn paint_alpha_range(raw: Option<&str>) -> (u8, u8) {
+    let Some(raw) = raw else {
+        return (255, 255);
+    };
+    let trim = raw.trim();
+    if trim.is_empty() {
+        return (255, 255);
+    }
+    if trim.contains(':') {
+        let mut low = 255u8;
+        let mut high = 0u8;
+        for stop in trim.split(':') {
+            let color = stop.split(';').next().unwrap_or(stop);
+            match parse_solid_rgba(color) {
+                Some(c) => {
+                    low = low.min(c.a);
+                    high = high.max(c.a);
+                }
+                None => {
+                    high = 255;
+                }
+            }
+        }
+        return if high == 0 { (0, 0) } else { (low, high) };
+    }
+    match parse_solid_rgba(trim) {
+        Some(c) => (c.a, c.a),
+        None => (255, 255),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BgPaint {
+    Transparent,
+    Opaque(Rgba),
+    Complex,
+}
+
+fn background_paint(g: &Graph, path: &[usize]) -> BgPaint {
+    let attr = |name: &str| -> Option<&str> {
+        if path.is_empty() {
+            g.subgraph(path)
+                .attrs
+                .own
+                .get(name)
+                .or_else(|| g.subgraph(path).attrs.graph.get(name))
+        } else {
+            explicit_graph_attr(g, path, name)
+        }
+    };
+    let raw = attr("bgcolor").or_else(|| {
+        let style = attr("style").unwrap_or("");
+        let filled = style
+            .split(',')
+            .any(|w| w.trim().eq_ignore_ascii_case("filled"));
+        if filled { attr("fillcolor") } else { None }
+    });
+    let Some(raw) = raw else {
+        return BgPaint::Transparent;
+    };
+    if raw.contains(':') {
+        return BgPaint::Complex;
+    }
+    match parse_solid_rgba(raw) {
+        None => BgPaint::Complex,
+        Some(c) if c.a == 0 => BgPaint::Transparent,
+        Some(c) if c.a == 255 => BgPaint::Opaque(c),
+        Some(_) => BgPaint::Complex,
+    }
+}
+
+fn matching_background(
+    g: &Graph,
+    local: usize,
+    clusters: Option<&[ClusterInfo]>,
+    fill: Rgba,
+) -> bool {
+    if fill.a != 255 {
+        return false;
+    }
+    if let Some(clusters) = clusters {
+        let mut chain: Vec<usize> = clusters
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.path.is_empty() && c.all_nodes.contains(&local))
+            .map(|(i, _)| i)
+            .collect();
+        chain.sort_by_key(|&ci| std::cmp::Reverse(clusters[ci].path.len()));
+        for ci in chain {
+            match background_paint(g, &clusters[ci].path) {
+                BgPaint::Transparent => continue,
+                BgPaint::Opaque(c) => return c == fill,
+                BgPaint::Complex => return false,
+            }
+        }
+    }
+    matches!(background_paint(g, &[]), BgPaint::Opaque(c) if c == fill)
+}
+
+fn edge_is_paint_hidden(g: &Graph, ei: usize) -> bool {
+    let Some(edge) = g.edges.get(ei) else {
+        return false;
+    };
+    let style = edge.attrs.get("style").unwrap_or("").to_ascii_lowercase();
+    if style.split(',').any(|w| {
+        let w = w.trim();
+        w == "invis" || w == "invisible"
+    }) {
+        return true;
+    }
+    if edge
+        .attrs
+        .get("opacity")
+        .and_then(parse_f64_attr)
+        .is_some_and(|v| v <= 0.0)
+    {
+        return true;
+    }
+    paint_alpha_range(edge.attrs.get("color")).1 == 0
+}
+
+/// Deterministic talapaint-style visibility pass: an unpainted body-only
+/// object, a body whose fill/outline match its enclosing painted background,
+/// or a fully hidden object may be ignored by routing.  Visible edges are
+/// simplified to shorter orthogonal straight/L routes when the only obstacles
+/// in the way are such ignored objects; all other geometry is preserved.
+fn paint_visibility_postprocess(
+    g: &Graph,
+    nlist: &[usize],
+    boxes: &[Rect],
+    routes: &mut [Vec<Pt>],
+    edges: &[EdgeSpec],
+    clusters: Option<&[ClusterInfo]>,
+) -> bool {
+    let n_nodes = boxes.len();
+    let mut has_edges = vec![false; n_nodes];
+    for e in edges {
+        if e.u < n_nodes {
+            has_edges[e.u] = true;
+        }
+        if e.v < n_nodes {
+            has_edges[e.v] = true;
+        }
+    }
+    let mut ignored = vec![false; n_nodes];
+    for local in 0..n_nodes {
+        let Some(&gid) = nlist.get(local) else {
+            continue;
+        };
+        let node = g.node(gid);
+        let style = node.attrs.get("style").unwrap_or("").to_ascii_lowercase();
+        let words: Vec<&str> = style.split(',').map(str::trim).collect();
+        let invis = words.iter().any(|w| *w == "invis" || *w == "invisible");
+        let filled = words.contains(&"filled");
+        let pattern = words
+            .iter()
+            .any(|w| *w == "striped" || *w == "wedged" || *w == "pattern")
+            || node
+                .attrs
+                .get("fillpattern")
+                .or_else(|| node.attrs.get("tala-fill-pattern"))
+                .is_some_and(|v| {
+                    let v = v.trim();
+                    !v.is_empty() && !v.eq_ignore_ascii_case("none")
+                });
+        let fill = if invis {
+            (0u8, 0u8)
+        } else if filled {
+            paint_alpha_range(Some(node.attrs.get("fillcolor").unwrap_or("lightgrey")))
+        } else {
+            (0u8, 0u8)
+        };
+        let penwidth_zero = node
+            .attrs
+            .get("penwidth")
+            .and_then(parse_f64_attr)
+            .is_some_and(|v| v <= 0.0);
+        let outline_invisible = invis
+            || penwidth_zero
+            || paint_alpha_range(Some(node.attrs.get("color").unwrap_or("black"))).1 == 0;
+        let label_visible = if invis {
+            false
+        } else {
+            {
+                let raw = match node.attrs.get("label") {
+                    Some(l) => l,
+                    None => node.name.as_str(),
+                };
+                !raw.trim().is_empty()
+                    && paint_alpha_range(Some(node.attrs.get("fontcolor").unwrap_or("black"))).1 > 0
+            }
+        };
+        let non_body_visual = node
+            .attrs
+            .get("image")
+            .is_some_and(|v| !v.trim().is_empty())
+            || node.attrs.get("icon").is_some_and(|v| !v.trim().is_empty())
+            || node
+                .attrs
+                .get("shape")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("image"))
+            || node_bool_attr(g, gid, "tala-nonbody");
+        let body_only = !label_visible && !non_body_visual;
+        let unpainted_body = fill.1 == 0 && outline_invisible && !pattern;
+        let opacity = node
+            .attrs
+            .get("opacity")
+            .and_then(parse_f64_attr)
+            .unwrap_or(1.0);
+        let hidden = invis
+            || opacity <= 0.0
+            || (fill.1 == 0 && outline_invisible && !label_visible && !non_body_visual);
+        let solid_fill = if filled && !node.attrs.get("fillcolor").is_some_and(|v| v.contains(':'))
+        {
+            parse_solid_rgba(node.attrs.get("fillcolor").unwrap_or("lightgrey"))
+        } else {
+            None
+        };
+        let stroke_solid = parse_solid_rgba(node.attrs.get("color").unwrap_or("black"));
+        let camouflaged = body_only
+            && !has_edges[local]
+            && !pattern
+            && opacity >= 1.0
+            && !words.iter().any(|w| *w == "shadow" || *w == "doubleborder")
+            && solid_fill.is_some_and(|fill_c| {
+                fill_c.a == 255
+                    && (outline_invisible || stroke_solid.is_some_and(|s| s == fill_c))
+                    && matching_background(g, local, clusters, fill_c)
+            });
+        let spacer = body_only && (unpainted_body || camouflaged);
+        ignored[local] = hidden || spacer;
+    }
+    if !ignored.iter().any(|&b| b) {
+        return false;
+    }
+    let visible_clear = |pts: &[Pt], u: usize, v: usize| -> bool {
+        pts.windows(2).all(|seg| {
+            boxes.iter().enumerate().all(|(ni, b)| {
+                if ignored[ni] || ni == u || ni == v {
+                    return true;
+                }
+                !segment_enters_box(seg[0], seg[1], &b.inflated(MIN_ROUTE_NODE_CLEARANCE))
+            })
+        })
+    };
+    let mut changed = false;
+    for (ei, route) in routes.iter_mut().enumerate() {
+        let Some(edge) = edges.get(ei) else {
+            continue;
+        };
+        if edge.u == edge.v
+            || route.len() < 2
+            || edge.u >= n_nodes
+            || edge.v >= n_nodes
+            || ignored[edge.u]
+            || ignored[edge.v]
+            || edge_is_paint_hidden(g, edge.global)
+        {
+            continue;
+        }
+        let first = route[0];
+        let last = *route.last().unwrap();
+        let old_len = route_length(route);
+        let mut candidates: Vec<Vec<Pt>> = Vec::new();
+        if (first.0 - last.0).abs() < EPS || (first.1 - last.1).abs() < EPS {
+            candidates.push(vec![first, last]);
+        }
+        for mid in [(last.0, first.1), (first.0, last.1)] {
+            let cand = simplify_polyline(vec![first, mid, last]);
+            if cand.len() >= 2 {
+                candidates.push(cand);
+            }
+        }
+        let mut best: Option<Vec<Pt>> = None;
+        for cand in candidates {
+            let len = route_length(&cand);
+            if len >= old_len - EPS {
+                continue;
+            }
+            if !visible_clear(&cand, edge.u, edge.v) {
+                continue;
+            }
+            let better = match &best {
+                None => true,
+                Some(b) => {
+                    len < route_length(b) - EPS
+                        || ((len - route_length(b)).abs() <= EPS && points_lex_less(&cand, b))
+                }
+            };
+            if better {
+                best = Some(cand);
+            }
+        }
+        if let Some(cand) = best {
+            *route = cand;
+            changed = true;
+        }
+    }
+    changed
+}
+
+struct ExportPrev {
+    nodes: Vec<(usize, Pt)>,
+    edges: Vec<(usize, Vec<Pt>)>,
+    clusters: Vec<(Vec<usize>, ((f64, f64), (f64, f64)))>,
+    direction: Direction,
+    seeds: String,
+}
+
+fn apply_export_previous(g: &mut Graph, exp: &ExportPrev) {
+    for &(gid, p) in &exp.nodes {
+        let x_in = p.0 / POINTS_PER_INCH;
+        let y_in = p.1 / POINTS_PER_INCH;
+        g.node_mut(gid).attrs.set("pos", &format!("{x_in},{y_in}"));
+    }
+    for (ei, pts) in &exp.edges {
+        if pts.len() < 2 {
+            continue;
+        }
+        let mut parts = Vec::with_capacity(pts.len());
+        for p in pts {
+            parts.push(format!("{},{}", p.0, p.1));
+        }
+        if let Some(edge) = g.edges.get_mut(*ei) {
+            edge.attrs.set("tala-prev-route", &parts.join(" "));
+        }
+    }
+    for (path, (lo, hi)) in &exp.clusters {
+        if path.is_empty() {
+            continue;
+        }
+        g.subgraph_mut(path).attrs.own.set(
+            "tala-prev-box",
+            &format!("{},{},{},{}", lo.0, lo.1, hi.0, hi.1),
+        );
+    }
+    let root = g.subgraph_mut(&[]);
+    root.attrs
+        .own
+        .set("tala-prev-direction", exp.direction.as_str());
+    root.attrs.own.set("tala-prev-seeds", &exp.seeds);
+}
+
+/// Whether the current TALA invocation will reuse supplied previous geometry.
+/// The neato scaffold skips its final translation in that case so surviving
+/// boxes/routes keep their graphviz coordinates exactly on add/remove edits.
+pub(crate) fn continuity_notranslate(g: &Graph) -> bool {
+    let options = TalaOptions::parse(g);
+    if !options.continuity {
+        return false;
+    }
+    let direction = Direction::from_graph(g);
+    let Ok(seeds) = parse_seeds(g.attr(&[], AttrCat::Graph, "tala-seeds")) else {
+        return false;
+    };
+    if !continuity_eligible(g, direction, &seeds) {
+        return false;
+    }
+    g.iter_nodes()
+        .any(|(id, _)| parse_node_prev_pos(g, id).is_some())
+}
+
+fn graph_has_layout_marker(g: &Graph) -> bool {
+    fn marked(g: &Graph, path: &[usize]) -> bool {
+        let own = &g.subgraph(path).attrs.own;
+        if own_bool_attr(g, path, "tala-grid").unwrap_or(false)
+            || own_bool_attr(g, path, "tala-sequence").unwrap_or(false)
+        {
+            return true;
+        }
+        for name in ["layout", "tala-layout"] {
+            if own.get(name).is_some_and(|v| {
+                let v = v.trim();
+                v.eq_ignore_ascii_case("grid") || v.eq_ignore_ascii_case("sequence")
+            }) {
+                return true;
+            }
+        }
+        for i in 0..g.subgraph(path).subgraphs.len() {
+            let mut child = path.to_vec();
+            child.push(i);
+            if marked(g, &child) {
+                return true;
+            }
+        }
+        false
+    }
+    if marked(g, &[]) {
+        return true;
+    }
+    g.iter_nodes().any(|(id, node)| {
+        for name in ["layout", "tala-layout"] {
+            if node.attrs.get(name).is_some_and(|v| {
+                let v = v.trim();
+                v.eq_ignore_ascii_case("grid") || v.eq_ignore_ascii_case("sequence")
+            }) {
+                return true;
+            }
+        }
+        node_bool_attr(g, id, "tala-grid") || node_bool_attr(g, id, "tala-sequence")
+    })
+}
+
+struct ContinuityGeometry {
+    prev_boxes: Vec<Option<Rect>>,
+    prev_present: Vec<bool>,
+    routes: Vec<Option<Vec<Pt>>>,
+}
+
+fn collect_continuity(
+    g: &Graph,
+    nlist: &[usize],
+    node_specs: &[NodeSpec],
+    edges: &[EdgeSpec],
+) -> ContinuityGeometry {
+    let mut prev_boxes = Vec::with_capacity(nlist.len());
+    let mut prev_present = Vec::with_capacity(nlist.len());
+    for (local, spec) in node_specs.iter().enumerate() {
+        let parsed = nlist
+            .get(local)
+            .and_then(|&gid| parse_node_prev_pos(g, gid))
+            .map(|((xi, yi), _)| {
+                let x = xi * POINTS_PER_INCH;
+                let y = yi * POINTS_PER_INCH;
+                Rect {
+                    x: x - spec.w / 2.0,
+                    y: -y - spec.h / 2.0,
+                    w: spec.w,
+                    h: spec.h,
+                }
+            });
+        prev_present.push(parsed.is_some());
+        prev_boxes.push(parsed);
+    }
+    let routes = edges
+        .iter()
+        .map(|e| {
+            parse_edge_prev_route(g, e.global)
+                .map(|pts| pts.into_iter().map(|(x, y)| (x, -y)).collect())
+        })
+        .collect();
+    ContinuityGeometry {
+        prev_boxes,
+        prev_present,
+        routes,
+    }
+}
+
+fn continuity_eligible(g: &Graph, direction: Direction, seeds: &[i64]) -> bool {
+    if graph_has_layout_marker(g) {
+        return false;
+    }
+    if let Some(raw) = g.attr(&[], AttrCat::Graph, "tala-prev-direction") {
+        match Direction::parse(raw) {
+            Some(prev) if prev == direction => {}
+            _ => return false,
+        }
+    }
+    if let Some(raw) = g.attr(&[], AttrCat::Graph, "tala-prev-seeds") {
+        match parse_seeds(Some(raw)) {
+            Ok(prev) if prev == seeds => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn flow_vec(direction: Direction) -> Pt {
+    match direction {
+        Direction::Down => (0.0, 1.0),
+        Direction::Up => (0.0, -1.0),
+        Direction::Right => (1.0, 0.0),
+        Direction::Left => (-1.0, 0.0),
+    }
+}
+
+fn place_new_continuity_node(
+    local: usize,
+    boxes: &mut [Option<Rect>],
+    specs: &[NodeSpec],
+    edges: &[EdgeSpec],
+    direction: Direction,
+) -> Rect {
+    let spec = specs[local];
+    let flow = flow_vec(direction);
+    let vertical = direction.vertical();
+    let extent_along = |r: &Rect| if vertical { r.h } else { r.w };
+    let cross_size = if vertical { spec.w } else { spec.h };
+    let mut neighbor: Option<(usize, f64)> = None;
+    for e in edges {
+        if e.u == local && e.v != local && boxes.get(e.v).is_some_and(Option::is_some) {
+            neighbor = Some((e.v, -1.0));
+            break;
+        }
+        if e.v == local && e.u != local && boxes.get(e.u).is_some_and(Option::is_some) {
+            neighbor = Some((e.u, 1.0));
+            break;
+        }
+    }
+    let overlaps_any = |cand: &Rect, boxes: &[Option<Rect>]| {
+        boxes
+            .iter()
+            .flatten()
+            .any(|existing| cand.overlaps(existing))
+    };
+    let place_at = |center: Pt| -> Rect {
+        Rect {
+            x: center.0 - spec.w / 2.0,
+            y: center.1 - spec.h / 2.0,
+            w: spec.w,
+            h: spec.h,
+        }
+    };
+    let new_extent = extent_along(&spec_rect(&spec));
+    if let Some((nb, sign)) = neighbor {
+        let nbox = boxes[nb].unwrap();
+        let base_along = if vertical { nbox.cy() } else { nbox.cx() };
+        let base_cross = if vertical { nbox.cx() } else { nbox.cy() };
+        let step_along = extent_along(&nbox) / 2.0 + new_extent / 2.0 + CONNECTED_NODE_GAP;
+        let cross_step = cross_size + NODE_GAP;
+        let offsets = [
+            0.0,
+            cross_step,
+            -cross_step,
+            2.0 * cross_step,
+            -2.0 * cross_step,
+        ];
+        let axis = flow_axis(flow, vertical);
+        for expansion in 0..6 {
+            let along = base_along
+                + sign * axis * (step_along + expansion as f64 * (new_extent + CONNECTED_NODE_GAP));
+            for &off in &offsets {
+                let cross = base_cross + off;
+                let center = if vertical {
+                    (cross, along)
+                } else {
+                    (along, cross)
+                };
+                let cand = place_at(center);
+                if !overlaps_any(&cand, boxes) {
+                    return cand;
+                }
+            }
+        }
+    }
+    let placed: Vec<Rect> = boxes.iter().flatten().copied().collect();
+    let (min_x, max_x, min_y, max_y) = if placed.is_empty() {
+        (0.0, 0.0, 0.0, 0.0)
+    } else {
+        (
+            placed.iter().map(|r| r.x).fold(f64::INFINITY, f64::min),
+            placed
+                .iter()
+                .map(|r| r.right())
+                .fold(f64::NEG_INFINITY, f64::max),
+            placed.iter().map(|r| r.y).fold(f64::INFINITY, f64::min),
+            placed
+                .iter()
+                .map(|r| r.bottom())
+                .fold(f64::NEG_INFINITY, f64::max),
+        )
+    };
+    let axis = flow_axis(flow, vertical);
+    let mut center = if vertical {
+        ((min_x + max_x) / 2.0, max_y)
+    } else {
+        (max_x, (min_y + max_y) / 2.0)
+    };
+    let half_along = new_extent / 2.0;
+    for expansion in 0..16 {
+        let extra = expansion as f64 * (new_extent + CONNECTED_NODE_GAP);
+        if vertical {
+            center.1 = if axis >= 0.0 {
+                max_y + CONNECTED_NODE_GAP + half_along + extra
+            } else {
+                min_y - CONNECTED_NODE_GAP - half_along - extra
+            };
+        } else {
+            center.0 = if axis >= 0.0 {
+                max_x + CONNECTED_NODE_GAP + half_along + extra
+            } else {
+                min_x - CONNECTED_NODE_GAP - half_along - extra
+            };
+        }
+        let cand = place_at(center);
+        if !overlaps_any(&cand, boxes) {
+            return cand;
+        }
+    }
+    place_at(center)
+}
+
+fn spec_rect(spec: &NodeSpec) -> Rect {
+    Rect {
+        x: 0.0,
+        y: 0.0,
+        w: spec.w,
+        h: spec.h,
+    }
+}
+
+fn flow_axis(flow: Pt, vertical: bool) -> f64 {
+    if vertical { flow.1 } else { flow.0 }
+}
+
+fn resolve_continuity_boxes(
+    geo: &ContinuityGeometry,
+    specs: &[NodeSpec],
+    edges: &[EdgeSpec],
+    direction: Direction,
+) -> Vec<Rect> {
+    let mut boxes = geo.prev_boxes.clone();
+    for local in 0..boxes.len() {
+        if boxes[local].is_none() {
+            let rect = place_new_continuity_node(local, &mut boxes, specs, edges, direction);
+            boxes[local] = Some(rect);
+        }
+    }
+    boxes.into_iter().map(|b| b.unwrap()).collect()
+}
+
+fn continuity_cluster_boxes(
+    g: &Graph,
+    clusters: &[ClusterInfo],
+    boxes: &[Rect],
+    hints: Option<&NestedHints>,
+) -> Vec<Rect> {
+    let mut out = vec![
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        };
+        clusters.len()
+    ];
+    for ci in (0..clusters.len()).rev() {
+        let c = &clusters[ci];
+        let host = hints.and_then(|h| h.host(ci));
+        let mut content: Vec<Rect> = Vec::new();
+        for &local in &c.direct_nodes {
+            if let Some(r) = boxes.get(local) {
+                content.push(*r);
+            }
+        }
+        for &ch in &c.children {
+            content.push(out[ch]);
+        }
+        let required = if content.is_empty() {
+            let (width, height, _pad) = cluster_frame(0.0, 0.0, c.label_dimen, host);
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: width,
+                h: height,
+            }
+        } else {
+            let min_x = content.iter().map(|r| r.x).fold(f64::INFINITY, f64::min);
+            let max_x = content
+                .iter()
+                .map(|r| r.right())
+                .fold(f64::NEG_INFINITY, f64::max);
+            let min_y = content.iter().map(|r| r.y).fold(f64::INFINITY, f64::min);
+            let max_y = content
+                .iter()
+                .map(|r| r.bottom())
+                .fold(f64::NEG_INFINITY, f64::max);
+            let content_w = (max_x - min_x).max(0.0);
+            let content_h = (max_y - min_y).max(0.0);
+            let (width, height, pad_top) = cluster_frame(content_w, content_h, c.label_dimen, host);
+            Rect {
+                x: (min_x + max_x) / 2.0 - width / 2.0,
+                y: min_y - pad_top,
+                w: width,
+                h: height,
+            }
+        };
+        out[ci] = match parse_cluster_prev_box(g, &c.path) {
+            Some(prev) => {
+                let min_x = prev.x.min(required.x);
+                let min_y = prev.y.min(required.y);
+                let max_x = prev.right().max(required.right());
+                let max_y = prev.bottom().max(required.bottom());
+                if (min_x - prev.x).abs() <= EPS
+                    && (min_y - prev.y).abs() <= EPS
+                    && (max_x - prev.right()).abs() <= EPS
+                    && (max_y - prev.bottom()).abs() <= EPS
+                {
+                    prev
+                } else {
+                    Rect {
+                        x: min_x,
+                        y: min_y,
+                        w: max_x - min_x,
+                        h: max_y - min_y,
+                    }
+                }
+            }
+            None => required,
+        };
+    }
+    out
+}
+
+fn continuity_routes(
+    boxes: &[Rect],
+    edges: &[EdgeSpec],
+    direction: Direction,
+    clusters: &[ClusterInfo],
+    cluster_boxes: &[Rect],
+    hints: Option<&NestedHints>,
+    geo: &ContinuityGeometry,
+) -> Vec<Vec<Pt>> {
+    let mut routes = if clusters.is_empty() {
+        route_all_edges(boxes, edges, direction)
+    } else {
+        route_all_edges_clustered(boxes, edges, direction, clusters, cluster_boxes, hints)
+    };
+    for (ei, edge) in edges.iter().enumerate() {
+        if geo.prev_present.get(edge.u).copied().unwrap_or(false)
+            && geo.prev_present.get(edge.v).copied().unwrap_or(false)
+        {
+            if let Some(prev) = geo.routes.get(ei).and_then(|r| r.as_ref()) {
+                if prev.len() >= 2 {
+                    routes[ei] = prev.clone();
+                }
+            }
+        }
+    }
+    routes
 }
 
 fn finish_candidate(boxes: Vec<Rect>, edges: &[EdgeSpec], direction: Direction) -> Candidate {
@@ -6044,6 +7174,180 @@ fn cluster_label_rel_y(label_dimen: Option<(f64, f64)>) -> f64 {
     (CONTAINER_PADDING + lh + CLUSTER_LABEL_PADDING) / 2.0
 }
 
+#[derive(Clone, Copy, Debug)]
+struct HostAnchorHint {
+    rect: Rect,
+    fx: f64,
+    fy: f64,
+}
+
+#[derive(Clone, Default)]
+struct HostHint {
+    width: Option<f64>,
+    height: Option<f64>,
+    reuse_anchors: bool,
+    anchors: BTreeMap<usize, HostAnchorHint>,
+}
+
+#[derive(Clone, Default)]
+struct NestedHints {
+    hosts: Vec<Option<HostHint>>,
+}
+
+impl NestedHints {
+    fn host(&self, ci: usize) -> Option<&HostHint> {
+        self.hosts.get(ci).and_then(|h| h.as_ref())
+    }
+}
+
+fn own_f64_attr(g: &Graph, path: &[usize], names: &[&str]) -> Option<f64> {
+    for name in names {
+        if let Some(v) = explicit_graph_attr(g, path, name).and_then(parse_f64_attr) {
+            if v > 0.0 {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+fn discover_nested_hints(
+    g: &Graph,
+    clusters: &[ClusterInfo],
+    nlist: &[usize],
+    node_specs: &[NodeSpec],
+) -> NestedHints {
+    if clusters.is_empty() {
+        return NestedHints::default();
+    }
+    let root_rigid = graph_bool_attr(g, "tala-hint-rigid");
+    let root_reuse = graph_bool_attr(g, "tala-hint-reuse");
+    let root_inherit = g
+        .attr(&[], AttrCat::Graph, "tala-hint-inherit")
+        .and_then(parse_bool_attr)
+        .unwrap_or(true);
+    let mut effective = vec![(false, false); clusters.len()];
+    let mut hosts: Vec<Option<HostHint>> = vec![None; clusters.len()];
+    for (ci, c) in clusters.iter().enumerate() {
+        let parent_cfg = c
+            .parent
+            .map(|p| effective[p])
+            .unwrap_or((root_rigid, root_reuse));
+        let inherit = own_bool_attr(g, &c.path, "tala-hint-inherit").unwrap_or(root_inherit);
+        let own_rigid = own_bool_attr(g, &c.path, "tala-hint-rigid");
+        let own_reuse = own_bool_attr(g, &c.path, "tala-hint-reuse");
+        let rigid = own_rigid.unwrap_or(if inherit { parent_cfg.0 } else { false });
+        let reuse = own_reuse.unwrap_or(if inherit { parent_cfg.1 } else { false });
+        effective[ci] = (rigid, reuse);
+        let width = own_f64_attr(g, &c.path, &["tala-hint-width", "tala-host-width", "width"]);
+        let height = own_f64_attr(
+            g,
+            &c.path,
+            &["tala-hint-height", "tala-host-height", "height"],
+        );
+        let mut raw_boxes: BTreeMap<usize, Rect> = BTreeMap::new();
+        for &local in &c.direct_nodes {
+            if let Some(&gid) = nlist.get(local) {
+                if let Some(((x_in, y_in), _)) = parse_node_prev_pos(g, gid) {
+                    let (x, y) = (x_in * POINTS_PER_INCH, y_in * POINTS_PER_INCH);
+                    let spec = node_specs[local];
+                    raw_boxes.insert(
+                        local,
+                        Rect {
+                            x: x - spec.w / 2.0,
+                            y: -y - spec.h / 2.0,
+                            w: spec.w,
+                            h: spec.h,
+                        },
+                    );
+                }
+            }
+        }
+        let mut anchors: BTreeMap<usize, HostAnchorHint> = BTreeMap::new();
+        if !raw_boxes.is_empty() {
+            let min_x = raw_boxes
+                .values()
+                .map(|r| r.x)
+                .fold(f64::INFINITY, f64::min);
+            let min_y = raw_boxes
+                .values()
+                .map(|r| r.y)
+                .fold(f64::INFINITY, f64::min);
+            let max_x = raw_boxes
+                .values()
+                .map(|r| r.right())
+                .fold(f64::NEG_INFINITY, f64::max);
+            let max_y = raw_boxes
+                .values()
+                .map(|r| r.bottom())
+                .fold(f64::NEG_INFINITY, f64::max);
+            let content_w = (max_x - min_x).max(EPS);
+            let content_h = (max_y - min_y).max(EPS);
+            for (&local, &r) in &raw_boxes {
+                let normalized = Rect {
+                    x: r.x - min_x,
+                    y: r.y - min_y,
+                    w: r.w,
+                    h: r.h,
+                };
+                anchors.insert(
+                    local,
+                    HostAnchorHint {
+                        rect: normalized,
+                        fx: normalized.cx() / content_w,
+                        fy: normalized.cy() / content_h,
+                    },
+                );
+            }
+        }
+        let reuse_anchors = (reuse || rigid)
+            && !c.direct_nodes.is_empty()
+            && c.children.is_empty()
+            && anchors.len() == c.direct_nodes.len();
+        if rigid || reuse || width.is_some() || height.is_some() || !anchors.is_empty() {
+            hosts[ci] = Some(HostHint {
+                width,
+                height,
+                reuse_anchors,
+                anchors,
+            });
+        }
+    }
+    NestedHints { hosts }
+}
+
+fn cluster_frame(
+    content_w: f64,
+    content_h: f64,
+    label_dimen: Option<(f64, f64)>,
+    hint: Option<&HostHint>,
+) -> (f64, f64, f64) {
+    let lw = label_dimen.map(|d| d.0).unwrap_or(0.0);
+    let lh = label_dimen.map(|d| d.1).unwrap_or(0.0);
+    let pad_top = CONTAINER_PADDING
+        + if label_dimen.is_some() {
+            lh + CLUSTER_LABEL_PADDING
+        } else {
+            0.0
+        };
+    let min_width = if label_dimen.is_some() {
+        lw + 2.0 * CONTAINER_PADDING
+    } else {
+        0.0
+    };
+    let mut width = (content_w + 2.0 * CONTAINER_PADDING).max(min_width);
+    let mut height = content_h + pad_top + CONTAINER_PADDING;
+    if let Some(h) = hint {
+        if let Some(w) = h.width {
+            width = width.max(w);
+        }
+        if let Some(ht) = h.height {
+            height = height.max(ht);
+        }
+    }
+    (width, height, pad_top)
+}
+
 struct ClusterLayout {
     bbox: Rect,
     node_boxes: BTreeMap<usize, Rect>,
@@ -6055,6 +7359,7 @@ enum ScopeItem {
     Cluster(usize, usize),
 }
 
+#[cfg(test)]
 fn layout_cluster_recursive(
     ci: usize,
     g: &Graph,
@@ -6064,11 +7369,67 @@ fn layout_cluster_recursive(
     seed: i64,
     inherited_direction: Direction,
 ) -> Result<ClusterLayout, LayoutFailure> {
+    layout_cluster_recursive_hinted(
+        ci,
+        g,
+        clusters,
+        node_specs,
+        edges,
+        seed,
+        inherited_direction,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_cluster_recursive_hinted(
+    ci: usize,
+    g: &Graph,
+    clusters: &[ClusterInfo],
+    node_specs: &[NodeSpec],
+    edges: &[EdgeSpec],
+    seed: i64,
+    inherited_direction: Direction,
+    hints: Option<&NestedHints>,
+) -> Result<ClusterLayout, LayoutFailure> {
     let direction = Direction::from_graph_at(g, &clusters[ci].path, inherited_direction);
+    let host_hint = hints.and_then(|h| h.host(ci));
     let mut child_layouts: Vec<(usize, ClusterLayout)> = Vec::new();
     for &ch in &clusters[ci].children {
-        let cl = layout_cluster_recursive(ch, g, clusters, node_specs, edges, seed, direction)?;
+        let cl = layout_cluster_recursive_hinted(
+            ch, g, clusters, node_specs, edges, seed, direction, hints,
+        )?;
         child_layouts.push((ch, cl));
+    }
+    let label_dimen = clusters[ci].label_dimen;
+    if let Some(h) = host_hint {
+        if h.reuse_anchors && clusters[ci].children.is_empty() {
+            let mut node_boxes: BTreeMap<usize, Rect> = BTreeMap::new();
+            let mut content_max_x = 0.0f64;
+            let mut content_max_y = 0.0f64;
+            for (&local, anchor) in &h.anchors {
+                node_boxes.insert(local, anchor.rect);
+                content_max_x = content_max_x.max(anchor.rect.right());
+                content_max_y = content_max_y.max(anchor.rect.bottom());
+            }
+            let (width, height, pad_top) =
+                cluster_frame(content_max_x, content_max_y, label_dimen, Some(h));
+            let content_x = (width - content_max_x) / 2.0;
+            for r in node_boxes.values_mut() {
+                r.x += content_x;
+                r.y += pad_top;
+            }
+            return Ok(ClusterLayout {
+                bbox: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: width,
+                    h: height,
+                },
+                node_boxes,
+                cluster_boxes: BTreeMap::new(),
+            });
+        }
     }
     let mut items: Vec<ScopeItem> = Vec::new();
     let mut specs: Vec<NodeSpec> = Vec::new();
@@ -6090,18 +7451,8 @@ fn layout_cluster_recursive(
             item_of_node.insert(n, idx);
         }
     }
-    let label_dimen = clusters[ci].label_dimen;
     if items.is_empty() {
-        let lw = label_dimen.map(|d| d.0).unwrap_or(0.0);
-        let lh = label_dimen.map(|d| d.1).unwrap_or(0.0);
-        let pad_top = CONTAINER_PADDING
-            + if label_dimen.is_some() {
-                lh + CLUSTER_LABEL_PADDING
-            } else {
-                0.0
-            };
-        let width = lw + 2.0 * CONTAINER_PADDING;
-        let height = pad_top + CONTAINER_PADDING;
+        let (width, height, _pad_top) = cluster_frame(0.0, 0.0, label_dimen, host_hint);
         return Ok(ClusterLayout {
             bbox: Rect {
                 x: 0.0,
@@ -6174,23 +7525,9 @@ fn layout_cluster_recursive(
         min_y = 0.0;
         max_y = 0.0;
     }
-    let lw = label_dimen.map(|d| d.0).unwrap_or(0.0);
-    let lh = label_dimen.map(|d| d.1).unwrap_or(0.0);
-    let pad_top = CONTAINER_PADDING
-        + if label_dimen.is_some() {
-            lh + CLUSTER_LABEL_PADDING
-        } else {
-            0.0
-        };
     let content_w = (max_x - min_x).max(0.0);
     let content_h = (max_y - min_y).max(0.0);
-    let min_width = if label_dimen.is_some() {
-        lw + 2.0 * CONTAINER_PADDING
-    } else {
-        0.0
-    };
-    let width = (content_w + 2.0 * CONTAINER_PADDING).max(min_width);
-    let height = content_h + pad_top + CONTAINER_PADDING;
+    let (width, height, pad_top) = cluster_frame(content_w, content_h, label_dimen, host_hint);
     let content_x = (width - content_w) / 2.0;
     let dx = content_x - min_x;
     let dy = pad_top - min_y;
@@ -6226,6 +7563,7 @@ fn layout_root_clustered(
     edges: &[EdgeSpec],
     seed: i64,
     direction: Direction,
+    hints: Option<&NestedHints>,
 ) -> Result<RootLayout, LayoutFailure> {
     let n_nodes = node_specs.len();
     let top_clusters: Vec<usize> = (0..clusters.len())
@@ -6233,7 +7571,9 @@ fn layout_root_clustered(
         .collect();
     let mut child_layouts: Vec<(usize, ClusterLayout)> = Vec::new();
     for &ci in &top_clusters {
-        let cl = layout_cluster_recursive(ci, g, clusters, node_specs, edges, seed, direction)?;
+        let cl = layout_cluster_recursive_hinted(
+            ci, g, clusters, node_specs, edges, seed, direction, hints,
+        )?;
         child_layouts.push((ci, cl));
     }
     let direct = root_direct_nodes(n_nodes, clusters);
@@ -6706,6 +8046,7 @@ fn route_all_edges_clustered(
     direction: Direction,
     clusters: &[ClusterInfo],
     cluster_boxes: &[Rect],
+    hints: Option<&NestedHints>,
 ) -> Vec<Vec<Pt>> {
     if edges.is_empty() {
         return Vec::new();
@@ -6783,14 +8124,31 @@ fn route_all_edges_clustered(
             };
             let src_center = (boxes[edge.u].cx(), boxes[edge.u].cy());
             let dst_center = (boxes[edge.v].cx(), boxes[edge.v].cy());
+            let anchor_point = |ci: usize, node: usize, clusters_chain: &[usize]| -> Option<Pt> {
+                let host = hints?.host(ci)?;
+                let anchor = host.anchors.get(&node)?;
+                if !clusters_chain.contains(&ci) {
+                    return None;
+                }
+                let bb = &cluster_boxes[ci];
+                Some((bb.x + anchor.fx * bb.w, bb.y + anchor.fy * bb.h))
+            };
+            let dst_toward = ct
+                .iter()
+                .find_map(|&ci| anchor_point(ci, edge.v, ct))
+                .unwrap_or(dst_center);
+            let src_toward = cs
+                .iter()
+                .find_map(|&ci| anchor_point(ci, edge.u, cs))
+                .unwrap_or(src_center);
             let mut waypoints: Vec<Pt> = Vec::new();
             let exit_clusters: Vec<usize> = src_below.clone();
             let entry_clusters: Vec<usize> = dst_below.iter().rev().copied().collect();
             for &ci in &exit_clusters {
-                waypoints.push(cluster_boundary_point(&cluster_boxes[ci], dst_center));
+                waypoints.push(cluster_boundary_point(&cluster_boxes[ci], dst_toward));
             }
             for &ci in &entry_clusters {
-                waypoints.push(cluster_boundary_point(&cluster_boxes[ci], src_center));
+                waypoints.push(cluster_boundary_point(&cluster_boxes[ci], src_toward));
             }
             let soft_clusters: Vec<Rect> = (0..clusters.len())
                 .filter(|&ci| !cs.contains(&ci) && !ct.contains(&ci))
@@ -6959,6 +8317,10 @@ fn tala_solve_clustered(
     node_specs: &[NodeSpec],
     edges: &[EdgeSpec],
     clusters: &[ClusterInfo],
+    nlist: &[usize],
+    options: TalaOptions,
+    hints: Option<&NestedHints>,
+    export: &mut Option<ExportPrev>,
 ) -> Result<(), LayoutFailure> {
     struct ClusteredResult {
         node_boxes: Vec<Rect>,
@@ -6968,38 +8330,89 @@ fn tala_solve_clustered(
         score: Score,
     }
     let mut best: Option<ClusteredResult> = None;
-    for &seed in seeds {
-        let layout = layout_root_clustered(g, clusters, node_specs, edges, seed, direction)?;
-        let routes = route_all_edges_clustered(
-            &layout.node_boxes,
-            edges,
-            direction,
-            clusters,
-            &layout.cluster_boxes,
-        );
-        let labels = place_labels(&layout.node_boxes, &routes, edges);
-        let score = score_candidate_with_clusters(
-            &layout.node_boxes,
-            &routes,
-            &labels,
-            edges,
-            &layout.cluster_boxes,
-        );
-        let replace = match &best {
-            None => true,
-            Some(current) => compare_scores(&score, &current.score) != Ordering::Greater,
-        };
-        if replace {
+    let mut reused_previous = false;
+    if options.continuity && continuity_eligible(g, direction, seeds) {
+        let geo = collect_continuity(g, nlist, node_specs, edges);
+        if geo.prev_present.iter().any(|&p| p) {
+            let node_boxes = resolve_continuity_boxes(&geo, node_specs, edges, direction);
+            let cluster_boxes = continuity_cluster_boxes(g, clusters, &node_boxes, hints);
+            let routes = continuity_routes(
+                &node_boxes,
+                edges,
+                direction,
+                clusters,
+                &cluster_boxes,
+                hints,
+                &geo,
+            );
+            let labels = place_labels(&node_boxes, &routes, edges);
+            let score =
+                score_candidate_with_clusters(&node_boxes, &routes, &labels, edges, &cluster_boxes);
             best = Some(ClusteredResult {
-                node_boxes: layout.node_boxes,
-                cluster_boxes: layout.cluster_boxes,
+                node_boxes,
+                cluster_boxes,
                 routes,
                 labels,
                 score,
             });
+            reused_previous = true;
         }
     }
-    let best = best.expect("parse_seeds returns a non-empty seed list");
+    if best.is_none() {
+        for &seed in seeds {
+            let layout =
+                layout_root_clustered(g, clusters, node_specs, edges, seed, direction, hints)?;
+            let routes = route_all_edges_clustered(
+                &layout.node_boxes,
+                edges,
+                direction,
+                clusters,
+                &layout.cluster_boxes,
+                hints,
+            );
+            let labels = place_labels(&layout.node_boxes, &routes, edges);
+            let score = score_candidate_with_clusters(
+                &layout.node_boxes,
+                &routes,
+                &labels,
+                edges,
+                &layout.cluster_boxes,
+            );
+            let replace = match &best {
+                None => true,
+                Some(current) => compare_scores(&score, &current.score) != Ordering::Greater,
+            };
+            if replace {
+                best = Some(ClusteredResult {
+                    node_boxes: layout.node_boxes,
+                    cluster_boxes: layout.cluster_boxes,
+                    routes,
+                    labels,
+                    score,
+                });
+            }
+        }
+    }
+    let mut best = best.expect("parse_seeds returns a non-empty seed list");
+    if options.paint
+        && paint_visibility_postprocess(
+            g,
+            nlist,
+            &best.node_boxes,
+            &mut best.routes,
+            edges,
+            Some(clusters),
+        )
+    {
+        best.labels = place_labels(&best.node_boxes, &best.routes, edges);
+        best.score = score_candidate_with_clusters(
+            &best.node_boxes,
+            &best.routes,
+            &best.labels,
+            edges,
+            &best.cluster_boxes,
+        );
+    }
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
     let mut min_y = f64::INFINITY;
@@ -7025,8 +8438,11 @@ fn tala_solve_clustered(
             include((label.right(), label.bottom()));
         }
     }
-    let shift_x = (min_x + max_x) / 2.0;
-    let shift_y = (min_y + max_y) / 2.0;
+    let (shift_x, shift_y) = if reused_previous {
+        (0.0, 0.0)
+    } else {
+        ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0)
+    };
     let to_gv = |p: Pt| -> Pt { (p.0 - shift_x, shift_y - p.1) };
     for (i, b) in best.node_boxes.iter().enumerate() {
         let center = to_gv((b.cx(), b.cy()));
@@ -7127,6 +8543,56 @@ fn tala_solve_clustered(
         tail_label_pos: Some(tail_label_pos),
         tail_label_set: Some(tail_label_set),
         clusters: Some(supplied_clusters),
+    });
+    let export_pt = |p: Pt| -> Pt {
+        if reused_previous {
+            (p.0, -p.1)
+        } else {
+            (p.0 - min_x, max_y - p.1)
+        }
+    };
+    let mut exp_nodes = Vec::with_capacity(best.node_boxes.len());
+    for (i, b) in best.node_boxes.iter().enumerate() {
+        if let Some(&gid) = nlist.get(i) {
+            exp_nodes.push((gid, export_pt((b.cx(), b.cy()))));
+        }
+    }
+    let exp_edges = edges
+        .iter()
+        .enumerate()
+        .filter_map(|(li, edge)| {
+            let route = best.routes.get(li)?;
+            (route.len() >= 2).then(|| {
+                (
+                    edge.global,
+                    route.iter().map(|&p| export_pt(p)).collect::<Vec<Pt>>(),
+                )
+            })
+        })
+        .collect();
+    let mut exp_clusters = Vec::with_capacity(clusters.len());
+    for (ci, c) in clusters.iter().enumerate() {
+        let cb = best.cluster_boxes[ci];
+        let lo = export_pt((cb.x, cb.bottom()));
+        let hi = export_pt((cb.right(), cb.y));
+        exp_clusters.push((
+            c.path.clone(),
+            (
+                (lo.0.min(hi.0), lo.1.min(hi.1)),
+                (lo.0.max(hi.0), lo.1.max(hi.1)),
+            ),
+        ));
+    }
+    *export = Some(ExportPrev {
+        nodes: exp_nodes,
+        edges: exp_edges,
+        clusters: exp_clusters,
+        direction,
+        seeds: seeds
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+            .join(","),
     });
     Ok(())
 }
