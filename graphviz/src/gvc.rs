@@ -1264,7 +1264,7 @@ impl LayoutEngine for ElkLayeredEngine {
 #[cfg(feature = "layout-dagre")]
 impl LayoutEngine for DagreEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-        crate::layout::dot::dotinit::dagre_layout(g, ctx)
+        crate::layout::neato::engine::dagre_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }

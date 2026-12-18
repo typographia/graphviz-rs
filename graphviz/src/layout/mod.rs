@@ -2,6 +2,8 @@
 #[cfg(feature = "layout-circo")]
 pub(crate) mod circo;
 pub mod conventions;
+#[cfg(feature = "layout-dagre")]
+pub(crate) mod dagre;
 pub mod dot;
 #[cfg(feature = "layout-fdp")]
 pub(crate) mod fdp;

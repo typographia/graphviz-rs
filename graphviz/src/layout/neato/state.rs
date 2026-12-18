@@ -80,6 +80,7 @@ pub const MODE_RADIAL_TREE: i32 = 25;
 pub const MODE_STRIP_TREEMAP: i32 = 26;
 pub const MODE_FM3: i32 = 27;
 pub const MODE_ELK_LAYERED: i32 = 28;
+pub const MODE_DAGRE: i32 = 29;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitKind {
     Self_,
