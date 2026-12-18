@@ -49,7 +49,7 @@ impl ProcessStreams {
 }
 pub(crate) fn neato_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, None, None);
+    let r = neato_layout_inner(g, ctx, &mut streams, None, None, false);
     streams.store();
     r
 }
@@ -72,7 +72,14 @@ pub(crate) fn grid_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layo
         None => Some("true"),
     };
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_GRID), overlap_default);
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(MODE_GRID),
+        overlap_default,
+        false,
+    );
     streams.store();
     r
 }
@@ -86,7 +93,7 @@ fn elk_pack_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), 
         None => Some("true"),
     };
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode), overlap_default);
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode), overlap_default, false);
     streams.store();
     r
 }
@@ -139,7 +146,14 @@ pub(crate) fn sequence_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), 
         None => Some("true"),
     };
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_SEQUENCE), overlap_default);
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(MODE_SEQUENCE),
+        overlap_default,
+        false,
+    );
     streams.store();
     r
 }
@@ -182,7 +196,7 @@ fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(),
     // The elk graph engines compute complete finite geometry themselves:
     // graphviz's overlap=true freezes those positions (no overlap adjust).
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode), Some("true"));
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode), Some("true"), false);
     streams.store();
     r
 }
@@ -202,7 +216,14 @@ pub(crate) fn tala_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layo
     // TALA computes complete finite geometry and supplies its own splines;
     // graphviz overlap=true freezes the computed positions (no adjustment).
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_TALA), Some("true"));
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(MODE_TALA),
+        Some("true"),
+        tala::continuity_notranslate(g),
+    );
     streams.store();
     r
 }
@@ -246,7 +267,14 @@ pub(crate) fn tree_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layo
         None => Some("true"),
     };
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_TREE), overlap_default);
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(MODE_TREE),
+        overlap_default,
+        false,
+    );
     streams.store();
     r
 }
@@ -263,7 +291,14 @@ fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), Lay
     };
     let overlap_default = if prevent_overlap { "false" } else { "true" };
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode), Some(overlap_default));
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(mode),
+        Some(overlap_default),
+        false,
+    );
     streams.store();
     r
 }
@@ -273,12 +308,14 @@ fn neato_layout_inner(
     streams: &mut ProcessStreams,
     forced_mode: Option<i32>,
     overlap_default: Option<&'static str>,
+    force_notranslate: bool,
 ) -> Result<(), LayoutFailure> {
     crate::common::shape::text::note_graph_label_metrics(g);
-    let no_translate = match g.attr(&[], AttrCat::Graph, "notranslate") {
-        Some(v) => crate::common::map_bool(v),
-        None => false,
-    };
+    let no_translate = force_notranslate
+        || match g.attr(&[], AttrCat::Graph, "notranslate") {
+            Some(v) => crate::common::map_bool(v),
+            None => false,
+        };
     let psi = state::get_inputscale(g);
     let (ndim, _odim, edge_type) = state::neato_init_graph(g);
     g.layout.ndim = ndim;
