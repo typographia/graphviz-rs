@@ -1675,6 +1675,7 @@ fn pack_path(
                             (&mut o.label_pos, "label"),
                             (&mut o.head_label_pos, "headlabel"),
                             (&mut o.tail_label_pos, "taillabel"),
+                            (&mut o.xlabel_pos, "xlabel"),
                         ] {
                             if row[ei].is_none()
                                 && crate::layout::support::nodeinit::edge_has_label_record(
@@ -1884,6 +1885,8 @@ fn postprocess(
     let mut tail_label_set: Vec<bool> = vec![false; n_edges];
     let mut label_pos: Vec<Option<Pt>> = (0..n_edges).map_collect(|_| None);
     let mut label_set: Vec<bool> = vec![false; n_edges];
+    let mut xlabel_pos: Vec<Option<Pt>> = (0..n_edges).map_collect(|_| None);
+    let mut xlabel_set: Vec<bool> = vec![false; n_edges];
     for outcome in all_outcomes.iter().chain(outcome) {
         for (ei, spl) in outcome.splines.iter().enumerate() {
             if ei < splines.len() && splines[ei].is_none() {
@@ -1906,6 +1909,12 @@ fn postprocess(
             if ei < label_pos.len() && label_pos[ei].is_none() {
                 label_pos[ei] = *pos;
                 label_set[ei] = outcome.label_set[ei];
+            }
+        }
+        for (ei, pos) in outcome.xlabel_pos.iter().enumerate() {
+            if ei < xlabel_pos.len() && xlabel_pos[ei].is_none() {
+                xlabel_pos[ei] = *pos;
+                xlabel_set[ei] = outcome.xlabel_set.get(ei).copied().unwrap_or(false);
             }
         }
         root_bb.0.0 = root_bb.0.0.min(outcome.bb.0.0);
@@ -2039,11 +2048,15 @@ fn postprocess(
                 });
             }
             if let Some(xl) = &rec.xlabel {
+                let (pos, set) = match xlabel_pos.get(i).copied().flatten() {
+                    Some(p) => (p, xlabel_set.get(i).copied().unwrap_or(false)),
+                    None => ((0.0, 0.0), false),
+                };
                 ep.xlabel = Some(crate::layout::neato::postproc::LabelPost {
                     text: xl.text.clone(),
-                    pos: (0.0, 0.0),
+                    pos,
                     dimen: xl.dimen,
-                    set: false,
+                    set,
                 });
             }
             if let Some(h) = &rec.head {
@@ -2283,6 +2296,8 @@ pub(crate) struct GeometryOutcome {
     pub tail_label_set: Vec<bool>,
     pub label_pos: Vec<Option<Pt>>,
     pub label_set: Vec<bool>,
+    pub xlabel_pos: Vec<Option<Pt>>,
+    pub xlabel_set: Vec<bool>,
 }
 pub(crate) fn geometry_stage(
     g: &mut Graph,
@@ -2392,6 +2407,78 @@ pub(crate) fn geometry_stage(
                 outcome.bb = crate::common::postproc::add_label_bb(outcome.bb, pos, dimen, false);
             }
         }
+        let apply_extra = |outcome: &mut crate::layout::neato::router::RouteOutcome,
+                           positions: Option<Vec<Option<(f64, f64)>>>,
+                           sets: Option<Vec<bool>>,
+                           which: u8| {
+            let Some(positions) = positions else { return };
+            let len = outcome.xlabel_pos.len().max(outcome.head_label_pos.len());
+            for (ei, pos) in positions.into_iter().enumerate() {
+                if ei >= len {
+                    break;
+                }
+                let Some(pos) = pos else { continue };
+                let pos = mk(pos);
+                let is_set = sets
+                    .as_ref()
+                    .and_then(|s| s.get(ei).copied())
+                    .unwrap_or(true);
+                let (slot, dims) = match which {
+                    0 => (
+                        &mut outcome.xlabel_pos,
+                        tables
+                            .edge_labels
+                            .get(ei)
+                            .and_then(|r| r.xlabel.as_ref())
+                            .map(|l| l.dimen),
+                    ),
+                    1 => (
+                        &mut outcome.head_label_pos,
+                        tables
+                            .edge_labels
+                            .get(ei)
+                            .and_then(|r| r.head.as_ref())
+                            .map(|l| l.dimen),
+                    ),
+                    _ => (
+                        &mut outcome.tail_label_pos,
+                        tables
+                            .edge_labels
+                            .get(ei)
+                            .and_then(|r| r.tail.as_ref())
+                            .map(|l| l.dimen),
+                    ),
+                };
+                if ei >= slot.len() {
+                    continue;
+                }
+                slot[ei] = Some(pos);
+                match which {
+                    0 => {
+                        if ei < outcome.xlabel_set.len() {
+                            outcome.xlabel_set[ei] = is_set;
+                        }
+                    }
+                    1 => {
+                        if ei < outcome.head_label_set.len() {
+                            outcome.head_label_set[ei] = is_set;
+                        }
+                    }
+                    _ => {
+                        if ei < outcome.tail_label_set.len() {
+                            outcome.tail_label_set[ei] = is_set;
+                        }
+                    }
+                }
+                if let Some(dimen) = dims {
+                    outcome.bb =
+                        crate::common::postproc::add_label_bb(outcome.bb, pos, dimen, false);
+                }
+            }
+        };
+        apply_extra(&mut outcome, sup.edge_xlabel_pos, sup.edge_xlabel_set, 0);
+        apply_extra(&mut outcome, sup.head_label_pos, sup.head_label_set, 1);
+        apply_extra(&mut outcome, sup.tail_label_pos, sup.tail_label_set, 2);
     }
     Ok(GeometryOutcome {
         bb: outcome.bb,
@@ -2402,6 +2489,8 @@ pub(crate) fn geometry_stage(
         tail_label_set: outcome.tail_label_set,
         label_pos: outcome.label_pos,
         label_set: outcome.label_set,
+        xlabel_pos: outcome.xlabel_pos,
+        xlabel_set: outcome.xlabel_set,
     })
 }
 pub(crate) fn grow_bb_by_set_edge_labels(
@@ -2426,6 +2515,11 @@ pub(crate) fn grow_bb_by_set_edge_labels(
             outcome.tail_label_set[ei],
             outcome.tail_label_pos[ei],
             rec.tail.as_ref().map(|l| l.dimen),
+        ),
+        (
+            outcome.xlabel_set.get(ei).copied().unwrap_or(false),
+            outcome.xlabel_pos.get(ei).copied().flatten(),
+            rec.xlabel.as_ref().map(|l| l.dimen),
         ),
     ] {
         if !set {

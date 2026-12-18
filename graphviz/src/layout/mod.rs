@@ -29,6 +29,14 @@ pub(crate) struct SuppliedRoutes {
     pub splines: Vec<Option<crate::cgraph::model::Spline>>,
     pub edge_label_pos: Vec<Option<(f64, f64)>>,
     pub edge_label_set: Vec<bool>,
+    // Optional extra edge-label positions (P5). A None entry keeps the
+    // scaffold's own label pass for engines that only supply main labels.
+    pub edge_xlabel_pos: Option<Vec<Option<(f64, f64)>>>,
+    pub edge_xlabel_set: Option<Vec<bool>>,
+    pub head_label_pos: Option<Vec<Option<(f64, f64)>>>,
+    pub head_label_set: Option<Vec<bool>>,
+    pub tail_label_pos: Option<Vec<Option<(f64, f64)>>>,
+    pub tail_label_set: Option<Vec<bool>>,
 }
 thread_local! {
     static SUPPLIED_ROUTES: RefCell<Option<SuppliedRoutes>> = const { RefCell::new(None) };

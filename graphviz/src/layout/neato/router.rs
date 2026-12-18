@@ -228,6 +228,8 @@ pub struct RouteOutcome {
     pub tail_label_set: Vec<bool>,
     pub label_pos: Vec<Option<Pt>>,
     pub label_set: Vec<bool>,
+    pub xlabel_pos: Vec<Option<Pt>>,
+    pub xlabel_set: Vec<bool>,
 }
 pub fn spline_edges_engine(
     g: &Graph,
@@ -251,6 +253,8 @@ pub fn spline_edges_engine(
             tail_label_set: vec![false; n],
             label_pos: vec![None; n],
             label_set: vec![false; n],
+            xlabel_pos: vec![None; n],
+            xlabel_set: vec![false; n],
         };
     }
     let n_edges = g.edges.len();
@@ -505,6 +509,8 @@ fn draw_straight_pass(
         tail_label_set: tail_label_set.take(),
         label_pos: label_pos.take(),
         label_set: label_set.take(),
+        xlabel_pos: vec![None; g.edges.len()],
+        xlabel_set: vec![false; g.edges.len()],
     }
 }
 fn ellipse_tangent_slope(a: f64, b: f64, p: Pt) -> f64 {
@@ -1170,6 +1176,8 @@ fn spline_edges_obstacle(
         tail_label_set: tail_label_set.borrow().clone(),
         label_pos: label_pos.borrow().clone(),
         label_set: label_set.borrow().clone(),
+        xlabel_pos: vec![None; g.edges.len()],
+        xlabel_set: vec![false; g.edges.len()],
     }
 }
 fn make_port_labels(

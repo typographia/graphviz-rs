@@ -99,6 +99,139 @@ fn boxes_overlap(a: (Pt, Pt), b: (Pt, Pt)) -> bool {
     a.0.0 < b.1.0 - 1e-6 && b.0.0 < a.1.0 - 1e-6 && a.0.1 < b.1.1 - 1e-6 && b.0.1 < a.1.1 - 1e-6
 }
 
+fn edge_label_records(g: &Graph) -> Vec<graphviz::layout::support::nodeinit::EdgeLabelRecords> {
+    let mut diag = graphviz::layout::Diagnostics::default();
+    graphviz::layout::support::nodeinit::init_edges(g, &mut diag)
+}
+
+fn label_rect(pos: Pt, dimen: Pt) -> (Pt, Pt) {
+    (
+        (pos.0 - dimen.0 / 2.0, pos.1 - dimen.1 / 2.0),
+        (pos.0 + dimen.0 / 2.0, pos.1 + dimen.1 / 2.0),
+    )
+}
+
+fn node_center(id: usize, boxes: &[(usize, (Pt, Pt))]) -> Pt {
+    let bb = boxes
+        .iter()
+        .find(|(nid, _)| *nid == id)
+        .expect("node box")
+        .1;
+    ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0)
+}
+
+fn route_midpoint_published(route: &[Pt]) -> Pt {
+    if route.is_empty() {
+        return (0.0, 0.0);
+    }
+    if route.len() == 1 {
+        return route[0];
+    }
+    let mut total = 0.0;
+    for seg in route.windows(2) {
+        total += ((seg[1].0 - seg[0].0).powi(2) + (seg[1].1 - seg[0].1).powi(2)).sqrt();
+    }
+    let target = total / 2.0;
+    let mut acc = 0.0;
+    for seg in route.windows(2) {
+        let len = ((seg[1].0 - seg[0].0).powi(2) + (seg[1].1 - seg[0].1).powi(2)).sqrt();
+        if len <= 1e-9 {
+            continue;
+        }
+        if acc + len >= target - 1e-9 {
+            let t = ((target - acc) / len).clamp(0.0, 1.0);
+            return (
+                seg[0].0 + (seg[1].0 - seg[0].0) * t,
+                seg[0].1 + (seg[1].1 - seg[0].1) * t,
+            );
+        }
+        acc += len;
+    }
+    route[route.len() - 1]
+}
+
+fn point_route_distance(pos: Pt, route: &[Pt]) -> f64 {
+    if route.is_empty() {
+        return f64::INFINITY;
+    }
+    if route.len() == 1 {
+        return ((pos.0 - route[0].0).powi(2) + (pos.1 - route[0].1).powi(2)).sqrt();
+    }
+    let mut best = f64::INFINITY;
+    for seg in route.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let denom = dx * dx + dy * dy;
+        let t = if denom <= 1e-12 {
+            0.0
+        } else {
+            (((pos.0 - a.0) * dx + (pos.1 - a.1) * dy) / denom).clamp(0.0, 1.0)
+        };
+        let q = (a.0 + dx * t, a.1 + dy * t);
+        let d = ((pos.0 - q.0).powi(2) + (pos.1 - q.1).powi(2)).sqrt();
+        if d < best {
+            best = d;
+        }
+    }
+    best
+}
+
+fn label_overlap_objective(g: &Graph, labels: &[(usize, Pt, Pt)]) -> f64 {
+    let boxes = node_boxes(g);
+    let routes: Vec<Vec<Pt>> = (0..g.edges.len()).map(|ei| route_vertices(g, ei)).collect();
+    let mut cost = 0.0;
+    for &(edge_idx, pos, dimen) in labels {
+        let rect = label_rect(pos, dimen);
+        let padded = (
+            (rect.0.0 - 5.0, rect.0.1 - 5.0),
+            (rect.1.0 + 5.0, rect.1.1 + 5.0),
+        );
+        for &(_, bb) in &boxes {
+            if boxes_overlap(rect, bb) {
+                cost += 1.0;
+            } else if boxes_overlap(padded, bb) {
+                cost += 0.25;
+            }
+        }
+        for (oi, route) in routes.iter().enumerate() {
+            if oi == edge_idx {
+                continue;
+            }
+            let hits = route
+                .windows(2)
+                .map(|seg| {
+                    (
+                        segment_enters_box(seg[0], seg[1], padded),
+                        segment_enters_box(seg[0], seg[1], rect),
+                    )
+                })
+                .fold((false, false), |acc, x| (acc.0 || x.0, acc.1 || x.1));
+            if hits.1 {
+                cost += 0.5;
+            } else if hits.0 {
+                cost += 0.1;
+            }
+        }
+    }
+    for i in 0..labels.len() {
+        for j in i + 1..labels.len() {
+            let a = label_rect(labels[i].1, labels[i].2);
+            let b = label_rect(labels[j].1, labels[j].2);
+            if boxes_overlap(a, b) {
+                cost += 2.0;
+            } else {
+                let ap = ((a.0.0 - 5.0, a.0.1 - 5.0), (a.1.0 + 5.0, a.1.1 + 5.0));
+                let bp = ((b.0.0 - 5.0, b.0.1 - 5.0), (b.1.0 + 5.0, b.1.1 + 5.0));
+                if boxes_overlap(ap, b) || boxes_overlap(bp, a) {
+                    cost += 0.5;
+                }
+            }
+        }
+    }
+    cost
+}
+
 fn segment_enters_box(a: Pt, b: Pt, bb: (Pt, Pt)) -> bool {
     let eps = 1e-5;
     let (x0, x1) = (bb.0.0 + eps, bb.1.0 - eps);
@@ -1296,4 +1429,301 @@ fn self_loop_stays_orthogonal_and_returns_to_right_side() {
         assert!(h || v, "self loop segment not orthogonal: {seg:?}");
     }
     check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn dense_labelled_graph_labels_avoid_nodes_and_each_other() {
+    let g = run(
+        "digraph G { \"tala-seeds\"=\"1\"; a -> b [label=\"ab label\"]; a -> c [label=\"ac label\"]; b -> d [label=\"bd label\"]; c -> d [label=\"cd label\"]; b -> c [label=\"bc label\"]; a -> d [label=\"ad label\"]; d -> e [label=\"de label\"]; e -> f [label=\"ef label\"] }",
+    );
+    let recs = edge_label_records(&g);
+    let boxes = node_boxes(&g);
+    let mut rects = Vec::new();
+    for (ei, rec) in recs.iter().enumerate() {
+        let Some(label) = rec.label.as_ref() else {
+            continue;
+        };
+        assert!(g.layout.edge_label_set[ei]);
+        let pos = g.layout.edge_label_pos[ei].expect("label position");
+        let rect = label_rect(pos, label.dimen);
+        for &(_, bb) in &boxes {
+            assert!(
+                !boxes_overlap(rect, bb),
+                "label {ei} overlaps node box {bb:?}: {rect:?}"
+            );
+        }
+        for (oj, other) in rects.iter().enumerate() {
+            assert!(
+                !boxes_overlap(rect, *other),
+                "label {ei} overlaps label {oj}: {rect:?} vs {other:?}"
+            );
+        }
+        rects.push(rect);
+    }
+    assert!(rects.len() >= 8);
+}
+
+#[test]
+fn multi_edge_label_placement_is_deterministic() {
+    let source = "digraph G { \"tala-seeds\"=\"1\"; a -> b [label=\"first label\"]; a -> b [label=\"second label\"]; b -> c [label=\"third label\"]; a -> c [headlabel=\"head\", taillabel=\"tail\", xlabel=\"extra\"] }";
+    let a = run(source);
+    let b = run(source);
+    for ei in 0..a.edges.len() {
+        assert_eq!(a.layout.edge_label_pos[ei], b.layout.edge_label_pos[ei]);
+        assert_eq!(a.layout.edge_label_set[ei], b.layout.edge_label_set[ei]);
+        assert_eq!(a.layout.head_label_pos[ei], b.layout.head_label_pos[ei]);
+        assert_eq!(a.layout.head_label_set[ei], b.layout.head_label_set[ei]);
+        assert_eq!(a.layout.tail_label_pos[ei], b.layout.tail_label_pos[ei]);
+        assert_eq!(a.layout.tail_label_set[ei], b.layout.tail_label_set[ei]);
+        assert_eq!(a.layout.edge_xlabel_pos[ei], b.layout.edge_xlabel_pos[ei]);
+    }
+}
+
+#[test]
+fn head_tail_xlabel_are_placed_near_correct_ends_and_published() {
+    let g = run(
+        "digraph G { \"tala-seeds\"=\"1\"; a -> b [headlabel=\"H\", taillabel=\"T\", xlabel=\"X\"] }",
+    );
+    let recs = edge_label_records(&g);
+    let boxes = node_boxes(&g);
+    assert!(g.layout.head_label_set[0]);
+    assert!(g.layout.tail_label_set[0]);
+    let head_pos = g.layout.head_label_pos[0].expect("head label position");
+    let tail_pos = g.layout.tail_label_pos[0].expect("tail label position");
+    let xlabel_pos = g.layout.edge_xlabel_pos[0].expect("xlabel position");
+    assert!(head_pos.0.is_finite() && head_pos.1.is_finite());
+    assert!(tail_pos.0.is_finite() && tail_pos.1.is_finite());
+    assert!(xlabel_pos.0.is_finite() && xlabel_pos.1.is_finite());
+    let source = g.edges[0].tail;
+    let target = g.edges[0].head;
+    let sc = node_center(source, &boxes);
+    let tc = node_center(target, &boxes);
+    let dist = |p: Pt, q: Pt| ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
+    assert!(
+        dist(head_pos, tc) < dist(head_pos, sc),
+        "head label should dock near target"
+    );
+    assert!(
+        dist(tail_pos, sc) < dist(tail_pos, tc),
+        "tail label should dock near source"
+    );
+    let route = route_vertices(&g, 0);
+    assert!(
+        point_route_distance(xlabel_pos, &route) <= 120.0,
+        "xlabel should stay near its edge route"
+    );
+    let rec = &recs[0];
+    let head_rect = label_rect(head_pos, rec.head.as_ref().expect("head dimen").dimen);
+    let tail_rect = label_rect(tail_pos, rec.tail.as_ref().expect("tail dimen").dimen);
+    for &(nid, bb) in &boxes {
+        assert!(
+            !boxes_overlap(head_rect, bb),
+            "head label {head_rect:?} overlaps node {nid} {bb:?} pos={head_pos:?}"
+        );
+        assert!(
+            !boxes_overlap(tail_rect, bb),
+            "tail label {tail_rect:?} overlaps node {nid} {bb:?} pos={tail_pos:?} route={route:?}"
+        );
+    }
+}
+
+#[test]
+fn arrowhead_labels_do_not_overlap_non_endpoint_nodes() {
+    let g = run(
+        "digraph G { \"tala-seeds\"=\"1\"; a -> b [headlabel=\"h1\", taillabel=\"t1\"]; a -> c [headlabel=\"h2\", taillabel=\"t2\"]; b -> d [headlabel=\"h3\", taillabel=\"t3\"]; c -> d [headlabel=\"h4\", taillabel=\"t4\"]; b -> c [headlabel=\"h5\", taillabel=\"t5\"] }",
+    );
+    let recs = edge_label_records(&g);
+    let boxes = node_boxes(&g);
+    for (ei, edge) in g.edges.iter().enumerate() {
+        if let Some(hp) = g.layout.head_label_pos[ei] {
+            assert!(g.layout.head_label_set[ei]);
+            let rec = recs[ei].head.as_ref().expect("head label record");
+            let rect = label_rect(hp, rec.dimen);
+            for &(nid, bb) in &boxes {
+                if nid == edge.head {
+                    continue;
+                }
+                assert!(
+                    !boxes_overlap(rect, bb),
+                    "head label {ei} overlaps non-endpoint node {nid}: {rect:?} vs {bb:?}"
+                );
+            }
+        }
+        if let Some(tp) = g.layout.tail_label_pos[ei] {
+            assert!(g.layout.tail_label_set[ei]);
+            let rec = recs[ei].tail.as_ref().expect("tail label record");
+            let rect = label_rect(tp, rec.dimen);
+            for &(nid, bb) in &boxes {
+                if nid == edge.tail {
+                    continue;
+                }
+                assert!(
+                    !boxes_overlap(rect, bb),
+                    "tail label {ei} overlaps non-endpoint node {nid}: {rect:?} vs {bb:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn multiple_self_loops_nest_and_avoid_neighbor_nodes() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; a -> a; a -> a; a -> b }");
+    let boxes = node_boxes(&g);
+    let a_box = boxes
+        .iter()
+        .find(|(nid, _)| *nid == g.edges[0].tail)
+        .unwrap()
+        .1;
+    let r0 = route_vertices(&g, 0);
+    let r1 = route_vertices(&g, 1);
+    let max_x = |r: &[Pt]| r.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+    assert!(max_x(&r0) > a_box.1.0 + 1e-4);
+    assert!(
+        max_x(&r1) > max_x(&r0) + 30.0,
+        "nested self loops should extend outward: {:?} vs {:?}",
+        max_x(&r0),
+        max_x(&r1),
+    );
+    assert_ne!(r0[0].1, r1[0].1, "self loops should use distinct ports");
+    for route in [&r0, &r1] {
+        for seg in route.windows(2) {
+            let h = (seg[0].1 - seg[1].1).abs() < 1e-5;
+            let v = (seg[0].0 - seg[1].0).abs() < 1e-5;
+            assert!(h || v, "self loop segment not orthogonal");
+            for &(nid, bb) in &boxes {
+                if nid == g.edges[0].tail {
+                    continue;
+                }
+                assert!(!segment_enters_box(seg[0], seg[1], bb));
+            }
+        }
+    }
+    check_routes_orthogonal_and_clear(&g);
+
+    // A same-rank neighbor immediately to the right blocks the default side.
+    let blocked = run("digraph G { \"tala-seeds\"=\"1\"; a -> c; b -> c; a -> a }");
+    let blocked_boxes = node_boxes(&blocked);
+    let a_id = blocked.edges[2].tail;
+    let b_id = blocked.edges[0].tail.max(blocked.edges[1].tail);
+    let a_bb = node_boxes(&blocked)
+        .into_iter()
+        .find(|(nid, _)| *nid == a_id)
+        .unwrap()
+        .1;
+    let b_bb = node_boxes(&blocked)
+        .into_iter()
+        .find(|(nid, _)| *nid == b_id)
+        .unwrap()
+        .1;
+    let loop_route = route_vertices(&blocked, 2);
+    assert!(
+        !loop_route.iter().any(|p| p.0 > a_bb.1.0 + 1e-4),
+        "blocked right-side loop should move to the left: {loop_route:?}, a={a_bb:?}, b={b_bb:?}"
+    );
+    for seg in loop_route.windows(2) {
+        for &(nid, bb) in &blocked_boxes {
+            if nid == a_id {
+                continue;
+            }
+            assert!(!segment_enters_box(seg[0], seg[1], bb));
+        }
+    }
+}
+
+#[test]
+fn self_loop_label_sits_near_loop_and_clears_node() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; a -> a [label=\"loop label\"]; a -> b }");
+    let recs = edge_label_records(&g);
+    assert!(g.layout.edge_label_set[0]);
+    let pos = g.layout.edge_label_pos[0].expect("loop label position");
+    let dimen = recs[0].label.as_ref().expect("loop label dimen").dimen;
+    let rect = label_rect(pos, dimen);
+    let boxes = node_boxes(&g);
+    for &(_, bb) in &boxes {
+        assert!(!boxes_overlap(rect, bb), "loop label overlaps node");
+    }
+    let route = route_vertices(&g, 0);
+    assert!(
+        point_route_distance(pos, &route) <= 60.0,
+        "loop label should sit near the loop route"
+    );
+    assert!(route.len() >= 4);
+}
+
+#[test]
+fn label_placement_beats_all_midpoint_naive_placement() {
+    let g = run(
+        "digraph G { \"tala-seeds\"=\"1\"; a -> b [label=\"first long label\"]; a -> b [label=\"second long label\"]; b -> c [label=\"third long label\"] }",
+    );
+    let recs = edge_label_records(&g);
+    let mut optimized = Vec::new();
+    let mut naive = Vec::new();
+    for (ei, rec) in recs.iter().enumerate() {
+        let Some(label) = rec.label.as_ref() else {
+            continue;
+        };
+        let opt = g.layout.edge_label_pos[ei].expect("optimized label");
+        optimized.push((ei, opt, label.dimen));
+        let route = route_vertices(&g, ei);
+        naive.push((ei, route_midpoint_published(&route), label.dimen));
+    }
+    let opt_cost = label_overlap_objective(&g, &optimized);
+    let naive_cost = label_overlap_objective(&g, &naive);
+    assert!(
+        opt_cost < naive_cost - 1e-9,
+        "optimized label cost {opt_cost} should beat all-midpoint naive cost {naive_cost}"
+    );
+    assert!(
+        optimized
+            .iter()
+            .zip(naive.iter())
+            .any(|(o, n)| (o.1.0 - n.1.0).abs() > 1e-4 || (o.1.1 - n.1.1).abs() > 1e-4),
+        "optimizer should move at least one label away from the naive midpoint"
+    );
+}
+
+#[test]
+fn label_placement_is_bounded_and_deterministic_on_many_labels() {
+    let mut source = String::from("digraph G { \"tala-seeds\"=\"1\"; ");
+    for i in 0..8 {
+        source.push_str(&format!("n{i}; "));
+    }
+    for i in 0..7 {
+        source.push_str(&format!(
+            "n{i} -> n{} [label=\"edge {i}\", headlabel=\"h{i}\"]; ",
+            i + 1
+        ));
+    }
+    for i in 0..6 {
+        source.push_str(&format!(
+            "n{i} -> n{} [label=\"skip {i}\", xlabel=\"x{i}\"]; ",
+            i + 2
+        ));
+    }
+    source.push('}');
+    let a = run(&source);
+    let b = run(&source);
+    assert_eq!(a.layout.edge_label_pos, b.layout.edge_label_pos);
+    assert_eq!(a.layout.head_label_pos, b.layout.head_label_pos);
+    assert_eq!(a.layout.tail_label_pos, b.layout.tail_label_pos);
+    assert_eq!(a.layout.edge_xlabel_pos, b.layout.edge_xlabel_pos);
+    for pos in a
+        .layout
+        .edge_label_pos
+        .iter()
+        .chain(a.layout.head_label_pos.iter())
+        .chain(a.layout.tail_label_pos.iter())
+        .chain(a.layout.edge_xlabel_pos.iter())
+        .flatten()
+    {
+        assert!(pos.0.is_finite() && pos.1.is_finite());
+    }
+    let labelled = a
+        .layout
+        .edge_label_pos
+        .iter()
+        .filter(|p| p.is_some())
+        .count();
+    assert!(labelled >= 13);
 }

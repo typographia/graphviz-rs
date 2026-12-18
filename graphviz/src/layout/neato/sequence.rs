@@ -217,6 +217,12 @@ pub(crate) fn sequence_solve(
         splines,
         edge_label_pos: label_pos,
         edge_label_set: label_set,
+        edge_xlabel_pos: None,
+        edge_xlabel_set: None,
+        head_label_pos: None,
+        head_label_set: None,
+        tail_label_pos: None,
+        tail_label_set: None,
     });
     Ok(())
 }

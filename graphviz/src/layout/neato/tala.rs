@@ -11,7 +11,7 @@
 //!    in-level ordering tie breaks.  Attempts compute ranks (input-order DFS
 //!    back-edge breaking + stable longest-path/network-simplex-like ranking),
 //!    deterministic layered placement, orthogonal visibility-grid routing and
-//!    simple edge-label placement.
+//!    label placement for main, xlabel, headlabel and taillabel instances.
 //! 3. Each attempt is scored like TALA: hard defects (node overlaps + route
 //!    obstructions), soft penalty (0.5 per extra bend, 3 per diagonal segment,
 //!    1 per route crossing, label overlaps with node/edge/label weights
@@ -96,18 +96,45 @@
 //!    wins.  Postprocessing simplifies collinear points, swaps same-side ports
 //!    when length improves, converts unobstructed aligned edges to straight
 //!    segments, spreads overlapping parallel interior segments and traces
-//!    endpoints to node borders; self loops stay right-side rectangles.
+//!    endpoints to node borders.
+//!
+//! 7. Labels, arrowhead labels and complex self loops (P5, d2
+//!    internal/labeling, labelgeom, loops): each edge's present main, xlabel,
+//!    headlabel and taillabel instances is a measured rectangle placed after
+//!    routing.  Candidate positions come deterministically from the route
+//!    midpoint, segment fractions 0.25/0.5/0.75, above/below/left/right and
+//!    corner offsets with 5pt padding, centered inside candidates and
+//!    preferred outside candidates; endpoint labels dock along the incident
+//!    route and its normal near the corresponding endpoint.  Self-loop labels
+//!    prefer the loop's outer/right segment midpoint.  Placement costs node
+//!    overlaps (weight 1.0, padded 0.25), other-edge-route crossings (0.5,
+//!    padded 0.2), label-label overlaps (2.0, padded 0.5) and a small
+//!    distance-to-route/endpoint penalty, with endpoint nodes half-weighted
+//!    for arrowhead labels.  Search is greedy in stable edge/kind order
+//!    (2-point routes first, then shorter routes, input tie-break), followed
+//!    by up to 4 deterministic refinement sweeps and an optional reversed
+//!    perturbation trial, bounded by a 24000-candidate work budget.  Chosen
+//!    centers are supplied through SuppliedRoutes for main/xlabel/head/tail
+//!    labels and translated/grown into the published layout.  Self loops nest
+//!    on the right side deterministically by input edge order: loop k reaches
+//!    MinPortClearance + (k+1)*40pt (60pt for the first, preserving the old
+//!    single-loop rectangle) with spread ports; if a non-endpoint node box
+//!    blocks that side, the left side is tried and the cleaner side wins.
 //!
 //! Honest deviations from full TALA (documented scope): the free 2D point-grid
 //! annealing optimizer is adapted to rank bands (nodes move along the cross
 //! axis; rank bands shift along flow axis during compaction), component packing
 //! uses deterministic shelf layouts with aspect-target sweeps rather than
 //! TALA's full corner-candidate 2D packer, swap/transpose is a conservative
-//! single-node sibling/corner pass without full subtree relocation, labels'
-//! padding/collision repair optimizer, full tunnel/corridor/container/label
+//! single-node sibling/corner pass without full subtree relocation.  The label
+//! optimizer is a bounded greedy/local-search model rather than TALA's grid
+//! binning, route detour, co-evaluated arrowhead dock geometry, icon captions
+//! and label-padding repair; self loops use deterministic nested rectangles
+//! with left-side fallback against node boxes rather than full four-corner
+//! rotation/table-row loop policy.  Full tunnel/corridor/container/label
 //! routing, directed face/elastic multiports, curve/spline post-processing,
-//! containers/clusters/sequences/grids/tables/icons, loops beyond a simple
-//! right-side rectangular loop, and exact D2 pixel parity are not ported.
+//! containers/clusters/sequences/grids/tables/icons, non-rectangular node
+//! shapes/ports and exact D2 pixel parity are not ported.
 //! Rendering goes through the neato scaffold with supplied splines/labels and
 //! \`overlap=true\` so graphviz does not move the TALA coordinates.
 use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
@@ -169,8 +196,58 @@ const ROUTING_CROSSING_TURN_FLOOR: f64 = 1.5;
 const OVG_PADDING: f64 = 20.0;
 const OVG_BOUNDARY_LAYERS: usize = 3;
 const BALANCE_SEGMENT_SPACING: f64 = 10.0;
+// P5 label placement + arrowhead labels + complex self loops (d2
+// internal/labeling, labelgeom, loops).
+const LABEL_PADDING: f64 = 5.0;
+const LABEL_NODE_OVERLAP_WEIGHT: f64 = 1.0;
+const LABEL_EDGE_CROSSING_WEIGHT: f64 = 0.5;
+const LABEL_LABEL_OVERLAP_WEIGHT: f64 = 2.0;
+const LABEL_NODE_PADDED_FACTOR: f64 = 0.25;
+const LABEL_EDGE_PADDED_FACTOR: f64 = 0.2;
+const LABEL_LABEL_PADDED_FACTOR: f64 = 0.25;
+const LABEL_ENDPOINT_OVERLAP_FACTOR: f64 = 0.5;
+const LABEL_ROUTE_DISTANCE_WEIGHT: f64 = 0.002;
+const LABEL_ENDPOINT_DISTANCE_WEIGHT: f64 = 0.01;
+const LABEL_ROUTE_FRACTIONS: [f64; 3] = [0.5, 0.25, 0.75];
+const LABEL_MAX_CANDIDATES: usize = 48;
+const LABEL_REFINE_PASSES: usize = 4;
+const LABEL_SEARCH_WORK_LIMIT: usize = 24_000;
+const SELF_LOOP_STEP: f64 = 40.0;
+const SELF_LOOP_PORT_SPREAD: f64 = 0.06;
 
 type Pt = (f64, f64);
+type EdgeLabelDims = [Option<(f64, f64)>; 4];
+type EdgeLabelRects = [Option<Rect>; 4];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LabelKind {
+    Main = 0,
+    XLabel = 1,
+    Head = 2,
+    Tail = 3,
+}
+
+const LABEL_KINDS: [LabelKind; 4] = [
+    LabelKind::Main,
+    LabelKind::XLabel,
+    LabelKind::Head,
+    LabelKind::Tail,
+];
+// Greedy order within an edge: main caption first, then endpoint captions,
+// then the auxiliary xlabel.  Obstacles/labels from earlier kinds are fixed
+// when later kinds are placed; refinement revisits every kind.
+const LABEL_KIND_ORDER: [LabelKind; 4] = [
+    LabelKind::Main,
+    LabelKind::Head,
+    LabelKind::Tail,
+    LabelKind::XLabel,
+];
+
+impl LabelKind {
+    fn index(self) -> usize {
+        self as usize
+    }
+}
 
 fn fail(message: impl Into<String>) -> LayoutFailure {
     LayoutFailure::Aborted {
@@ -240,7 +317,7 @@ fn parse_seeds(raw: Option<&str>) -> Result<Vec<i64>, LayoutFailure> {
     Ok(unique)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Rect {
     x: f64,
     y: f64,
@@ -287,14 +364,15 @@ struct EdgeSpec {
     global: usize,
     u: usize,
     v: usize,
-    label: Option<(f64, f64)>,
+    // [main label, xlabel, headlabel, taillabel] measured dimensions in points.
+    labels: EdgeLabelDims,
 }
 
 #[derive(Clone)]
 struct Candidate {
     boxes: Vec<Rect>,
     routes: Vec<Vec<Pt>>,
-    labels: Vec<Option<Rect>>,
+    labels: Vec<EdgeLabelRects>,
     score: Score,
 }
 
@@ -375,17 +453,28 @@ pub(crate) fn tala_solve(
         if u == usize::MAX || v == usize::MAX {
             continue;
         }
-        let label = tables
+        let labels = tables
             .edge_labels
             .get(ei)
-            .and_then(|rec| rec.label.as_ref())
-            .filter(|l| !l.text.is_empty())
-            .map(|l| (l.dimen.0, l.dimen.1));
+            .map(|rec| {
+                let one = |l: &Option<crate::common::shape::text::TextLabel>| {
+                    l.as_ref()
+                        .filter(|l| !l.text.is_empty())
+                        .map(|l| (l.dimen.0, l.dimen.1))
+                };
+                [
+                    one(&rec.label),
+                    one(&rec.xlabel),
+                    one(&rec.head),
+                    one(&rec.tail),
+                ]
+            })
+            .unwrap_or([None; 4]);
         edges.push(EdgeSpec {
             global: ei,
             u,
             v,
-            label,
+            labels,
         });
     }
 
@@ -429,6 +518,12 @@ pub(crate) fn tala_solve(
     let mut splines: Vec<Option<Spline>> = (0..n_edges_all).map(|_| None).collect();
     let mut edge_label_pos: Vec<Option<Pt>> = (0..n_edges_all).map(|_| None).collect();
     let mut edge_label_set: Vec<bool> = vec![false; n_edges_all];
+    let mut edge_xlabel_pos: Vec<Option<Pt>> = (0..n_edges_all).map(|_| None).collect();
+    let mut edge_xlabel_set: Vec<bool> = vec![false; n_edges_all];
+    let mut head_label_pos: Vec<Option<Pt>> = (0..n_edges_all).map(|_| None).collect();
+    let mut head_label_set: Vec<bool> = vec![false; n_edges_all];
+    let mut tail_label_pos: Vec<Option<Pt>> = (0..n_edges_all).map(|_| None).collect();
+    let mut tail_label_set: Vec<bool> = vec![false; n_edges_all];
     for (li, edge) in edges.iter().enumerate() {
         let route = &best.routes[li];
         if route.len() >= 2 {
@@ -457,16 +552,42 @@ pub(crate) fn tala_solve(
                 bb: (lo, hi),
             });
         }
-        if let Some(label) = best.labels[li] {
+        for kind in LABEL_KINDS {
+            let Some(label) = best.labels[li][kind.index()] else {
+                continue;
+            };
             let center = to_gv((label.cx(), label.cy()));
-            edge_label_pos[edge.global] = Some(center);
-            edge_label_set[edge.global] = true;
+            let gi = edge.global;
+            match kind {
+                LabelKind::Main => {
+                    edge_label_pos[gi] = Some(center);
+                    edge_label_set[gi] = true;
+                }
+                LabelKind::XLabel => {
+                    edge_xlabel_pos[gi] = Some(center);
+                    edge_xlabel_set[gi] = true;
+                }
+                LabelKind::Head => {
+                    head_label_pos[gi] = Some(center);
+                    head_label_set[gi] = true;
+                }
+                LabelKind::Tail => {
+                    tail_label_pos[gi] = Some(center);
+                    tail_label_set[gi] = true;
+                }
+            }
         }
     }
     crate::layout::supply_routes(SuppliedRoutes {
         splines,
         edge_label_pos,
         edge_label_set,
+        edge_xlabel_pos: Some(edge_xlabel_pos),
+        edge_xlabel_set: Some(edge_xlabel_set),
+        head_label_pos: Some(head_label_pos),
+        head_label_set: Some(head_label_set),
+        tail_label_pos: Some(tail_label_pos),
+        tail_label_set: Some(tail_label_set),
     });
     Ok(())
 }
@@ -706,7 +827,7 @@ fn layout_attempt(
                     global: edge.global,
                     u: remap[edge.u],
                     v: remap[edge.v],
-                    label: edge.label,
+                    labels: edge.labels,
                 });
                 edge_slots.push(slot);
             }
@@ -746,9 +867,11 @@ fn candidate_content_bounds(candidate: &Candidate) -> Rect {
             include(p);
         }
     }
-    for label in candidate.labels.iter().flatten() {
-        include((label.x, label.y));
-        include((label.right(), label.bottom()));
+    for labels in &candidate.labels {
+        for label in labels.iter().flatten() {
+            include((label.x, label.y));
+            include((label.right(), label.bottom()));
+        }
     }
     if !min_x.is_finite() || !min_y.is_finite() {
         return Rect {
@@ -876,7 +999,7 @@ fn packing_footprint_score(w: f64, h: f64) -> f64 {
 fn rescale_packed_geometry(
     boxes: &mut [Rect],
     routes: &mut [Vec<Pt>],
-    labels: &mut [Option<Rect>],
+    labels: &mut [EdgeLabelRects],
 ) {
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
@@ -897,9 +1020,11 @@ fn rescale_packed_geometry(
             include(p);
         }
     }
-    for label in labels.iter().flatten() {
-        include((label.x, label.y));
-        include((label.right(), label.bottom()));
+    for labels in labels.iter() {
+        for label in labels.iter().flatten() {
+            include((label.x, label.y));
+            include((label.right(), label.bottom()));
+        }
     }
     if !min_x.is_finite() {
         return;
@@ -916,9 +1041,11 @@ fn rescale_packed_geometry(
             p.1 += dy;
         }
     }
-    for label in labels.iter_mut().flatten() {
-        label.x += dx;
-        label.y += dy;
+    for labels in labels.iter_mut() {
+        for label in labels.iter_mut().flatten() {
+            label.x += dx;
+            label.y += dy;
+        }
     }
 }
 
@@ -962,7 +1089,7 @@ fn pack_component_layouts(layouts: Vec<ComponentLayout>, edges: &[EdgeSpec]) -> 
         n_nodes
     ];
     let mut routes: Vec<Vec<Pt>> = vec![Vec::new(); edges.len()];
-    let mut labels: Vec<Option<Rect>> = vec![None; edges.len()];
+    let mut labels: Vec<EdgeLabelRects> = vec![[None; 4]; edges.len()];
     for (ci, layout) in layouts.iter().enumerate() {
         let (target_x, target_y) = positions[ci];
         let dx = target_x - layout.bounds.x;
@@ -981,12 +1108,16 @@ fn pack_component_layouts(layouts: Vec<ComponentLayout>, edges: &[EdgeSpec]) -> 
                 .iter()
                 .map(|&(x, y)| (x + dx, y + dy))
                 .collect();
-            labels[slot] = layout.candidate.labels[k].map(|l| Rect {
-                x: l.x + dx,
-                y: l.y + dy,
-                w: l.w,
-                h: l.h,
-            });
+            let mut moved = [None; 4];
+            for (kind, rect) in layout.candidate.labels[k].iter().enumerate() {
+                moved[kind] = rect.map(|l| Rect {
+                    x: l.x + dx,
+                    y: l.y + dy,
+                    w: l.w,
+                    h: l.h,
+                });
+            }
+            labels[slot] = moved;
         }
     }
     rescale_packed_geometry(&mut boxes, &mut routes, &mut labels);
@@ -4005,7 +4136,8 @@ impl<'a> OvgRouter<'a> {
         let edge_u = edge.u;
         let edge_v = edge.v;
         if edge_u == edge_v {
-            let route = simplify_polyline(self_loop_route(&self.boxes[edge_u]));
+            let route =
+                simplify_polyline(self_loop_route_avoiding(self.boxes, self.edges, ei, edge_u));
             let cost = route_length(&route);
             return (route, cost, false);
         }
@@ -4157,12 +4289,72 @@ fn route_all_edges(boxes: &[Rect], edges: &[EdgeSpec], direction: Direction) -> 
     routes
 }
 
-fn self_loop_route(r: &Rect) -> Vec<Pt> {
-    let y0 = r.y + r.h * 0.35;
-    let y1 = r.y + r.h * 0.65;
-    let x = r.right();
-    let out = x + MIN_PORT_CLEARANCE + 40.0;
-    vec![(x, y0), (out, y0), (out, y1), (x, y1)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoopSide {
+    Right,
+    Left,
+}
+
+// A self-loop is a right-side rectangle.  Multiple loops on one node nest
+// outward deterministically by input edge order: loop k reaches
+// MIN_PORT_CLEARANCE + (k+1)*SELF_LOOP_STEP (60pt for k=0, preserving the
+// single-loop route) with slightly spread ports so the rectangles stay
+// distinct.  If the right-side route enters any non-endpoint node box, the
+// left side is tried instead and the cleaner side wins (right on ties).
+fn self_loop_route_with(r: &Rect, rank: usize, side: LoopSide) -> Vec<Pt> {
+    let spread = (rank as f64 * SELF_LOOP_PORT_SPREAD).min(0.34);
+    let y0 = r.y + r.h * (0.35 - spread);
+    let y1 = r.y + r.h * (0.65 + spread);
+    let offset = MIN_PORT_CLEARANCE + (rank as f64 + 1.0) * SELF_LOOP_STEP;
+    match side {
+        LoopSide::Right => {
+            let x = r.right();
+            let out = x + offset;
+            vec![(x, y0), (out, y0), (out, y1), (x, y1)]
+        }
+        LoopSide::Left => {
+            let x = r.x;
+            let out = x - offset;
+            vec![(out, y0), (x, y0), (x, y1), (out, y1)]
+        }
+    }
+}
+
+fn self_loop_clearance_score(route: &[Pt], boxes: &[Rect], host: usize) -> (usize, usize) {
+    let mut hits = 0usize;
+    let mut count = 0usize;
+    for (ni, node) in boxes.iter().enumerate() {
+        if ni == host {
+            continue;
+        }
+        if route_enters_box(route, node) {
+            hits += 1;
+        }
+        if route_enters_box(route, &node.inflated(MIN_PORT_CLEARANCE * 0.5)) {
+            count += 1;
+        }
+    }
+    (hits, count)
+}
+
+fn self_loop_route_avoiding(boxes: &[Rect], edges: &[EdgeSpec], ei: usize, host: usize) -> Vec<Pt> {
+    let rank = edges
+        .iter()
+        .take(ei)
+        .filter(|e| e.u == host && e.v == host)
+        .count();
+    let right = self_loop_route_with(&boxes[host], rank, LoopSide::Right);
+    let right_score = self_loop_clearance_score(&right, boxes, host);
+    if right_score == (0, 0) {
+        return right;
+    }
+    let left = self_loop_route_with(&boxes[host], rank, LoopSide::Left);
+    let left_score = self_loop_clearance_score(&left, boxes, host);
+    if left_score < right_score {
+        left
+    } else {
+        right
+    }
 }
 
 fn endpoint_side(p: Pt, r: &Rect) -> Option<Side> {
@@ -4549,61 +4741,793 @@ fn simplify_polyline(points: Vec<Pt>) -> Vec<Pt> {
     }
     pts
 }
-fn place_labels(boxes: &[Rect], routes: &[Vec<Pt>], edges: &[EdgeSpec]) -> Vec<Option<Rect>> {
-    let mut labels: Vec<Option<Rect>> = vec![None; edges.len()];
-    let mut placed: Vec<Rect> = Vec::new();
-    for (ei, edge) in edges.iter().enumerate() {
-        let Some((w, h)) = edge.label else {
+#[derive(Clone)]
+struct LabelTask {
+    edge: usize,
+    kind: LabelKind,
+    w: f64,
+    h: f64,
+    candidates: Vec<LabelCandidate>,
+}
+
+#[derive(Clone, Copy)]
+struct LabelCandidate {
+    rect: Rect,
+    intrinsic: f64,
+}
+
+#[derive(Clone, Copy)]
+struct LabelChoice {
+    rect: Rect,
+    intrinsic: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct LabelStats {
+    candidates: usize,
+    work: usize,
+    work_limit: usize,
+    refine_passes: usize,
+    trials: usize,
+}
+
+struct LabelWork {
+    used: usize,
+    limit: usize,
+}
+
+impl LabelWork {
+    fn new(limit: usize) -> Self {
+        LabelWork { used: 0, limit }
+    }
+    fn spend(&mut self) -> bool {
+        if self.used >= self.limit {
+            return false;
+        }
+        self.used += 1;
+        true
+    }
+    fn remaining(&self) -> usize {
+        self.limit.saturating_sub(self.used)
+    }
+}
+
+fn skip_node_for_label(edge: &EdgeSpec, kind: LabelKind) -> Option<usize> {
+    match kind {
+        LabelKind::Head => Some(edge.v),
+        LabelKind::Tail => Some(edge.u),
+        LabelKind::Main | LabelKind::XLabel => None,
+    }
+}
+
+/// First endpoint/node inside a point, used by the label-cost helpers below.
+fn loop_outer_anchor(route: &[Pt], host: &Rect) -> Option<(Pt, bool)> {
+    if route.len() < 2 {
+        return None;
+    }
+    let (hx, hy) = (host.cx(), host.cy());
+    let mut best: Option<(f64, (Pt, bool))> = None;
+    for seg in route.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        let d = (mid.0 - hx) * (mid.0 - hx) + (mid.1 - hy) * (mid.1 - hy);
+        if best.as_ref().is_none_or(|(bd, _)| d > *bd + 1e-9) {
+            let horizontal = (b.0 - a.0).abs() >= (b.1 - a.1).abs();
+            best = Some((d, (mid, horizontal)));
+        }
+    }
+    best.map(|(_, v)| v)
+}
+
+fn route_point_at_fraction(route: &[Pt], fraction: f64) -> Option<(Pt, bool)> {
+    if route.is_empty() {
+        return None;
+    }
+    if route.len() == 1 {
+        return Some((route[0], true));
+    }
+    let mut total = 0.0;
+    for seg in route.windows(2) {
+        total += ((seg[1].0 - seg[0].0).powi(2) + (seg[1].1 - seg[0].1).powi(2)).sqrt();
+    }
+    if total <= EPS {
+        return Some((route[0], true));
+    }
+    let target = total * fraction.clamp(0.0, 1.0);
+    let mut acc = 0.0;
+    for seg in route.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        if len <= EPS {
             continue;
-        };
-        let route = &routes[ei];
-        let (mid, horizontal) = route_midpoint(route);
-        let gap = 4.0;
-        let candidates: [Pt; 5] = if horizontal {
-            [
-                (mid.0 - w / 2.0, mid.1 - h - gap),
-                (mid.0 - w / 2.0, mid.1 + gap),
-                (mid.0 + gap, mid.1 - h / 2.0),
-                (mid.0 - w - gap, mid.1 - h / 2.0),
-                (mid.0 - w / 2.0, mid.1 - h / 2.0),
-            ]
+        }
+        if acc + len >= target - EPS {
+            let t = ((target - acc) / len).clamp(0.0, 1.0);
+            let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            let horizontal = (b.0 - a.0).abs() >= (b.1 - a.1).abs();
+            return Some((p, horizontal));
+        }
+        acc += len;
+    }
+    let a = route[route.len() - 2];
+    let b = route[route.len() - 1];
+    let horizontal = (b.0 - a.0).abs() >= (b.1 - a.1).abs();
+    Some((b, horizontal))
+}
+
+fn canonical_label_anchor(route: &[Pt], edge: &EdgeSpec, kind: LabelKind, boxes: &[Rect]) -> Pt {
+    match kind {
+        LabelKind::Head => route.last().copied().unwrap_or((0.0, 0.0)),
+        LabelKind::Tail => route.first().copied().unwrap_or((0.0, 0.0)),
+        LabelKind::Main | LabelKind::XLabel => {
+            if edge.u == edge.v {
+                if let Some(host) = boxes.get(edge.u) {
+                    if let Some((point, _)) = loop_outer_anchor(route, host) {
+                        return point;
+                    }
+                }
+            }
+            route_midpoint(route).0
+        }
+    }
+}
+
+fn push_label_rect(out: &mut Vec<Rect>, rect: Rect) {
+    if out.len() >= LABEL_MAX_CANDIDATES {
+        return;
+    }
+    if out.iter().any(|r| {
+        (r.x - rect.x).abs() < 1e-6
+            && (r.y - rect.y).abs() < 1e-6
+            && (r.w - rect.w).abs() < 1e-6
+            && (r.h - rect.h).abs() < 1e-6
+    }) {
+        return;
+    }
+    out.push(rect);
+}
+
+fn push_around_anchor(out: &mut Vec<Rect>, p: Pt, horizontal: bool, w: f64, h: f64) {
+    let pad = LABEL_PADDING;
+    let cx = p.0 - w / 2.0;
+    let cy = p.1 - h / 2.0;
+    let mut push = |x: f64, y: f64| {
+        push_label_rect(out, Rect { x, y, w, h });
+    };
+    if horizontal {
+        push(cx, p.1 - h - pad);
+        push(cx, p.1 + pad);
+        push(p.0 + pad, cy);
+        push(p.0 - w - pad, cy);
+    } else {
+        push(p.0 + pad, cy);
+        push(p.0 - w - pad, cy);
+        push(cx, p.1 - h - pad);
+        push(cx, p.1 + pad);
+    }
+    push(cx, cy);
+    push(p.0 - w - pad, p.1 - h - pad);
+    push(p.0 + pad, p.1 - h - pad);
+    push(p.0 - w - pad, p.1 + pad);
+    push(p.0 + pad, p.1 + pad);
+    // Farther clearance candidates help dense labels avoid padding conflicts.
+    let far = pad * 2.0;
+    if horizontal {
+        push(cx, p.1 - h - far);
+        push(cx, p.1 + far);
+    } else {
+        push(p.0 + far, cy);
+        push(p.0 - w - far, cy);
+    }
+}
+
+fn push_endpoint_candidates(out: &mut Vec<Rect>, route: &[Pt], kind: LabelKind, w: f64, h: f64) {
+    let endpoint = match kind {
+        LabelKind::Head => route.last().copied(),
+        LabelKind::Tail => route.first().copied(),
+        _ => None,
+    };
+    let Some(endpoint) = endpoint else {
+        return;
+    };
+    let neighbor = if route.len() >= 2 {
+        if kind == LabelKind::Head {
+            route[route.len() - 2]
         } else {
-            [
-                (mid.0 + gap, mid.1 - h / 2.0),
-                (mid.0 - w - gap, mid.1 - h / 2.0),
-                (mid.0 - w / 2.0, mid.1 - h - gap),
-                (mid.0 - w / 2.0, mid.1 + gap),
-                (mid.0 - w / 2.0, mid.1 - h / 2.0),
-            ]
-        };
-        let mut best: Option<(f64, Rect)> = None;
-        for &(x, y) in &candidates {
-            let cand = Rect { x, y, w, h };
-            let node_overlaps = boxes.iter().filter(|b| b.overlaps(&cand)).count();
-            let edge_overlaps = routes
-                .iter()
-                .enumerate()
-                .filter(|&(oi, r)| oi != ei && route_enters_box(r, &cand))
-                .count();
-            let label_overlaps = placed.iter().filter(|b| b.overlaps(&cand)).count();
-            let cost =
-                node_overlaps as f64 + 0.5 * edge_overlaps as f64 + 2.0 * label_overlaps as f64;
-            if best.as_ref().is_none_or(|(c, _)| cost < *c) {
-                best = Some((cost, cand));
-                if cost == 0.0 {
-                    break;
+            route[1]
+        }
+    } else {
+        endpoint
+    };
+    let (dx, dy) = (neighbor.0 - endpoint.0, neighbor.1 - endpoint.1);
+    let len = (dx * dx + dy * dy).sqrt();
+    let (inward_x, inward_y, horizontal) = if len > EPS {
+        ((dx / len), (dy / len), dx.abs() >= dy.abs())
+    } else {
+        (-1.0, 0.0, true)
+    };
+    let (nx, ny) = if horizontal {
+        (0.0, if inward_y >= 0.0 { 1.0 } else { -1.0 })
+    } else {
+        (if inward_x >= 0.0 { 1.0 } else { -1.0 }, 0.0)
+    };
+    let pad = LABEL_PADDING;
+    let half_w = w / 2.0;
+    let half_h = h / 2.0;
+    let (along_half, perp_half) = if horizontal {
+        (half_w, half_h)
+    } else {
+        (half_h, half_w)
+    };
+    let mut push_center = |cx: f64, cy: f64| {
+        push_label_rect(
+            out,
+            Rect {
+                x: cx - half_w,
+                y: cy - half_h,
+                w,
+                h,
+            },
+        );
+    };
+    // Preferred: docked just inside the endpoint clearance along the route,
+    // clear of the endpoint node, then beside the final segment.
+    let dock_x = endpoint.0 + inward_x * (along_half + pad);
+    let dock_y = endpoint.1 + inward_y * (along_half + pad);
+    push_center(dock_x, dock_y);
+    push_center(
+        dock_x + nx * (perp_half + pad),
+        dock_y + ny * (perp_half + pad),
+    );
+    push_center(
+        dock_x - nx * (perp_half + pad),
+        dock_y - ny * (perp_half + pad),
+    );
+    // Slightly farther out along the normal and with extra clearance.
+    let far = pad * 2.0;
+    push_center(
+        dock_x + nx * (perp_half + far),
+        dock_y + ny * (perp_half + far),
+    );
+    push_center(
+        dock_x - nx * (perp_half + far),
+        dock_y - ny * (perp_half + far),
+    );
+    // Directly beside the endpoint, then beyond the arrowhead/source end.
+    push_center(
+        endpoint.0 + nx * (perp_half + pad),
+        endpoint.1 + ny * (perp_half + pad),
+    );
+    push_center(
+        endpoint.0 - nx * (perp_half + pad),
+        endpoint.1 - ny * (perp_half + pad),
+    );
+    let beyond_x = endpoint.0 - inward_x * (along_half + pad);
+    let beyond_y = endpoint.1 - inward_y * (along_half + pad);
+    push_center(
+        beyond_x + nx * (perp_half + pad),
+        beyond_y + ny * (perp_half + pad),
+    );
+    push_center(
+        beyond_x - nx * (perp_half + pad),
+        beyond_y - ny * (perp_half + pad),
+    );
+    // Four compass sides around the endpoint, plus corners.
+    push_label_rect(
+        out,
+        Rect {
+            x: endpoint.0 - half_w,
+            y: endpoint.1 - h - pad,
+            w,
+            h,
+        },
+    );
+    push_label_rect(
+        out,
+        Rect {
+            x: endpoint.0 - half_w,
+            y: endpoint.1 + pad,
+            w,
+            h,
+        },
+    );
+    push_label_rect(
+        out,
+        Rect {
+            x: endpoint.0 + pad,
+            y: endpoint.1 - half_h,
+            w,
+            h,
+        },
+    );
+    push_label_rect(
+        out,
+        Rect {
+            x: endpoint.0 - w - pad,
+            y: endpoint.1 - half_h,
+            w,
+            h,
+        },
+    );
+    push_label_rect(
+        out,
+        Rect {
+            x: endpoint.0 - w - pad,
+            y: endpoint.1 - h - pad,
+            w,
+            h,
+        },
+    );
+    push_label_rect(
+        out,
+        Rect {
+            x: endpoint.0 + pad,
+            y: endpoint.1 - h - pad,
+            w,
+            h,
+        },
+    );
+    push_label_rect(
+        out,
+        Rect {
+            x: endpoint.0 - w - pad,
+            y: endpoint.1 + pad,
+            w,
+            h,
+        },
+    );
+    push_label_rect(
+        out,
+        Rect {
+            x: endpoint.0 + pad,
+            y: endpoint.1 + pad,
+            w,
+            h,
+        },
+    );
+}
+
+fn label_candidates(
+    route: &[Pt],
+    edge: &EdgeSpec,
+    kind: LabelKind,
+    w: f64,
+    h: f64,
+    boxes: &[Rect],
+) -> Vec<Rect> {
+    let mut out = Vec::new();
+    match kind {
+        LabelKind::Head | LabelKind::Tail => push_endpoint_candidates(&mut out, route, kind, w, h),
+        LabelKind::Main | LabelKind::XLabel => {
+            let mut anchors: Vec<(Pt, bool)> = Vec::new();
+            if edge.u == edge.v {
+                if let Some(host) = boxes.get(edge.u) {
+                    if let Some(anchor) = loop_outer_anchor(route, host) {
+                        // Prefer the outer side of the loop's outer segment.
+                        let (p, horizontal) = anchor;
+                        if horizontal {
+                            let above = p.1 <= host.cy();
+                            push_label_rect(
+                                &mut out,
+                                Rect {
+                                    x: p.0 - w / 2.0,
+                                    y: if above {
+                                        p.1 - h - LABEL_PADDING
+                                    } else {
+                                        p.1 + LABEL_PADDING
+                                    },
+                                    w,
+                                    h,
+                                },
+                            );
+                        } else {
+                            let right = p.0 >= host.cx();
+                            push_label_rect(
+                                &mut out,
+                                Rect {
+                                    x: if right {
+                                        p.0 + LABEL_PADDING
+                                    } else {
+                                        p.0 - w - LABEL_PADDING
+                                    },
+                                    y: p.1 - h / 2.0,
+                                    w,
+                                    h,
+                                },
+                            );
+                        }
+                        anchors.push(anchor);
+                    }
+                }
+            }
+            for fraction in LABEL_ROUTE_FRACTIONS {
+                if let Some(anchor) = route_point_at_fraction(route, fraction) {
+                    let (p, _) = anchor;
+                    if !anchors
+                        .iter()
+                        .any(|(q, _)| (q.0 - p.0).abs() < 1e-6 && (q.1 - p.1).abs() < 1e-6)
+                    {
+                        anchors.push(anchor);
+                    }
+                }
+            }
+            for (p, horizontal) in anchors {
+                push_around_anchor(&mut out, p, horizontal, w, h);
+            }
+            // xlabels are auxiliary captions; offer farther outside variants.
+            if kind == LabelKind::XLabel {
+                if let Some((p, horizontal)) = route_point_at_fraction(route, 0.5) {
+                    let far = LABEL_PADDING * 3.0;
+                    let cx = p.0 - w / 2.0;
+                    let cy = p.1 - h / 2.0;
+                    if horizontal {
+                        push_label_rect(
+                            &mut out,
+                            Rect {
+                                x: cx,
+                                y: p.1 - h - far,
+                                w,
+                                h,
+                            },
+                        );
+                        push_label_rect(
+                            &mut out,
+                            Rect {
+                                x: cx,
+                                y: p.1 + far,
+                                w,
+                                h,
+                            },
+                        );
+                    } else {
+                        push_label_rect(
+                            &mut out,
+                            Rect {
+                                x: p.0 + far,
+                                y: cy,
+                                w,
+                                h,
+                            },
+                        );
+                        push_label_rect(
+                            &mut out,
+                            Rect {
+                                x: p.0 - w - far,
+                                y: cy,
+                                w,
+                                h,
+                            },
+                        );
+                    }
                 }
             }
         }
-        let chosen = best.map(|(_, r)| r).unwrap_or(Rect {
-            x: mid.0,
-            y: mid.1,
+    }
+    if out.is_empty() {
+        let p = canonical_label_anchor(route, edge, kind, boxes);
+        out.push(Rect {
+            x: p.0 - w / 2.0,
+            y: p.1 - h / 2.0,
             w,
             h,
         });
-        labels[ei] = Some(chosen);
-        placed.push(chosen);
     }
+    out.truncate(LABEL_MAX_CANDIDATES);
+    out
+}
+
+fn label_intrinsic_cost(
+    rect: Rect,
+    edge_idx: usize,
+    kind: LabelKind,
+    anchor: Pt,
+    boxes: &[Rect],
+    routes: &[Vec<Pt>],
+    edge: &EdgeSpec,
+) -> f64 {
+    let padded = rect.inflated(LABEL_PADDING);
+    let skip = skip_node_for_label(edge, kind);
+    let mut cost = 0.0;
+    for (ni, node) in boxes.iter().enumerate() {
+        if Some(ni) == skip {
+            if rect.overlaps(node) {
+                cost += LABEL_NODE_OVERLAP_WEIGHT * LABEL_ENDPOINT_OVERLAP_FACTOR;
+            }
+            continue;
+        }
+        if rect.overlaps(node) {
+            cost += LABEL_NODE_OVERLAP_WEIGHT;
+        } else if padded.overlaps(node) {
+            cost += LABEL_NODE_OVERLAP_WEIGHT * LABEL_NODE_PADDED_FACTOR;
+        }
+    }
+    for (oi, route) in routes.iter().enumerate() {
+        if oi == edge_idx {
+            continue;
+        }
+        if route_enters_box(route, &padded) {
+            if route_enters_box(route, &rect) {
+                cost += LABEL_EDGE_CROSSING_WEIGHT;
+            } else {
+                cost += LABEL_EDGE_CROSSING_WEIGHT * LABEL_EDGE_PADDED_FACTOR;
+            }
+        }
+    }
+    let cx = rect.cx();
+    let cy = rect.cy();
+    let dist = ((cx - anchor.0).powi(2) + (cy - anchor.1).powi(2)).sqrt();
+    let weight = match kind {
+        LabelKind::Head | LabelKind::Tail => LABEL_ENDPOINT_DISTANCE_WEIGHT,
+        LabelKind::Main | LabelKind::XLabel => LABEL_ROUTE_DISTANCE_WEIGHT,
+    };
+    cost + weight * dist
+}
+
+fn label_pair_cost(a: Rect, b: Rect) -> f64 {
+    if a.overlaps(&b) {
+        LABEL_LABEL_OVERLAP_WEIGHT
+    } else if a.inflated(LABEL_PADDING).overlaps(&b) || b.inflated(LABEL_PADDING).overlaps(&a) {
+        LABEL_LABEL_OVERLAP_WEIGHT * LABEL_LABEL_PADDED_FACTOR
+    } else {
+        0.0
+    }
+}
+
+fn build_label_tasks(boxes: &[Rect], routes: &[Vec<Pt>], edges: &[EdgeSpec]) -> Vec<LabelTask> {
+    let mut edge_order: Vec<usize> = edges
+        .iter()
+        .enumerate()
+        .filter(|(ei, edge)| {
+            routes.get(*ei).is_some_and(|r| !r.is_empty())
+                && edge.labels.iter().any(Option::is_some)
+        })
+        .map(|(ei, _)| ei)
+        .collect();
+    edge_order.sort_by(|&a, &b| {
+        let sa = routes[a].len() != 2;
+        let sb = routes[b].len() != 2;
+        let la = route_length(&routes[a]);
+        let lb = route_length(&routes[b]);
+        sa.cmp(&sb)
+            .then_with(|| la.total_cmp(&lb))
+            .then_with(|| a.cmp(&b))
+    });
+    let mut tasks = Vec::new();
+    for ei in edge_order {
+        let edge = &edges[ei];
+        let route = &routes[ei];
+        for kind in LABEL_KIND_ORDER {
+            let Some((w, h)) = edge.labels[kind.index()] else {
+                continue;
+            };
+            let anchor = canonical_label_anchor(route, edge, kind, boxes);
+            let candidates = label_candidates(route, edge, kind, w, h, boxes);
+            let mut evaluated = Vec::with_capacity(candidates.len());
+            for rect in candidates {
+                let intrinsic = label_intrinsic_cost(rect, ei, kind, anchor, boxes, routes, edge);
+                evaluated.push(LabelCandidate { rect, intrinsic });
+            }
+            if evaluated.is_empty() {
+                let rect = Rect {
+                    x: anchor.0 - w / 2.0,
+                    y: anchor.1 - h / 2.0,
+                    w,
+                    h,
+                };
+                let intrinsic = label_intrinsic_cost(rect, ei, kind, anchor, boxes, routes, edge);
+                evaluated.push(LabelCandidate { rect, intrinsic });
+            }
+            tasks.push(LabelTask {
+                edge: ei,
+                kind,
+                w,
+                h,
+                candidates: evaluated,
+            });
+        }
+    }
+    tasks
+}
+
+fn choose_best_label_candidate(
+    task_idx: usize,
+    tasks: &[LabelTask],
+    placement: &[Option<LabelChoice>],
+    work: &mut LabelWork,
+) -> LabelChoice {
+    let task = &tasks[task_idx];
+    let fallback = LabelChoice {
+        rect: task.candidates[0].rect,
+        intrinsic: task.candidates[0].intrinsic,
+    };
+    let mut best: Option<(f64, LabelChoice)> = None;
+    for cand in &task.candidates {
+        if !work.spend() {
+            break;
+        }
+        let mut cost = cand.intrinsic;
+        let mut exhausted = false;
+        for other in placement.iter().flatten() {
+            if !work.spend() {
+                exhausted = true;
+                break;
+            }
+            cost += label_pair_cost(cand.rect, other.rect);
+        }
+        if best.as_ref().is_none_or(|(bc, _)| cost < *bc - 1e-9) {
+            best = Some((
+                cost,
+                LabelChoice {
+                    rect: cand.rect,
+                    intrinsic: cand.intrinsic,
+                },
+            ));
+        }
+        if exhausted {
+            break;
+        }
+    }
+    best.map(|(_, c)| c).unwrap_or(fallback)
+}
+
+fn label_pair_sum(task_idx: usize, placement: &[Option<LabelChoice>]) -> f64 {
+    let Some(current) = placement[task_idx] else {
+        return 0.0;
+    };
+    let mut cost = 0.0;
+    for (oi, other) in placement.iter().enumerate() {
+        if oi == task_idx {
+            continue;
+        }
+        if let Some(other) = other {
+            cost += label_pair_cost(current.rect, other.rect);
+        }
+    }
+    cost
+}
+
+fn label_placement_objective(placement: &[Option<LabelChoice>]) -> f64 {
+    let mut total = 0.0;
+    for (i, item) in placement.iter().enumerate() {
+        let Some(item) = item else { continue };
+        total += item.intrinsic;
+        for other in placement.iter().skip(i + 1).flatten() {
+            total += label_pair_cost(item.rect, other.rect);
+        }
+    }
+    total
+}
+
+fn greedy_label_trial(
+    tasks: &[LabelTask],
+    order: &[usize],
+    work: &mut LabelWork,
+) -> Vec<Option<LabelChoice>> {
+    let mut placement: Vec<Option<LabelChoice>> = vec![None; tasks.len()];
+    for &ti in order {
+        let choice = choose_best_label_candidate(ti, tasks, &placement, work);
+        placement[ti] = Some(choice);
+    }
+    placement
+}
+
+fn refine_label_trial(
+    tasks: &[LabelTask],
+    placement: &mut [Option<LabelChoice>],
+    order: &[usize],
+    work: &mut LabelWork,
+    passes: &mut usize,
+) {
+    for _ in 0..LABEL_REFINE_PASSES {
+        if work.remaining() == 0 {
+            break;
+        }
+        let mut changed = false;
+        for &ti in order {
+            if work.remaining() == 0 {
+                break;
+            }
+            let Some(current) = placement[ti] else {
+                continue;
+            };
+            let old_pair = label_pair_sum(ti, placement);
+            let old_cost = current.intrinsic + old_pair;
+            placement[ti] = None;
+            let candidate = choose_best_label_candidate(ti, tasks, placement, work);
+            let new_pair = {
+                let mut cost = 0.0;
+                for (oi, other) in placement.iter().enumerate() {
+                    if oi == ti {
+                        continue;
+                    }
+                    if let Some(other) = other {
+                        cost += label_pair_cost(candidate.rect, other.rect);
+                    }
+                }
+                cost
+            };
+            let new_cost = candidate.intrinsic + new_pair;
+            if new_cost < old_cost - 1e-9 {
+                placement[ti] = Some(candidate);
+                changed = true;
+            } else {
+                placement[ti] = Some(current);
+            }
+        }
+        *passes += 1;
+        if !changed {
+            break;
+        }
+    }
+}
+
+fn place_labels_with_stats(
+    boxes: &[Rect],
+    routes: &[Vec<Pt>],
+    edges: &[EdgeSpec],
+) -> (Vec<EdgeLabelRects>, LabelStats) {
+    let tasks = build_label_tasks(boxes, routes, edges);
+    let mut labels: Vec<EdgeLabelRects> = vec![[None; 4]; edges.len()];
+    if tasks.is_empty() {
+        return (labels, LabelStats::default());
+    }
+    let mut work = LabelWork::new(LABEL_SEARCH_WORK_LIMIT);
+    let base_order: Vec<usize> = (0..tasks.len()).collect();
+    let mut placement = greedy_label_trial(&tasks, &base_order, &mut work);
+    let mut refine_passes = 0usize;
+    let mut trials = 1usize;
+    refine_label_trial(
+        &tasks,
+        &mut placement,
+        &base_order,
+        &mut work,
+        &mut refine_passes,
+    );
+    let base_objective = label_placement_objective(&placement);
+    // Deterministic perturbation trial with reversed greedy order when the
+    // greedy/refinement result still has conflicts and work budget permits.
+    if base_objective > 1e-9 && work.remaining() > LABEL_SEARCH_WORK_LIMIT / 4 {
+        let mut alt_order = base_order.clone();
+        alt_order.reverse();
+        let mut alt = greedy_label_trial(&tasks, &alt_order, &mut work);
+        let mut alt_passes = 0usize;
+        refine_label_trial(&tasks, &mut alt, &alt_order, &mut work, &mut alt_passes);
+        trials += 1;
+        refine_passes += alt_passes;
+        if label_placement_objective(&alt) < base_objective - 1e-9 {
+            placement = alt;
+        }
+    }
+    for (ti, task) in tasks.iter().enumerate() {
+        if let Some(choice) = placement[ti] {
+            labels[task.edge][task.kind.index()] = Some(Rect {
+                x: choice.rect.x,
+                y: choice.rect.y,
+                w: task.w,
+                h: task.h,
+            });
+        }
+    }
+    let stats = LabelStats {
+        candidates: tasks.iter().map(|t| t.candidates.len()).sum(),
+        work: work.used,
+        work_limit: work.limit,
+        refine_passes,
+        trials,
+    };
+    (labels, stats)
+}
+
+fn place_labels(boxes: &[Rect], routes: &[Vec<Pt>], edges: &[EdgeSpec]) -> Vec<EdgeLabelRects> {
+    let (labels, stats) = place_labels_with_stats(boxes, routes, edges);
+    debug_assert!(stats.work <= stats.work_limit);
+    debug_assert!(stats.refine_passes <= LABEL_REFINE_PASSES * stats.trials.max(1));
+    debug_assert!(
+        stats.candidates > 0
+            || labels
+                .iter()
+                .all(|edge_labels| edge_labels.iter().all(Option::is_none))
+    );
     labels
 }
 
@@ -4733,34 +5657,71 @@ fn crossing_count(routes: &[Vec<Pt>]) -> i64 {
     count
 }
 
-fn label_penalty(boxes: &[Rect], routes: &[Vec<Pt>], labels: &[Option<Rect>]) -> f64 {
+fn label_penalty(
+    boxes: &[Rect],
+    routes: &[Vec<Pt>],
+    labels: &[EdgeLabelRects],
+    edges: &[EdgeSpec],
+) -> f64 {
     let mut penalty = 0.0;
-    for (ei, label) in labels.iter().enumerate() {
-        let Some(label_box) = label else {
-            continue;
-        };
-        let node_overlaps = boxes.iter().filter(|b| b.overlaps(label_box)).count() as f64;
-        let edge_overlaps = routes
-            .iter()
-            .enumerate()
-            .filter(|&(oi, r)| oi != ei && route_enters_box(r, label_box))
-            .count() as f64;
-        let label_overlaps = labels
-            .iter()
-            .enumerate()
-            .filter(|&(oi, other)| {
-                oi != ei && oi < ei && other.as_ref().is_some_and(|b| b.overlaps(label_box))
-            })
-            .count() as f64;
-        penalty += node_overlaps + 0.5 * edge_overlaps + 2.0 * label_overlaps;
+    let mut flat: Vec<(usize, Rect)> = Vec::new();
+    for (ei, edge_labels) in labels.iter().enumerate() {
+        for kind in LABEL_KINDS {
+            let Some(rect) = edge_labels[kind.index()] else {
+                continue;
+            };
+            let padded = rect.inflated(LABEL_PADDING);
+            let skip = edges
+                .get(ei)
+                .and_then(|edge| skip_node_for_label(edge, kind));
+            let mut node_score = 0.0;
+            for (ni, node) in boxes.iter().enumerate() {
+                if Some(ni) == skip {
+                    continue;
+                }
+                if rect.overlaps(node) {
+                    node_score += 1.0;
+                } else if padded.overlaps(node) {
+                    node_score += LABEL_NODE_PADDED_FACTOR;
+                }
+            }
+            let mut edge_score = 0.0;
+            for (oi, route) in routes.iter().enumerate() {
+                if oi == ei {
+                    continue;
+                }
+                if route_enters_box(route, &padded) {
+                    if route_enters_box(route, &rect) {
+                        edge_score += 1.0;
+                    } else {
+                        edge_score += LABEL_EDGE_PADDED_FACTOR;
+                    }
+                }
+            }
+            penalty +=
+                LABEL_NODE_OVERLAP_WEIGHT * node_score + LABEL_EDGE_CROSSING_WEIGHT * edge_score;
+            flat.push((ei, rect));
+        }
+    }
+    for i in 0..flat.len() {
+        for j in i + 1..flat.len() {
+            let a = flat[i].1;
+            let b = flat[j].1;
+            if a.overlaps(&b) {
+                penalty += LABEL_LABEL_OVERLAP_WEIGHT;
+            } else if a.inflated(LABEL_PADDING).overlaps(&b)
+                || b.inflated(LABEL_PADDING).overlaps(&a)
+            {
+                penalty += LABEL_LABEL_OVERLAP_WEIGHT * LABEL_LABEL_PADDED_FACTOR;
+            }
+        }
     }
     penalty
 }
-
 fn score_candidate(
     boxes: &[Rect],
     routes: &[Vec<Pt>],
-    labels: &[Option<Rect>],
+    labels: &[EdgeLabelRects],
     edges: &[EdgeSpec],
 ) -> Score {
     let mut hard = 0i64;
@@ -4805,7 +5766,7 @@ fn score_candidate(
         }
     }
     penalty += crossing_count(routes) as f64;
-    penalty += label_penalty(boxes, routes, labels);
+    penalty += label_penalty(boxes, routes, labels, edges);
 
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
@@ -4826,9 +5787,11 @@ fn score_candidate(
             include(p);
         }
     }
-    for label in labels.iter().flatten() {
-        include((label.x, label.y));
-        include((label.right(), label.bottom()));
+    for labels in labels.iter() {
+        for label in labels.iter().flatten() {
+            include((label.x, label.y));
+            include((label.right(), label.bottom()));
+        }
     }
     let (w, h) = if min_x.is_finite() {
         ((max_x - min_x).max(0.0), (max_y - min_y).max(0.0))
@@ -4914,7 +5877,7 @@ mod optimizer_tests {
                 global: i,
                 u,
                 v,
-                label: None,
+                labels: [None; 4],
             })
             .collect();
         let boxes = vec![
@@ -4967,7 +5930,7 @@ mod optimizer_tests {
                 global: i,
                 u,
                 v,
-                label: None,
+                labels: [None; 4],
             })
             .collect();
         let boxes = vec![
@@ -5030,7 +5993,7 @@ mod routing_tests {
             global: 0,
             u,
             v,
-            label: None,
+            labels: [None; 4],
         }
     }
 
@@ -5113,5 +6076,130 @@ mod routing_tests {
         assert!((routes[0][1].0 - 74.0).abs() < 1e-6);
         assert!((routes[1][1].0 - 74.0).abs() > 1e-6);
         assert!((routes[0][2].0 - routes[1][2].0).abs() > 1e-6);
+    }
+
+    #[test]
+    fn label_cost_helpers_weight_overlaps_with_padding() {
+        let a = box_(0.0, 0.0, 10.0, 10.0);
+        let b = box_(12.0, 0.0, 10.0, 10.0);
+        let c = box_(25.0, 0.0, 10.0, 10.0);
+        assert_eq!(label_pair_cost(a, a), LABEL_LABEL_OVERLAP_WEIGHT);
+        assert_eq!(
+            label_pair_cost(a, b),
+            LABEL_LABEL_OVERLAP_WEIGHT * LABEL_LABEL_PADDED_FACTOR
+        );
+        assert_eq!(label_pair_cost(a, c), 0.0);
+
+        let boxes = vec![box_(0.0, 0.0, 20.0, 20.0)];
+        let edges = [edge(0, 1), edge(1, 0)];
+        let routes = vec![
+            vec![(0.0, 10.0), (20.0, 10.0)],
+            vec![(10.0, -10.0), (10.0, 30.0)],
+        ];
+        let overlapping = box_(5.0, 5.0, 10.0, 10.0);
+        let cost = label_intrinsic_cost(
+            overlapping,
+            0,
+            LabelKind::Main,
+            (10.0, 10.0),
+            &boxes,
+            &routes,
+            &edges[0],
+        );
+        assert!(
+            cost >= LABEL_NODE_OVERLAP_WEIGHT + LABEL_EDGE_CROSSING_WEIGHT - 1e-9,
+            "overlap cost {cost} should include node and other-route weights"
+        );
+        let free = box_(40.0, 40.0, 10.0, 10.0);
+        let free_cost = label_intrinsic_cost(
+            free,
+            0,
+            LabelKind::Main,
+            (45.0, 45.0),
+            &boxes,
+            &routes,
+            &edges[0],
+        );
+        assert_eq!(free_cost, 0.0);
+
+        // Head/tail labels skip their own endpoint node when scoring.
+        let head_rect = box_(11.0, 11.0, 10.0, 10.0);
+        let head_cost = label_intrinsic_cost(
+            head_rect,
+            0,
+            LabelKind::Head,
+            (11.0, 11.0),
+            &boxes,
+            &routes,
+            &edges[0],
+        );
+        assert!(
+            head_cost < LABEL_NODE_OVERLAP_WEIGHT + LABEL_EDGE_CROSSING_WEIGHT,
+            "endpoint node should be excluded for head labels: {head_cost}"
+        );
+    }
+
+    #[test]
+    fn label_search_is_bounded_and_deterministic() {
+        let boxes = vec![box_(0.0, 0.0, 54.0, 36.0), box_(0.0, 90.0, 54.0, 36.0)];
+        let dims: EdgeLabelDims = [
+            Some((34.0, 16.0)),
+            Some((24.0, 12.0)),
+            Some((12.0, 10.0)),
+            Some((12.0, 10.0)),
+        ];
+        let mut edges = Vec::new();
+        let mut routes = Vec::new();
+        for i in 0..18 {
+            edges.push(EdgeSpec {
+                global: i,
+                u: 0,
+                v: 1,
+                labels: dims,
+            });
+            let x = 20.0 + (i as f64);
+            routes.push(vec![(27.0, 36.0), (x, 45.0), (x, 80.0), (27.0, 90.0)]);
+        }
+        let (first, stats) = place_labels_with_stats(&boxes, &routes, &edges);
+        let (second, _) = place_labels_with_stats(&boxes, &routes, &edges);
+        assert_eq!(first, second, "label placement must be deterministic");
+        assert!(stats.candidates > 0);
+        assert!(stats.work <= stats.work_limit);
+        assert!(stats.work_limit == LABEL_SEARCH_WORK_LIMIT);
+        assert!(stats.trials >= 1);
+        assert!(stats.refine_passes <= LABEL_REFINE_PASSES * stats.trials);
+        for edge_labels in &first {
+            assert!(edge_labels.iter().all(Option::is_some));
+        }
+    }
+
+    #[test]
+    fn complex_self_loops_nest_and_avoid_neighbor_nodes() {
+        let boxes = vec![box_(0.0, 0.0, 54.0, 36.0), box_(500.0, 0.0, 54.0, 36.0)];
+        let edges: Vec<EdgeSpec> = (0..3)
+            .map(|i| EdgeSpec {
+                global: i,
+                u: 0,
+                v: 0,
+                labels: [None; 4],
+            })
+            .collect();
+        let r0 = self_loop_route_avoiding(&boxes, &edges, 0, 0);
+        let r1 = self_loop_route_avoiding(&boxes, &edges, 1, 0);
+        let r2 = self_loop_route_avoiding(&boxes, &edges, 2, 0);
+        let max_x = |r: &[Pt]| r.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        assert!((max_x(&r0) - (54.0 + MIN_PORT_CLEARANCE + SELF_LOOP_STEP)).abs() < 1e-6);
+        assert!((max_x(&r1) - max_x(&r0) - SELF_LOOP_STEP).abs() < 1e-6);
+        assert!((max_x(&r2) - max_x(&r1) - SELF_LOOP_STEP).abs() < 1e-6);
+        assert_ne!(r0[0].1, r1[0].1, "loop ports should be distinct");
+        for route in [&r0, &r1, &r2] {
+            assert!(!route_enters_box(route, &boxes[1]));
+        }
+
+        // A neighbor node immediately to the right forces the left side.
+        let blocked = vec![box_(0.0, 0.0, 54.0, 36.0), box_(90.0, 0.0, 54.0, 36.0)];
+        let left = self_loop_route_avoiding(&blocked, &edges, 0, 0);
+        assert!(left.iter().all(|p| p.0 <= 1e-6));
+        assert!(!route_enters_box(&left, &blocked[1]));
     }
 }
