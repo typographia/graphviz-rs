@@ -6,7 +6,7 @@
 
 ## 范围
 
-- 覆盖算法：注册表全部 32 个（Graphviz 10、ELK 11、dagre 1、forceatlas2/linlog/tree/layered/grid/sequence/tala/near/sequence2/d2.ports），以及后续扩展到的大图力导向、应力/降维、树/径向/环形/树图、一般图正交/边捆绑、专用图布局。
+- 覆盖算法：注册表全部 37 个（Graphviz 10、ELK 11、dagre、tala、forceatlas2/linlog、pivot-mds、maxent-stress、radial-tree、strip-treemap、fm3、tree、layered、grid、near、sequence、sequence2、d2.ports），以及后续扩展的大图力导向、应力/降维、树/径向/树图变体等。
 - 覆盖特性：TALA P1-P6 + nested hints/continuity/talapaint/TweenResize/容器端点/表格类/序列；d2grid 与 near；sequence/sequence2；d2ports；profile=graphviz|d2；IR 类型化选项/属性；发布通道与渲染支持。
 - 所有布局引擎以 opt-in feature 提供，不在默认 full；默认构建的引擎列表和字节/像素输出与参考 Graphviz 保持一致。
 
@@ -19,7 +19,7 @@
 
 ## 成功标准（可度量）
 
-1. **注册完整性**：defs/algorithms.td 覆盖所有目标算法，provider 全部非空（当前 32/32）；每个算法有 family、别名、选项表、requires/provides；ir-schema.sh 通过；schema hash 与文档同步。
+1. **注册完整性**：defs/algorithms.td 覆盖所有目标算法，provider 全部非空（当前 37/37）；每个算法有 family、别名、选项表、requires/provides；ir-schema.sh 通过；schema hash 与文档同步。
 2. **基线不回退**：默认构建 cargo test -p graphviz-rs 与 feature-matrix.sh 全部通过，Graphviz 引擎保持字节/像素基线；新增特性开关不影响默认输出。
 3. **对齐验证**：
    - Oracle 差分：TALA、ELK 11、dagre、d2grid/near、sequence2、d2ports 均有可重跑 oracle 夹具与对比报告；结构约束 100% 通过，几何/像素差异在既定容差或记录清单内。
@@ -45,6 +45,12 @@
 ## 里程碑（对应 PLAN.md 工作包）
 
 - **M0 已达成**：32 个算法注册并实现初版；默认 Graphviz 基线通过；TALA P1-P6 + profile + Tween + 容器/表格/序列初版；d2 layouts 初版接入；全量回归 1321 通过/0 失败。
+- **M1 已达成**（d5baab7）：oracle 夹具/金样/对比门禁落地；100 夹具结构 100/100，pass=7 resolved=9 known-gap=84 fail=0。
+- **M2 部分达成**（741c60b）：TALA shape/table 渲染落地（G-TALA-05/06 部分，G-TALA-09 关闭）；G-TALA-01..04/07/08 仍待补齐。
+- **M3 部分达成**（a5462d7、09993aa）：ELK Layered 与 dagre 独立引擎落地（G-ELK-01、G-DAGRE-01 关闭）；G-ELK-02/03 仍待补齐。
+- **M4 部分达成**（852903f）：d2grid/near/sequence/sequence2/d2ports/talapaint 大部分缺口补齐，G-* 标注部分关闭。
+- **M5 部分达成**（599bc09）：类型化选项、发布通道、conventions、profile 矩阵落地；G-INF-01/04 关闭，G-INF-02/03 与 G-PROF-01 部分关闭。
+- **M6 已达成**（c7bc4a2）：新增 pivot-mds、maxent-stress、radial-tree、strip-treemap、fm3 与 Barnes-Hut 选项，注册表 37 项。
 - **M1（P0）**：Oracle/夹具/CI 基础设施落地（d2 Go harness、elkjs/dagre 脚本、对比规则、门禁扩展）。
 - **M2（P1）**：TALA G-TALA-01..09 关闭，oracle 差分与 SVG 快照通过。
 - **M3（P2/P3）**：ELK 11 与 dagre 选项/算法对齐，oracle 通过。

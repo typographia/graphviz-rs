@@ -29,21 +29,26 @@ graphviz-rs 移植所对应的参考版本。
 |---|---|---|---|
 | dot、neato、fdp、sfdp、twopi、circo、osage、patchwork | layered、stress、force、multiscale、radial、circular、packing、treemap | graphviz-rs 对应 `layout-*` feature | 开放 |
 | nop1（别名 nop）、nop2 | routing | `core` | 开放 |
-| elk.layered | layered | graphviz-rs layout-elk-layered（已实现：ELK 选项映射到 layered/dot 管线） | 开放 |
+| elk.layered | layered | graphviz-rs layout-elk-layered（已实现独立 ELK Layered 引擎：破环 GREEDY/DFS/SCC/BFS/MODEL、分层 NETWORK_SIMPLEX/LONGEST_PATH/COFFMAN_GRAHAM/BF/DF、交叉最小化 LAYER_SWEEP/MEDIAN/NONE、节点放置 BRANDES_KOEPF/LINEAR_SEGMENTS/SIMPLE、端口约束 FREE..FIXED_RATIO、正交/折线/样条路由、嵌套簇） | 开放 |
 | elk.force、elk.stress、elk.radial、elk.mrtree | force、stress、radial、tree | graphviz-rs layout-elk-graph（已实现：FR 力导向、neato 应力、同心环径向、森林多根树） | 开放 |
 | elk.box、elk.fixed、elk.random、elk.spore-overlap、elk.spore-compaction、elk.rectangle-packing | packing | graphviz-rs layout-elk-pack（已实现：货架装箱、保留 pos、确定性随机、迭代分离、向心紧缩、按高排序矩形装箱） | 开放 |
-| tala | layered | graphviz-rs `layout-tala`（P1-P6 + nested hints / 无状态布局连续性 / talapaint 可见性 / TweenResize 插值 API 与 `tala-tween` 属性 / 容器端点边 tail-cluster/head-cluster / table、sql_table、class 单元格几何与列端口 / sequence role、note、span、group、caption；容器端点走外框路由，表格分隔线以 record_rects/tala-table-* 属性发布，渲染器不画内部线，像素级一致未移植） | 开放 |
-| dagre（别名 sugiyama） | layered | graphviz-rs layout-dagre（已实现：rankdir/间距/边距映射到 dot 管线，ranker/acyclicer/align/rankalign 为已声明的空操作） | 开放 |
+| tala | layered | graphviz-rs `layout-tala`（P1-P6 + nested hints / 无状态布局连续性 / talapaint 可见性 / TweenResize 插值 API 与 `tala-tween` 属性 / 容器端点边 tail-cluster/head-cluster / table、sql_table、class 单元格几何与列端口与 rich SVG 网格线/类隔间绘制 / shape 注册表与形状感知端口/图标占位/端口分组扩张 / sequence role、note、span、group、caption；深层嵌套边界路由与像素级一致仍有差距） | 开放 |
+| dagre（别名 sugiyama） | layered | graphviz-rs layout-dagre（已实现独立 dagre 3.1.1 流水线：greedy/DFS 破环、longest-path/tight-tree/network-simplex 分层、barycenter/子图约束排序、Brandes-Koepf 四向定位、rankalign、compound/自环/多重边/边标签/margin；43 个金样精确一致） | 开放 |
 | forceatlas2（别名 fa2）、linlog | force | graphviz-rs `layout-force`（已实现） | 封闭 |
 | tree | tree | graphviz-rs `layout-tree`（已实现） | 封闭 |
 | layered | layered | graphviz-rs `layout-layered`（direction、三种间距、端口约束 free/fixed_side/fixed_order/fixed_pos 与 edge_routing spline/orthogonal 均可用，正交路由在膨胀节点盒的 Hanan 网格上做 BFS 避障，自环绕行有 SVG 快照回归（graphviz/tests/data/self_loop_snapshots/，含 index.html）；分层阶段仍用 dot 管线） | 封闭 |
-| grid | grid | graphviz-rs `layout-structured`（已实现并扩展至最新 d2grid：行/列均匀与动态搜索 + bar routes、blocked routes、captions、cell labels、clearance、gridspacing 面间距、嵌套面板/簇与 grid-hints） | 封闭 |
-| sequence | sequence | graphviz-rs `layout-structured`（已实现 d2sequence：演员与消息 + 注释、span、分组簇、生命线几何） | 封闭 |
-| near | near | graphviz-rs `layout-near`（已实现 d2near 常量近邻布局：中心近邻顺序、组 bbox、外部标签偏移与确定性基网格） | 封闭 |
-| sequence2 | sequence | graphviz-rs `layout-sequence2`（已实现 d2sequence2 核心：并发/in-flight、区间括号、内向泳道、生命周期、超车、captions、斜边、共享行、宽度压缩） | 封闭 |
-| d2.ports | ports | graphviz-rs `layout-d2-ports`（已实现 d2ports 核心：命名端口与 PAVA 放置、branch 对齐、cycle 环、可见性网格正交路由、端口标签、talapaint 可见性） | 封闭 |
+| grid | grid | graphviz-rs `layout-structured`（已实现并扩展至最新 d2grid：行/列均匀与动态搜索 + grid-map 映射布局、自适应 detour、bar/blocked routes、captions 全局避让、cell labels、clearance、gridspacing 面间距、嵌套面板/簇与 grid-hints、容器端点） | 封闭 |
+| sequence | sequence | graphviz-rs `layout-structured`（已实现 d2sequence：演员与消息 + 注释、span、分组簇、生命线几何、源码行号排序、文本换行、图标/头像预留） | 封闭 |
+| near | near | graphviz-rs `layout-near`（已实现 d2near 常量近邻布局：中心近邻顺序、组 bbox、外部标签偏移与确定性基网格、混合显式位置回退、continuity/pin、图标 footprint） | 封闭 |
+| sequence2 | sequence | graphviz-rs `layout-sequence2`（已实现 d2sequence2 核心：并发/in-flight、区间括号、内向泳道、生命周期、超车、captions 装箱、斜边、共享行、宽度压缩、源码排序/换行/图标、frames/checkpoints/actor groups/branch lifetimes） | 封闭 |
+| d2.ports | ports | graphviz-rs `layout-d2-ports`（已实现 d2ports 核心：命名端口与 PAVA 放置、branch 对齐、cycle 环、可见性网格正交路由、端口标签、talapaint 可见性；宿主端口组扩张、SQL 列端口、容器投影、mid-edge branch taps、bent-route 精修） | 封闭 |
+| pivot-mds | stress | graphviz-rs `layout-stress-extra`（farthest-point 地标 + 经典 MDS + Jacobi 特征向量 + 最小二乘拟合） | 封闭 |
+| maxent-stress | stress | graphviz-rs `layout-stress-extra`（确定性 stress-majorization + 熵/斥力近似） | 封闭 |
+| radial-tree | tree | graphviz-rs `layout-tree-extra`（同心环径向树） | 封闭 |
+| strip-treemap | treemap | graphviz-rs `layout-treemap-extra`（方向/目标宽高比/内边距条带树图） | 封闭 |
+| fm3 | force | graphviz-rs `layout-fm3`（多级 Fruchterman-Reingold，确定性） | 封闭 |
 
-最新 d2 `internal/d2layouts/` 的布局组件已全部接入 graphviz-rs（`near`、扩展 `grid` 与 `gridspacing`、`sequence`/`sequence2`、`d2.ports`、`nestedhints`、`talapaint`、无状态布局连续性与 TALA P1-P6）；仍属简化/非像素级对齐的部分与各模块文档一致。
+最新 d2 `internal/d2layouts/` 的布局组件已全部接入 graphviz-rs（`near`、扩展 `grid` 与 `gridspacing`、`sequence`/`sequence2`、`d2.ports`、`nestedhints`、`talapaint`、无状态布局连续性与 TALA P1-P6）；P6 又扩展了 `pivot-mds`、`maxent-stress`、`radial-tree`、`strip-treemap`、`fm3` 与 forceatlas2/linlog 的 Barnes-Hut `approx/theta` 选项。P5 把 37 个算法的 profile 与主要枚举选项接入类型化 schema，并扩展了发布通道（透明度/显隐/标签百分比与固定锚点）；P0 的 `tools/layout-oracle` 提供 100 个归一化夹具、金样与可重跑门禁（`judge/gates/layout-oracle.sh`），结构约束全部通过，几何差异以 `known-gaps.json` 基线记录。仍属简化/非像素级对齐的部分与各模块文档一致。
 
 
 封闭指 `open = 0`：引擎实际会读的参数才登记，多写一个参数 verifier 就拒绝，避免上层写了引擎不认识的选项。开放是 graphviz、ELK、dagre 这类本身属性繁多的引擎。
