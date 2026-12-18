@@ -45,6 +45,11 @@ pub struct AttrList {
     defs: Vec<AttrDef>,
 }
 impl AttrList {
+    /// Rebuild an attribute list from serialized definitions (used by the
+    /// Drawing IR adapter to restore the cgraph attribute tables verbatim).
+    pub(crate) fn from_defs(defs: Vec<AttrDef>) -> Self {
+        AttrList { defs }
+    }
     fn position(&self, name: &str) -> Option<usize> {
         self.defs
             .binary_search_by(|d| d.name.as_str().cmp(name))
