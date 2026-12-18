@@ -109,7 +109,7 @@ pub enum AttrCat {
     Node,
     Edge,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct EdgeProbe {
     by_pair: Dict<Vec<u32>>,
     valid: bool,
@@ -173,6 +173,7 @@ pub struct ExtractedGraph {
     pub node_map: Vec<NodeId>,
     pub edge_map: Vec<usize>,
 }
+#[derive(Clone)]
 pub struct Graph {
     pub kind: GraphKind,
     pub name: String,

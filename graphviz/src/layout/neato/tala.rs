@@ -194,10 +194,36 @@
 //!    `tala-export-previous=true` writes normalized `pos`, `tala-prev-route`,
 //!    `tala-prev-box`, `tala-prev-direction` and `tala-prev-seeds` attrs after
 //!    layout for the next stateless call.  Limitations: no in-process layout
-//!    history cache, leaf-add placement is a single deterministic adjacent
-//!    search rather than d2's full port/corridor search, TweenResize does not
-//!    synthesize frame sequences or resize interpolation, and labels are
-//!    re-placed rather than geometrically versioned.
+//!    history cache and leaf-add placement is a single deterministic adjacent
+//!    search rather than d2's full port/corridor search.
+//!
+//!    Deterministic tweening (d2 TweenResize/board_reveal alignment) is exposed
+//!    both as `layout::neato::tala::{tween_layouts, tween_geometry, tween_graph}`
+//!    and as the TALA graph attrs `tala-tween=<progress in [0,1]>` /
+//!    `tala-tween-easing=linear|ease-in-out` (default ease-in-out).  A caller
+//!    derives frames from two completed layouts: either lay out the start and
+//!    end graphs separately and call `tween_layouts(&start, &end, t, easing)`
+//!    (or `tween_graph` for a renderable cloned graph), or lay out the start
+//!    graph with `tala-export-previous=true` and feed the emitted
+//!    `pos`/`tala-prev-box`/`tala-prev-route`/`tala-prev-*-label` attrs into a
+//!    second TALA layout carrying `tala-tween=t`.  Both layouts use the same
+//!    graphviz point frame (y-up, node centers in `pos` are published in
+//!    inches); matched nodes/edges/clusters interpolate by node name, edge
+//!    identity and cluster path/name, cubic routes lerp control points when
+//!    their segment shape matches and otherwise resample deterministically at
+//!    bounded arc-length samples (<=64 segments), and cluster/root label
+//!    positions interpolate while captions keep final authored dimensions.
+//!    End-only nodes/edges use their final authored boxes/captions and final
+//!    routes from the first frame ("new routes along final routes", d2
+//!    reveal); start-only nodes/edges are reported as enter/exit records by
+//!    `tween_geometry` with d2-style scale/anchor/opacity metadata.  Progress
+//!    outside [0,1] or NaN is rejected with Aborted; missing previous geometry
+//!    under `tala-tween` is Aborted.  Deviations from d2 TweenResize: there is
+//!    no surrounding animation-sampling/track rewrite pass, no crossfade
+//!    switching heuristic or per-frame opacity rendering channel, and
+//!    graphviz-rs stores only geometric label centers (no percentage/anchor
+//!    split), so edge captions interpolate in points rather than through a
+//!    separate LabelPercentage channel.
 //!
 //! 11. Talapaint visibility postprocess (P7, `tala-paint`; d2 talapaint
 //!    paint.go/visibility.go): deterministic paint classification parses
@@ -231,7 +257,7 @@
 //! non-rectangular node shapes/ports and exact D2 pixel parity are not ported.
 //! Rendering goes through the neato scaffold with supplied splines/labels and
 //! \`overlap=true\` so graphviz does not move the TALA coordinates.
-use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
+use crate::cgraph::model::{AttrCat, Bezier, Graph, Layout, Spline};
 use crate::common::rng::Lcg48;
 use crate::common::shape::POINTS_PER_INCH;
 use crate::layout::neato::router::RouterTables;
@@ -505,6 +531,1247 @@ fn parse_cluster_prev_box(g: &Graph, path: &[usize]) -> Option<Rect> {
         w: max_x - min_x,
         h: max_y - min_y,
     })
+}
+
+/// Deterministic easing curve for TALA geometry tweening.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TweenEasing {
+    /// Constant progress: \`fraction(t) = t\`.
+    Linear,
+    /// Rest-to-rest cubic curve used by d2 (animation.EaseInOut).
+    #[default]
+    EaseInOut,
+}
+
+impl TweenEasing {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "linear" => Some(Self::Linear),
+            "ease-in-out" | "easeinout" | "ease_in_out" | "ease" => Some(Self::EaseInOut),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Linear => "linear",
+            Self::EaseInOut => "ease-in-out",
+        }
+    }
+
+    /// Eased fraction in [0, 1] for raw (already validated) progress.
+    pub fn fraction(self, progress: f64) -> f64 {
+        let t = progress.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => t,
+            Self::EaseInOut => {
+                if t < 0.5 {
+                    4.0 * t * t * t
+                } else {
+                    let u = 1.0 - t;
+                    1.0 - 4.0 * u * u * u
+                }
+            }
+        }
+    }
+}
+
+/// Geometry of a node that enters or leaves between the held layouts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TweenNodeGeometry {
+    pub name: String,
+    pub center: (f64, f64),
+    pub size: (f64, f64),
+    pub bb: ((f64, f64), (f64, f64)),
+    pub opacity: f64,
+    pub anchor: (f64, f64),
+}
+
+/// Start route of an edge that leaves between the held layouts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TweenEdgeGeometry {
+    pub key: String,
+    pub route: Option<Spline>,
+}
+
+/// Complete tween result: layout geometry for the end topology plus explicit
+/// enter/leave records for objects that exist on only one side.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TweenGeometry {
+    pub layout: Layout,
+    pub entering_nodes: Vec<TweenNodeGeometry>,
+    pub exiting_nodes: Vec<TweenNodeGeometry>,
+    pub exiting_edges: Vec<TweenEdgeGeometry>,
+}
+
+fn tween_fail(message: impl Into<String>) -> LayoutFailure {
+    fail(message)
+}
+
+fn validate_tween_progress(progress: f64) -> Result<(), LayoutFailure> {
+    if !progress.is_finite() || !(0.0..=1.0).contains(&progress) {
+        return Err(tween_fail(
+            "tala-tween progress must be a finite number within [0, 1]",
+        ));
+    }
+    Ok(())
+}
+
+fn lerp_f64(a: f64, b: f64, u: f64) -> f64 {
+    a + (b - a) * u
+}
+
+fn lerp_pt(a: Pt, b: Pt, u: f64) -> Pt {
+    (lerp_f64(a.0, b.0, u), lerp_f64(a.1, b.1, u))
+}
+
+fn lerp_box(
+    a: ((f64, f64), (f64, f64)),
+    b: ((f64, f64), (f64, f64)),
+    u: f64,
+) -> ((f64, f64), (f64, f64)) {
+    (lerp_pt(a.0, b.0, u), lerp_pt(a.1, b.1, u))
+}
+
+fn lerp_opt_pt(a: Option<Pt>, b: Option<Pt>, u: f64) -> Option<Pt> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(lerp_pt(a, b, u)),
+        (None, Some(b)) => Some(b),
+        (Some(a), None) => Some(a),
+        (None, None) => None,
+    }
+}
+
+fn box_size(bb: ((f64, f64), (f64, f64))) -> (f64, f64) {
+    ((bb.1.0 - bb.0.0).max(0.0), (bb.1.1 - bb.0.1).max(0.0))
+}
+
+fn box_center(bb: ((f64, f64), (f64, f64))) -> Pt {
+    ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0)
+}
+
+fn box_from_center_size(center: Pt, size: Pt) -> ((f64, f64), (f64, f64)) {
+    (
+        (center.0 - size.0 / 2.0, center.1 - size.1 / 2.0),
+        (center.0 + size.0 / 2.0, center.1 + size.1 / 2.0),
+    )
+}
+
+fn parse_prev_box_str(raw: &str) -> Option<((f64, f64), (f64, f64))> {
+    let values = parse_numbers(raw);
+    if values.len() < 4 {
+        return None;
+    }
+    let (mut x1, mut y1, mut x2, mut y2) = (values[0], values[1], values[2], values[3]);
+    if !(x1.is_finite() && y1.is_finite() && x2.is_finite() && y2.is_finite()) {
+        return None;
+    }
+    if x2 < x1 {
+        std::mem::swap(&mut x1, &mut x2);
+    }
+    if y2 < y1 {
+        std::mem::swap(&mut y1, &mut y2);
+    }
+    if x2 <= x1 || y2 <= y1 {
+        return None;
+    }
+    Some(((x1, y1), (x2, y2)))
+}
+
+fn parse_prev_point_str(raw: &str) -> Option<Pt> {
+    let values = parse_numbers(raw);
+    if values.len() < 2 || !values[0].is_finite() || !values[1].is_finite() {
+        return None;
+    }
+    Some((values[0], values[1]))
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TweenRequest {
+    progress: f64,
+    easing: TweenEasing,
+}
+
+fn parse_tween_request(g: &Graph) -> Result<Option<TweenRequest>, LayoutFailure> {
+    let Some(raw) = g.attr(&[], AttrCat::Graph, "tala-tween") else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let progress = trimmed.parse::<f64>().map_err(|_| {
+        tween_fail(format!(
+            "invalid tala-tween progress {trimmed:?}: expected a finite number in [0, 1]"
+        ))
+    })?;
+    validate_tween_progress(progress)?;
+    let easing = match g.attr(&[], AttrCat::Graph, "tala-tween-easing") {
+        Some(raw) if !raw.trim().is_empty() => TweenEasing::parse(raw).ok_or_else(|| {
+            tween_fail(format!(
+                "invalid tala-tween-easing {raw:?}: expected \"linear\" or \"ease-in-out\""
+            ))
+        })?,
+        _ => TweenEasing::EaseInOut,
+    };
+    Ok(Some(TweenRequest { progress, easing }))
+}
+
+/// Previous geometry captured from \`pos\` / \`tala-prev-*\` attrs before a
+/// layout run. Kept opaque so callers cannot accidentally rely on internals.
+pub(crate) struct PrevGeometry {
+    node_pos: Vec<Option<Pt>>,
+    node_box: Vec<Option<((f64, f64), (f64, f64))>>,
+    edge_routes: Vec<Option<Vec<Pt>>>,
+    edge_labels: Vec<[Option<Pt>; 4]>,
+    cluster_boxes: BTreeMap<Vec<usize>, ((f64, f64), (f64, f64))>,
+    cluster_labels: BTreeMap<Vec<usize>, Pt>,
+}
+
+fn capture_cluster_attrs(
+    g: &Graph,
+    path: &mut Vec<usize>,
+    boxes: &mut BTreeMap<Vec<usize>, ((f64, f64), (f64, f64))>,
+    labels: &mut BTreeMap<Vec<usize>, Pt>,
+) {
+    let sub = g.subgraph(path);
+    if let Some(raw) =
+        explicit_graph_attr(g, path, "tala-prev-box").or_else(|| sub.attrs.own.get("tala-prev-box"))
+    {
+        if let Some(bb) = parse_prev_box_str(raw) {
+            boxes.insert(path.clone(), bb);
+        }
+    }
+    if let Some(raw) = explicit_graph_attr(g, path, "tala-prev-label")
+        .or_else(|| sub.attrs.own.get("tala-prev-label"))
+    {
+        if let Some(p) = parse_prev_point_str(raw) {
+            labels.insert(path.clone(), p);
+        }
+    }
+    for i in 0..sub.subgraphs.len() {
+        path.push(i);
+        capture_cluster_attrs(g, path, boxes, labels);
+        path.pop();
+    }
+}
+
+fn parse_prev_edge_labels(edge: &crate::cgraph::model::Edge) -> [Option<Pt>; 4] {
+    [
+        edge.attrs
+            .get("tala-prev-label")
+            .and_then(parse_prev_point_str),
+        edge.attrs
+            .get("tala-prev-xlabel")
+            .and_then(parse_prev_point_str),
+        edge.attrs
+            .get("tala-prev-head-label")
+            .and_then(parse_prev_point_str),
+        edge.attrs
+            .get("tala-prev-tail-label")
+            .and_then(parse_prev_point_str),
+    ]
+}
+
+pub(crate) fn capture_previous_geometry(g: &Graph) -> Result<PrevGeometry, LayoutFailure> {
+    let n_nodes = g.iter_nodes().count();
+    let mut node_pos = Vec::with_capacity(n_nodes);
+    let mut node_box = Vec::with_capacity(n_nodes);
+    let mut any = false;
+    for id in 0..n_nodes {
+        let pos = parse_node_prev_pos(g, id)
+            .map(|((xi, yi), _)| (xi * POINTS_PER_INCH, yi * POINTS_PER_INCH));
+        let bb = g
+            .node(id)
+            .attrs
+            .get("tala-prev-box")
+            .and_then(parse_prev_box_str);
+        if pos.is_some() || bb.is_some() {
+            any = true;
+        }
+        node_pos.push(pos);
+        node_box.push(bb);
+    }
+    let mut edge_routes = Vec::with_capacity(g.edges.len());
+    let mut edge_labels = Vec::with_capacity(g.edges.len());
+    for ei in 0..g.edges.len() {
+        let route = parse_edge_prev_route(g, ei);
+        if route.is_some() {
+            any = true;
+        }
+        edge_routes.push(route);
+        edge_labels.push(parse_prev_edge_labels(&g.edges[ei]));
+    }
+    let mut cluster_boxes = BTreeMap::new();
+    let mut cluster_labels = BTreeMap::new();
+    capture_cluster_attrs(g, &mut Vec::new(), &mut cluster_boxes, &mut cluster_labels);
+    if !cluster_boxes.is_empty() {
+        any = true;
+    }
+    if !any {
+        return Err(tween_fail(
+            "tala-tween requires previous geometry attrs (node pos/tala-prev-pos, edge tala-prev-route, or cluster tala-prev-box)",
+        ));
+    }
+    Ok(PrevGeometry {
+        node_pos,
+        node_box,
+        edge_routes,
+        edge_labels,
+        cluster_boxes,
+        cluster_labels,
+    })
+}
+
+fn spline_from_polyline(pts: &[Pt]) -> Option<Spline> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let mut lo = (f64::MAX, f64::MAX);
+    let mut hi = (f64::MIN, f64::MIN);
+    for &p in pts {
+        lo = (lo.0.min(p.0), lo.1.min(p.1));
+        hi = (hi.0.max(p.0), hi.1.max(p.1));
+    }
+    let mut cubic: Vec<Pt> = vec![pts[0]];
+    for seg in pts.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        cubic.push((a.0 + (b.0 - a.0) / 3.0, a.1 + (b.1 - a.1) / 3.0));
+        cubic.push((a.0 + 2.0 * (b.0 - a.0) / 3.0, a.1 + 2.0 * (b.1 - a.1) / 3.0));
+        cubic.push(b);
+    }
+    Some(Spline {
+        list: vec![Bezier {
+            list: cubic,
+            sflag: 0,
+            eflag: 0,
+            sp: (0.0, 0.0),
+            ep: (0.0, 0.0),
+        }],
+        bb: (lo, hi),
+    })
+}
+
+fn layout_geometry_bb(layout: &Layout) -> Option<((f64, f64), (f64, f64))> {
+    let mut have = false;
+    let mut lo = (f64::MAX, f64::MAX);
+    let mut hi = (f64::MIN, f64::MIN);
+    let mut include = |p: Pt| {
+        have = true;
+        lo = (lo.0.min(p.0), lo.1.min(p.1));
+        hi = (hi.0.max(p.0), hi.1.max(p.1));
+    };
+    for g in layout.node_geom.iter().flatten() {
+        include(g.bb.0);
+        include(g.bb.1);
+    }
+    for s in layout.splines.iter().flatten() {
+        for b in &s.list {
+            for &p in &b.list {
+                include(p);
+            }
+        }
+    }
+    for c in &layout.clusters {
+        include(c.bb.0);
+        include(c.bb.1);
+    }
+    for p in layout.pos.iter().flatten() {
+        include(*p);
+    }
+    if !have || !lo.0.is_finite() || !lo.1.is_finite() {
+        return None;
+    }
+    Some((lo, hi))
+}
+
+fn synthetic_prev_layout(_g: &Graph, end: &Layout, prev: &PrevGeometry) -> Layout {
+    let mut start = end.clone();
+    for i in 0..end.pos.len() {
+        let pos = prev.node_pos.get(i).copied().flatten();
+        let bb = prev.node_box.get(i).copied().flatten();
+        match (pos, bb) {
+            (Some(p), Some(bb)) => {
+                start.pos[i] = Some(p);
+                let (w, h) = box_size(bb);
+                let (lw, rw) = end
+                    .node_geom
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .map(|g| {
+                        let total = g.lw + g.rw;
+                        if total > 0.0 && w > 0.0 {
+                            (w * g.lw / total, w * g.rw / total)
+                        } else {
+                            (w / 2.0, w / 2.0)
+                        }
+                    })
+                    .unwrap_or((w / 2.0, w / 2.0));
+                start.node_geom[i] = Some(crate::cgraph::model::NodeGeom { bb, ht: h, lw, rw });
+            }
+            (Some(p), None) => {
+                start.pos[i] = Some(p);
+                start.node_geom[i] = end.node_geom.get(i).copied().flatten().map(|g| {
+                    let (w, h) = box_size(g.bb);
+                    crate::cgraph::model::NodeGeom {
+                        bb: box_from_center_size(p, (w, h)),
+                        ht: g.ht,
+                        lw: g.lw,
+                        rw: g.rw,
+                    }
+                });
+            }
+            _ => {
+                start.pos[i] = None;
+                start.node_geom[i] = None;
+            }
+        }
+    }
+    for ei in 0..end.splines.len() {
+        start.splines[ei] = prev
+            .edge_routes
+            .get(ei)
+            .and_then(|r| r.as_deref())
+            .and_then(spline_from_polyline)
+            .map(|mut s| {
+                s.bb = end
+                    .splines
+                    .get(ei)
+                    .and_then(|e| e.as_ref())
+                    .map_or(((0.0, 0.0), (0.0, 0.0)), |e| e.bb);
+                s
+            });
+        start.edge_label_pos[ei] = prev.edge_labels.get(ei).and_then(|l| l[0]);
+        start.edge_xlabel_pos[ei] = prev.edge_labels.get(ei).and_then(|l| l[1]);
+        start.head_label_pos[ei] = prev.edge_labels.get(ei).and_then(|l| l[2]);
+        start.tail_label_pos[ei] = prev.edge_labels.get(ei).and_then(|l| l[3]);
+        start.edge_label_set[ei] = start.edge_label_pos[ei].is_some();
+        start.head_label_set[ei] = start.head_label_pos[ei].is_some();
+        start.tail_label_set[ei] = start.tail_label_pos[ei].is_some();
+    }
+    for (ci, path) in end.cluster_paths.iter().enumerate() {
+        if let Some(&bb) = prev.cluster_boxes.get(path) {
+            let label_pos = prev
+                .cluster_labels
+                .get(path)
+                .copied()
+                .or_else(|| end.clusters.get(ci).and_then(|c| c.label_pos));
+            let label_dimen = end.clusters.get(ci).and_then(|c| c.label_dimen);
+            start.clusters[ci] = crate::cgraph::model::ClusterGeom {
+                bb,
+                label_pos,
+                label_dimen,
+            };
+        }
+    }
+    if let Some(bb) = layout_geometry_bb(&start) {
+        start.bb = bb;
+    }
+    start
+}
+
+fn layout_same_topology(start: &Graph, end: &Graph) -> bool {
+    let n = start.iter_nodes().count();
+    if n != end.iter_nodes().count() {
+        return false;
+    }
+    for id in 0..n {
+        if start.node(id).name != end.node(id).name {
+            return false;
+        }
+    }
+    if start.edges.len() != end.edges.len() {
+        return false;
+    }
+    for (a, b) in start.edges.iter().zip(end.edges.iter()) {
+        if a.tail != b.tail
+            || a.head != b.head
+            || a.key != b.key
+            || start.node(a.tail).name != end.node(b.tail).name
+            || start.node(a.head).name != end.node(b.head).name
+        {
+            return false;
+        }
+    }
+    start.layout.cluster_paths == end.layout.cluster_paths
+}
+
+fn edge_identity(g: &Graph, ei: usize) -> (String, String, String) {
+    let e = &g.edges[ei];
+    (
+        g.node(e.tail).name.clone(),
+        g.node(e.head).name.clone(),
+        e.key.clone(),
+    )
+}
+
+fn edge_label_key(g: &Graph, ei: usize) -> String {
+    let e = &g.edges[ei];
+    format!(
+        "{}->{}[{}]",
+        g.node(e.tail).name,
+        g.node(e.head).name,
+        e.key
+    )
+}
+
+struct TweenMatches {
+    end_to_start_node: Vec<Option<usize>>,
+    start_to_end_node: Vec<Option<usize>>,
+    end_to_start_edge: Vec<Option<usize>>,
+    start_to_end_edge: Vec<Option<usize>>,
+    end_to_start_cluster: Vec<Option<usize>>,
+}
+
+fn cluster_name(g: &Graph, path: &[usize]) -> String {
+    g.subgraph(path).name.clone()
+}
+
+fn match_tween_graphs(start: &Graph, end: &Graph) -> TweenMatches {
+    let n_start = start.iter_nodes().count();
+    let n_end = end.iter_nodes().count();
+    let mut start_by_name: BTreeMap<String, usize> = BTreeMap::new();
+    for id in 0..n_start {
+        start_by_name
+            .entry(start.node(id).name.clone())
+            .or_insert(id);
+    }
+    let mut end_to_start_node = vec![None; n_end];
+    let mut start_to_end_node = vec![None; n_start];
+    for id in 0..n_end {
+        if let Some(&sid) = start_by_name.get(&end.node(id).name) {
+            end_to_start_node[id] = Some(sid);
+            start_to_end_node[sid] = Some(id);
+        }
+    }
+    let mut start_edges_by_key: BTreeMap<(String, String, String), Vec<usize>> = BTreeMap::new();
+    for ei in 0..start.edges.len() {
+        start_edges_by_key
+            .entry(edge_identity(start, ei))
+            .or_default()
+            .push(ei);
+    }
+    for bucket in start_edges_by_key.values_mut() {
+        bucket.reverse();
+    }
+    let mut end_to_start_edge = vec![None; end.edges.len()];
+    let mut start_to_end_edge = vec![None; start.edges.len()];
+    for ei in 0..end.edges.len() {
+        if let Some(bucket) = start_edges_by_key.get_mut(&edge_identity(end, ei)) {
+            if let Some(si) = bucket.pop() {
+                end_to_start_edge[ei] = Some(si);
+                start_to_end_edge[si] = Some(ei);
+            }
+        }
+    }
+    let mut start_cluster_by_path: BTreeMap<Vec<usize>, usize> = BTreeMap::new();
+    let mut start_cluster_by_name: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (si, path) in start.layout.cluster_paths.iter().enumerate() {
+        start_cluster_by_path.insert(path.clone(), si);
+        start_cluster_by_name
+            .entry(cluster_name(start, path))
+            .or_default()
+            .push(si);
+    }
+    let mut end_to_start_cluster = vec![None; end.layout.cluster_paths.len()];
+    let mut used_start_clusters = vec![false; start.layout.cluster_paths.len()];
+    for (ci, path) in end.layout.cluster_paths.iter().enumerate() {
+        if let Some(&si) = start_cluster_by_path.get(path) {
+            end_to_start_cluster[ci] = Some(si);
+            used_start_clusters[si] = true;
+        }
+    }
+    for (ci, path) in end.layout.cluster_paths.iter().enumerate() {
+        if end_to_start_cluster[ci].is_some() {
+            continue;
+        }
+        if let Some(candidates) = start_cluster_by_name.get(&cluster_name(end, path)) {
+            if let Some(&si) = candidates.iter().find(|&&si| !used_start_clusters[si]) {
+                end_to_start_cluster[ci] = Some(si);
+                used_start_clusters[si] = true;
+            }
+        }
+    }
+    TweenMatches {
+        end_to_start_node,
+        start_to_end_node,
+        end_to_start_edge,
+        start_to_end_edge,
+        end_to_start_cluster,
+    }
+}
+
+fn sample_bezier(p0: Pt, p1: Pt, p2: Pt, p3: Pt, t: f64) -> Pt {
+    let mt = 1.0 - t;
+    let a = mt * mt * mt;
+    let b = 3.0 * mt * mt * t;
+    let c = 3.0 * mt * t * t;
+    let d = t * t * t;
+    (
+        a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
+        a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
+    )
+}
+
+fn flatten_spline(s: &Spline) -> Vec<Pt> {
+    let mut out = Vec::new();
+    let mut push = |p: Pt| {
+        if out
+            .last()
+            .is_none_or(|last: &Pt| (last.0 - p.0).abs() > 1e-9 || (last.1 - p.1).abs() > 1e-9)
+        {
+            out.push(p);
+        }
+    };
+    for bez in &s.list {
+        let pts = &bez.list;
+        if pts.len() >= 4 && (pts.len() - 1) % 3 == 0 {
+            for seg in (0..pts.len() - 1).step_by(3) {
+                let (p0, p1, p2, p3) = (pts[seg], pts[seg + 1], pts[seg + 2], pts[seg + 3]);
+                for j in 0..=8 {
+                    push(sample_bezier(p0, p1, p2, p3, j as f64 / 8.0));
+                }
+            }
+        } else {
+            for &p in pts {
+                push(p);
+            }
+        }
+    }
+    out
+}
+
+fn resample_polyline(pts: &[Pt], segments: usize) -> Vec<Pt> {
+    if pts.is_empty() {
+        return Vec::new();
+    }
+    if pts.len() == 1 || segments == 0 {
+        return vec![pts[0]];
+    }
+    let mut lengths = Vec::with_capacity(pts.len());
+    lengths.push(0.0f64);
+    for w in pts.windows(2) {
+        let d = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+        lengths.push(lengths[lengths.len() - 1] + d);
+    }
+    let total = *lengths.last().unwrap_or(&0.0);
+    if !(total > 1e-9) || !total.is_finite() {
+        return vec![pts[0]; segments + 1];
+    }
+    let mut out = Vec::with_capacity(segments + 1);
+    let mut seg = 0usize;
+    for i in 0..=segments {
+        let target = total * i as f64 / segments as f64;
+        while seg + 1 < lengths.len() - 1 && lengths[seg + 1] < target {
+            seg += 1;
+        }
+        let lo = lengths[seg];
+        let hi = lengths[seg + 1];
+        let u = if hi > lo {
+            ((target - lo) / (hi - lo)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        out.push(lerp_pt(pts[seg], pts[seg + 1], u));
+    }
+    out
+}
+
+fn spline_segment_count(s: &Spline) -> usize {
+    s.list
+        .iter()
+        .map(|b| {
+            if b.list.len() >= 4 && (b.list.len() - 1) % 3 == 0 {
+                (b.list.len() - 1) / 3
+            } else {
+                1
+            }
+        })
+        .sum::<usize>()
+        .max(1)
+}
+
+fn interpolate_spline(a: &Spline, b: &Spline, u: f64) -> Spline {
+    if u <= 0.0 {
+        return a.clone();
+    }
+    if u >= 1.0 {
+        return b.clone();
+    }
+    let same_shape = a.list.len() == b.list.len()
+        && a.list
+            .iter()
+            .zip(b.list.iter())
+            .all(|(x, y)| x.list.len() == y.list.len());
+    if same_shape {
+        let list = a
+            .list
+            .iter()
+            .zip(b.list.iter())
+            .map(|(x, y)| Bezier {
+                list: x
+                    .list
+                    .iter()
+                    .zip(y.list.iter())
+                    .map(|(&p, &q)| lerp_pt(p, q, u))
+                    .collect(),
+                sflag: y.sflag,
+                eflag: y.eflag,
+                sp: lerp_pt(x.sp, y.sp, u),
+                ep: lerp_pt(x.ep, y.ep, u),
+            })
+            .collect();
+        let mut sp = Spline { list, bb: b.bb };
+        sp.bb = spline_bbox(&sp);
+        return sp;
+    }
+    let k = (spline_segment_count(a).max(spline_segment_count(b)) * 4).clamp(4, 64);
+    let pa = resample_polyline(&flatten_spline(a), k);
+    let pb = resample_polyline(&flatten_spline(b), k);
+    let mut pts = Vec::with_capacity(k + 1);
+    for i in 0..=k {
+        let p = pa.get(i).copied().unwrap_or((0.0, 0.0));
+        let q = pb.get(i).copied().unwrap_or((0.0, 0.0));
+        pts.push(lerp_pt(p, q, u));
+    }
+    let mut spline = spline_from_polyline(&pts).unwrap_or_else(|| b.clone());
+    spline.list[0].sflag = b.list.first().map_or(0, |x| x.sflag);
+    spline.list[0].eflag = b.list.last().map_or(0, |x| x.eflag);
+    spline.bb = spline_bbox(&spline);
+    spline
+}
+
+fn spline_bbox(s: &Spline) -> ((f64, f64), (f64, f64)) {
+    let mut lo = (f64::MAX, f64::MAX);
+    let mut hi = (f64::MIN, f64::MIN);
+    for b in &s.list {
+        for &p in &b.list {
+            lo = (lo.0.min(p.0), lo.1.min(p.1));
+            hi = (hi.0.max(p.0), hi.1.max(p.1));
+        }
+    }
+    if lo.0 > hi.0 {
+        ((0.0, 0.0), (0.0, 0.0))
+    } else {
+        (lo, hi)
+    }
+}
+
+fn interpolate_opt_spline(a: Option<&Spline>, b: Option<&Spline>, u: f64) -> Option<Spline> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(interpolate_spline(a, b, u)),
+        (None, Some(b)) => Some(b.clone()),
+        (Some(a), None) => Some(a.clone()),
+        (None, None) => None,
+    }
+}
+
+fn interpolate_record_rects(
+    a: Option<&Vec<((f64, f64), (f64, f64))>>,
+    b: Option<&Vec<((f64, f64), (f64, f64))>>,
+    u: f64,
+) -> Option<Vec<((f64, f64), (f64, f64))>> {
+    match (a, b) {
+        (Some(a), Some(b)) if a.len() == b.len() => Some(
+            a.iter()
+                .zip(b.iter())
+                .map(|(&x, &y)| lerp_box(x, y, u))
+                .collect(),
+        ),
+        (_, Some(b)) => Some(b.clone()),
+        (Some(a), None) => Some(a.clone()),
+        (None, None) => None,
+    }
+}
+
+fn interpolate_polygon(
+    a: Option<&crate::cgraph::model::PolyEmit>,
+    b: Option<&crate::cgraph::model::PolyEmit>,
+    u: f64,
+) -> Option<crate::cgraph::model::PolyEmit> {
+    match (a, b) {
+        (Some(a), Some(b)) if a.vertices.len() == b.vertices.len() => {
+            Some(crate::cgraph::model::PolyEmit {
+                vertices: a
+                    .vertices
+                    .iter()
+                    .zip(b.vertices.iter())
+                    .map(|(&p, &q)| lerp_pt(p, q, u))
+                    .collect(),
+                sides: b.sides,
+                width: lerp_f64(a.width, b.width, u),
+                height: lerp_f64(a.height, b.height, u),
+            })
+        }
+        (_, Some(b)) => Some(b.clone()),
+        (Some(a), None) => Some(a.clone()),
+        (None, None) => None,
+    }
+}
+
+fn interpolate_label(
+    a_pos: Option<Pt>,
+    a_set: bool,
+    b_pos: Option<Pt>,
+    b_set: bool,
+    u: f64,
+) -> (Option<Pt>, bool) {
+    match (a_pos, b_pos) {
+        (Some(a), Some(b)) => (
+            Some(lerp_pt(a, b, u)),
+            if u >= 1.0 { b_set } else { a_set || b_set },
+        ),
+        (None, Some(b)) => (Some(b), b_set),
+        (Some(a), None) => (Some(a), if u < 1.0 { a_set } else { false }),
+        (None, None) => (None, false),
+    }
+}
+
+fn incident_edge_pivot(g: &Graph, layout: &Layout, node_id: usize) -> Option<Pt> {
+    for (ei, e) in g.edges.iter().enumerate() {
+        if e.tail != node_id && e.head != node_id {
+            continue;
+        }
+        let Some(spline) = layout.splines.get(ei).and_then(|s| s.as_ref()) else {
+            continue;
+        };
+        let first_point = spline.list.first().and_then(|b| b.list.first()).copied();
+        let last_point = spline.list.last().and_then(|b| b.list.last()).copied();
+        if e.tail == node_id {
+            if let Some(p) = first_point {
+                return Some(p);
+            }
+        }
+        if let Some(p) = last_point {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn collect_enter_exit(
+    start: &Graph,
+    start_layout: &Layout,
+    end: &Graph,
+    end_layout: &Layout,
+    matches: &TweenMatches,
+    progress: f64,
+    easing: TweenEasing,
+) -> (
+    Vec<TweenNodeGeometry>,
+    Vec<TweenNodeGeometry>,
+    Vec<TweenEdgeGeometry>,
+) {
+    let mut entering = Vec::new();
+    let mut exiting = Vec::new();
+    let mut exiting_edges = Vec::new();
+    let enter_opacity = {
+        let t = (progress / 0.32).clamp(0.0, 1.0);
+        TweenEasing::EaseInOut.fraction(t)
+    };
+    let exit_opacity = {
+        let t = ((1.0 - progress) / 0.32).clamp(0.0, 1.0);
+        TweenEasing::EaseInOut.fraction(t)
+    };
+    for eid in 0..end.iter_nodes().count() {
+        let Some(sid) = matches.end_to_start_node[eid] else {
+            let Some(geom) = end_layout.node_geom.get(eid).copied().flatten() else {
+                continue;
+            };
+            let center = end_layout
+                .pos
+                .get(eid)
+                .copied()
+                .flatten()
+                .unwrap_or_else(|| box_center(geom.bb));
+            let anchor = incident_edge_pivot(end, end_layout, eid).unwrap_or(center);
+            entering.push(TweenNodeGeometry {
+                name: end.node(eid).name.clone(),
+                center,
+                size: box_size(geom.bb),
+                bb: geom.bb,
+                opacity: enter_opacity,
+                anchor,
+            });
+            continue;
+        };
+        let has_start = start_layout.pos.get(sid).copied().flatten().is_some()
+            && start_layout.node_geom.get(sid).copied().flatten().is_some();
+        if !has_start {
+            let Some(geom) = end_layout.node_geom.get(eid).copied().flatten() else {
+                continue;
+            };
+            let center = end_layout
+                .pos
+                .get(eid)
+                .copied()
+                .flatten()
+                .unwrap_or_else(|| box_center(geom.bb));
+            let anchor = incident_edge_pivot(end, end_layout, eid).unwrap_or(center);
+            entering.push(TweenNodeGeometry {
+                name: end.node(eid).name.clone(),
+                center,
+                size: box_size(geom.bb),
+                bb: geom.bb,
+                opacity: enter_opacity,
+                anchor,
+            });
+        }
+    }
+    let u = easing.fraction(progress);
+    for sid in 0..start.iter_nodes().count() {
+        if matches
+            .start_to_end_node
+            .get(sid)
+            .copied()
+            .flatten()
+            .is_some()
+        {
+            continue;
+        }
+        let Some(geom) = start_layout.node_geom.get(sid).copied().flatten() else {
+            continue;
+        };
+        let center0 = start_layout
+            .pos
+            .get(sid)
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| box_center(geom.bb));
+        let pivot = incident_edge_pivot(start, start_layout, sid).unwrap_or(center0);
+        let scale = 0.32 + 0.68 * (1.0 - u);
+        let center = (
+            pivot.0 + (center0.0 - pivot.0) * scale,
+            pivot.1 + (center0.1 - pivot.1) * scale,
+        );
+        let size0 = box_size(geom.bb);
+        let size = (size0.0 * scale, size0.1 * scale);
+        exiting.push(TweenNodeGeometry {
+            name: start.node(sid).name.clone(),
+            center,
+            size,
+            bb: box_from_center_size(center, size),
+            opacity: exit_opacity,
+            anchor: pivot,
+        });
+    }
+    for si in 0..start.edges.len() {
+        if matches
+            .start_to_end_edge
+            .get(si)
+            .copied()
+            .flatten()
+            .is_some()
+        {
+            continue;
+        }
+        exiting_edges.push(TweenEdgeGeometry {
+            key: edge_label_key(start, si),
+            route: start_layout.splines.get(si).cloned().flatten(),
+        });
+    }
+    (entering, exiting, exiting_edges)
+}
+
+/// Interpolate geometry between two completed TALA layouts.
+///
+/// The returned layout is indexed by the end graph's nodes/edges/clusters.
+/// Nodes and edges present in both layouts interpolate linearly in the eased
+/// parameter \`u = easing.fraction(progress)\`. End-only nodes and edges use
+/// their final geometry (authored box/caption size, final route), matching
+/// d2's "new objects appear at their final authored size along their final
+/// routes" rule; start-only nodes/edges are reported by [\`tween_geometry\`].
+/// Progress outside [0, 1] or NaN is rejected with Aborted.
+pub fn tween_layouts(
+    start: &Graph,
+    end: &Graph,
+    progress: f64,
+    easing: TweenEasing,
+) -> Result<Layout, LayoutFailure> {
+    Ok(tween_geometry(start, end, progress, easing)?.layout)
+}
+
+/// Like [\`tween_layouts\`], also returning entering/exiting geometry.
+pub fn tween_geometry(
+    start: &Graph,
+    end: &Graph,
+    progress: f64,
+    easing: TweenEasing,
+) -> Result<TweenGeometry, LayoutFailure> {
+    validate_tween_progress(progress)?;
+    let matches = match_tween_graphs(start, end);
+    let (entering_nodes, exiting_nodes, exiting_edges) = collect_enter_exit(
+        start,
+        &start.layout,
+        end,
+        &end.layout,
+        &matches,
+        progress,
+        easing,
+    );
+    if progress >= 1.0 {
+        return Ok(TweenGeometry {
+            layout: end.layout.clone(),
+            entering_nodes,
+            exiting_nodes,
+            exiting_edges,
+        });
+    }
+    if progress <= 0.0 && layout_same_topology(start, end) {
+        return Ok(TweenGeometry {
+            layout: start.layout.clone(),
+            entering_nodes,
+            exiting_nodes,
+            exiting_edges,
+        });
+    }
+    let layout = tween_layout_geometries(
+        start,
+        &start.layout,
+        end,
+        &end.layout,
+        &matches,
+        progress,
+        easing,
+    );
+    Ok(TweenGeometry {
+        layout,
+        entering_nodes,
+        exiting_nodes,
+        exiting_edges,
+    })
+}
+
+/// Return a cloned end graph whose layout is the interpolated tween frame.
+/// Rendering this graph headlessly (e.g. gvc::Job with Format::Svg) produces
+/// an intermediate frame; no process-global state is touched.
+pub fn tween_graph(
+    start: &Graph,
+    end: &Graph,
+    progress: f64,
+    easing: TweenEasing,
+) -> Result<Graph, LayoutFailure> {
+    let layout = tween_layouts(start, end, progress, easing)?;
+    let mut frame = end.clone();
+    frame.layout = layout;
+    Ok(frame)
+}
+
+fn tween_layout_geometries(
+    _start: &Graph,
+    start_layout: &Layout,
+    end: &Graph,
+    end_layout: &Layout,
+    matches: &TweenMatches,
+    progress: f64,
+    easing: TweenEasing,
+) -> Layout {
+    let u = easing.fraction(progress);
+    let n_nodes = end.iter_nodes().count();
+    let n_edges = end.edges.len();
+    let n_clusters = end.layout.cluster_paths.len();
+    let mut out = end_layout.clone();
+    out.pos = vec![None; n_nodes];
+    out.node_geom = vec![None; n_nodes];
+    out.node_xlabel_pos = vec![None; n_nodes];
+    out.record_rects = vec![None; n_nodes];
+    out.polygon = vec![None; n_nodes];
+    for eid in 0..n_nodes {
+        let end_pos = end_layout.pos.get(eid).copied().flatten();
+        let end_geom = end_layout.node_geom.get(eid).copied().flatten();
+        let sid = matches.end_to_start_node.get(eid).copied().flatten();
+        let start_pos = sid.and_then(|s| start_layout.pos.get(s).copied().flatten());
+        let start_geom = sid.and_then(|s| start_layout.node_geom.get(s).copied().flatten());
+        match (sid, start_pos, start_geom, end_pos, end_geom) {
+            (Some(s), Some(sp), Some(sg), Some(ep), Some(eg)) => {
+                out.pos[eid] = Some(lerp_pt(sp, ep, u));
+                out.node_geom[eid] = Some(crate::cgraph::model::NodeGeom {
+                    bb: lerp_box(sg.bb, eg.bb, u),
+                    ht: lerp_f64(sg.ht, eg.ht, u),
+                    lw: lerp_f64(sg.lw, eg.lw, u),
+                    rw: lerp_f64(sg.rw, eg.rw, u),
+                });
+                out.node_xlabel_pos[eid] = lerp_opt_pt(
+                    start_layout.node_xlabel_pos.get(s).copied().flatten(),
+                    end_layout.node_xlabel_pos.get(eid).copied().flatten(),
+                    u,
+                );
+                out.record_rects[eid] = interpolate_record_rects(
+                    start_layout.record_rects.get(s).and_then(|r| r.as_ref()),
+                    end_layout.record_rects.get(eid).and_then(|r| r.as_ref()),
+                    u,
+                );
+                out.polygon[eid] = interpolate_polygon(
+                    start_layout.polygon.get(s).and_then(|p| p.as_ref()),
+                    end_layout.polygon.get(eid).and_then(|p| p.as_ref()),
+                    u,
+                );
+            }
+            _ => {
+                // Entering node (or a node without previous geometry): final
+                // authored geometry/anchor is used for the whole interval.
+                out.pos[eid] = end_pos;
+                out.node_geom[eid] = end_geom;
+                out.node_xlabel_pos[eid] = end_layout.node_xlabel_pos.get(eid).copied().flatten();
+                out.record_rects[eid] = end_layout.record_rects.get(eid).cloned().flatten();
+                out.polygon[eid] = end_layout.polygon.get(eid).cloned().flatten();
+            }
+        }
+    }
+    out.splines = vec![None; n_edges];
+    out.edge_label_pos = vec![None; n_edges];
+    out.edge_label_set = vec![false; n_edges];
+    out.edge_xlabel_pos = vec![None; n_edges];
+    out.head_label_pos = vec![None; n_edges];
+    out.head_label_set = vec![false; n_edges];
+    out.tail_label_pos = vec![None; n_edges];
+    out.tail_label_set = vec![false; n_edges];
+    for ei in 0..n_edges {
+        let si = matches.end_to_start_edge.get(ei).copied().flatten();
+        let start_spline = si.and_then(|s| start_layout.splines.get(s).and_then(|x| x.as_ref()));
+        let end_spline = end_layout.splines.get(ei).and_then(|x| x.as_ref());
+        out.splines[ei] = if si.is_some() && start_spline.is_some() && end_spline.is_some() {
+            interpolate_opt_spline(start_spline, end_spline, u)
+        } else {
+            // New/deleted route: end route (final) when present, otherwise
+            // retain any start route only for the end-side interpolation.
+            end_spline
+                .cloned()
+                .or_else(|| if u < 1.0 { start_spline.cloned() } else { None })
+        };
+        let labels = if let Some(s) = si {
+            [
+                interpolate_label(
+                    start_layout.edge_label_pos.get(s).copied().flatten(),
+                    start_layout.edge_label_set.get(s).copied().unwrap_or(false),
+                    end_layout.edge_label_pos.get(ei).copied().flatten(),
+                    end_layout.edge_label_set.get(ei).copied().unwrap_or(false),
+                    u,
+                ),
+                interpolate_label(
+                    start_layout.edge_xlabel_pos.get(s).copied().flatten(),
+                    start_layout
+                        .edge_xlabel_pos
+                        .get(s)
+                        .copied()
+                        .flatten()
+                        .is_some(),
+                    end_layout.edge_xlabel_pos.get(ei).copied().flatten(),
+                    end_layout
+                        .edge_xlabel_pos
+                        .get(ei)
+                        .copied()
+                        .flatten()
+                        .is_some(),
+                    u,
+                ),
+                interpolate_label(
+                    start_layout.head_label_pos.get(s).copied().flatten(),
+                    start_layout.head_label_set.get(s).copied().unwrap_or(false),
+                    end_layout.head_label_pos.get(ei).copied().flatten(),
+                    end_layout.head_label_set.get(ei).copied().unwrap_or(false),
+                    u,
+                ),
+                interpolate_label(
+                    start_layout.tail_label_pos.get(s).copied().flatten(),
+                    start_layout.tail_label_set.get(s).copied().unwrap_or(false),
+                    end_layout.tail_label_pos.get(ei).copied().flatten(),
+                    end_layout.tail_label_set.get(ei).copied().unwrap_or(false),
+                    u,
+                ),
+            ]
+        } else {
+            [
+                (
+                    end_layout.edge_label_pos.get(ei).copied().flatten(),
+                    end_layout.edge_label_set.get(ei).copied().unwrap_or(false),
+                ),
+                (
+                    end_layout.edge_xlabel_pos.get(ei).copied().flatten(),
+                    end_layout
+                        .edge_xlabel_pos
+                        .get(ei)
+                        .copied()
+                        .flatten()
+                        .is_some(),
+                ),
+                (
+                    end_layout.head_label_pos.get(ei).copied().flatten(),
+                    end_layout.head_label_set.get(ei).copied().unwrap_or(false),
+                ),
+                (
+                    end_layout.tail_label_pos.get(ei).copied().flatten(),
+                    end_layout.tail_label_set.get(ei).copied().unwrap_or(false),
+                ),
+            ]
+        };
+        out.edge_label_pos[ei] = labels[0].0;
+        out.edge_label_set[ei] = labels[0].1;
+        out.edge_xlabel_pos[ei] = labels[1].0;
+        out.head_label_pos[ei] = labels[2].0;
+        out.head_label_set[ei] = labels[2].1;
+        out.tail_label_pos[ei] = labels[3].0;
+        out.tail_label_set[ei] = labels[3].1;
+    }
+    out.clusters = end_layout.clusters.clone();
+    for ci in 0..n_clusters {
+        let end_cluster = match end_layout.clusters.get(ci) {
+            Some(c) => c,
+            None => continue,
+        };
+        let si = matches.end_to_start_cluster.get(ci).copied().flatten();
+        match si.and_then(|s| start_layout.clusters.get(s).map(|c| (s, c))) {
+            Some((s, sc)) => {
+                let sc_start = start_layout.clusters.get(s).unwrap_or(sc);
+                out.clusters[ci] = crate::cgraph::model::ClusterGeom {
+                    bb: lerp_box(sc_start.bb, end_cluster.bb, u),
+                    label_pos: lerp_opt_pt(sc_start.label_pos, end_cluster.label_pos, u),
+                    label_dimen: end_cluster.label_dimen.or(sc_start.label_dimen),
+                };
+            }
+            None => {
+                out.clusters[ci] = end_cluster.clone();
+            }
+        }
+    }
+    out.cluster_paths = end_layout.cluster_paths.clone();
+    if start_layout.bb.0.0.is_finite() && end_layout.bb.0.0.is_finite() {
+        out.bb = lerp_box(start_layout.bb, end_layout.bb, u);
+    }
+    out.root_label_pos = lerp_opt_pt(start_layout.root_label_pos, end_layout.root_label_pos, u);
+    out.root_label_dimen = end_layout
+        .root_label_dimen
+        .or(start_layout.root_label_dimen);
+    out
+}
+
+pub(crate) fn apply_saved_tween(
+    g: &mut Graph,
+    prev: &PrevGeometry,
+    req: TweenRequest,
+) -> Result<(), LayoutFailure> {
+    if req.progress >= 1.0 {
+        return Ok(());
+    }
+    let end_layout = g.layout.clone();
+    let start_layout = synthetic_prev_layout(g, &end_layout, prev);
+    let matches = match_tween_graphs(g, g);
+    let layout = tween_layout_geometries(
+        g,
+        &start_layout,
+        g,
+        &end_layout,
+        &matches,
+        req.progress,
+        req.easing,
+    );
+    g.layout = layout;
+    Ok(())
+}
+
+pub(crate) fn tween_request(g: &Graph) -> Result<Option<TweenRequest>, LayoutFailure> {
+    parse_tween_request(g)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -916,6 +2183,7 @@ fn tala_solve_impl(
             exp_nodes.push((gid, export_pt((b.cx(), b.cy()))));
         }
     }
+    let exp_node_boxes = export_node_boxes(export_pt, &best.boxes, nlist);
     let exp_edges = edges
         .iter()
         .enumerate()
@@ -929,10 +2197,14 @@ fn tala_solve_impl(
             })
         })
         .collect();
+    let exp_edge_labels = export_edge_labels(export_pt, &best.labels, &edges);
     *export = Some(ExportPrev {
         nodes: exp_nodes,
+        node_boxes: exp_node_boxes,
         edges: exp_edges,
+        edge_labels: exp_edge_labels,
         clusters: Vec::new(),
+        cluster_labels: Vec::new(),
         direction,
         seeds: seeds
             .iter()
@@ -1903,8 +3175,11 @@ fn paint_visibility_postprocess(
 
 struct ExportPrev {
     nodes: Vec<(usize, Pt)>,
+    node_boxes: Vec<(usize, ((f64, f64), (f64, f64)))>,
     edges: Vec<(usize, Vec<Pt>)>,
+    edge_labels: Vec<(usize, [Option<Pt>; 4])>,
     clusters: Vec<(Vec<usize>, ((f64, f64), (f64, f64)))>,
+    cluster_labels: Vec<(Vec<usize>, Option<Pt>)>,
     direction: Direction,
     seeds: String,
 }
@@ -1914,6 +3189,12 @@ fn apply_export_previous(g: &mut Graph, exp: &ExportPrev) {
         let x_in = p.0 / POINTS_PER_INCH;
         let y_in = p.1 / POINTS_PER_INCH;
         g.node_mut(gid).attrs.set("pos", &format!("{x_in},{y_in}"));
+    }
+    for (gid, bb) in &exp.node_boxes {
+        g.node_mut(*gid).attrs.set(
+            "tala-prev-box",
+            &format!("{},{},{},{}", bb.0.0, bb.0.1, bb.1.0, bb.1.1),
+        );
     }
     for (ei, pts) in &exp.edges {
         if pts.len() < 2 {
@@ -1927,6 +3208,27 @@ fn apply_export_previous(g: &mut Graph, exp: &ExportPrev) {
             edge.attrs.set("tala-prev-route", &parts.join(" "));
         }
     }
+    for (ei, labels) in &exp.edge_labels {
+        let names = [
+            "tala-prev-label",
+            "tala-prev-xlabel",
+            "tala-prev-head-label",
+            "tala-prev-tail-label",
+        ];
+        if let Some(edge) = g.edges.get_mut(*ei) {
+            for (port, name) in names.iter().enumerate() {
+                match labels[port] {
+                    Some(p) => {
+                        edge.attrs.set(name, &format!("{},{}", p.0, p.1));
+                    }
+                    None if edge.attrs.get(name).is_some() => {
+                        edge.attrs.set(name, "");
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
     for (path, (lo, hi)) in &exp.clusters {
         if path.is_empty() {
             continue;
@@ -1936,11 +3238,90 @@ fn apply_export_previous(g: &mut Graph, exp: &ExportPrev) {
             &format!("{},{},{},{}", lo.0, lo.1, hi.0, hi.1),
         );
     }
+    for (path, label) in &exp.cluster_labels {
+        if path.is_empty() {
+            continue;
+        }
+        let sub = g.subgraph_mut(path);
+        match label {
+            Some(p) => sub
+                .attrs
+                .own
+                .set("tala-prev-label", &format!("{},{}", p.0, p.1)),
+            None if sub.attrs.own.get("tala-prev-label").is_some() => {
+                sub.attrs.own.set("tala-prev-label", "");
+            }
+            None => {}
+        }
+    }
     let root = g.subgraph_mut(&[]);
     root.attrs
         .own
         .set("tala-prev-direction", exp.direction.as_str());
     root.attrs.own.set("tala-prev-seeds", &exp.seeds);
+}
+
+fn export_node_boxes(
+    export_pt: impl Fn(Pt) -> Pt,
+    boxes: &[Rect],
+    nlist: &[usize],
+) -> Vec<(usize, ((f64, f64), (f64, f64)))> {
+    let mut out = Vec::with_capacity(boxes.len());
+    for (i, b) in boxes.iter().enumerate() {
+        if let Some(&gid) = nlist.get(i) {
+            let c = export_pt((b.cx(), b.cy()));
+            out.push((
+                gid,
+                (
+                    (c.0 - b.w / 2.0, c.1 - b.h / 2.0),
+                    (c.0 + b.w / 2.0, c.1 + b.h / 2.0),
+                ),
+            ));
+        }
+    }
+    out
+}
+
+fn export_edge_labels(
+    export_pt: impl Fn(Pt) -> Pt,
+    labels: &[EdgeLabelRects],
+    edges: &[EdgeSpec],
+) -> Vec<(usize, [Option<Pt>; 4])> {
+    let mut out = Vec::new();
+    for (li, edge) in edges.iter().enumerate() {
+        let Some(edge_labels) = labels.get(li) else {
+            continue;
+        };
+        let mut arr: [Option<Pt>; 4] = [None; 4];
+        for kind in LABEL_KINDS {
+            if let Some(label) = edge_labels[kind.index()] {
+                arr[kind.index()] = Some(export_pt((label.cx(), label.cy())));
+            }
+        }
+        if arr.iter().any(Option::is_some) {
+            out.push((edge.global, arr));
+        }
+    }
+    out
+}
+
+fn export_cluster_labels(
+    export_pt: impl Fn(Pt) -> Pt,
+    clusters: &[ClusterInfo],
+    cluster_boxes: &[Rect],
+) -> Vec<(Vec<usize>, Option<Pt>)> {
+    let mut out = Vec::with_capacity(clusters.len());
+    for (ci, c) in clusters.iter().enumerate() {
+        let label = match (c.label_dimen, cluster_boxes.get(ci)) {
+            (Some(d), Some(cb)) => {
+                let rel_y = cluster_label_rel_y(Some(d));
+                Some(export_pt((cb.x + cb.w / 2.0, cb.y + rel_y)))
+            }
+            _ => None,
+        };
+        out.push((c.path.clone(), label));
+    }
+    out
 }
 
 /// Whether the current TALA invocation will reuse supplied previous geometry.
@@ -8557,6 +9938,7 @@ fn tala_solve_clustered(
             exp_nodes.push((gid, export_pt((b.cx(), b.cy()))));
         }
     }
+    let exp_node_boxes = export_node_boxes(export_pt, &best.node_boxes, nlist);
     let exp_edges = edges
         .iter()
         .enumerate()
@@ -8570,6 +9952,7 @@ fn tala_solve_clustered(
             })
         })
         .collect();
+    let exp_edge_labels = export_edge_labels(export_pt, &best.labels, edges);
     let mut exp_clusters = Vec::with_capacity(clusters.len());
     for (ci, c) in clusters.iter().enumerate() {
         let cb = best.cluster_boxes[ci];
@@ -8583,10 +9966,14 @@ fn tala_solve_clustered(
             ),
         ));
     }
+    let exp_cluster_labels = export_cluster_labels(export_pt, clusters, &best.cluster_boxes);
     *export = Some(ExportPrev {
         nodes: exp_nodes,
+        node_boxes: exp_node_boxes,
         edges: exp_edges,
+        edge_labels: exp_edge_labels,
         clusters: exp_clusters,
+        cluster_labels: exp_cluster_labels,
         direction,
         seeds: seeds
             .iter()

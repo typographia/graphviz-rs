@@ -13,11 +13,13 @@ pub fn dtstrhash(s: &[u8]) -> u32 {
     }
     h.wrapping_add(i as u32).wrapping_mul(DT_PRIME)
 }
+#[derive(Clone)]
 struct Slot<T> {
     hash: u32,
     key: Box<str>,
     value: T,
 }
+#[derive(Clone)]
 pub struct Dict<T> {
     buckets: Vec<Vec<Slot<T>>>,
     len: usize,

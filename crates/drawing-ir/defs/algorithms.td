@@ -230,16 +230,21 @@ def DagreAlgorithm : Algorithm<"dagre", "layered", ["sugiyama"],
 // `tala-prev-route` / `tala-prev-box` attrs plus `tala-prev-seeds` /
 // `tala-prev-direction` metadata; it declines to ordinary layout when
 // direction or seeds change or when grid/sequence markers are authored.
+// Deterministic tweening (tala-tween, tala-tween-easing) interpolates from
+// saved tala-prev-* geometry to the freshly laid-out end geometry, including
+// node boxes, routes, clusters and labels.
 def TalaAlgorithm : Algorithm<"tala", "layered", [],
     [(opt "tala-seeds", "str", "1,2,3"),
      (opt "tala-continuity", "bool", "false"),
      (opt "tala-paint", "bool", "false"),
      (opt "tala-nested-hints", "bool", "false"),
-     (opt "tala-export-previous", "bool", "false")],
+     (opt "tala-export-previous", "bool", "false"),
+     (opt "tala-tween", "str", ""),
+     (opt "tala-tween-easing", "str", "ease-in-out")],
     ["clusters", "ports", "edge_labels"],
     ["layered", "ortho_routing", "label_placement"],
     "layout-tala", 1> {
-  let summary = "TALA (terrastruct/TALA): D2 layered layout engine with deterministic multi-seed placement, visibility-grid orthogonal routing, simple labeling, seed scoring, nested cluster hints, stateless board continuity and optional talapaint visibility postprocessing";
+  let summary = "TALA (terrastruct/TALA): D2 layered layout engine with deterministic multi-seed placement, visibility-grid orthogonal routing, simple labeling, seed scoring, nested cluster hints, stateless board continuity, deterministic layout tweening and optional talapaint visibility postprocessing";
 }
 
 // ---- New algorithms implemented by graphviz-rs --------------------------
