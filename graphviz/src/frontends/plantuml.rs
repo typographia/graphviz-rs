@@ -1,0 +1,5601 @@
+//! Real PlantUML TextFrontend (feature \`text-plantuml\`).
+//!
+//! Parses PlantUML/fence source text into a verified Drawing IR
+//! (\`diagram.*\`) module.  The frontend is pure, zero-dependency and
+//! deterministic: the same source always produces the same operation order,
+//! ids and attributes.
+//!
+//! # Encoded diagram kinds
+//!
+//! Priority kinds are lowered to semantic diagram ops:
+//! - class (fields, methods, members, relations, inheritance, packages)
+//! - sequence (participants, messages, activations, notes, fragments)
+//! - activity (start/stop, actions, branches, loops, partitions, notes)
+//! - state (states, composite states, transitions, initial/final, notes)
+//! - component/deployment (components, nodes, interfaces, dependencies,
+//!   artifacts, databases, folders, queues, stacks, frames)
+//! - usecase (actors, use cases, associations, include/extend, rectangles)
+//! - object (instances, attributes, maps, links)
+//! - er/entity (Chen entity/relationship and crow-foot ER entities/fields)
+//! - archimate (archimate nodes/relations preserved in architecture/body)
+//! - chart/pie (diagram.chart with categories/series)
+//! - json/yaml/creole/def/math/latex (diagram.text)
+//! - salt/packet tables (diagram.table)
+//!
+//! Every other recognized PlantUML diagram kind (the complete 29-kind matrix)
+//! is still accepted and encoded as a verified \`diagram.extension\` carrying
+//! the canonical kind name, title/direction metadata and raw body.  The three
+//! upstream passthrough/unsupported start tags (\`ditaa\`, \`jcckit\`,
+//! \`project\`) and unknown start tags return a structured \`FrontendError\`
+//! with line/column span.
+//!
+//! # IR convention
+//!
+//! One root \`diagram.document\` (\`kind="plantuml"\`,
+//! \`source_frontend="plantuml"\`) with a single body region containing
+//! deterministic ops in this order: \`diagram.page\` (id \`page:0\`), clusters,
+//! nodes, edges, tables, charts, texts, extensions.  Element ids are stable
+//! positional ids (\`node:<n>\`, \`edge:<n>\`, \`cluster:<n>\`, ...), source
+//! lines/columns are carried both in each op \`span\` and in its \`provenance\`
+//! attribute, and rich kind-specific data lives in the schema's open
+//! \`body\`/\`payload\` dicts plus typed semantic attrs (\`member\`, \`state\`,
+//! \`activity\`, \`sequence\`, \`entity\`, \`architecture\`, \`note\`).
+//!
+//! A lightweight shared visual path is provided by
+//! [\`materialize_draw_module\`]: it lowers any parsed PlantUML module into a
+//! verified DrawIR \`draw.scene\` with deterministic grid placement and
+//! connectors, which \`drawing_ir::render_svg\` renders to SVG.  This is a
+//! semantic smoke/fallback materializer, not a replacement for the dedicated
+//! Graphviz/sequence layout engines.
+
+use drawing_ir::{
+    Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
+    Type, ValueId, render_svg_str, verify_module,
+};
+use std::collections::BTreeMap;
+
+/// Canonical frontend id.
+pub const FRONTEND_ID: &str = "plantuml";
+/// Frontend aliases (fence/spelling variants).
+pub const FRONTEND_ALIASES: &[&str] = &["puml"];
+/// IR dialect family.
+pub const FRONTEND_DIALECT: &str = "diagram";
+
+/// The complete PlantUML 29-kind matrix covered by this frontend (priority
+/// kinds are semantically lowered; the rest are preserved as verified
+/// text/table/chart/extension IR).
+pub const PLANTUML_KINDS: &[&str] = &[
+    "class",
+    "sequence",
+    "activity",
+    "state",
+    "component",
+    "usecase",
+    "object",
+    "timing",
+    "erd",
+    "gantt",
+    "json",
+    "yaml",
+    "mindmap",
+    "wbs",
+    "nwdiag",
+    "salt",
+    "dot",
+    "ebnf",
+    "regex",
+    "bpm",
+    "board",
+    "chronology",
+    "chart",
+    "pie",
+    "hcl",
+    "flow",
+    "wire",
+    "archimate",
+    "packet",
+];
+
+/// PlantUML start tags that upstream treats as passthrough/unsupported and
+/// which this frontend rejects with a structured unsupported error.
+pub const UNSUPPORTED_PLANTUML_TAGS: &[&str] = &["@startditaa", "@startjcckit", "@startproject"];
+
+/// PlantUML text -> Drawing IR frontend.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PlantUmlFrontend;
+
+impl TextFrontend for PlantUmlFrontend {
+    fn id(&self) -> &'static str {
+        FRONTEND_ID
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        FRONTEND_ALIASES
+    }
+
+    fn dialect(&self) -> &'static str {
+        FRONTEND_DIALECT
+    }
+
+    fn parse(&self, source: &str, options: &FrontendOptions) -> Result<Module, FrontendError> {
+        parse_source(source, options)
+    }
+}
+
+/// Register the PlantUML frontend in an existing registry (atomic; returns a
+/// structured error on id/alias conflict).
+pub fn register_plantuml(registry: &mut FrontendRegistry) -> Result<(), FrontendError> {
+    registry.register(Box::new(PlantUmlFrontend))
+}
+
+/// Convenience: a fresh registry containing only the PlantUML frontend.
+pub fn plantuml_registry() -> FrontendRegistry {
+    let mut reg = FrontendRegistry::new();
+    let _ = reg.register(Box::new(PlantUmlFrontend));
+    reg
+}
+
+/// Parse PlantUML source with default options into a verified Drawing IR
+/// module.
+pub fn parse_plantuml_to_module(source: &str) -> Result<Module, FrontendError> {
+    parse_source(source, &FrontendOptions::default())
+}
+
+/// Parse PlantUML source with explicit options into a verified Drawing IR
+/// module.
+pub fn parse_plantuml_to_module_with_options(
+    source: &str,
+    options: &FrontendOptions,
+) -> Result<Module, FrontendError> {
+    parse_source(source, options)
+}
+
+fn parse_source(source: &str, _options: &FrontendOptions) -> Result<Module, FrontendError> {
+    let src = preprocess(source)?;
+    let mut diagram = Diagram::new(src.kind.canonical());
+    diagram.title = src.title.clone();
+    diagram.direction = src.direction.clone();
+    diagram.name = src.start_name.clone();
+    match src.kind {
+        Kind::Class => parse_class(&src, &mut diagram)?,
+        Kind::Sequence => parse_sequence(&src, &mut diagram)?,
+        Kind::Activity => parse_activity(&src, &mut diagram)?,
+        Kind::State => parse_state(&src, &mut diagram)?,
+        Kind::Component => parse_component(&src, &mut diagram)?,
+        Kind::UseCase => parse_usecase(&src, &mut diagram)?,
+        Kind::Object => parse_object(&src, &mut diagram)?,
+        Kind::ErdChen => parse_erd_chen(&src, &mut diagram)?,
+        Kind::Erd => parse_erd(&src, &mut diagram)?,
+        Kind::Archimate => parse_archimate(&src, &mut diagram)?,
+        Kind::Chart => parse_chart(&src, &mut diagram, false)?,
+        Kind::Pie => parse_chart(&src, &mut diagram, true)?,
+        Kind::Json => add_text(
+            &mut diagram,
+            "json",
+            src.raw_body.trim_end(),
+            Some("json"),
+            1,
+        ),
+        Kind::Yaml => add_text(
+            &mut diagram,
+            "yaml",
+            src.raw_body.trim_end(),
+            Some("yaml"),
+            1,
+        ),
+        Kind::Creole => add_text(&mut diagram, "creole", src.raw_body.trim_end(), None, 1),
+        Kind::Def => add_text(&mut diagram, "plain", src.raw_body.trim_end(), None, 1),
+        Kind::Math => add_text(
+            &mut diagram,
+            "math",
+            src.raw_body.trim_end(),
+            Some("math"),
+            1,
+        ),
+        Kind::Latex => add_text(
+            &mut diagram,
+            "latex",
+            src.raw_body.trim_end(),
+            Some("latex"),
+            1,
+        ),
+        Kind::Salt => parse_salt_table(&src, &mut diagram)?,
+        Kind::Packet => parse_packet_table(&src, &mut diagram)?,
+        other => add_extension(
+            &mut diagram,
+            format!("plantuml.{}", other.canonical()),
+            extension_payload(&src, other.canonical()),
+        ),
+    }
+    let module = build_module(&diagram, &src);
+    verify_module(&module).map_err(|errors| {
+        let details = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        FrontendError::new(
+            FRONTEND_ID,
+            format!("plantuml frontend produced invalid Drawing IR: {details}"),
+        )
+    })?;
+    Ok(module)
+}
+
+// ---------------------------------------------------------------------------
+// Source preprocessing and kind inference
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Class,
+    Sequence,
+    Activity,
+    State,
+    Component,
+    UseCase,
+    Object,
+    Timing,
+    ErdChen,
+    Erd,
+    Gantt,
+    Json,
+    Yaml,
+    Mindmap,
+    Wbs,
+    Nwdiag,
+    Salt,
+    Dot,
+    Ebnf,
+    Regex,
+    Bpm,
+    Board,
+    Chronology,
+    Chart,
+    Pie,
+    Hcl,
+    Flow,
+    Wire,
+    Archimate,
+    Packet,
+    Creole,
+    Def,
+    Math,
+    Latex,
+    Git,
+    Files,
+}
+
+impl Kind {
+    fn canonical(self) -> &'static str {
+        match self {
+            Kind::Class => "class",
+            Kind::Sequence => "sequence",
+            Kind::Activity => "activity",
+            Kind::State => "state",
+            Kind::Component => "component",
+            Kind::UseCase => "usecase",
+            Kind::Object => "object",
+            Kind::Timing => "timing",
+            Kind::ErdChen | Kind::Erd => "erd",
+            Kind::Gantt => "gantt",
+            Kind::Json => "json",
+            Kind::Yaml => "yaml",
+            Kind::Mindmap => "mindmap",
+            Kind::Wbs => "wbs",
+            Kind::Nwdiag => "nwdiag",
+            Kind::Salt => "salt",
+            Kind::Dot => "dot",
+            Kind::Ebnf => "ebnf",
+            Kind::Regex => "regex",
+            Kind::Bpm => "bpm",
+            Kind::Board => "board",
+            Kind::Chronology => "chronology",
+            Kind::Chart => "chart",
+            Kind::Pie => "pie",
+            Kind::Hcl => "hcl",
+            Kind::Flow => "flow",
+            Kind::Wire => "wire",
+            Kind::Archimate => "archimate",
+            Kind::Packet => "packet",
+            Kind::Creole => "creole",
+            Kind::Def => "def",
+            Kind::Math => "math",
+            Kind::Latex => "latex",
+            Kind::Git => "git",
+            Kind::Files => "files",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Line {
+    no: u32,
+    text: String,
+}
+
+impl Line {
+    fn trimmed(&self) -> &str {
+        self.text.trim()
+    }
+
+    fn col(&self) -> u32 {
+        self.text.chars().take_while(|c| c.is_whitespace()).count() as u32 + 1
+    }
+}
+
+struct Source {
+    lines: Vec<Line>,
+    raw_body: String,
+    title: Option<String>,
+    direction: Option<String>,
+    start_name: Option<String>,
+    kind: Kind,
+    start_line: u32,
+}
+
+fn line_err(line: &Line, message: impl Into<String>) -> FrontendError {
+    FrontendError::at(
+        FRONTEND_ID,
+        message,
+        Span {
+            file: None,
+            line: line.no,
+            column: line.col(),
+        },
+    )
+}
+
+fn pos_err(line: u32, column: u32, message: impl Into<String>) -> FrontendError {
+    FrontendError::at(
+        FRONTEND_ID,
+        message,
+        Span {
+            file: None,
+            line,
+            column,
+        },
+    )
+}
+
+fn classify_start_tag(tag: &str) -> Option<Option<Kind>> {
+    let lower = tag.to_ascii_lowercase();
+    let kind = match lower.as_str() {
+        "@startuml" => None,
+        "@startchen" => Some(Kind::ErdChen),
+        "@startmindmap" => Some(Kind::Mindmap),
+        "@startwbs" => Some(Kind::Wbs),
+        "@startgantt" => Some(Kind::Gantt),
+        "@startjson" => Some(Kind::Json),
+        "@startyaml" => Some(Kind::Yaml),
+        "@startsalt" => Some(Kind::Salt),
+        "@startdot" => Some(Kind::Dot),
+        "@startebnf" => Some(Kind::Ebnf),
+        "@startregex" => Some(Kind::Regex),
+        "@startbpm" => Some(Kind::Bpm),
+        "@startboard" => Some(Kind::Board),
+        "@startchronology" => Some(Kind::Chronology),
+        "@startchart" => Some(Kind::Chart),
+        "@startpie" => Some(Kind::Pie),
+        "@starthcl" => Some(Kind::Hcl),
+        "@startflow" => Some(Kind::Flow),
+        "@startwire" => Some(Kind::Wire),
+        "@startpacket" => Some(Kind::Packet),
+        "@startnwdiag" => Some(Kind::Nwdiag),
+        "@starttiming" => Some(Kind::Timing),
+        "@startarchimate" => Some(Kind::Archimate),
+        "@startcreole" => Some(Kind::Creole),
+        "@startdef" => Some(Kind::Def),
+        "@startmath" => Some(Kind::Math),
+        "@startlatex" => Some(Kind::Latex),
+        "@startgit" => Some(Kind::Git),
+        "@startfiles" => Some(Kind::Files),
+        _ => return None,
+    };
+    Some(kind)
+}
+
+fn preprocess(source: &str) -> Result<Source, FrontendError> {
+    let raw_lines: Vec<String> = source
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
+        .collect();
+    let mut first_line = String::new();
+    let mut first_idx = 0usize;
+    let mut in_comment = false;
+    for (idx, raw) in raw_lines.iter().enumerate() {
+        let mut text = raw.as_str();
+        if idx == 0 {
+            text = text.strip_prefix('\u{feff}').unwrap_or(text);
+            first_line = text.to_string();
+        }
+        let t = text.trim();
+        if in_comment {
+            if t.contains("'/") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if t.contains("/'") && !t.contains("'/") {
+            in_comment = true;
+            continue;
+        }
+        if t.is_empty() || t.starts_with('\'') || t.contains("/'") {
+            continue;
+        }
+        first_idx = idx;
+        break;
+    }
+    let _ = &first_line;
+    let mut body_start = 0usize;
+    let mut body_end = raw_lines.len();
+    let mut kind: Option<Kind> = None;
+    let mut start_name: Option<String> = None;
+    let mut start_line = 1u32;
+
+    if let Some(raw_first) = raw_lines.get(first_idx) {
+        let text = if first_idx == 0 {
+            raw_first.strip_prefix('\u{feff}').unwrap_or(raw_first)
+        } else {
+            raw_first
+        };
+        let t = text.trim();
+        let lower_t = t.to_ascii_lowercase();
+        if lower_t.starts_with("@start") {
+            start_line = (first_idx + 1) as u32;
+            let mut parts = t.splitn(2, char::is_whitespace);
+            let tag = parts.next().unwrap_or("").to_string();
+            let rest = parts.next().unwrap_or("").trim();
+            if !rest.is_empty() {
+                start_name = Some(unquote(rest));
+            }
+            let lower_tag = tag.to_ascii_lowercase();
+            if UNSUPPORTED_PLANTUML_TAGS.contains(&lower_tag.as_str()) {
+                return Err(pos_err(
+                    start_line,
+                    line_col(text),
+                    format!(
+                        "unsupported PlantUML start tag '{tag}' (passthrough/unsupported upstream diagram kind)"
+                    ),
+                ));
+            }
+            let Some(classified) = classify_start_tag(&tag) else {
+                return Err(pos_err(
+                    start_line,
+                    line_col(text),
+                    format!("unknown PlantUML start tag '{tag}'"),
+                ));
+            };
+            kind = classified;
+            body_start = first_idx + 1;
+            let mut j = body_start;
+            while j < raw_lines.len() {
+                let lt = raw_lines[j].trim().to_ascii_lowercase();
+                if lt.starts_with("@end") {
+                    body_end = j;
+                    break;
+                }
+                j += 1;
+            }
+        } else if lower_t.starts_with("@end") {
+            return Err(pos_err(
+                (first_idx + 1) as u32,
+                line_col(text),
+                format!(
+                    "unexpected PlantUML end directive '{}'",
+                    t.split_whitespace().next().unwrap_or(t)
+                ),
+            ));
+        }
+    }
+
+    let raw_body =
+        raw_lines[body_start.min(raw_lines.len())..body_end.min(raw_lines.len())].join("\n");
+    let mut lines: Vec<Line> = Vec::new();
+    let mut title: Option<String> = None;
+    let mut direction: Option<String> = None;
+    let mut i = body_start;
+    let mut in_block_comment = false;
+    let mut in_style = false;
+    let mut skip_until: Option<String> = None;
+    while i < body_end {
+        let raw = &raw_lines[i];
+        let no = (i + 1) as u32;
+        let trim_all = raw.trim();
+        let lower = trim_all.to_ascii_lowercase();
+        if let Some(end_token) = skip_until.clone() {
+            let normalized = if end_token == "}" {
+                lower.starts_with('}')
+            } else {
+                lower.starts_with(&end_token)
+            };
+            if normalized {
+                skip_until = None;
+            }
+            i += 1;
+            continue;
+        }
+        if in_block_comment {
+            if trim_all.contains("'/") {
+                in_block_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if trim_all.contains("/'") {
+            if !trim_all.contains("'/") {
+                in_block_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        if in_style {
+            if lower.contains("</style>") {
+                in_style = false;
+            }
+            i += 1;
+            continue;
+        }
+        if lower.contains("<style") {
+            if !lower.contains("</style>") {
+                in_style = true;
+            }
+            i += 1;
+            continue;
+        }
+        if trim_all.is_empty() || trim_all.starts_with('\'') {
+            i += 1;
+            continue;
+        }
+        if lower.starts_with("@start") || lower.starts_with("@end") {
+            i += 1;
+            continue;
+        }
+        if trim_all.starts_with('!') {
+            if lower.starts_with("!function") {
+                skip_until = Some("!endfunction".to_string());
+            } else if lower.starts_with("!procedure") {
+                skip_until = Some("!endprocedure".to_string());
+            } else if lower.starts_with("!definelong") {
+                skip_until = Some("!enddefinelong".to_string());
+            }
+            i += 1;
+            continue;
+        }
+        if lower.starts_with("skinparam") {
+            if lower.contains('{') && !lower.contains('}') {
+                skip_until = Some("}".to_string());
+            }
+            i += 1;
+            continue;
+        }
+        if lower == "hide"
+            || lower.starts_with("hide ")
+            || lower == "show"
+            || lower.starts_with("show ")
+            || lower == "scale"
+            || lower.starts_with("scale ")
+            || lower == "allowmixing"
+            || lower.starts_with("set separator")
+            || lower.starts_with("pragma ")
+            || lower.starts_with("sprite ")
+            || lower.starts_with("printscale ")
+        {
+            i += 1;
+            continue;
+        }
+        if lower == "left to right direction" {
+            direction = Some("LR".to_string());
+            i += 1;
+            continue;
+        }
+        if lower == "top to bottom direction" {
+            direction = Some("TB".to_string());
+            i += 1;
+            continue;
+        }
+        if lower.starts_with("title") && (lower == "title" || trim_all.starts_with("title ")) {
+            let rest = trim_all[5..].trim();
+            if !rest.is_empty() {
+                title = Some(rest.trim_matches('"').to_string());
+            } else if let Some(end_idx) =
+                find_end_directive(&raw_lines, i + 1, body_end, &["end title"])
+            {
+                title = Some(
+                    raw_lines[i + 1..end_idx]
+                        .iter()
+                        .map(|s| s.trim())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+                i = end_idx + 1;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if lower.starts_with("caption") && (lower == "caption" || trim_all.starts_with("caption "))
+        {
+            i += 1;
+            continue;
+        }
+        if (lower.starts_with("legend") && (lower == "legend" || trim_all.starts_with("legend ")))
+            || (lower.starts_with("header")
+                && (lower == "header" || trim_all.starts_with("header ")))
+            || (lower.starts_with("footer")
+                && (lower == "footer" || trim_all.starts_with("footer ")))
+        {
+            let kw = if lower.starts_with("legend") {
+                "legend"
+            } else if lower.starts_with("header") {
+                "header"
+            } else {
+                "footer"
+            };
+            let rest = trim_all[kw.len()..].trim().to_ascii_lowercase();
+            let positional = rest.is_empty()
+                || matches!(
+                    rest.as_str(),
+                    "left" | "right" | "center" | "top" | "bottom"
+                )
+                || rest == "{";
+            if positional {
+                if rest == "{" {
+                    if let Some(end_idx) = find_matching_brace_line(&raw_lines, i + 1, body_end) {
+                        i = end_idx + 1;
+                        continue;
+                    }
+                } else {
+                    let ends = [format!("end{kw}"), format!("end {kw}")];
+                    let refs: Vec<&str> = ends.iter().map(String::as_str).collect();
+                    if let Some(end_idx) = find_end_directive(&raw_lines, i + 1, body_end, &refs) {
+                        i = end_idx + 1;
+                        continue;
+                    }
+                }
+            }
+            i += 1;
+            continue;
+        }
+        lines.push(Line {
+            no,
+            text: raw.clone(),
+        });
+        i += 1;
+    }
+
+    let final_kind = match kind {
+        Some(k) => k,
+        None => infer_uml_kind(&lines),
+    };
+    Ok(Source {
+        lines,
+        raw_body,
+        title,
+        direction,
+        start_name,
+        kind: final_kind,
+        start_line,
+    })
+}
+
+fn line_col(text: &str) -> u32 {
+    text.chars().take_while(|c| c.is_whitespace()).count() as u32 + 1
+}
+
+fn find_end_directive(
+    lines: &[String],
+    start: usize,
+    end: usize,
+    tokens: &[&str],
+) -> Option<usize> {
+    for (offset, line) in lines[start..end].iter().enumerate() {
+        let lower = line.trim().to_ascii_lowercase();
+        if tokens.iter().any(|tok| lower.starts_with(tok)) {
+            return Some(start + offset);
+        }
+    }
+    None
+}
+
+fn find_matching_brace_line(lines: &[String], start: usize, end: usize) -> Option<usize> {
+    for (offset, line) in lines[start..end].iter().enumerate() {
+        if line.trim().starts_with('}') {
+            return Some(start + offset);
+        }
+    }
+    None
+}
+
+fn infer_uml_kind(lines: &[Line]) -> Kind {
+    let mut has_er_arrow = false;
+    let mut has_activity_action = false;
+    let mut has_usecase = false;
+    let mut has_state = false;
+    let mut has_object = false;
+    let mut has_class = false;
+    let mut has_component = false;
+    let mut has_sequence_decl = false;
+    let mut has_sequence_message = false;
+    let mut has_timing = false;
+    let mut has_archimate = false;
+    let mut has_erd_entity_field = false;
+    for line in lines {
+        let t = line.trimmed();
+        let lower = t.to_ascii_lowercase();
+        if lower.starts_with("archimate ") {
+            has_archimate = true;
+        }
+        if lower.starts_with("robust ")
+            || lower.starts_with("concise ")
+            || lower.starts_with("clock ")
+            || lower.starts_with("binary ")
+            || lower.starts_with("analog ")
+        {
+            has_timing = true;
+        }
+        if (t.starts_with('@') && lower.contains(" is "))
+            || lower.contains(" <-> ") && lower.starts_with('@')
+        {
+            has_timing = true;
+        }
+        if contains_er_arrow(t) {
+            has_er_arrow = true;
+        }
+        if t.starts_with(':') && t.ends_with(';') {
+            has_activity_action = true;
+        }
+        if (t.starts_with("(*)") || t.starts_with('"'))
+            && (t.contains("-->") || t.contains("->"))
+            && split_label_quoted(t).1.is_none()
+        {
+            has_activity_action = true;
+        }
+        if matches!(
+            lower.as_str(),
+            "start" | "stop" | "fork" | "split" | "detach" | "kill"
+        ) || lower.starts_with("fork ")
+            || lower.starts_with("split ")
+            || lower.starts_with("partition ")
+            || lower.starts_with("if (")
+            || lower.starts_with("if(")
+            || lower.starts_with("while (")
+            || lower.starts_with("while(")
+        {
+            has_activity_action = true;
+        }
+        if lower.starts_with("usecase ")
+            || lower.starts_with("usecase\"")
+            || lower.starts_with("((")
+        {
+            has_usecase = true;
+        }
+        if t.starts_with(':') && t.ends_with(':') && t.len() > 2 {
+            has_usecase = true;
+        }
+        if (t.starts_with('(') && !t.starts_with("()"))
+            && t.contains(')')
+            && !contains_relation_arrow(t)
+        {
+            has_usecase = true;
+        }
+        if lower.starts_with("state ") || t.contains("[*]") {
+            has_state = true;
+        }
+        if lower.starts_with("object ") || lower.starts_with("map ") || lower.starts_with("map\"") {
+            has_object = true;
+        }
+        let first = lower.split_whitespace().next().unwrap_or("");
+        if matches!(
+            first,
+            "class"
+                | "interface"
+                | "enum"
+                | "annotation"
+                | "struct"
+                | "exception"
+                | "metaclass"
+                | "entity"
+        ) || lower.starts_with("abstract class")
+            || lower.starts_with("abstract ")
+            || lower.starts_with("abstract\t")
+        {
+            has_class = true;
+        }
+        if matches!(
+            first,
+            "component"
+                | "node"
+                | "database"
+                | "folder"
+                | "frame"
+                | "artifact"
+                | "agent"
+                | "queue"
+                | "stack"
+                | "cloud"
+                | "rectangle"
+                | "storage"
+                | "file"
+                | "card"
+                | "port"
+                | "collections"
+        ) || lower.starts_with("() ")
+        {
+            has_component = true;
+        }
+        if matches!(
+            first,
+            "participant"
+                | "actor"
+                | "boundary"
+                | "control"
+                | "activate"
+                | "deactivate"
+                | "autonumber"
+                | "create"
+                | "destroy"
+                | "box"
+        ) {
+            has_sequence_decl = true;
+        }
+        if lower.starts_with("alt ")
+            || lower == "alt"
+            || lower.starts_with("opt ")
+            || lower.starts_with("loop ")
+            || lower.starts_with("par ")
+            || lower.starts_with("break ")
+            || lower.starts_with("critical ")
+            || lower.starts_with("group ")
+            || lower.starts_with("ref over")
+            || lower.starts_with("note over")
+            || lower.starts_with("note left of")
+            || lower.starts_with("note right of")
+            || lower == "autonumber"
+        {
+            has_sequence_decl = true;
+        }
+        if split_label_quoted(t).1.is_some() && find_arrow_span(t).is_some() {
+            has_sequence_message = true;
+        }
+        if lower.starts_with("entity ") && t.ends_with('{') {
+            has_erd_entity_field = true;
+        }
+        if t.starts_with('*') && t.contains(':') {
+            has_erd_entity_field = true;
+        }
+    }
+    if has_archimate {
+        return Kind::Archimate;
+    }
+    if has_timing {
+        return Kind::Timing;
+    }
+    if has_er_arrow {
+        return Kind::Erd;
+    }
+    if has_activity_action {
+        return Kind::Activity;
+    }
+    if has_usecase {
+        return Kind::UseCase;
+    }
+    if has_state {
+        return Kind::State;
+    }
+    if has_object {
+        return Kind::Object;
+    }
+    if has_sequence_decl {
+        return Kind::Sequence;
+    }
+    if has_erd_entity_field && !has_class {
+        return Kind::Erd;
+    }
+    if has_class && !has_component {
+        return Kind::Class;
+    }
+    if has_component {
+        return Kind::Component;
+    }
+    if has_sequence_decl || has_sequence_message {
+        return Kind::Sequence;
+    }
+    if has_class {
+        return Kind::Class;
+    }
+    Kind::Class
+}
+
+fn contains_relation_arrow(line: &str) -> bool {
+    find_arrow_span(line).is_some()
+}
+
+fn contains_er_arrow(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut in_quote = false;
+    while i < bytes.len() {
+        let c = bytes[i] as char;
+        if c == '"' {
+            in_quote = !in_quote;
+            i += 1;
+            continue;
+        }
+        if !in_quote && c == '-' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
+            let before = line[..i].trim_end();
+            let before_ch = before.chars().last();
+            let after = line[i + 2..].trim_start();
+            let after_ch = after.chars().next();
+            if matches!(before_ch, Some('|' | 'o' | '}' | '{'))
+                && matches!(after_ch, Some('|' | 'o' | '}' | '{'))
+            {
+                return true;
+            }
+        }
+        if !in_quote && c == '.' && i + 1 < bytes.len() && bytes[i + 1] == b'.' {
+            let before = line[..i].trim_end();
+            let before_ch = before.chars().last();
+            let after = line[i + 2..].trim_start();
+            let after_ch = after.chars().next();
+            if matches!(before_ch, Some('|' | 'o' | '}' | '{'))
+                && matches!(after_ch, Some('|' | 'o' | '}' | '{'))
+            {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn unquote(s: &str) -> String {
+    let t = s.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        let inner = &t[1..t.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                } else {
+                    out.push(ch);
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    } else {
+        t.to_string()
+    }
+}
+
+fn normalize_endpoint(s: &str) -> String {
+    let mut t = unquote(s);
+    for _ in 0..2 {
+        let trimmed = t.trim();
+        if trimmed.len() >= 2 && trimmed.starts_with(':') && trimmed.ends_with(':') {
+            t = trimmed[1..trimmed.len() - 1].trim().to_string();
+        } else if trimmed.len() >= 2 && trimmed.starts_with('(') && trimmed.ends_with(')') {
+            t = trimmed[1..trimmed.len() - 1].trim().to_string();
+        } else {
+            t = trimmed.to_string();
+            break;
+        }
+    }
+    t
+}
+
+fn tokenize_quoted(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quote = false;
+    let mut escaped = false;
+    for ch in s.chars() {
+        if in_quote {
+            cur.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_quote = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            in_quote = true;
+            cur.push(ch);
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            continue;
+        }
+        if ch == '{' || ch == '}' {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            out.push(ch.to_string());
+            continue;
+        }
+        cur.push(ch);
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn split_label_quoted(line: &str) -> (String, Option<String>) {
+    let trimmed_start = line.trim_start();
+    let leading_ws = line.len() - trimmed_start.len();
+    let mut offset = 0usize;
+    if trimmed_start.starts_with(':') {
+        if let Some(rel) = trimmed_start[1..].find(':') {
+            offset = leading_ws + 1 + rel + 1;
+        }
+    }
+    let scan = &line[offset..];
+    let mut in_quote = false;
+    let mut escaped = false;
+    for (i, ch) in scan.char_indices() {
+        if in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_quote = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_quote = true,
+            ':' => {
+                let abs = offset + i;
+                let head = line[..abs].trim().to_string();
+                let rest = line[abs + 1..].trim();
+                let label = if rest.is_empty() {
+                    None
+                } else {
+                    Some(rest.to_string())
+                };
+                return (head, label);
+            }
+            _ => {}
+        }
+    }
+    (line.trim().to_string(), None)
+}
+
+fn split_brace_block(line: &str) -> BlockSplit {
+    let mut in_quote = false;
+    let mut escaped = false;
+    let mut open_at = None;
+    for (i, ch) in line.char_indices() {
+        if in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_quote = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_quote = true,
+            '{' => {
+                open_at = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let Some(open_at) = open_at else {
+        return BlockSplit {
+            header: line.trim().to_string(),
+            inline: None,
+            opens: false,
+        };
+    };
+    let header = line[..open_at].trim().to_string();
+    let after = &line[open_at + 1..];
+    let mut in_q = false;
+    let mut esc = false;
+    let mut close_at = None;
+    for (i, ch) in after.char_indices() {
+        if in_q {
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                in_q = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_q = true,
+            '}' => {
+                close_at = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    if let Some(close_at) = close_at {
+        BlockSplit {
+            header,
+            inline: Some(after[..close_at].trim().to_string()),
+            opens: false,
+        }
+    } else {
+        BlockSplit {
+            header,
+            inline: Some(after.trim().to_string()),
+            opens: true,
+        }
+    }
+}
+
+struct BlockSplit {
+    header: String,
+    inline: Option<String>,
+    opens: bool,
+}
+
+fn strip_keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
+    let t = s.trim_start();
+    if t.len() < kw.len() {
+        return None;
+    }
+    let (head, rest) = t.split_at(kw.len());
+    if !head.eq_ignore_ascii_case(kw) {
+        return None;
+    }
+    if rest.is_empty() {
+        return Some("");
+    }
+    let first = rest.chars().next().unwrap_or(' ');
+    if first.is_whitespace()
+        || first == '"'
+        || first == '#'
+        || first == '<'
+        || first == '{'
+        || first == '('
+        || first == ':'
+    {
+        Some(rest.trim_start())
+    } else {
+        None
+    }
+}
+
+struct Decl {
+    label: String,
+    key: String,
+    stereotype: Option<String>,
+    color: Option<String>,
+}
+
+fn parse_decl(rest: &str, line: &Line) -> Result<Decl, FrontendError> {
+    let tokens = tokenize_quoted(rest);
+    let mut label_tokens: Vec<String> = Vec::new();
+    let mut alias: Option<String> = None;
+    let mut stereo: Option<String> = None;
+    let mut color: Option<String> = None;
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let tok = &tokens[i];
+        if tok.eq_ignore_ascii_case("as") {
+            if i + 1 >= tokens.len() {
+                return Err(line_err(line, "expected alias after 'as'"));
+            }
+            alias = Some(unquote(&tokens[i + 1]));
+            i += 2;
+            continue;
+        }
+        if tok.starts_with("<<") {
+            let mut combined = tok.clone();
+            while !combined.ends_with(">>") && i + 1 < tokens.len() {
+                i += 1;
+                combined.push(' ');
+                combined.push_str(&tokens[i]);
+            }
+            if combined.ends_with(">>") && combined.len() >= 4 {
+                stereo = Some(combined[2..combined.len() - 2].trim().to_string());
+            } else {
+                stereo = Some(combined);
+            }
+            i += 1;
+            continue;
+        }
+        if tok.starts_with('#') {
+            color = Some(tok.clone());
+            i += 1;
+            continue;
+        }
+        if tok == "{" || tok == "}" {
+            i += 1;
+            continue;
+        }
+        label_tokens.push(tok.clone());
+        i += 1;
+    }
+    if label_tokens.is_empty() {
+        return Err(line_err(line, "missing element name"));
+    }
+    let raw_label = if label_tokens.len() == 1 {
+        label_tokens[0].clone()
+    } else {
+        label_tokens.join(" ")
+    };
+    let label = unquote(&raw_label);
+    let key = alias.unwrap_or_else(|| label.clone());
+    Ok(Decl {
+        label,
+        key,
+        stereotype: stereo,
+        color,
+    })
+}
+
+fn style_for_color(color: &str) -> Attr {
+    let base = color.split([';', '/']).next().unwrap_or(color).trim();
+    let fill = if base.starts_with('#') {
+        base.to_string()
+    } else {
+        format!("#{base}")
+    };
+    Attr::dict([("fill", Attr::str(fill))])
+}
+
+fn relation_kind_for_arrow(arrow: &str) -> &'static str {
+    let t = arrow.to_ascii_lowercase();
+    if t.contains('|') && (t.contains('.') || t.contains("..")) {
+        "realize"
+    } else if t.contains('|') {
+        "generalization"
+    } else if t.starts_with('*') || t.ends_with('*') {
+        "composition"
+    } else if t.starts_with('o') || t.ends_with('o') {
+        "aggregation"
+    } else if t.contains('.') && (t.contains('>') || t.contains('<')) {
+        "dependency"
+    } else {
+        "association"
+    }
+}
+
+fn relation_edge_kind(arrow: &str) -> &'static str {
+    if arrow.contains('>') || arrow.contains('<') {
+        "directed"
+    } else {
+        "undirected"
+    }
+}
+
+struct RelationSplit {
+    from: String,
+    to: String,
+    arrow: String,
+    from_mult: Option<String>,
+    to_mult: Option<String>,
+    label: Option<String>,
+    reversed: bool,
+}
+
+fn split_relation(line: &str) -> Option<RelationSplit> {
+    let (head, label) = split_label_quoted(line);
+    let (start, end) = find_arrow_span(&head)?;
+    let arrow = head[start..end].trim().to_string();
+    let left_raw = head[..start].trim();
+    let right_raw = head[end..].trim();
+    if left_raw.is_empty() || right_raw.is_empty() {
+        return None;
+    }
+    let (left_ep, left_mult) = split_endpoint_mult(left_raw, true);
+    let (right_ep, right_mult) = split_endpoint_mult(right_raw, false);
+    let mut from = left_ep;
+    let mut to = right_ep;
+    let mut from_mult = left_mult;
+    let mut to_mult = right_mult;
+    let points_left = arrow.starts_with('<') && !arrow.ends_with('>') && arrow.len() >= 2;
+    if points_left {
+        std::mem::swap(&mut from, &mut to);
+        std::mem::swap(&mut from_mult, &mut to_mult);
+    }
+    Some(RelationSplit {
+        from: normalize_endpoint(&from),
+        to: normalize_endpoint(&to),
+        arrow,
+        from_mult,
+        to_mult,
+        label,
+        reversed: points_left,
+    })
+}
+
+fn split_endpoint_mult(side: &str, is_left: bool) -> (String, Option<String>) {
+    let tokens = tokenize_quoted(side);
+    if tokens.len() >= 2 {
+        if is_left {
+            if let Some(last) = tokens.last()
+                && is_quoted_token(last)
+            {
+                let mult = unquote(last);
+                let ep = tokens[..tokens.len() - 1].join(" ");
+                return (ep, Some(mult));
+            }
+        } else if let Some(first) = tokens.first()
+            && is_quoted_token(first)
+        {
+            let mult = unquote(first);
+            let ep = tokens[1..].join(" ");
+            return (ep, Some(mult));
+        }
+    }
+    (side.trim().to_string(), None)
+}
+
+fn is_quoted_token(s: &str) -> bool {
+    let t = s.trim();
+    t.len() >= 2 && t.starts_with('"') && t.ends_with('"')
+}
+
+fn find_arrow_span(s: &str) -> Option<(usize, usize)> {
+    let bytes = s.as_bytes();
+    let mut in_quote = false;
+    let mut escaped = false;
+    for (i, ch) in s.char_indices() {
+        if in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_quote = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_quote = true;
+            continue;
+        }
+        let b = ch as u8;
+        if !matches!(b, b'<' | b'>' | b'-' | b'.' | b'*' | b'o' | b'|') {
+            continue;
+        }
+        if matches!(b, b'*' | b'o' | b'|') {
+            let prev = s[..i].chars().last();
+            if let Some(p) = prev
+                && !p.is_whitespace()
+                && p != '"'
+                && p != ')'
+                && p != '}'
+            {
+                continue;
+            }
+            if i + 1 >= bytes.len() || !matches!(bytes[i + 1], b'-' | b'.') {
+                continue;
+            }
+        }
+        if let Some(end) = match_arrow_at(bytes, i)
+            && end <= bytes.len()
+        {
+            let left = s[..i].trim();
+            let right = s[end..].trim();
+            if !left.is_empty() && !right.is_empty() {
+                return Some((i, end));
+            }
+        }
+    }
+    None
+}
+
+fn match_arrow_at(bytes: &[u8], start: usize) -> Option<usize> {
+    let b = *bytes.get(start)?;
+    match b {
+        b'-' => {
+            if let Some(end) = match_dash_start(bytes, start) {
+                return Some(end);
+            }
+            consume_arrow_body(bytes, start)
+        }
+        b'.' => consume_arrow_body(bytes, start),
+        b'<' => {
+            let mut j = start + 1;
+            if bytes.get(j) == Some(&b'<') {
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b'|') {
+                j += 1;
+            }
+            consume_arrow_body(bytes, j)
+        }
+        b'*' | b'o' | b'|' => {
+            let j = start + 1;
+            consume_arrow_body(bytes, j)
+        }
+        _ => None,
+    }
+}
+
+fn match_dash_start(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'-') {
+        return None;
+    }
+    if bytes.get(start + 1) == Some(&b'[') {
+        let mut j = start + 2;
+        while j < bytes.len() && bytes[j] != b']' {
+            j += 1;
+        }
+        if j < bytes.len() && bytes[j] == b']' {
+            j += 1;
+            if matches!(bytes.get(j), Some(b'-' | b'.')) {
+                return consume_arrow_body(bytes, j);
+            }
+        }
+        return None;
+    }
+    let rest = &bytes[start + 1..];
+    for word in [
+        b"up".as_slice(),
+        b"down".as_slice(),
+        b"left".as_slice(),
+        b"right".as_slice(),
+    ] {
+        if rest.len() > word.len()
+            && rest[..word.len()].eq_ignore_ascii_case(word)
+            && rest[word.len()] == b'-'
+        {
+            let mut j = start + 1 + word.len() + 1;
+            if matches!(bytes.get(j), Some(b'>')) {
+                j += 1;
+            }
+            if j > start + 1 {
+                return Some(j);
+            }
+        }
+    }
+    None
+}
+
+fn consume_arrow_body(bytes: &[u8], start: usize) -> Option<usize> {
+    let b = *bytes.get(start)?;
+    if b != b'-' && b != b'.' {
+        return None;
+    }
+    let mut j = start;
+    while j < bytes.len() && bytes[j] == b {
+        j += 1;
+    }
+    let run = j - start;
+    if let Some(&next) = bytes.get(j) {
+        if next == b'|' {
+            j += 1;
+            if matches!(bytes.get(j), Some(b'>' | b'<')) {
+                j += 1;
+            }
+            return Some(j);
+        }
+        if next == b'>' {
+            j += 1;
+            if bytes.get(j) == Some(&b'>') {
+                j += 1;
+            }
+            return Some(j);
+        }
+        if next == b'<' {
+            j += 1;
+            if bytes.get(j) == Some(&b'<') {
+                j += 1;
+            }
+            return Some(j);
+        }
+        if next == b'*' || next == b'o' {
+            if (next == b'*' || next == b'o')
+                && (j + 1 >= bytes.len() || bytes[j + 1].is_ascii_whitespace())
+            {
+                j += 1;
+                return Some(j);
+            }
+            j += 1;
+            return Some(j);
+        }
+    }
+    if run >= 2 {
+        return Some(j);
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Internal diagram model
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct NodeRec {
+    key: String,
+    label: String,
+    element_kind: String,
+    shape: Option<String>,
+    body: BTreeMap<String, Attr>,
+    semantic: BTreeMap<String, Attr>,
+    style: Option<Attr>,
+    parent: Option<String>,
+    declared: bool,
+    line: u32,
+    col: u32,
+}
+
+#[derive(Clone, Debug)]
+struct EdgeRec {
+    from: String,
+    to: String,
+    label: Option<String>,
+    relation_kind: Option<String>,
+    edge_kind: String,
+    semantic: BTreeMap<String, Attr>,
+    body: BTreeMap<String, Attr>,
+    fragment: Option<String>,
+    line: u32,
+    col: u32,
+}
+
+#[derive(Clone, Debug)]
+struct ClusterRec {
+    key: String,
+    label: String,
+    kind: String,
+    fragment: Option<Attr>,
+    body: BTreeMap<String, Attr>,
+    style: Option<Attr>,
+    parent: Option<String>,
+    line: u32,
+    col: u32,
+}
+
+#[derive(Clone, Debug)]
+struct TableRec {
+    table_kind: Option<String>,
+    table: BTreeMap<String, Attr>,
+    style: Option<String>,
+    line: u32,
+    col: u32,
+}
+
+#[derive(Clone, Debug)]
+struct ChartRec {
+    chart_kind: String,
+    chart: BTreeMap<String, Attr>,
+    title: Option<String>,
+    style: Option<String>,
+    line: u32,
+    col: u32,
+}
+
+#[derive(Clone, Debug)]
+struct TextRec {
+    text_kind: String,
+    content: String,
+    language: Option<String>,
+    style: Option<String>,
+    line: u32,
+    col: u32,
+}
+
+#[derive(Clone, Debug)]
+struct ExtensionRec {
+    kind: String,
+    payload: BTreeMap<String, Attr>,
+    line: u32,
+    col: u32,
+}
+
+struct Diagram {
+    kind: String,
+    name: Option<String>,
+    title: Option<String>,
+    direction: Option<String>,
+    nodes: Vec<NodeRec>,
+    node_index: BTreeMap<String, usize>,
+    aliases: BTreeMap<String, String>,
+    edges: Vec<EdgeRec>,
+    clusters: Vec<ClusterRec>,
+    cluster_index: BTreeMap<String, usize>,
+    tables: Vec<TableRec>,
+    charts: Vec<ChartRec>,
+    texts: Vec<TextRec>,
+    extensions: Vec<ExtensionRec>,
+}
+
+impl Diagram {
+    fn new(kind: &str) -> Self {
+        Diagram {
+            kind: kind.to_string(),
+            name: None,
+            title: None,
+            direction: None,
+            nodes: Vec::new(),
+            node_index: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+            edges: Vec::new(),
+            clusters: Vec::new(),
+            cluster_index: BTreeMap::new(),
+            tables: Vec::new(),
+            charts: Vec::new(),
+            texts: Vec::new(),
+            extensions: Vec::new(),
+        }
+    }
+
+    fn resolve_key(&self, raw: &str) -> String {
+        let cleaned = normalize_endpoint(raw);
+        if let Some(mapped) = self.aliases.get(&cleaned) {
+            mapped.clone()
+        } else {
+            cleaned
+        }
+    }
+
+    fn register_alias(&mut self, alias: &str, key: &str) {
+        let a = normalize_endpoint(alias);
+        if !a.is_empty() && a != key {
+            self.aliases.insert(a, key.to_string());
+        }
+    }
+
+    fn endpoint_node(&mut self, raw: &str, default_kind: &str, line: &Line) -> String {
+        let key = self.resolve_key(raw);
+        if !self.node_index.contains_key(&key) {
+            let idx = self.nodes.len();
+            self.nodes.push(NodeRec {
+                key: key.clone(),
+                label: key.clone(),
+                element_kind: default_kind.to_string(),
+                shape: None,
+                body: BTreeMap::new(),
+                semantic: BTreeMap::new(),
+                style: None,
+                parent: None,
+                declared: false,
+                line: line.no,
+                col: line.col(),
+            });
+            self.node_index.insert(key.clone(), idx);
+        }
+        key
+    }
+
+    fn declare_node(
+        &mut self,
+        key: &str,
+        label: &str,
+        element_kind: &str,
+        shape: Option<&str>,
+        line: &Line,
+    ) -> usize {
+        let key = self.resolve_key(key);
+        if let Some(&idx) = self.node_index.get(&key) {
+            let node = &mut self.nodes[idx];
+            node.label = label.to_string();
+            node.element_kind = element_kind.to_string();
+            if let Some(s) = shape {
+                node.shape = Some(s.to_string());
+            }
+            node.declared = true;
+            node.line = line.no;
+            node.col = line.col();
+            idx
+        } else {
+            let idx = self.nodes.len();
+            self.nodes.push(NodeRec {
+                key: key.clone(),
+                label: label.to_string(),
+                element_kind: element_kind.to_string(),
+                shape: shape.map(str::to_string),
+                body: BTreeMap::new(),
+                semantic: BTreeMap::new(),
+                style: None,
+                parent: None,
+                declared: true,
+                line: line.no,
+                col: line.col(),
+            });
+            self.node_index.insert(key.clone(), idx);
+            idx
+        }
+    }
+
+    fn declare_cluster(
+        &mut self,
+        key: &str,
+        label: &str,
+        kind: &str,
+        parent: Option<&str>,
+        line: &Line,
+    ) -> usize {
+        let key = self.resolve_key(key);
+        if let Some(&idx) = self.cluster_index.get(&key) {
+            let cluster = &mut self.clusters[idx];
+            cluster.label = label.to_string();
+            cluster.kind = kind.to_string();
+            if parent.is_some() {
+                cluster.parent = parent.map(str::to_string);
+            }
+            cluster.line = line.no;
+            cluster.col = line.col();
+            idx
+        } else {
+            let idx = self.clusters.len();
+            self.clusters.push(ClusterRec {
+                key: key.clone(),
+                label: label.to_string(),
+                kind: kind.to_string(),
+                fragment: None,
+                body: BTreeMap::new(),
+                style: None,
+                parent: parent.map(str::to_string),
+                line: line.no,
+                col: line.col(),
+            });
+            self.cluster_index.insert(key, idx);
+            idx
+        }
+    }
+
+    fn node_parent(&mut self, node_idx: usize, parent: Option<&str>) {
+        if let Some(p) = parent
+            && let Some(node) = self.nodes.get_mut(node_idx)
+            && node.parent.is_none()
+        {
+            node.parent = Some(p.to_string());
+        }
+    }
+
+    fn add_edge(
+        &mut self,
+        from: String,
+        to: String,
+        label: Option<String>,
+        relation_kind: Option<&str>,
+        edge_kind: &str,
+        line: &Line,
+    ) {
+        self.edges.push(EdgeRec {
+            from,
+            to,
+            label,
+            relation_kind: relation_kind.map(str::to_string),
+            edge_kind: edge_kind.to_string(),
+            semantic: BTreeMap::new(),
+            body: BTreeMap::new(),
+            fragment: None,
+            line: line.no,
+            col: line.col(),
+        });
+    }
+}
+
+fn ensure_dict_attr<'a>(
+    map: &'a mut BTreeMap<String, Attr>,
+    key: &str,
+) -> &'a mut BTreeMap<String, Attr> {
+    if !matches!(map.get(key), Some(Attr::Dict(_))) {
+        map.insert(key.to_string(), Attr::Dict(BTreeMap::new()));
+    }
+    match map.get_mut(key) {
+        Some(Attr::Dict(inner)) => inner,
+        _ => unreachable!(),
+    }
+}
+
+fn push_dict_array(d: &mut Diagram, node_idx: usize, attr_key: &str, item: BTreeMap<String, Attr>) {
+    let semantic = &mut d.nodes[node_idx].semantic;
+    if !matches!(semantic.get(attr_key), Some(Attr::Array(_))) {
+        semantic.insert(attr_key.to_string(), Attr::Array(Vec::new()));
+    }
+    if let Some(Attr::Array(items)) = semantic.get_mut(attr_key) {
+        items.push(Attr::Dict(item));
+    }
+}
+
+fn provenance(line: u32, col: u32) -> Attr {
+    Attr::dict([
+        ("frontend", Attr::str(FRONTEND_ID)),
+        ("line", Attr::int(line as i64)),
+        ("col", Attr::int(col as i64)),
+    ])
+}
+
+fn default_canvas() -> Attr {
+    Attr::dict([
+        ("width", Attr::float(800.0)),
+        ("height", Attr::float(600.0)),
+        ("unit", Attr::str("px")),
+        ("viewBox", Attr::str("0 0 800 600")),
+    ])
+}
+
+struct Emitter {
+    next: ValueId,
+    ops: Vec<Operation>,
+}
+
+impl Emitter {
+    fn new() -> Self {
+        Emitter {
+            next: 1,
+            ops: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, mut op: Operation, ty: &str) -> ValueId {
+        let id = self.next;
+        self.next += 1;
+        op.results.push((id, Type::new(ty)));
+        self.ops.push(op);
+        id
+    }
+}
+
+fn add_text(d: &mut Diagram, text_kind: &str, content: &str, language: Option<&str>, line: u32) {
+    d.texts.push(TextRec {
+        text_kind: text_kind.to_string(),
+        content: content.to_string(),
+        language: language.map(str::to_string),
+        style: None,
+        line,
+        col: 1,
+    });
+}
+
+fn add_extension(d: &mut Diagram, kind: String, payload: BTreeMap<String, Attr>) {
+    d.extensions.push(ExtensionRec {
+        kind,
+        payload,
+        line: 1,
+        col: 1,
+    });
+}
+
+fn extension_payload(src: &Source, kind: &str) -> BTreeMap<String, Attr> {
+    let mut payload = BTreeMap::new();
+    payload.insert("diagram_kind".to_string(), Attr::str(kind));
+    payload.insert("source".to_string(), Attr::str(src.raw_body.clone()));
+    if let Some(title) = &src.title {
+        payload.insert("title".to_string(), Attr::str(title.clone()));
+    }
+    if let Some(direction) = &src.direction {
+        payload.insert("direction".to_string(), Attr::str(direction.clone()));
+    }
+    payload
+}
+
+fn with_span(mut op: Operation, line: u32, col: u32) -> Operation {
+    op.span = Some(Span {
+        file: None,
+        line,
+        column: col,
+    });
+    op
+}
+
+fn build_module(d: &Diagram, src: &Source) -> Module {
+    let page_id = "page:0";
+    let canvas = default_canvas();
+    let page_line = src.start_line.max(1);
+    let mut em = Emitter::new();
+
+    let page = with_span(
+        Operation::new("diagram.page")
+            .with_attr("id", Attr::str(page_id))
+            .with_attr("canvas", canvas.clone())
+            .with_attr("provenance", provenance(page_line, 1)),
+        page_line,
+        1,
+    );
+    em.push(page, "diagram.page");
+
+    let mut cluster_ssa: BTreeMap<String, String> = BTreeMap::new();
+    for (idx, cluster) in d.clusters.iter().enumerate() {
+        let id = format!("cluster:{idx}");
+        let mut body = cluster.body.clone();
+        body.insert("plantuml_key".to_string(), Attr::str(cluster.key.clone()));
+        body.insert("plantuml_line".to_string(), Attr::int(cluster.line as i64));
+        let mut op = Operation::new("diagram.cluster")
+            .with_attr("page_id", Attr::str(page_id))
+            .with_attr("id", Attr::str(id.clone()))
+            .with_attr("cluster_kind", Attr::str(cluster.kind.clone()))
+            .with_attr("label", Attr::str(cluster.label.clone()))
+            .with_attr("body", Attr::Dict(body))
+            .with_attr("provenance", provenance(cluster.line, cluster.col));
+        if let Some(parent) = &cluster.parent
+            && let Some(parent_id) = cluster_ssa.get(parent)
+        {
+            op = op.with_attr("parent_id", Attr::str(parent_id.clone()));
+        }
+        if let Some(fragment) = &cluster.fragment {
+            op = op.with_attr("fragment", fragment.clone());
+        }
+        if let Some(style) = &cluster.style {
+            op = op.with_attr("style", style.clone());
+        }
+        let op = with_span(op, cluster.line, cluster.col);
+        em.push(op, "diagram.cluster");
+        cluster_ssa.insert(cluster.key.clone(), id);
+    }
+
+    let mut node_ssa: BTreeMap<String, (String, ValueId)> = BTreeMap::new();
+    for (idx, node) in d.nodes.iter().enumerate() {
+        let id = format!("node:{idx}");
+        let mut body = node.body.clone();
+        body.insert("plantuml_key".to_string(), Attr::str(node.key.clone()));
+        body.insert("plantuml_line".to_string(), Attr::int(node.line as i64));
+        let mut op = Operation::new("diagram.node")
+            .with_attr("page_id", Attr::str(page_id))
+            .with_attr("id", Attr::str(id.clone()))
+            .with_attr("label", Attr::str(node.label.clone()))
+            .with_attr("element_kind", Attr::str(node.element_kind.clone()))
+            .with_attr("body", Attr::Dict(body))
+            .with_attr("provenance", provenance(node.line, node.col));
+        if let Some(shape) = &node.shape {
+            op = op.with_attr("shape", Attr::str(shape.clone()));
+        }
+        if let Some(parent) = &node.parent
+            && let Some(parent_id) = cluster_ssa.get(parent)
+        {
+            op = op.with_attr("parent_id", Attr::str(parent_id.clone()));
+        }
+        if let Some(style) = &node.style {
+            op = op.with_attr("style", style.clone());
+        }
+        for (key, value) in &node.semantic {
+            op = op.with_attr(key.clone(), value.clone());
+        }
+        let op = with_span(op, node.line, node.col);
+        let ssa = em.push(op, "diagram.node");
+        node_ssa.insert(node.key.clone(), (id, ssa));
+    }
+
+    for (idx, edge) in d.edges.iter().enumerate() {
+        let Some((from_id, from_ssa)) = node_ssa.get(&edge.from) else {
+            continue;
+        };
+        let Some((to_id, to_ssa)) = node_ssa.get(&edge.to) else {
+            continue;
+        };
+        let id = format!("edge:{idx}");
+        let mut body = edge.body.clone();
+        body.insert("plantuml_from".to_string(), Attr::str(edge.from.clone()));
+        body.insert("plantuml_to".to_string(), Attr::str(edge.to.clone()));
+        body.insert("plantuml_line".to_string(), Attr::int(edge.line as i64));
+        if let Some(fragment) = &edge.fragment
+            && let Some(&cluster_idx) = d.cluster_index.get(fragment)
+        {
+            body.insert(
+                "fragment_id".to_string(),
+                Attr::str(format!("cluster:{cluster_idx}")),
+            );
+        }
+        let mut op = Operation::new("diagram.edge")
+            .with_attr("page_id", Attr::str(page_id))
+            .with_operand(*from_ssa, Type::new("diagram.node"))
+            .with_operand(*to_ssa, Type::new("diagram.node"))
+            .with_attr("id", Attr::str(id))
+            .with_attr("source_id", Attr::str(from_id.clone()))
+            .with_attr("target_id", Attr::str(to_id.clone()))
+            .with_attr("edge_kind", Attr::str(edge.edge_kind.clone()))
+            .with_attr("body", Attr::Dict(body))
+            .with_attr("provenance", provenance(edge.line, edge.col));
+        if let Some(label) = &edge.label {
+            op = op.with_attr("label", Attr::str(label.clone()));
+        }
+        if let Some(relation) = &edge.relation_kind {
+            op = op.with_attr("relation_kind", Attr::str(relation.clone()));
+        }
+        for (key, value) in &edge.semantic {
+            op = op.with_attr(key.clone(), value.clone());
+        }
+        let op = with_span(op, edge.line, edge.col);
+        em.push(op, "diagram.edge");
+    }
+
+    for (idx, table) in d.tables.iter().enumerate() {
+        let id = format!("table:{idx}");
+        let mut op = Operation::new("diagram.table")
+            .with_attr("page_id", Attr::str(page_id))
+            .with_attr("id", Attr::str(id))
+            .with_attr("table", Attr::Dict(table.table.clone()))
+            .with_attr("provenance", provenance(table.line, table.col));
+        if let Some(kind) = &table.table_kind {
+            op = op.with_attr("table_kind", Attr::str(kind.clone()));
+        }
+        if let Some(style) = &table.style {
+            op = op.with_attr("style", Attr::str(style.clone()));
+        }
+        let op = with_span(op, table.line, table.col);
+        em.push(op, "diagram.table");
+    }
+
+    for (idx, chart) in d.charts.iter().enumerate() {
+        let id = format!("chart:{idx}");
+        let mut op = Operation::new("diagram.chart")
+            .with_attr("page_id", Attr::str(page_id))
+            .with_attr("id", Attr::str(id))
+            .with_attr("chart_kind", Attr::str(chart.chart_kind.clone()))
+            .with_attr("chart", Attr::Dict(chart.chart.clone()))
+            .with_attr("provenance", provenance(chart.line, chart.col));
+        if let Some(title) = &chart.title {
+            op = op.with_attr("title", Attr::str(title.clone()));
+        }
+        if let Some(style) = &chart.style {
+            op = op.with_attr("style", Attr::str(style.clone()));
+        }
+        let op = with_span(op, chart.line, chart.col);
+        em.push(op, "diagram.chart");
+    }
+
+    for (idx, text) in d.texts.iter().enumerate() {
+        let id = format!("text:{idx}");
+        let mut op = Operation::new("diagram.text")
+            .with_attr("page_id", Attr::str(page_id))
+            .with_attr("id", Attr::str(id))
+            .with_attr("text_kind", Attr::str(text.text_kind.clone()))
+            .with_attr("content", Attr::str(text.content.clone()))
+            .with_attr("provenance", provenance(text.line, text.col));
+        if let Some(language) = &text.language {
+            op = op.with_attr("language", Attr::str(language.clone()));
+        }
+        if let Some(style) = &text.style {
+            op = op.with_attr("style", Attr::str(style.clone()));
+        }
+        let op = with_span(op, text.line, text.col);
+        em.push(op, "diagram.text");
+    }
+
+    for ext in &d.extensions {
+        let op = Operation::new("diagram.extension")
+            .with_attr("kind", Attr::str(ext.kind.clone()))
+            .with_attr("payload", Attr::Dict(ext.payload.clone()))
+            .with_attr("provenance", provenance(ext.line, ext.col));
+        let op = with_span(op, ext.line, ext.col);
+        em.push(op, "diagram.extension");
+    }
+
+    if d.direction.is_some() || d.title.is_some() {
+        let mut payload = BTreeMap::new();
+        payload.insert("diagram_kind".to_string(), Attr::str(d.kind.clone()));
+        if let Some(direction) = &d.direction {
+            payload.insert("direction".to_string(), Attr::str(direction.clone()));
+        }
+        if let Some(title) = &d.title {
+            payload.insert("title".to_string(), Attr::str(title.clone()));
+        }
+        let op = Operation::new("diagram.extension")
+            .with_attr("kind", Attr::str("plantuml.metadata"))
+            .with_attr("payload", Attr::Dict(payload))
+            .with_attr("provenance", provenance(page_line, 1));
+        em.push(op, "diagram.extension");
+    }
+
+    let doc_result = em.next;
+    let doc_name = src
+        .start_name
+        .clone()
+        .or_else(|| d.title.clone())
+        .or_else(|| Some(d.kind.clone()))
+        .unwrap_or_else(|| "plantuml".to_string());
+    let document = Operation::new("diagram.document")
+        .with_attr("kind", Attr::str("plantuml"))
+        .with_attr("name", Attr::str(doc_name))
+        .with_attr("source_frontend", Attr::str(FRONTEND_ID))
+        .with_attr("canvas", canvas)
+        .with_attr("provenance", provenance(page_line, 1))
+        .with_region(em.ops)
+        .with_result(doc_result, Type::new("diagram.document"));
+    Module::new(vec![document])
+}
+
+// ---------------------------------------------------------------------------
+// Shared DrawIR/SceneIR materializer + SVG render path
+// ---------------------------------------------------------------------------
+
+fn attr_str<'a>(attr: Option<&'a Attr>) -> Option<&'a str> {
+    match attr {
+        Some(Attr::Str(s)) => Some(s),
+        _ => None,
+    }
+}
+
+struct VisualEdge {
+    from: String,
+    to: String,
+    label: Option<String>,
+}
+
+/// Lower a verified PlantUML (or diagram.*) Drawing IR module into a verified
+/// DrawIR \`draw.scene\` module with deterministic grid placement.  This is the
+/// shared SVG smoke path: \`drawing_ir::render_svg\` consumes the result.
+pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
+    verify_module(module).map_err(|errors| {
+        let details = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        FrontendError::new(
+            FRONTEND_ID,
+            format!("cannot materialize invalid Drawing IR: {details}"),
+        )
+    })?;
+    let doc = module
+        .ops
+        .iter()
+        .find(|op| op.name == "diagram.document")
+        .ok_or_else(|| FrontendError::new(FRONTEND_ID, "module has no diagram.document root"))?;
+    if let Some(kind) = attr_str(doc.attrs.get("kind"))
+        && kind != "plantuml"
+    {
+        return Err(FrontendError::new(
+            FRONTEND_ID,
+            format!("diagram.document kind '{kind}' is not plantuml"),
+        ));
+    }
+    let body = doc.regions.first().map(|r| r.ops.as_slice()).unwrap_or(&[]);
+
+    let mut nodes: Vec<(String, Vec<String>)> = Vec::new();
+    let mut edges: Vec<VisualEdge> = Vec::new();
+    let mut extras: Vec<Vec<String>> = Vec::new();
+    for op in body {
+        match op.name.as_str() {
+            "diagram.node" => {
+                let id = attr_str(op.attrs.get("id")).unwrap_or("node").to_string();
+                let label = attr_str(op.attrs.get("label"))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| id.clone());
+                let lines: Vec<String> = if label.is_empty() {
+                    vec!["(unnamed)".to_string()]
+                } else {
+                    label.split('\n').map(|s| s.to_string()).collect::<Vec<_>>()
+                };
+                nodes.push((id, lines));
+            }
+            "diagram.edge" => {
+                let from = attr_str(op.attrs.get("source_id"))
+                    .unwrap_or("")
+                    .to_string();
+                let to = attr_str(op.attrs.get("target_id"))
+                    .unwrap_or("")
+                    .to_string();
+                let label = attr_str(op.attrs.get("label")).map(str::to_string);
+                if !from.is_empty() && !to.is_empty() {
+                    edges.push(VisualEdge { from, to, label });
+                }
+            }
+            "diagram.table" => {
+                let mut lines = Vec::new();
+                if let Some(Attr::Dict(table)) = op.attrs.get("table") {
+                    if let Some(Attr::Array(cols)) = table.get("columns") {
+                        let cells: Vec<String> = cols
+                            .iter()
+                            .map(|v| match v {
+                                Attr::Str(s) => s.clone(),
+                                other => format!("{other:?}"),
+                            })
+                            .collect();
+                        lines.push(cells.join(" | "));
+                    }
+                    if let Some(Attr::Array(rows)) = table.get("rows") {
+                        for row in rows {
+                            if let Attr::Array(cells) = row {
+                                let cells: Vec<String> = cells
+                                    .iter()
+                                    .map(|v| match v {
+                                        Attr::Str(s) => s.clone(),
+                                        other => format!("{other:?}"),
+                                    })
+                                    .collect();
+                                lines.push(cells.join(" | "));
+                            }
+                        }
+                    }
+                }
+                if lines.is_empty() {
+                    lines.push("[table]".to_string());
+                }
+                extras.push(lines);
+            }
+            "diagram.chart" => {
+                let kind = attr_str(op.attrs.get("chart_kind")).unwrap_or("chart");
+                let mut lines = vec![format!("[{kind} chart]")];
+                if let Some(title) = attr_str(op.attrs.get("title")) {
+                    lines.insert(0, title.to_string());
+                }
+                if let Some(Attr::Dict(chart)) = op.attrs.get("chart") {
+                    if let Some(Attr::Array(cats)) = chart.get("categories") {
+                        let cats: Vec<String> = cats
+                            .iter()
+                            .map(|v| match v {
+                                Attr::Str(s) => s.clone(),
+                                _ => String::new(),
+                            })
+                            .collect();
+                        lines.push(cats.join(", "));
+                    }
+                    if let Some(Attr::Array(series)) = chart.get("series") {
+                        for s in series {
+                            if let Attr::Dict(m) = s
+                                && let Some(name) = attr_str(m.get("name"))
+                            {
+                                lines.push(format!("series: {name}"));
+                            }
+                        }
+                    }
+                }
+                extras.push(lines);
+            }
+            "diagram.text" => {
+                let content = attr_str(op.attrs.get("content")).unwrap_or("");
+                let lines: Vec<String> = content.lines().take(16).map(|s| s.to_string()).collect();
+                if lines.is_empty() {
+                    extras.push(vec!["[text]".to_string()]);
+                } else {
+                    extras.push(lines);
+                }
+            }
+            "diagram.extension" => {
+                let kind = attr_str(op.attrs.get("kind")).unwrap_or("extension");
+                let mut lines = vec![format!("[{kind}]")];
+                if let Some(Attr::Dict(payload)) = op.attrs.get("payload") {
+                    if let Some(kind2) = attr_str(payload.get("diagram_kind")) {
+                        lines.push(format!("kind: {kind2}"));
+                    }
+                    if let Some(source) = attr_str(payload.get("source")) {
+                        for l in source.lines().take(8) {
+                            lines.push(l.trim().to_string());
+                        }
+                    }
+                }
+                extras.push(lines);
+            }
+            _ => {}
+        }
+    }
+    if nodes.is_empty() && extras.is_empty() {
+        extras.push(vec!["empty plantuml diagram".to_string()]);
+    }
+
+    let node_count = nodes.len();
+    let total = node_count + extras.len();
+    let cols = if total <= 1 {
+        1
+    } else if total <= 4 {
+        2
+    } else if total <= 9 {
+        3
+    } else {
+        (total as f64).sqrt().ceil() as usize
+    }
+    .max(1);
+    let rows = total.div_ceil(cols);
+    let box_w = 200.0f64;
+    let box_h = 76.0f64;
+    let gap_x = 50.0f64;
+    let gap_y = 60.0f64;
+    let margin = 40.0f64;
+    let width =
+        (margin * 2.0 + cols as f64 * box_w + (cols.saturating_sub(1)) as f64 * gap_x).max(320.0);
+    let height =
+        (margin * 2.0 + rows as f64 * box_h + (rows.saturating_sub(1)) as f64 * gap_y).max(200.0);
+
+    let mut positions: Vec<(f64, f64)> = Vec::with_capacity(total);
+    for i in 0..total {
+        let col = i % cols;
+        let row = i / cols;
+        let x = margin + col as f64 * (box_w + gap_x);
+        let y = margin + row as f64 * (box_h + gap_y);
+        positions.push((x, y));
+    }
+    let mut node_pos: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    for (i, (id, _)) in nodes.iter().enumerate() {
+        node_pos.insert(id.clone(), positions[i]);
+    }
+
+    let mut em = Emitter::new();
+    let mut children: Vec<Operation> = Vec::new();
+
+    for (idx, edge) in edges.iter().enumerate() {
+        let (Some(&(fx, fy)), Some(&(tx, ty))) = (node_pos.get(&edge.from), node_pos.get(&edge.to))
+        else {
+            continue;
+        };
+        let x1 = fx + box_w / 2.0;
+        let y1 = fy + box_h / 2.0;
+        let x2 = tx + box_w / 2.0;
+        let y2 = ty + box_h / 2.0;
+        let d = if edge.from == edge.to {
+            format!(
+                "M {x1:.2} {y1:.2} C {:.2} {:.2} {:.2} {:.2} {x1:.2} {y1:.2}",
+                x1 + 48.0,
+                y1 - 48.0,
+                x1 + 70.0,
+                y1 + 24.0
+            )
+        } else {
+            format!("M {x1:.2} {y1:.2} L {x2:.2} {y2:.2}")
+        };
+        let path = Operation::new("draw.path")
+            .with_attr("id", Attr::str(format!("edge-{idx}")))
+            .with_attr("d", Attr::str(d))
+            .with_attr(
+                "stroke",
+                Attr::dict([("color", Attr::str("#555555")), ("width", Attr::float(1.5))]),
+            );
+        children.push(with_result_for(path, &mut em));
+        if let Some(label) = &edge.label
+            && !label.is_empty()
+        {
+            let mx = (x1 + x2) / 2.0;
+            let my = (y1 + y2) / 2.0 - 4.0;
+            let mut layout = BTreeMap::new();
+            layout.insert(
+                "lines".to_string(),
+                Attr::Array(vec![Attr::str(label.clone())]),
+            );
+            layout.insert("x".to_string(), Attr::float(mx));
+            layout.insert("y".to_string(), Attr::float(my));
+            layout.insert("align".to_string(), Attr::str("middle"));
+            layout.insert("size".to_string(), Attr::float(10.0));
+            let text = Operation::new("draw.text")
+                .with_attr("id", Attr::str(format!("edge-label-{idx}")))
+                .with_attr("text_layout", Attr::Dict(layout));
+            children.push(with_result_for(text, &mut em));
+        }
+    }
+
+    for i in 0..total {
+        let (x, y) = positions[i];
+        let lines: &[String] = if i < node_count {
+            &nodes[i].1
+        } else {
+            &extras[i - node_count]
+        };
+        let shape = Operation::new("draw.shape")
+            .with_attr("id", Attr::str(format!("box-{i}")))
+            .with_attr(
+                "geometry",
+                Attr::dict([
+                    ("shape", Attr::str("rect")),
+                    ("x", Attr::float(x)),
+                    ("y", Attr::float(y)),
+                    ("width", Attr::float(box_w)),
+                    ("height", Attr::float(box_h)),
+                ]),
+            )
+            .with_attr(
+                "fill",
+                Attr::dict([
+                    ("kind", Attr::str("solid")),
+                    ("color", Attr::str("#f7f9fc")),
+                ]),
+            )
+            .with_attr(
+                "stroke",
+                Attr::dict([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
+            );
+        children.push(with_result_for(shape, &mut em));
+        let lines_attr: Vec<Attr> = if lines.is_empty() {
+            vec![Attr::str(" ")]
+        } else {
+            lines.iter().map(|l| Attr::str(l.clone())).collect()
+        };
+        let n = lines_attr.len() as f64;
+        let cx = x + box_w / 2.0;
+        let cy = y + box_h / 2.0 - (n - 1.0) * 7.2 + 4.0;
+        let mut layout = BTreeMap::new();
+        layout.insert("lines".to_string(), Attr::Array(lines_attr));
+        layout.insert("x".to_string(), Attr::float(cx));
+        layout.insert("y".to_string(), Attr::float(cy));
+        layout.insert("align".to_string(), Attr::str("middle"));
+        layout.insert("size".to_string(), Attr::float(12.0));
+        let text = Operation::new("draw.text")
+            .with_attr("id", Attr::str(format!("box-label-{i}")))
+            .with_attr("text_layout", Attr::Dict(layout));
+        children.push(with_result_for(text, &mut em));
+    }
+
+    let mut canvas = BTreeMap::new();
+    canvas.insert("width".to_string(), Attr::float(width));
+    canvas.insert("height".to_string(), Attr::float(height));
+    canvas.insert("unit".to_string(), Attr::str("px"));
+    canvas.insert(
+        "viewBox".to_string(),
+        Attr::str(format!("0 0 {width} {height}")),
+    );
+    let scene_id = em.next;
+    em.next += 1;
+    let scene = Operation::new("draw.scene")
+        .with_attr("id", Attr::str("plantuml-scene"))
+        .with_attr("canvas", Attr::Dict(canvas))
+        .with_region(children)
+        .with_result(scene_id, Type::new("draw.scene"));
+    let draw_module = Module::new(vec![scene]);
+    verify_module(&draw_module).map_err(|errors| {
+        let details = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        FrontendError::new(
+            FRONTEND_ID,
+            format!("materializer produced invalid DrawIR: {details}"),
+        )
+    })?;
+    Ok(draw_module)
+}
+
+fn with_result_for(mut op: Operation, em: &mut Emitter) -> Operation {
+    let id = em.next;
+    em.next += 1;
+    let ty = op.name.clone();
+    op.results.push((id, Type::new(ty)));
+    op
+}
+
+/// Parse PlantUML source and render its shared SVG smoke materialization.
+pub fn parse_plantuml_to_draw_module(source: &str) -> Result<Module, FrontendError> {
+    let diagram = parse_plantuml_to_module(source)?;
+    materialize_draw_module(&diagram)
+}
+
+/// Lower a parsed PlantUML module to DrawIR and render SVG through the shared
+/// \`drawing_ir::render_svg\` backend.
+pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendError> {
+    let draw = materialize_draw_module(module)?;
+    render_svg_str(&draw)
+        .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG render failed: {err}")))
+}
+
+/// Parse PlantUML source and render SVG via the shared DrawIR/SVG path.
+pub fn parse_and_render_svg(source: &str) -> Result<String, FrontendError> {
+    let module = parse_plantuml_to_module(source)?;
+    render_diagram_module_svg(&module)
+}
+
+struct ParsedNote {
+    position: Option<String>,
+    targets: Vec<String>,
+    text: String,
+    alias: Option<String>,
+    floating: bool,
+}
+
+fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote>, FrontendError> {
+    let line = &lines[*i];
+    let t = line.trimmed();
+    let lower = t.to_ascii_lowercase();
+    let floating = lower.starts_with("floating note");
+    if !(lower == "note" || lower.starts_with("note ") || floating) {
+        return Ok(None);
+    }
+    let after_kw = if floating {
+        t["floating note".len()..].trim()
+    } else {
+        t["note".len()..].trim()
+    };
+    let (head, label) = split_label_quoted(after_kw);
+    let tokens = tokenize_quoted(&head);
+    let mut position: Option<String> = None;
+    let mut targets: Vec<String> = Vec::new();
+    let mut alias: Option<String> = None;
+    let mut standalone_label: Option<String> = None;
+    let mut idx = 0usize;
+    if idx < tokens.len() {
+        let low = tokens[idx].to_ascii_lowercase();
+        if matches!(low.as_str(), "left" | "right" | "over" | "top" | "bottom") {
+            position = Some(low);
+            idx += 1;
+            if idx < tokens.len() && tokens[idx].eq_ignore_ascii_case("of") {
+                idx += 1;
+            }
+            while idx < tokens.len() {
+                let tok = &tokens[idx];
+                if tok.eq_ignore_ascii_case("as") {
+                    if idx + 1 < tokens.len() {
+                        alias = Some(unquote(&tokens[idx + 1]));
+                    }
+                    break;
+                }
+                let cleaned = tok.trim_matches(',').trim();
+                if !cleaned.is_empty() {
+                    targets.push(normalize_endpoint(cleaned));
+                }
+                idx += 1;
+            }
+        } else if is_quoted_token(&tokens[0]) {
+            standalone_label = Some(unquote(&tokens[0]));
+            idx = 1;
+            if idx < tokens.len()
+                && tokens[idx].eq_ignore_ascii_case("as")
+                && idx + 1 < tokens.len()
+            {
+                alias = Some(unquote(&tokens[idx + 1]));
+            }
+        } else {
+            standalone_label = Some(unquote(&tokens[0]));
+            if idx + 2 < tokens.len() && tokens[idx + 1].eq_ignore_ascii_case("as") {
+                alias = Some(unquote(&tokens[idx + 2]));
+            }
+        }
+    }
+    if let Some(text) = label {
+        *i += 1;
+        return Ok(Some(ParsedNote {
+            position,
+            targets,
+            text,
+            alias,
+            floating,
+        }));
+    }
+    if let Some(text) = standalone_label {
+        *i += 1;
+        return Ok(Some(ParsedNote {
+            position,
+            targets,
+            text,
+            alias,
+            floating,
+        }));
+    }
+    if position.is_some() || floating {
+        let mut buf = Vec::new();
+        let mut j = *i + 1;
+        while j < lines.len() {
+            let lt = lines[j].trimmed().to_ascii_lowercase();
+            if lt == "end note" || lt == "endnote" {
+                *i = j + 1;
+                return Ok(Some(ParsedNote {
+                    position,
+                    targets,
+                    text: buf.join("\n"),
+                    alias,
+                    floating,
+                }));
+            }
+            buf.push(lines[j].text.trim().to_string());
+            j += 1;
+        }
+        return Err(line_err(
+            line,
+            "unterminated note block (expected 'end note')",
+        ));
+    }
+    Err(line_err(line, "malformed note directive"))
+}
+
+fn add_note_node(
+    d: &mut Diagram,
+    note: ParsedNote,
+    parent: Option<&str>,
+    line: &Line,
+    flavor: &str,
+) -> String {
+    let raw_key = note
+        .alias
+        .clone()
+        .unwrap_or_else(|| format!("__note_{}", d.nodes.len()));
+    let key = d.resolve_key(&raw_key);
+    let idx = d.declare_node(&key, &note.text, "note", Some("note"), line);
+    d.node_parent(idx, parent);
+    let mut dict = BTreeMap::new();
+    dict.insert("kind".to_string(), Attr::str(flavor));
+    dict.insert("text".to_string(), Attr::str(note.text.clone()));
+    if let Some(pos) = &note.position {
+        dict.insert("position".to_string(), Attr::str(pos.clone()));
+    }
+    if !note.targets.is_empty() {
+        dict.insert(
+            "targets".to_string(),
+            Attr::Array(note.targets.iter().map(|s| Attr::str(s.clone())).collect()),
+        );
+    }
+    if note.floating {
+        dict.insert("floating".to_string(), Attr::bool(true));
+    }
+    dict.insert("line".to_string(), Attr::int(line.no as i64));
+    d.nodes[idx]
+        .semantic
+        .insert("note".to_string(), Attr::Dict(dict));
+    key
+}
+
+fn push_class_member(d: &mut Diagram, node_idx: usize, text: &str) {
+    let t = text.trim();
+    if t.is_empty() {
+        return;
+    }
+    let mut dict = BTreeMap::new();
+    dict.insert("raw".to_string(), Attr::str(t.to_string()));
+    if t.starts_with("--") || t.starts_with("..") || t.starts_with("==") || t.starts_with("__") {
+        dict.insert("kind".to_string(), Attr::str("separator"));
+        push_dict_array(d, node_idx, "member", dict);
+        return;
+    }
+    if t.starts_with("<<") && t.ends_with(">>") && t.len() >= 4 {
+        dict.insert("kind".to_string(), Attr::str("stereotype"));
+        dict.insert(
+            "name".to_string(),
+            Attr::str(t[2..t.len() - 2].trim().to_string()),
+        );
+        push_dict_array(d, node_idx, "member", dict);
+        return;
+    }
+    let mut rest = t;
+    let mut visibility: Option<&'static str> = None;
+    let mut is_static = false;
+    let mut is_abstract = false;
+    loop {
+        if let Some(r) = rest.strip_prefix("{static}") {
+            is_static = true;
+            rest = r.trim_start();
+            continue;
+        }
+        if let Some(r) = rest.strip_prefix("{abstract}") {
+            is_abstract = true;
+            rest = r.trim_start();
+            continue;
+        }
+        if let Some(r) = rest.strip_prefix("{classifier}") {
+            is_static = true;
+            rest = r.trim_start();
+            continue;
+        }
+        if visibility.is_none() {
+            if let Some(ch) = rest.chars().next() {
+                match ch {
+                    '+' => {
+                        visibility = Some("public");
+                        rest = rest[ch.len_utf8()..].trim_start();
+                        continue;
+                    }
+                    '-' => {
+                        visibility = Some("private");
+                        rest = rest[ch.len_utf8()..].trim_start();
+                        continue;
+                    }
+                    '#' => {
+                        visibility = Some("protected");
+                        rest = rest[ch.len_utf8()..].trim_start();
+                        continue;
+                    }
+                    '~' => {
+                        visibility = Some("package");
+                        rest = rest[ch.len_utf8()..].trim_start();
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        break;
+    }
+    if is_static {
+        dict.insert("static".to_string(), Attr::bool(true));
+    }
+    if is_abstract {
+        dict.insert("abstract".to_string(), Attr::bool(true));
+    }
+    if let Some(vis) = visibility {
+        dict.insert("visibility".to_string(), Attr::str(vis));
+    }
+    let method_open = rest.find('(').filter(|&open| {
+        rest[open + 1..]
+            .find(')')
+            .map(|rel| {
+                let close = open + 1 + rel;
+                let tail = rest[close + 1..].trim();
+                tail.is_empty() || tail.starts_with(':')
+            })
+            .unwrap_or(false)
+    });
+    if let Some(open) = method_open {
+        let name = rest[..open].trim().to_string();
+        let close = rest[open + 1..]
+            .find(')')
+            .map(|p| open + 1 + p)
+            .unwrap_or(rest.len());
+        let params = rest[open + 1..close].trim().to_string();
+        let tail = rest[close.saturating_add(1)..].trim();
+        let return_type = tail
+            .strip_prefix(':')
+            .map(|s| s.trim().to_string())
+            .or_else(|| {
+                if tail.is_empty() {
+                    None
+                } else {
+                    Some(tail.to_string())
+                }
+            });
+        dict.insert("kind".to_string(), Attr::str("method"));
+        dict.insert("name".to_string(), Attr::str(name));
+        dict.insert("params".to_string(), Attr::str(params));
+        if let Some(ret) = return_type {
+            dict.insert("return_type".to_string(), Attr::str(ret));
+        }
+    } else {
+        let (name, ty) = if let Some((n, ty)) = rest.split_once(':') {
+            (n.trim().to_string(), Some(ty.trim().to_string()))
+        } else if let Some((n, value)) = rest.split_once('=') {
+            dict.insert("value".to_string(), Attr::str(value.trim().to_string()));
+            (n.trim().to_string(), None)
+        } else {
+            (rest.trim().to_string(), None)
+        };
+        dict.insert("kind".to_string(), Attr::str("field"));
+        dict.insert("name".to_string(), Attr::str(name));
+        if let Some(ty) = ty
+            && !ty.is_empty()
+        {
+            dict.insert("type".to_string(), Attr::str(ty));
+        }
+    }
+    push_dict_array(d, node_idx, "member", dict);
+}
+
+fn process_class_inline(d: &mut Diagram, node_idx: usize, inline: &str) {
+    let trimmed = inline.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if trimmed.contains(';') {
+        for part in trimmed.split(';') {
+            push_class_member(d, node_idx, part);
+        }
+    } else {
+        push_class_member(d, node_idx, trimmed);
+    }
+}
+
+enum ClassFrameKind {
+    Members(usize),
+    Group(String),
+}
+
+struct ClassFrame {
+    kind: ClassFrameKind,
+    open_line: u32,
+    open_col: u32,
+    what: String,
+}
+
+fn current_class_group(stack: &[ClassFrame]) -> Option<String> {
+    for frame in stack.iter().rev() {
+        if let ClassFrameKind::Group(key) = &frame.kind {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+fn class_keyword_rest(header: &str) -> Option<(&'static str, &str)> {
+    if let Some(rest) = strip_keyword(header, "abstract class") {
+        return Some(("class", rest));
+    }
+    if let Some(rest) = strip_keyword(header, "abstract") {
+        if let Some(inner) = strip_keyword(rest, "class") {
+            return Some(("class", inner));
+        }
+        return Some(("abstract", rest));
+    }
+    for kw in [
+        "class",
+        "interface",
+        "enum",
+        "annotation",
+        "entity",
+        "struct",
+        "exception",
+        "metaclass",
+        "protocol",
+    ] {
+        if let Some(rest) = strip_keyword(header, kw) {
+            return Some((kw, rest));
+        }
+    }
+    None
+}
+
+fn parse_class(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let mut stack: Vec<ClassFrame> = Vec::new();
+    let mut i = 0usize;
+    while i < src.lines.len() {
+        let line = &src.lines[i];
+        let t = line.trimmed();
+        if t.is_empty() {
+            i += 1;
+            continue;
+        }
+        if t == "}" {
+            if stack.pop().is_none() {
+                return Err(line_err(line, "unmatched '}' in class diagram"));
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(ClassFrame {
+            kind: ClassFrameKind::Members(node_idx),
+            ..
+        }) = stack.last()
+        {
+            let idx = *node_idx;
+            push_class_member(d, idx, t);
+            i += 1;
+            continue;
+        }
+        if let Some(note) = parse_note_command(&src.lines, &mut i)? {
+            let parent = current_class_group(&stack);
+            add_note_node(d, note, parent.as_deref(), line, "class_note");
+            continue;
+        }
+        let parent_group = current_class_group(&stack);
+        let bs = split_brace_block(t);
+        let header = bs.header.as_str();
+        let mut parsed_group = false;
+        for group_kw in ["package", "namespace", "rectangle", "together"] {
+            if let Some(rest) = strip_keyword(header, group_kw) {
+                let (label, key) = if rest.is_empty() {
+                    let label = group_kw.to_string();
+                    let key = format!("__{group_kw}_{}", d.clusters.len());
+                    (label, key)
+                } else {
+                    let decl = parse_decl(rest, line)?;
+                    if decl.label != decl.key {
+                        d.register_alias(&decl.label, &decl.key);
+                    }
+                    (decl.label, decl.key)
+                };
+                let kind = if group_kw == "together" {
+                    "group"
+                } else {
+                    group_kw
+                };
+                let cidx = d.declare_cluster(&key, &label, kind, parent_group.as_deref(), line);
+                d.clusters[cidx]
+                    .body
+                    .insert("plantuml_kind".to_string(), Attr::str(kind));
+                if bs.opens {
+                    stack.push(ClassFrame {
+                        kind: ClassFrameKind::Group(key),
+                        open_line: line.no,
+                        open_col: line.col(),
+                        what: format!("{group_kw} block"),
+                    });
+                }
+                parsed_group = true;
+                break;
+            }
+        }
+        if parsed_group {
+            i += 1;
+            continue;
+        }
+        if let Some((uml_kind, rest)) = class_keyword_rest(header) {
+            let decl = parse_decl(rest, line)?;
+            let idx = d.declare_node(&decl.key, &decl.label, "class", Some("rect"), line);
+            d.node_parent(idx, parent_group.as_deref());
+            if decl.label != decl.key {
+                d.register_alias(&decl.label, &decl.key);
+            }
+            d.nodes[idx]
+                .body
+                .insert("uml_kind".to_string(), Attr::str(uml_kind));
+            if let Some(stereo) = &decl.stereotype {
+                d.nodes[idx]
+                    .body
+                    .insert("stereotype".to_string(), Attr::str(stereo.clone()));
+            }
+            if let Some(color) = &decl.color {
+                d.nodes[idx]
+                    .body
+                    .insert("color".to_string(), Attr::str(color.clone()));
+                d.nodes[idx].style = Some(style_for_color(color));
+            }
+            if let Some(inline) = &bs.inline {
+                process_class_inline(d, idx, inline);
+            }
+            if bs.opens {
+                stack.push(ClassFrame {
+                    kind: ClassFrameKind::Members(idx),
+                    open_line: line.no,
+                    open_col: line.col(),
+                    what: format!("class '{0}' body", decl.key),
+                });
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(rel) = split_relation(t) {
+            let from = d.endpoint_node(&rel.from, "class", line);
+            let to = d.endpoint_node(&rel.to, "class", line);
+            let relation = relation_kind_for_arrow(&rel.arrow);
+            let edge_kind = relation_edge_kind(&rel.arrow);
+            d.add_edge(from, to, rel.label.clone(), Some(relation), edge_kind, line);
+            if let Some(edge) = d.edges.last_mut() {
+                edge.body
+                    .insert("arrow".to_string(), Attr::str(rel.arrow.clone()));
+                if let Some(m) = &rel.from_mult {
+                    edge.body
+                        .insert("source_multiplicity".to_string(), Attr::str(m.clone()));
+                }
+                if let Some(m) = &rel.to_mult {
+                    edge.body
+                        .insert("target_multiplicity".to_string(), Attr::str(m.clone()));
+                }
+                if rel.reversed {
+                    edge.body.insert("reversed".to_string(), Attr::bool(true));
+                }
+            }
+            i += 1;
+            continue;
+        }
+        return Err(line_err(
+            line,
+            format!("unexpected line in class diagram: {t}"),
+        ));
+    }
+    if let Some(frame) = stack.last() {
+        return Err(pos_err(
+            frame.open_line,
+            frame.open_col,
+            format!("unterminated {}", frame.what),
+        ));
+    }
+    Ok(())
+}
+
+struct SeqFrame {
+    cluster_idx: usize,
+    fragment: bool,
+    keyword: String,
+    open_line: u32,
+    open_col: u32,
+}
+
+fn find_sequence_arrow(line: &str) -> Option<(usize, usize, String)> {
+    const PATTERNS: &[&str] = &[
+        "-->>", "->>", "<<--", "<--", "-->", "--x", "->o", "o->", "x->", "->x", "<->", "->", "<-",
+        "-x", "-o", "--", "..",
+    ];
+    let mut in_quote = false;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_quote = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_quote = true;
+            continue;
+        }
+        for pat in PATTERNS {
+            if line[i..].starts_with(pat) {
+                let end = i + pat.len();
+                let left = line[..i].trim();
+                let right = line[end..].trim();
+                if !left.is_empty() && !right.is_empty() {
+                    return Some((i, end, (*pat).to_string()));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn current_seq_frame_cluster(d: &Diagram, frames: &[SeqFrame]) -> Option<String> {
+    frames
+        .last()
+        .and_then(|f| d.clusters.get(f.cluster_idx).map(|c| c.key.clone()))
+}
+
+fn current_seq_fragment_key(d: &Diagram, frames: &[SeqFrame]) -> Option<String> {
+    for frame in frames.iter().rev() {
+        if frame.fragment {
+            return d.clusters.get(frame.cluster_idx).map(|c| c.key.clone());
+        }
+    }
+    None
+}
+
+fn sequence_node_dict<'a>(d: &'a mut Diagram, idx: usize) -> &'a mut BTreeMap<String, Attr> {
+    ensure_dict_attr(&mut d.nodes[idx].semantic, "sequence")
+}
+
+fn push_participant_event(
+    d: &mut Diagram,
+    idx: usize,
+    action: &str,
+    line: &Line,
+    color: Option<&str>,
+) {
+    let seq = sequence_node_dict(d, idx);
+    if !matches!(seq.get("activation"), Some(Attr::Array(_))) {
+        seq.insert("activation".to_string(), Attr::Array(Vec::new()));
+    }
+    let mut event = BTreeMap::new();
+    event.insert("action".to_string(), Attr::str(action));
+    event.insert("line".to_string(), Attr::int(line.no as i64));
+    if let Some(c) = color {
+        event.insert("color".to_string(), Attr::str(c));
+    }
+    if let Some(Attr::Array(items)) = seq.get_mut("activation") {
+        items.push(Attr::Dict(event));
+    }
+}
+
+fn declare_sequence_participant(
+    d: &mut Diagram,
+    keyword: &str,
+    rest: &str,
+    line: &Line,
+    parent: Option<&str>,
+    frames: &[SeqFrame],
+) -> Result<String, FrontendError> {
+    let decl = parse_decl(rest, line)?;
+    let (element_kind, shape) = match keyword {
+        "participant" => ("lifeline", "lifeline"),
+        "actor" => ("actor", "actor"),
+        "boundary" => ("boundary", "boundary"),
+        "control" => ("control", "control"),
+        "entity" => ("entity", "entity"),
+        "database" => ("database", "database"),
+        "collections" => ("collections", "collections"),
+        "queue" => ("queue", "queue"),
+        other => (other, other),
+    };
+    let idx = d.declare_node(&decl.key, &decl.label, element_kind, Some(shape), line);
+    let parent_key = parent.map(str::to_string).or_else(|| {
+        frames.iter().rev().find_map(|f| {
+            if f.fragment {
+                None
+            } else {
+                d.clusters.get(f.cluster_idx).map(|c| c.key.clone())
+            }
+        })
+    });
+    d.node_parent(idx, parent_key.as_deref());
+    if decl.label != decl.key {
+        d.register_alias(&decl.label, &decl.key);
+    }
+    if let Some(stereo) = &decl.stereotype {
+        d.nodes[idx]
+            .body
+            .insert("stereotype".to_string(), Attr::str(stereo.clone()));
+    }
+    if let Some(color) = &decl.color {
+        d.nodes[idx]
+            .body
+            .insert("color".to_string(), Attr::str(color.clone()));
+        d.nodes[idx].style = Some(style_for_color(color));
+    }
+    d.nodes[idx]
+        .body
+        .insert("participant_kind".to_string(), Attr::str(keyword));
+    let seq = sequence_node_dict(d, idx);
+    seq.insert("kind".to_string(), Attr::str("participant"));
+    seq.insert("participant".to_string(), Attr::str(keyword));
+    Ok(decl.key)
+}
+
+fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let mut frames: Vec<SeqFrame> = Vec::new();
+    let mut auto_next: Option<i64> = None;
+    let mut i = 0usize;
+    while i < src.lines.len() {
+        let line = &src.lines[i];
+        let t = line.trimmed();
+        if t.is_empty() {
+            i += 1;
+            continue;
+        }
+        let lower = t.to_ascii_lowercase();
+        if let Some(note) = parse_note_command(&src.lines, &mut i)? {
+            let parent = current_seq_frame_cluster(d, &frames);
+            add_note_node(d, note, parent.as_deref(), line, "sequence_note");
+            continue;
+        }
+        if lower == "end box" || lower.starts_with("end box ") {
+            match frames.last() {
+                Some(f) if !f.fragment => {
+                    frames.pop();
+                }
+                _ => return Err(line_err(line, "unmatched 'end box' in sequence diagram")),
+            }
+            i += 1;
+            continue;
+        }
+        if lower == "end" || lower.starts_with("end ") {
+            if frames.pop().is_none() {
+                return Err(line_err(line, "unmatched 'end' in sequence diagram"));
+            }
+            i += 1;
+            continue;
+        }
+        if lower == "else" || lower.starts_with("else ") {
+            let guard = t[4..].trim().to_string();
+            let Some(frame) = frames.last_mut() else {
+                return Err(line_err(line, "unmatched 'else' in sequence diagram"));
+            };
+            if !frame.fragment {
+                return Err(line_err(line, "'else' outside combined fragment"));
+            }
+            let cluster_idx = frame.cluster_idx;
+            let cluster = &mut d.clusters[cluster_idx];
+            if let Some(Attr::Dict(frag)) = cluster.fragment.as_mut() {
+                if !matches!(frag.get("guards"), Some(Attr::Array(_))) {
+                    frag.insert("guards".to_string(), Attr::Array(Vec::new()));
+                }
+                if let Some(Attr::Array(guards)) = frag.get_mut("guards") {
+                    guards.push(Attr::str(guard));
+                }
+                let count = match frag.get("operands") {
+                    Some(Attr::Int(v)) => *v + 1,
+                    _ => 2,
+                };
+                frag.insert("operands".to_string(), Attr::int(count));
+            }
+            i += 1;
+            continue;
+        }
+        if lower == "autonumber" || lower.starts_with("autonumber ") {
+            let rest = t[10..].trim();
+            let low_rest = rest.to_ascii_lowercase();
+            if low_rest.is_empty() {
+                auto_next = Some(1);
+            } else if low_rest.starts_with("stop") {
+                auto_next = None;
+            } else if low_rest.starts_with("resume") {
+                auto_next = Some(1);
+            } else {
+                let first = rest.split_whitespace().next().unwrap_or("");
+                auto_next = Some(first.parse::<i64>().unwrap_or(1));
+            }
+            i += 1;
+            continue;
+        }
+        if lower.starts_with("box") && strip_keyword(t, "box").is_some() {
+            let rest = strip_keyword(t, "box").unwrap_or("").trim();
+            let label = if rest.is_empty() {
+                "box".to_string()
+            } else {
+                parse_decl(rest, line)
+                    .map(|d| d.label)
+                    .unwrap_or_else(|_| unquote(rest))
+            };
+            let key = format!("__box_{}", d.clusters.len());
+            let parent = current_seq_fragment_key(d, &frames);
+            let cluster_idx = d.declare_cluster(&key, &label, "group", parent.as_deref(), line);
+            frames.push(SeqFrame {
+                cluster_idx,
+                fragment: false,
+                keyword: "box".to_string(),
+                open_line: line.no,
+                open_col: line.col(),
+            });
+            i += 1;
+            continue;
+        }
+        let first = lower.split_whitespace().next().unwrap_or("");
+        if matches!(
+            first,
+            "alt" | "opt" | "loop" | "par" | "break" | "critical" | "group"
+        ) && find_sequence_arrow(t).is_none()
+        {
+            let cond = t[first.len()..].trim().to_string();
+            let key = format!("__frag_{}", d.clusters.len());
+            let parent = current_seq_fragment_key(d, &frames);
+            let cluster_idx =
+                d.declare_cluster(&key, t, "combined_fragment", parent.as_deref(), line);
+            let mut frag = BTreeMap::new();
+            frag.insert("kind".to_string(), Attr::str(first));
+            let guards = if cond.is_empty() {
+                Vec::new()
+            } else {
+                vec![Attr::str(cond)]
+            };
+            frag.insert("guards".to_string(), Attr::Array(guards));
+            frag.insert("operands".to_string(), Attr::int(1));
+            d.clusters[cluster_idx].fragment = Some(Attr::Dict(frag));
+            d.clusters[cluster_idx]
+                .body
+                .insert("plantuml_kind".to_string(), Attr::str("combined_fragment"));
+            frames.push(SeqFrame {
+                cluster_idx,
+                fragment: true,
+                keyword: first.to_string(),
+                open_line: line.no,
+                open_col: line.col(),
+            });
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = strip_keyword(t, "participant")
+            .or_else(|| strip_keyword(t, "actor"))
+            .or_else(|| strip_keyword(t, "boundary"))
+            .or_else(|| strip_keyword(t, "control"))
+            .or_else(|| strip_keyword(t, "entity"))
+            .or_else(|| strip_keyword(t, "database"))
+            .or_else(|| strip_keyword(t, "collections"))
+            .or_else(|| strip_keyword(t, "queue"))
+        {
+            let kw = first;
+            let parent = current_seq_frame_cluster(d, &frames);
+            let parent = parent.filter(|_| frames.last().map(|f| !f.fragment).unwrap_or(false));
+            declare_sequence_participant(d, kw, rest, line, parent.as_deref(), &frames)?;
+            i += 1;
+            continue;
+        }
+        if lower.starts_with("activate ") || lower.starts_with("deactivate ") {
+            let is_activate = lower.starts_with("activate ");
+            let rest = if is_activate {
+                t["activate".len()..].trim()
+            } else {
+                t["deactivate".len()..].trim()
+            };
+            let tokens = tokenize_quoted(rest);
+            let Some(raw_target) = tokens.first() else {
+                return Err(line_err(
+                    line,
+                    "expected participant after activate/deactivate",
+                ));
+            };
+            let key = d.endpoint_node(raw_target, "lifeline", line);
+            let idx = d.node_index[&key];
+            let color = tokens.get(1).map(String::as_str);
+            push_participant_event(
+                d,
+                idx,
+                if is_activate {
+                    "activate"
+                } else {
+                    "deactivate"
+                },
+                line,
+                color,
+            );
+            i += 1;
+            continue;
+        }
+        if lower.starts_with("create ") || lower.starts_with("destroy ") {
+            let is_create = lower.starts_with("create ");
+            let rest = if is_create {
+                t["create".len()..].trim()
+            } else {
+                t["destroy".len()..].trim()
+            };
+            let rest = strip_keyword(rest, "participant").unwrap_or(rest);
+            let decl = parse_decl(rest, line)?;
+            let idx = d.declare_node(&decl.key, &decl.label, "lifeline", Some("lifeline"), line);
+            if decl.label != decl.key {
+                d.register_alias(&decl.label, &decl.key);
+            }
+            let flag = if is_create { "created" } else { "destroyed" };
+            d.nodes[idx].body.insert(flag.to_string(), Attr::bool(true));
+            if !is_create {
+                sequence_node_dict(d, idx).insert("destroy".to_string(), Attr::int(line.no as i64));
+            }
+            push_participant_event(
+                d,
+                idx,
+                if is_create { "create" } else { "destroy" },
+                line,
+                None,
+            );
+            i += 1;
+            continue;
+        }
+        if lower.starts_with("ref over") || lower == "ref" {
+            let (head, label) = split_label_quoted(t);
+            let rest = head.strip_prefix("ref").unwrap_or(&head).trim();
+            let rest = if rest
+                .get(..4)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("over"))
+            {
+                rest[4..].trim()
+            } else {
+                rest
+            };
+            let targets: Vec<String> = tokenize_quoted(rest)
+                .iter()
+                .map(|tok| normalize_endpoint(tok.trim_matches(',')))
+                .filter(|s| !s.is_empty())
+                .collect();
+            let text = label.unwrap_or_else(|| "ref".to_string());
+            let note = ParsedNote {
+                position: None,
+                targets,
+                text: text.clone(),
+                alias: None,
+                floating: false,
+            };
+            let parent = current_seq_frame_cluster(d, &frames);
+            let key = add_note_node(d, note, parent.as_deref(), line, "sequence_ref");
+            if let Some(idx) = d.node_index.get(&key).copied() {
+                d.nodes[idx].label = format!("ref over: {text}");
+            }
+            i += 1;
+            continue;
+        }
+        if (t.starts_with("==") && t.ends_with("==") && t.len() >= 4)
+            || (t.starts_with("||") && t.ends_with("||") && t.len() >= 4)
+            || (t.starts_with("...") && t.ends_with("...") && t.len() >= 6)
+        {
+            let mut payload = BTreeMap::new();
+            payload.insert("text".to_string(), Attr::str(t.to_string()));
+            payload.insert("line".to_string(), Attr::int(line.no as i64));
+            d.extensions.push(ExtensionRec {
+                kind: "plantuml.sequence.divider".to_string(),
+                payload,
+                line: line.no,
+                col: line.col(),
+            });
+            i += 1;
+            continue;
+        }
+        let (head, label) = split_label_quoted(t);
+        if let Some((start, end, arrow)) = find_sequence_arrow(&head) {
+            let left_raw = head[..start].trim();
+            let mut right_raw = head[end..].trim().to_string();
+            let mut activation_suffix: Option<&'static str> = None;
+            if right_raw.ends_with("++") {
+                activation_suffix = Some("activate");
+                right_raw.truncate(right_raw.len() - 2);
+            } else if right_raw.ends_with("--") && right_raw.len() > 2 {
+                activation_suffix = Some("deactivate");
+                right_raw.truncate(right_raw.len() - 2);
+            }
+            let mut from_raw = normalize_endpoint(left_raw);
+            let mut to_raw = normalize_endpoint(&right_raw);
+            let reversed = arrow.starts_with('<') && !arrow.ends_with('>');
+            if reversed {
+                std::mem::swap(&mut from_raw, &mut to_raw);
+            }
+            let from = d.endpoint_node(&from_raw, "lifeline", line);
+            let to = d.endpoint_node(&to_raw, "lifeline", line);
+            let label_clean = label.as_ref().map(|s| s.trim().to_string());
+            d.add_edge(from.clone(), to.clone(), label_clean, None, "message", line);
+            let edge_idx = d.edges.len() - 1;
+            let mut seq = BTreeMap::new();
+            seq.insert("kind".to_string(), Attr::str("message"));
+            seq.insert("arrow".to_string(), Attr::str(arrow.clone()));
+            seq.insert("reply".to_string(), Attr::bool(arrow.contains("--")));
+            if let Some(n) = auto_next {
+                seq.insert("number".to_string(), Attr::int(n));
+                auto_next = Some(n + 1);
+            }
+            if let Some(action) = activation_suffix {
+                seq.insert("activation".to_string(), Attr::str(action));
+            }
+            d.edges[edge_idx]
+                .semantic
+                .insert("sequence".to_string(), Attr::Dict(seq));
+            let mut body = BTreeMap::new();
+            if reversed {
+                body.insert("reversed".to_string(), Attr::bool(true));
+            }
+            body.insert("arrow".to_string(), Attr::str(arrow));
+            if let Some(action) = activation_suffix {
+                body.insert("activation".to_string(), Attr::str(action));
+            }
+            d.edges[edge_idx].body = body;
+            d.edges[edge_idx].fragment = current_seq_fragment_key(d, &frames);
+            if let Some(action) = activation_suffix {
+                if let Some(&target_idx) = d.node_index.get(&to) {
+                    push_participant_event(d, target_idx, action, line, None);
+                }
+            }
+            i += 1;
+            continue;
+        }
+        return Err(line_err(
+            line,
+            format!("unexpected line in sequence diagram: {t}"),
+        ));
+    }
+    if let Some(frame) = frames.last() {
+        return Err(pos_err(
+            frame.open_line,
+            frame.open_col,
+            format!("unterminated sequence {} block", frame.keyword),
+        ));
+    }
+    Ok(())
+}
+
+enum ActFrame {
+    Partition {
+        cluster_idx: usize,
+        open_line: u32,
+        open_col: u32,
+    },
+    If {
+        decision_idx: usize,
+        decision_key: String,
+        guards: Vec<String>,
+        tails: Vec<String>,
+        open_line: u32,
+        open_col: u32,
+    },
+    While {
+        loop_key: String,
+        condition: String,
+        open_line: u32,
+        open_col: u32,
+    },
+    Fork {
+        fork_key: String,
+        tails: Vec<String>,
+        is_split: bool,
+        open_line: u32,
+        open_col: u32,
+    },
+}
+
+fn current_activity_parent(
+    d: &Diagram,
+    frames: &[ActFrame],
+    swimlane: &Option<String>,
+) -> Option<String> {
+    for frame in frames.iter().rev() {
+        if let ActFrame::Partition { cluster_idx, .. } = frame {
+            return d.clusters.get(*cluster_idx).map(|c| c.key.clone());
+        }
+    }
+    swimlane.clone()
+}
+
+fn add_activity_node(
+    d: &mut Diagram,
+    key: &str,
+    label: &str,
+    kind: &str,
+    line: &Line,
+    parent: Option<&str>,
+) -> usize {
+    let shape = match kind {
+        "start" | "stop" => "circle",
+        "decision" | "merge" => "diamond",
+        "fork" | "join" => "bar",
+        "note" => "note",
+        _ => "rect",
+    };
+    let idx = d.declare_node(key, label, "task", Some(shape), line);
+    d.node_parent(idx, parent);
+    let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
+    act.insert("kind".to_string(), Attr::str(kind));
+    act.insert("line".to_string(), Attr::int(line.no as i64));
+    idx
+}
+
+fn add_activity_edge(d: &mut Diagram, from: &str, to: &str, label: Option<&str>, line: &Line) {
+    if from == to {
+        return;
+    }
+    d.add_edge(
+        from.to_string(),
+        to.to_string(),
+        label.map(str::to_string),
+        None,
+        "activity_flow",
+        line,
+    );
+    if let Some(edge) = d.edges.last_mut() {
+        edge.body.insert("arrow".to_string(), Attr::str("-->"));
+        let mut act = BTreeMap::new();
+        act.insert("kind".to_string(), Attr::str("flow"));
+        if let Some(l) = label {
+            act.insert("guard".to_string(), Attr::str(l));
+        }
+        act.insert("line".to_string(), Attr::int(line.no as i64));
+        edge.semantic
+            .insert("activity".to_string(), Attr::Dict(act));
+    }
+}
+
+fn activity_connect(
+    d: &mut Diagram,
+    current: &mut Option<String>,
+    pending: &mut Option<String>,
+    target: &str,
+    line: &Line,
+) {
+    if let Some(from) = current.take()
+        && from != target
+    {
+        add_activity_edge(d, &from, target, pending.as_deref(), line);
+    }
+    pending.take();
+    *current = Some(target.to_string());
+}
+
+fn extract_parenthesized(s: &str) -> Option<(String, &str)> {
+    let open = s.find('(')?;
+    let mut depth = 0i32;
+    for (i, ch) in s[open..].char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    let inside = s[open + 1..open + i].trim().to_string();
+                    let rest = &s[open + i + 1..];
+                    return Some((inside, rest));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_activity_if_header(rest: &str) -> (String, Option<String>) {
+    let (cond, after) = extract_parenthesized(rest).unwrap_or((rest.trim().to_string(), ""));
+    let mut after = after.trim();
+    if let Some(r) = strip_keyword(after, "then") {
+        after = r.trim();
+        if let Some((label, _)) = extract_parenthesized(after) {
+            return (cond, Some(label));
+        }
+    }
+    (cond, None)
+}
+
+fn legacy_activity_node(
+    d: &mut Diagram,
+    side: &str,
+    line: &Line,
+    is_right: bool,
+    frames: &[ActFrame],
+    swimlane: &Option<String>,
+) -> String {
+    let s = side.trim();
+    if s == "(*)" {
+        let (key, label, kind) = if is_right {
+            (format!("__legacy_stop_{}", d.nodes.len()), "stop", "stop")
+        } else {
+            (
+                format!("__legacy_start_{}", d.nodes.len()),
+                "start",
+                "start",
+            )
+        };
+        let parent = current_activity_parent(d, frames, swimlane);
+        add_activity_node(d, &key, label, kind, line, parent.as_deref());
+        return key;
+    }
+    let label = unquote(s);
+    let key = label.clone();
+    if !d.node_index.contains_key(&key) {
+        let parent = current_activity_parent(d, frames, swimlane);
+        add_activity_node(d, &key, &label, "action", line, parent.as_deref());
+    }
+    key
+}
+
+fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let mut frames: Vec<ActFrame> = Vec::new();
+    let mut current: Option<String> = None;
+    let mut pending: Option<String> = None;
+    let mut swimlane: Option<String> = None;
+    let mut swimlanes: BTreeMap<String, String> = BTreeMap::new();
+    let mut i = 0usize;
+    while i < src.lines.len() {
+        let line = &src.lines[i];
+        let t = line.trimmed();
+        if t.is_empty() {
+            i += 1;
+            continue;
+        }
+        let lower = t.to_ascii_lowercase();
+        if let Some(note) = parse_note_command(&src.lines, &mut i)? {
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            add_note_node(d, note, parent.as_deref(), line, "activity_note");
+            continue;
+        }
+        if t == "}" {
+            match frames.pop() {
+                Some(ActFrame::Partition { .. }) => {}
+                _ => return Err(line_err(line, "unmatched '}' in activity diagram")),
+            }
+            i += 1;
+            continue;
+        }
+        if lower.starts_with('|') && lower.ends_with('|') && t.len() >= 2 {
+            let name = t[1..t.len() - 1].trim().to_string();
+            let key = if let Some(existing) = swimlanes.get(&name) {
+                existing.clone()
+            } else {
+                let key = format!("__swimlane_{}", d.clusters.len());
+                let cidx = d.declare_cluster(&key, &name, "group", None, line);
+                d.clusters[cidx]
+                    .body
+                    .insert("plantuml_kind".to_string(), Attr::str("swimlane"));
+                swimlanes.insert(name, key.clone());
+                key
+            };
+            swimlane = Some(key);
+            i += 1;
+            continue;
+        }
+        if t == "start" || lower.starts_with("start ") || t == "(*)" {
+            let key = format!("__start_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            add_activity_node(d, &key, "start", "start", line, parent.as_deref());
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            i += 1;
+            continue;
+        }
+        if t == "stop" || t == "end" || lower.starts_with("stop ") || t == "detach" || t == "kill" {
+            let kind = if t == "detach" || t == "kill" {
+                "detach"
+            } else {
+                "stop"
+            };
+            let key = format!("__stop_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            add_activity_node(d, &key, "stop", kind, line, parent.as_deref());
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            i += 1;
+            continue;
+        }
+        if lower == "if" || lower.starts_with("if ") || lower.starts_with("if(") {
+            let rest = t[2..].trim();
+            let (cond, label) = parse_activity_if_header(rest);
+            let guard = label.unwrap_or_else(|| cond.clone());
+            let key = format!("__decision_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            let idx = add_activity_node(d, &key, &cond, "decision", line, parent.as_deref());
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            pending = Some(guard.clone());
+            {
+                let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
+                act.insert("condition".to_string(), Attr::str(cond));
+                act.insert(
+                    "branches".to_string(),
+                    Attr::Array(vec![Attr::str(guard.clone())]),
+                );
+            }
+            frames.push(ActFrame::If {
+                decision_idx: idx,
+                decision_key: key,
+                guards: vec![guard],
+                tails: Vec::new(),
+                open_line: line.no,
+                open_col: line.col(),
+            });
+            i += 1;
+            continue;
+        }
+        if lower == "else"
+            || lower.starts_with("else ")
+            || lower == "elseif"
+            || lower.starts_with("elseif ")
+            || lower.starts_with("else if ")
+        {
+            let is_elseif = lower.starts_with("elseif") || lower.starts_with("else if");
+            let rest = if lower.starts_with("else if") {
+                t["else if".len()..].trim()
+            } else if lower.starts_with("elseif") {
+                t["elseif".len()..].trim()
+            } else {
+                t["else".len()..].trim()
+            };
+            let guard = if is_elseif {
+                let (cond, label) = parse_activity_if_header(rest);
+                label.unwrap_or(cond)
+            } else if rest.is_empty() {
+                "else".to_string()
+            } else {
+                rest.trim_matches(|c| c == '(' || c == ')').to_string()
+            };
+            let Some(ActFrame::If {
+                decision_idx,
+                decision_key,
+                guards,
+                tails,
+                ..
+            }) = frames.last_mut()
+            else {
+                return Err(line_err(
+                    line,
+                    "unmatched 'else/elseif' in activity diagram",
+                ));
+            };
+            if let Some(tail) = current.take()
+                && tail != *decision_key
+            {
+                tails.push(tail);
+            }
+            guards.push(guard.clone());
+            let decision_idx = *decision_idx;
+            let decision_key = decision_key.clone();
+            let guards_clone = guards.clone();
+            let act = ensure_dict_attr(&mut d.nodes[decision_idx].semantic, "activity");
+            act.insert(
+                "branches".to_string(),
+                Attr::Array(guards_clone.iter().map(|s| Attr::str(s.clone())).collect()),
+            );
+            current = Some(decision_key);
+            pending = Some(guard);
+            i += 1;
+            continue;
+        }
+        if lower == "endif" || lower.starts_with("endif ") {
+            let Some(ActFrame::If {
+                decision_idx,
+                decision_key,
+                guards,
+                mut tails,
+                ..
+            }) = frames.pop()
+            else {
+                return Err(line_err(line, "unmatched 'endif' in activity diagram"));
+            };
+            if let Some(tail) = current.take()
+                && tail != decision_key
+            {
+                tails.push(tail);
+            }
+            {
+                let act = ensure_dict_attr(&mut d.nodes[decision_idx].semantic, "activity");
+                act.insert(
+                    "branches".to_string(),
+                    Attr::Array(guards.iter().map(|s| Attr::str(s.clone())).collect()),
+                );
+            }
+            let merge_key = format!("__merge_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            add_activity_node(d, &merge_key, "merge", "merge", line, parent.as_deref());
+            if tails.is_empty() {
+                add_activity_edge(d, &decision_key, &merge_key, None, line);
+            } else {
+                for tail in &tails {
+                    add_activity_edge(d, tail, &merge_key, None, line);
+                }
+            }
+            current = Some(merge_key);
+            pending = None;
+            i += 1;
+            continue;
+        }
+        if lower == "while" || lower.starts_with("while ") || lower.starts_with("while(") {
+            let rest = t["while".len()..].trim();
+            let (cond, _) = parse_activity_if_header(rest);
+            let key = format!("__loop_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            let idx = add_activity_node(d, &key, &cond, "loop", line, parent.as_deref());
+            {
+                let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
+                act.insert("condition".to_string(), Attr::str(cond.clone()));
+            }
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            frames.push(ActFrame::While {
+                loop_key: key,
+                condition: cond,
+                open_line: line.no,
+                open_col: line.col(),
+            });
+            i += 1;
+            continue;
+        }
+        if lower == "endwhile" || lower.starts_with("endwhile ") {
+            let Some(ActFrame::While {
+                loop_key,
+                condition,
+                ..
+            }) = frames.pop()
+            else {
+                return Err(line_err(line, "unmatched 'endwhile' in activity diagram"));
+            };
+            if let Some(tail) = current.take()
+                && tail != loop_key
+            {
+                add_activity_edge(d, &tail, &loop_key, Some(&condition), line);
+            }
+            current = Some(loop_key);
+            pending = Some("done".to_string());
+            i += 1;
+            continue;
+        }
+        if lower == "fork"
+            || lower.starts_with("fork ")
+            || lower == "split"
+            || lower.starts_with("split ")
+        {
+            let is_split = lower.starts_with("split");
+            let key = format!("__fork_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            add_activity_node(
+                d,
+                &key,
+                if is_split { "split" } else { "fork" },
+                if is_split { "fork" } else { "fork" },
+                line,
+                parent.as_deref(),
+            );
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            frames.push(ActFrame::Fork {
+                fork_key: key,
+                tails: Vec::new(),
+                is_split,
+                open_line: line.no,
+                open_col: line.col(),
+            });
+            i += 1;
+            continue;
+        }
+        if lower == "fork again" || lower == "split again" {
+            let Some(ActFrame::Fork {
+                fork_key, tails, ..
+            }) = frames.last_mut()
+            else {
+                return Err(line_err(
+                    line,
+                    "unmatched 'fork again/split again' in activity diagram",
+                ));
+            };
+            if let Some(tail) = current.take()
+                && tail != *fork_key
+            {
+                tails.push(tail);
+            }
+            current = Some(fork_key.clone());
+            pending = None;
+            i += 1;
+            continue;
+        }
+        if lower == "end fork"
+            || lower == "end split"
+            || lower.starts_with("end fork ")
+            || lower.starts_with("end split ")
+        {
+            let Some(ActFrame::Fork {
+                fork_key,
+                mut tails,
+                ..
+            }) = frames.pop()
+            else {
+                return Err(line_err(
+                    line,
+                    "unmatched 'end fork/end split' in activity diagram",
+                ));
+            };
+            if let Some(tail) = current.take()
+                && tail != fork_key
+            {
+                tails.push(tail);
+            }
+            let join_key = format!("__join_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            add_activity_node(d, &join_key, "join", "join", line, parent.as_deref());
+            if tails.is_empty() {
+                add_activity_edge(d, &fork_key, &join_key, None, line);
+            } else {
+                for tail in &tails {
+                    add_activity_edge(d, tail, &join_key, None, line);
+                }
+            }
+            current = Some(join_key);
+            pending = None;
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = strip_keyword(t, "partition") {
+            let bs = split_brace_block(t);
+            let header_rest = strip_keyword(&bs.header, "partition")
+                .unwrap_or(rest)
+                .trim();
+            let (label, key) = if header_rest.is_empty() {
+                (
+                    "partition".to_string(),
+                    format!("__partition_{}", d.clusters.len()),
+                )
+            } else {
+                let decl = parse_decl(header_rest, line)?;
+                (decl.label, decl.key)
+            };
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            let cidx = d.declare_cluster(&key, &label, "partition", parent.as_deref(), line);
+            d.clusters[cidx]
+                .body
+                .insert("plantuml_kind".to_string(), Attr::str("partition"));
+            if bs.opens {
+                frames.push(ActFrame::Partition {
+                    cluster_idx: cidx,
+                    open_line: line.no,
+                    open_col: line.col(),
+                });
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with(':') {
+            let start_line = line.clone();
+            let mut text = t[1..].to_string();
+            let mut j = i + 1;
+            let complete_inline = if let Some(pos) = text.rfind(';')
+                && text[pos + 1..].trim().is_empty()
+            {
+                text.truncate(pos);
+                true
+            } else {
+                false
+            };
+            if !complete_inline {
+                loop {
+                    if j >= src.lines.len() {
+                        return Err(pos_err(
+                            start_line.no,
+                            start_line.col(),
+                            "unterminated activity action (expected ';')",
+                        ));
+                    }
+                    let add = src.lines[j].trimmed();
+                    if let Some(pos) = add.rfind(';')
+                        && add[pos + 1..].trim().is_empty()
+                    {
+                        text.push('\n');
+                        text.push_str(add[..pos].trim_end());
+                        j += 1;
+                        break;
+                    }
+                    text.push('\n');
+                    text.push_str(add);
+                    j += 1;
+                }
+            }
+            let label = text.trim().to_string();
+            let key = format!("__action_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            let idx = add_activity_node(d, &key, &label, "action", line, parent.as_deref());
+            d.nodes[idx]
+                .body
+                .insert("text".to_string(), Attr::str(label.clone()));
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            i = j;
+            continue;
+        }
+        if (t.contains("-->") || t.contains("->")) && !t.starts_with(':') {
+            let (head, label) = split_label_quoted(t);
+            if let Some((start, end)) = find_arrow_span(&head) {
+                let left_side = head[..start].trim();
+                let right_side = head[end..].trim();
+                if !left_side.is_empty() && !right_side.is_empty() {
+                    let left_key =
+                        legacy_activity_node(d, left_side, line, false, &frames, &swimlane);
+                    let right_key =
+                        legacy_activity_node(d, right_side, line, true, &frames, &swimlane);
+                    add_activity_edge(d, &left_key, &right_key, label.as_deref(), line);
+                    current = Some(right_key);
+                    pending = None;
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+        if t.starts_with('"') && t.ends_with('"') && t.len() >= 2 {
+            let label = unquote(t);
+            let key = format!("__legacy_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            add_activity_node(d, &key, &label, "action", line, parent.as_deref());
+            d.register_alias(&label, &key);
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            i += 1;
+            continue;
+        }
+        if t.starts_with("-->") || t.starts_with("->") {
+            let rest = t.trim_start_matches('-').trim_start_matches('>').trim();
+            let (head, _) = split_label_quoted(rest);
+            let label = unquote(head.trim());
+            if label.is_empty() {
+                i += 1;
+                continue;
+            }
+            let key = d.resolve_key(&label);
+            if !d.node_index.contains_key(&key) {
+                let parent = current_activity_parent(d, &frames, &swimlane);
+                add_activity_node(d, &key, &label, "action", line, parent.as_deref());
+                d.register_alias(&label, &key);
+            }
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            i += 1;
+            continue;
+        }
+        return Err(line_err(
+            line,
+            format!("unexpected line in activity diagram: {t}"),
+        ));
+    }
+    if let Some(frame) = frames.last() {
+        let (open_line, open_col, what) = match frame {
+            ActFrame::Partition {
+                open_line,
+                open_col,
+                ..
+            } => (*open_line, *open_col, "partition"),
+            ActFrame::If {
+                open_line,
+                open_col,
+                ..
+            } => (*open_line, *open_col, "if"),
+            ActFrame::While {
+                open_line,
+                open_col,
+                ..
+            } => (*open_line, *open_col, "while"),
+            ActFrame::Fork {
+                open_line,
+                open_col,
+                is_split,
+                ..
+            } => (
+                *open_line,
+                *open_col,
+                if *is_split { "split" } else { "fork" },
+            ),
+        };
+        return Err(pos_err(
+            open_line,
+            open_col,
+            format!("unterminated {what} block in activity diagram"),
+        ));
+    }
+    Ok(())
+}
+
+struct StateFrame {
+    cluster_key: String,
+    open_line: u32,
+    open_col: u32,
+}
+
+fn add_state_special_node(
+    d: &mut Diagram,
+    key: &str,
+    kind: &str,
+    line: &Line,
+    parent: Option<&str>,
+) -> String {
+    let key = d.resolve_key(key);
+    if !d.node_index.contains_key(&key) {
+        let idx = d.declare_node(&key, "*", "state", Some("circle"), line);
+        d.node_parent(idx, parent);
+        let st = ensure_dict_attr(&mut d.nodes[idx].semantic, "state");
+        st.insert("kind".to_string(), Attr::str(kind));
+    }
+    key
+}
+
+fn parse_state(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let mut frames: Vec<StateFrame> = Vec::new();
+    let mut i = 0usize;
+    let mut special_counter = 0usize;
+    while i < src.lines.len() {
+        let line = &src.lines[i];
+        let t = line.trimmed();
+        if t.is_empty() {
+            i += 1;
+            continue;
+        }
+        if t == "}" {
+            if frames.pop().is_none() {
+                return Err(line_err(line, "unmatched '}' in state diagram"));
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(note) = parse_note_command(&src.lines, &mut i)? {
+            let parent = frames.last().map(|f| f.cluster_key.as_str());
+            add_note_node(d, note, parent, line, "state_note");
+            continue;
+        }
+        let parent_cluster = frames.last().map(|f| f.cluster_key.clone());
+        let scope = parent_cluster
+            .clone()
+            .unwrap_or_else(|| "__root__".to_string());
+        if let Some(rest0) = strip_keyword(t, "state") {
+            let bs = split_brace_block(t);
+            let header = bs.header.as_str();
+            let rest = strip_keyword(header, "state").unwrap_or(rest0).trim();
+            if rest.is_empty() {
+                return Err(line_err(line, "missing state name"));
+            }
+            let (decl_part, description) = split_label_quoted(rest);
+            let decl = parse_decl(&decl_part, line)?;
+            let stereo = decl
+                .stereotype
+                .clone()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let state_kind = if stereo.contains("choice") {
+                "choice"
+            } else if stereo.contains("fork") {
+                "fork"
+            } else if stereo.contains("join") {
+                "join"
+            } else if stereo.contains("history") {
+                "history"
+            } else if stereo.contains("end") {
+                "end"
+            } else if bs.opens {
+                "composite"
+            } else {
+                "state"
+            };
+            let shape = match state_kind {
+                "choice" => "diamond",
+                "fork" | "join" => "bar",
+                "end" => "circle",
+                "history" => "circle",
+                _ => "roundRect",
+            };
+            let idx = d.declare_node(&decl.key, &decl.label, "state", Some(shape), line);
+            d.node_parent(idx, parent_cluster.as_deref());
+            if decl.label != decl.key {
+                d.register_alias(&decl.label, &decl.key);
+            }
+            if let Some(stereo) = &decl.stereotype {
+                d.nodes[idx]
+                    .body
+                    .insert("stereotype".to_string(), Attr::str(stereo.clone()));
+            }
+            if let Some(color) = &decl.color {
+                d.nodes[idx]
+                    .body
+                    .insert("color".to_string(), Attr::str(color.clone()));
+                d.nodes[idx].style = Some(style_for_color(color));
+            }
+            {
+                let st = ensure_dict_attr(&mut d.nodes[idx].semantic, "state");
+                st.insert("kind".to_string(), Attr::str(state_kind));
+                if let Some(stereo) = &decl.stereotype {
+                    st.insert("stereotype".to_string(), Attr::str(stereo.clone()));
+                }
+                if let Some(desc) = &description {
+                    st.insert("description".to_string(), Attr::str(desc.clone()));
+                    d.nodes[idx]
+                        .body
+                        .insert("description".to_string(), Attr::str(desc.clone()));
+                }
+            }
+            if bs.opens {
+                let cidx = d.declare_cluster(
+                    &decl.key,
+                    &decl.label,
+                    "state",
+                    parent_cluster.as_deref(),
+                    line,
+                );
+                d.clusters[cidx]
+                    .body
+                    .insert("plantuml_kind".to_string(), Attr::str("state"));
+                if let Some(stereo) = &decl.stereotype {
+                    d.clusters[cidx]
+                        .body
+                        .insert("stereotype".to_string(), Attr::str(stereo.clone()));
+                }
+                if let Some(color) = &decl.color {
+                    d.clusters[cidx].style = Some(style_for_color(color));
+                }
+                d.nodes[idx]
+                    .body
+                    .insert("composite".to_string(), Attr::bool(true));
+                frames.push(StateFrame {
+                    cluster_key: decl.key,
+                    open_line: line.no,
+                    open_col: line.col(),
+                });
+            }
+            i += 1;
+            continue;
+        }
+        if t == "--" || t == "---" || t == "||" {
+            let mut payload = BTreeMap::new();
+            payload.insert("diagram_kind".to_string(), Attr::str("state"));
+            payload.insert("separator".to_string(), Attr::str(t.to_string()));
+            payload.insert("line".to_string(), Attr::int(line.no as i64));
+            d.extensions.push(ExtensionRec {
+                kind: "plantuml.state.concurrent".to_string(),
+                payload,
+                line: line.no,
+                col: line.col(),
+            });
+            i += 1;
+            continue;
+        }
+        if let Some(rel) = split_relation(t) {
+            let from_key = if rel.from == "[*]" {
+                special_counter += 1;
+                let key = format!("__start_{scope}_{special_counter}");
+                add_state_special_node(d, &key, "initial", line, parent_cluster.as_deref())
+            } else {
+                d.endpoint_node(&rel.from, "state", line)
+            };
+            let to_key = if rel.to == "[*]" {
+                special_counter += 1;
+                let key = format!("__end_{scope}_{special_counter}");
+                add_state_special_node(d, &key, "final", line, parent_cluster.as_deref())
+            } else {
+                d.endpoint_node(&rel.to, "state", line)
+            };
+            let label = rel.label.clone();
+            d.add_edge(from_key, to_key, label.clone(), None, "transition", line);
+            if let Some(edge) = d.edges.last_mut() {
+                let mut st = BTreeMap::new();
+                st.insert("kind".to_string(), Attr::str("transition"));
+                if let Some(l) = &label {
+                    st.insert("guard".to_string(), Attr::str(l.clone()));
+                }
+                edge.semantic.insert("state".to_string(), Attr::Dict(st));
+                edge.body
+                    .insert("arrow".to_string(), Attr::str(rel.arrow.clone()));
+                if rel.reversed {
+                    edge.body.insert("reversed".to_string(), Attr::bool(true));
+                }
+            }
+            i += 1;
+            continue;
+        }
+        return Err(line_err(
+            line,
+            format!("unexpected line in state diagram: {t}"),
+        ));
+    }
+    if let Some(frame) = frames.last() {
+        return Err(pos_err(
+            frame.open_line,
+            frame.open_col,
+            format!("unterminated state block '{}'", frame.cluster_key),
+        ));
+    }
+    Ok(())
+}
+
+struct ClusterFrame {
+    cluster_key: String,
+    open_line: u32,
+    open_col: u32,
+    what: String,
+}
+
+fn parse_component(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let mut frames: Vec<ClusterFrame> = Vec::new();
+    let mut i = 0usize;
+    while i < src.lines.len() {
+        let line = &src.lines[i];
+        let t = line.trimmed();
+        if t.is_empty() {
+            i += 1;
+            continue;
+        }
+        if t == "}" {
+            if frames.pop().is_none() {
+                return Err(line_err(
+                    line,
+                    "unmatched '}' in component/deployment diagram",
+                ));
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(note) = parse_note_command(&src.lines, &mut i)? {
+            let parent = frames.last().map(|f| f.cluster_key.as_str());
+            add_note_node(d, note, parent, line, "component_note");
+            continue;
+        }
+        let parent_cluster = frames.last().map(|f| f.cluster_key.clone());
+        let bs = split_brace_block(t);
+        let header = bs.header.as_str();
+        let mut declaration_handled = false;
+        if let Some(rest) = strip_keyword(header, "()") {
+            declaration_handled = true;
+            let decl = parse_decl(rest, line)?;
+            let idx = d.declare_node(&decl.key, &decl.label, "interface", Some("circle"), line);
+            d.node_parent(idx, parent_cluster.as_deref());
+            if decl.label != decl.key {
+                d.register_alias(&decl.label, &decl.key);
+            }
+            d.nodes[idx]
+                .body
+                .insert("uml_kind".to_string(), Attr::str("interface"));
+            if let Some(stereo) = &decl.stereotype {
+                d.nodes[idx]
+                    .body
+                    .insert("stereotype".to_string(), Attr::str(stereo.clone()));
+            }
+            if let Some(color) = &decl.color {
+                d.nodes[idx]
+                    .body
+                    .insert("color".to_string(), Attr::str(color.clone()));
+                d.nodes[idx].style = Some(style_for_color(color));
+            }
+        }
+        if !declaration_handled && (header.starts_with("()") || header.starts_with("( )")) {
+            let rest = header
+                .trim_start_matches('(')
+                .trim_start()
+                .trim_start_matches(')')
+                .trim();
+            if rest.is_empty() {
+                return Err(line_err(line, "missing interface name"));
+            }
+            declaration_handled = true;
+            let decl = parse_decl(rest, line)?;
+            let idx = d.declare_node(&decl.key, &decl.label, "interface", Some("circle"), line);
+            d.node_parent(idx, parent_cluster.as_deref());
+            if decl.label != decl.key {
+                d.register_alias(&decl.label, &decl.key);
+            }
+            d.nodes[idx]
+                .body
+                .insert("uml_kind".to_string(), Attr::str("interface"));
+        }
+        if !declaration_handled {
+            for kw in [
+                "component",
+                "node",
+                "database",
+                "folder",
+                "frame",
+                "artifact",
+                "agent",
+                "queue",
+                "stack",
+                "cloud",
+                "rectangle",
+                "storage",
+                "file",
+                "card",
+                "circle",
+                "port",
+                "collections",
+                "interface",
+            ] {
+                if let Some(rest) = strip_keyword(header, kw) {
+                    declaration_handled = true;
+                    let decl = parse_decl(rest, line)?;
+                    let shape = match kw {
+                        "component" => "component",
+                        "node" => "box3d",
+                        "database" => "cylinder",
+                        "folder" => "folder",
+                        "queue" => "queue",
+                        "cloud" => "cloud",
+                        "interface" => "circle",
+                        "artifact" => "artifact",
+                        "agent" => "actor",
+                        _ => "rect",
+                    };
+                    let idx = d.declare_node(&decl.key, &decl.label, kw, Some(shape), line);
+                    d.node_parent(idx, parent_cluster.as_deref());
+                    if decl.label != decl.key {
+                        d.register_alias(&decl.label, &decl.key);
+                    }
+                    d.nodes[idx]
+                        .body
+                        .insert("uml_kind".to_string(), Attr::str(kw));
+                    if let Some(stereo) = &decl.stereotype {
+                        d.nodes[idx]
+                            .body
+                            .insert("stereotype".to_string(), Attr::str(stereo.clone()));
+                    }
+                    if let Some(color) = &decl.color {
+                        d.nodes[idx]
+                            .body
+                            .insert("color".to_string(), Attr::str(color.clone()));
+                        d.nodes[idx].style = Some(style_for_color(color));
+                    }
+                    if bs.opens {
+                        let cidx = d.declare_cluster(
+                            &decl.key,
+                            &decl.label,
+                            kw,
+                            parent_cluster.as_deref(),
+                            line,
+                        );
+                        d.clusters[cidx]
+                            .body
+                            .insert("plantuml_kind".to_string(), Attr::str(kw));
+                        if let Some(color) = &decl.color {
+                            d.clusters[cidx].style = Some(style_for_color(color));
+                        }
+                        d.nodes[idx]
+                            .body
+                            .insert("composite".to_string(), Attr::bool(true));
+                        frames.push(ClusterFrame {
+                            cluster_key: decl.key,
+                            open_line: line.no,
+                            open_col: line.col(),
+                            what: format!("{kw} block"),
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+        if declaration_handled {
+            i += 1;
+            continue;
+        }
+        if let Some(rel) = split_relation(t) {
+            let from = d.endpoint_node(&rel.from, "component", line);
+            let to = d.endpoint_node(&rel.to, "component", line);
+            let relation = relation_kind_for_arrow(&rel.arrow);
+            let edge_kind = relation_edge_kind(&rel.arrow);
+            d.add_edge(from, to, rel.label.clone(), Some(relation), edge_kind, line);
+            if let Some(edge) = d.edges.last_mut() {
+                edge.body
+                    .insert("arrow".to_string(), Attr::str(rel.arrow.clone()));
+                if let Some(m) = &rel.from_mult {
+                    edge.body
+                        .insert("source_multiplicity".to_string(), Attr::str(m.clone()));
+                }
+                if let Some(m) = &rel.to_mult {
+                    edge.body
+                        .insert("target_multiplicity".to_string(), Attr::str(m.clone()));
+                }
+                if rel.reversed {
+                    edge.body.insert("reversed".to_string(), Attr::bool(true));
+                }
+            }
+            i += 1;
+            continue;
+        }
+        return Err(line_err(
+            line,
+            format!("unexpected line in component/deployment diagram: {t}"),
+        ));
+    }
+    if let Some(frame) = frames.last() {
+        return Err(pos_err(
+            frame.open_line,
+            frame.open_col,
+            format!("unterminated {}", frame.what),
+        ));
+    }
+    Ok(())
+}
+
+struct UseCaseFrame {
+    cluster_key: String,
+    open_line: u32,
+    open_col: u32,
+    what: String,
+}
+
+fn parse_alias_suffix(rest: &str) -> Option<String> {
+    let trimmed = rest.trim();
+    if let Some(after) = strip_keyword(trimmed, "as") {
+        let tok = tokenize_quoted(after).into_iter().next()?;
+        return Some(unquote(&tok));
+    }
+    None
+}
+
+fn parse_usecase(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let mut frames: Vec<UseCaseFrame> = Vec::new();
+    let mut i = 0usize;
+    while i < src.lines.len() {
+        let line = &src.lines[i];
+        let t = line.trimmed();
+        if t.is_empty() {
+            i += 1;
+            continue;
+        }
+        if t == "}" {
+            if frames.pop().is_none() {
+                return Err(line_err(line, "unmatched '}' in usecase diagram"));
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(note) = parse_note_command(&src.lines, &mut i)? {
+            let parent = frames.last().map(|f| f.cluster_key.as_str());
+            add_note_node(d, note, parent, line, "usecase_note");
+            continue;
+        }
+        if let Some(rel) = split_relation(t) {
+            let from = d.endpoint_node(&rel.from, "usecase", line);
+            let to = d.endpoint_node(&rel.to, "usecase", line);
+            let mut relation = relation_kind_for_arrow(&rel.arrow).to_string();
+            if let Some(label) = &rel.label {
+                let low = label.to_ascii_lowercase();
+                if low.contains("include") {
+                    relation = "include".to_string();
+                } else if low.contains("extend") {
+                    relation = "extend".to_string();
+                }
+            }
+            let edge_kind = relation_edge_kind(&rel.arrow);
+            d.add_edge(
+                from,
+                to,
+                rel.label.clone(),
+                Some(&relation),
+                edge_kind,
+                line,
+            );
+            if let Some(edge) = d.edges.last_mut() {
+                edge.body
+                    .insert("arrow".to_string(), Attr::str(rel.arrow.clone()));
+                if rel.reversed {
+                    edge.body.insert("reversed".to_string(), Attr::bool(true));
+                }
+            }
+            i += 1;
+            continue;
+        }
+        let parent_cluster = frames.last().map(|f| f.cluster_key.clone());
+        let bs = split_brace_block(t);
+        let header = bs.header.as_str();
+        let mut handled = false;
+        if let Some(rest) = strip_keyword(header, "actor") {
+            handled = true;
+            let decl = parse_decl(rest, line)?;
+            let idx = d.declare_node(&decl.key, &decl.label, "actor", Some("actor"), line);
+            d.node_parent(idx, parent_cluster.as_deref());
+            if decl.label != decl.key {
+                d.register_alias(&decl.label, &decl.key);
+            }
+            d.nodes[idx]
+                .body
+                .insert("uml_kind".to_string(), Attr::str("actor"));
+            if let Some(color) = &decl.color {
+                d.nodes[idx].style = Some(style_for_color(color));
+            }
+        }
+        if !handled && let Some(rest) = strip_keyword(header, "usecase") {
+            handled = true;
+            let decl = parse_decl(rest, line)?;
+            let idx = d.declare_node(&decl.key, &decl.label, "usecase", Some("ellipse"), line);
+            d.node_parent(idx, parent_cluster.as_deref());
+            if decl.label != decl.key {
+                d.register_alias(&decl.label, &decl.key);
+            }
+            d.nodes[idx]
+                .body
+                .insert("uml_kind".to_string(), Attr::str("usecase"));
+            if let Some(color) = &decl.color {
+                d.nodes[idx].style = Some(style_for_color(color));
+            }
+        }
+        if !handled && t.starts_with(':') && t.len() > 2 {
+            if let Some(close_rel) = t[1..].find(':') {
+                handled = true;
+                let label = t[1..1 + close_rel].trim().to_string();
+                let after = t[1 + close_rel + 1..].trim();
+                let alias = parse_alias_suffix(after);
+                let key = alias.unwrap_or_else(|| label.clone());
+                let idx = d.declare_node(&key, &label, "actor", Some("actor"), line);
+                d.node_parent(idx, parent_cluster.as_deref());
+                if key != label {
+                    d.register_alias(&label, &key);
+                }
+                d.nodes[idx]
+                    .body
+                    .insert("uml_kind".to_string(), Attr::str("actor"));
+            }
+        }
+        if !handled && t.starts_with('(') && !t.starts_with("()") {
+            if let Some(close) = t[1..].find(')') {
+                handled = true;
+                let raw_label = t[1..1 + close].trim().to_string();
+                let label = unquote(&raw_label);
+                let after = t[1 + close + 1..].trim();
+                let alias = parse_alias_suffix(after);
+                let key = alias.unwrap_or_else(|| label.clone());
+                let idx = d.declare_node(&key, &label, "usecase", Some("ellipse"), line);
+                d.node_parent(idx, parent_cluster.as_deref());
+                if key != label {
+                    d.register_alias(&label, &key);
+                }
+                d.nodes[idx]
+                    .body
+                    .insert("uml_kind".to_string(), Attr::str("usecase"));
+            }
+        }
+        if !handled {
+            for kw in ["rectangle", "package", "frame"] {
+                if let Some(rest) = strip_keyword(header, kw) {
+                    handled = true;
+                    let decl = parse_decl(rest, line)?;
+                    if decl.label != decl.key {
+                        d.register_alias(&decl.label, &decl.key);
+                    }
+                    let cidx = d.declare_cluster(
+                        &decl.key,
+                        &decl.label,
+                        kw,
+                        parent_cluster.as_deref(),
+                        line,
+                    );
+                    d.clusters[cidx]
+                        .body
+                        .insert("plantuml_kind".to_string(), Attr::str(kw));
+                    if let Some(color) = &decl.color {
+                        d.clusters[cidx].style = Some(style_for_color(color));
+                    }
+                    if bs.opens {
+                        frames.push(UseCaseFrame {
+                            cluster_key: decl.key,
+                            open_line: line.no,
+                            open_col: line.col(),
+                            what: format!("{kw} block"),
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+        if handled {
+            i += 1;
+            continue;
+        }
+        return Err(line_err(
+            line,
+            format!("unexpected line in usecase diagram: {t}"),
+        ));
+    }
+    if let Some(frame) = frames.last() {
+        return Err(pos_err(
+            frame.open_line,
+            frame.open_col,
+            format!("unterminated {}", frame.what),
+        ));
+    }
+    Ok(())
+}
+
+struct ObjectFrame {
+    node_idx: usize,
+    is_map: bool,
+    open_line: u32,
+    open_col: u32,
+}
+
+fn parse_object_field(d: &mut Diagram, node_idx: usize, text: &str, is_map: bool) {
+    let t = text.trim();
+    if t.is_empty() {
+        return;
+    }
+    let mut dict = BTreeMap::new();
+    dict.insert("raw".to_string(), Attr::str(t.to_string()));
+    if is_map {
+        if let Some((k, v)) = t.split_once("=>") {
+            dict.insert("kind".to_string(), Attr::str("entry"));
+            dict.insert("key".to_string(), Attr::str(unquote(k.trim())));
+            dict.insert("value".to_string(), Attr::str(unquote(v.trim())));
+        } else {
+            dict.insert("kind".to_string(), Attr::str("entry"));
+            dict.insert("value".to_string(), Attr::str(t.to_string()));
+        }
+    } else if let Some((k, v)) = t.split_once('=') {
+        dict.insert("kind".to_string(), Attr::str("field"));
+        dict.insert("name".to_string(), Attr::str(k.trim().to_string()));
+        dict.insert("value".to_string(), Attr::str(unquote(v.trim())));
+    } else {
+        dict.insert("kind".to_string(), Attr::str("field"));
+        dict.insert("name".to_string(), Attr::str(t.to_string()));
+    }
+    push_dict_array(d, node_idx, "member", dict);
+}
+
+fn parse_object(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let mut frames: Vec<ObjectFrame> = Vec::new();
+    let mut i = 0usize;
+    while i < src.lines.len() {
+        let line = &src.lines[i];
+        let t = line.trimmed();
+        if t.is_empty() {
+            i += 1;
+            continue;
+        }
+        if t == "}" {
+            if frames.pop().is_none() {
+                return Err(line_err(line, "unmatched '}' in object diagram"));
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(frame) = frames.last() {
+            let node_idx = frame.node_idx;
+            let is_map = frame.is_map;
+            if t.contains(';') {
+                for part in t.split(';') {
+                    parse_object_field(d, node_idx, part, is_map);
+                }
+            } else {
+                parse_object_field(d, node_idx, t, is_map);
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(note) = parse_note_command(&src.lines, &mut i)? {
+            add_note_node(d, note, None, line, "object_note");
+            continue;
+        }
+        if let Some(rel) = split_relation(t) {
+            let from = d.endpoint_node(&rel.from, "object", line);
+            let to = d.endpoint_node(&rel.to, "object", line);
+            let relation = relation_kind_for_arrow(&rel.arrow);
+            let edge_kind = relation_edge_kind(&rel.arrow);
+            d.add_edge(from, to, rel.label.clone(), Some(relation), edge_kind, line);
+            if let Some(edge) = d.edges.last_mut() {
+                edge.body
+                    .insert("arrow".to_string(), Attr::str(rel.arrow.clone()));
+                if let Some(m) = &rel.from_mult {
+                    edge.body
+                        .insert("source_multiplicity".to_string(), Attr::str(m.clone()));
+                }
+                if let Some(m) = &rel.to_mult {
+                    edge.body
+                        .insert("target_multiplicity".to_string(), Attr::str(m.clone()));
+                }
+                if rel.reversed {
+                    edge.body.insert("reversed".to_string(), Attr::bool(true));
+                }
+            }
+            i += 1;
+            continue;
+        }
+        let is_map = strip_keyword(t, "map").is_some();
+        let is_object = strip_keyword(t, "object").is_some();
+        if is_map || is_object {
+            let kw = if is_map { "map" } else { "object" };
+            let bs = split_brace_block(t);
+            let header = bs.header.as_str();
+            let rest = strip_keyword(header, kw).unwrap_or("").trim();
+            if rest.is_empty() {
+                return Err(line_err(line, format!("missing {kw} name")));
+            }
+            let decl = parse_decl(rest, line)?;
+            let idx = d.declare_node(&decl.key, &decl.label, kw, Some("rect"), line);
+            if decl.label != decl.key {
+                d.register_alias(&decl.label, &decl.key);
+            }
+            d.nodes[idx]
+                .body
+                .insert("uml_kind".to_string(), Attr::str(kw));
+            if let Some(stereo) = &decl.stereotype {
+                d.nodes[idx]
+                    .body
+                    .insert("stereotype".to_string(), Attr::str(stereo.clone()));
+            }
+            if let Some(color) = &decl.color {
+                d.nodes[idx]
+                    .body
+                    .insert("color".to_string(), Attr::str(color.clone()));
+                d.nodes[idx].style = Some(style_for_color(color));
+            }
+            if let Some(inline) = &bs.inline
+                && !inline.trim().is_empty()
+            {
+                parse_object_field(d, idx, inline, is_map);
+            }
+            if bs.opens {
+                frames.push(ObjectFrame {
+                    node_idx: idx,
+                    is_map,
+                    open_line: line.no,
+                    open_col: line.col(),
+                });
+            }
+            i += 1;
+            continue;
+        }
+        return Err(line_err(
+            line,
+            format!("unexpected line in object diagram: {t}"),
+        ));
+    }
+    if let Some(frame) = frames.last() {
+        return Err(pos_err(
+            frame.open_line,
+            frame.open_col,
+            format!("unterminated object block (expected '}}')"),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_archimate(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let mut i = 0usize;
+    while i < src.lines.len() {
+        let line = &src.lines[i];
+        let t = line.trimmed();
+        if t.is_empty() {
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = strip_keyword(t, "archimate") {
+            let decl = parse_decl(rest, line)?;
+            let shape = if decl
+                .stereotype
+                .as_deref()
+                .map(|s| s.to_ascii_lowercase().contains("actor"))
+                .unwrap_or(false)
+            {
+                "actor"
+            } else {
+                "rect"
+            };
+            let idx = d.declare_node(&decl.key, &decl.label, "archimate", Some(shape), line);
+            if decl.label != decl.key {
+                d.register_alias(&decl.label, &decl.key);
+            }
+            d.nodes[idx]
+                .body
+                .insert("uml_kind".to_string(), Attr::str("archimate"));
+            let layer = decl
+                .color
+                .as_deref()
+                .map(|c| c.trim_start_matches('#').to_string());
+            if let Some(color) = &decl.color {
+                d.nodes[idx]
+                    .body
+                    .insert("color".to_string(), Attr::str(color.clone()));
+                d.nodes[idx].style = Some(style_for_color(color));
+            }
+            let mut arch = BTreeMap::new();
+            arch.insert("kind".to_string(), Attr::str("archimate"));
+            if let Some(layer) = &layer {
+                arch.insert("layer".to_string(), Attr::str(layer.clone()));
+            }
+            if let Some(stereo) = &decl.stereotype {
+                arch.insert("stereotype".to_string(), Attr::str(stereo.clone()));
+                d.nodes[idx]
+                    .body
+                    .insert("stereotype".to_string(), Attr::str(stereo.clone()));
+            }
+            d.nodes[idx]
+                .semantic
+                .insert("architecture".to_string(), Attr::Dict(arch));
+            i += 1;
+            continue;
+        }
+        if let Some(rel) = split_relation(t) {
+            let from = d.endpoint_node(&rel.from, "archimate", line);
+            let to = d.endpoint_node(&rel.to, "archimate", line);
+            let relation = relation_kind_for_arrow(&rel.arrow);
+            let edge_kind = relation_edge_kind(&rel.arrow);
+            d.add_edge(from, to, rel.label.clone(), Some(relation), edge_kind, line);
+            if let Some(edge) = d.edges.last_mut() {
+                edge.body
+                    .insert("arrow".to_string(), Attr::str(rel.arrow.clone()));
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(note) = parse_note_command(&src.lines, &mut i)? {
+            add_note_node(d, note, None, line, "archimate_note");
+            continue;
+        }
+        return Err(line_err(
+            line,
+            format!("unexpected line in archimate diagram: {t}"),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_erd_field(text: &str) -> BTreeMap<String, Attr> {
+    let raw = text.trim();
+    let mut dict = BTreeMap::new();
+    dict.insert("raw".to_string(), Attr::str(raw.to_string()));
+    let mut cleaned = raw.to_string();
+    if let Some(a) = cleaned.find("<<")
+        && let Some(b_rel) = cleaned[a + 2..].find(">>")
+    {
+        let b = a + 2 + b_rel;
+        dict.insert(
+            "stereotype".to_string(),
+            Attr::str(cleaned[a + 2..b].trim().to_string()),
+        );
+        cleaned = format!("{}{}", &cleaned[..a], &cleaned[b + 2..]);
+        cleaned = cleaned.trim().to_string();
+    }
+    let mut before = cleaned.clone();
+    if let Some((left, right)) = before.clone().split_once(':') {
+        before = left.trim().to_string();
+        let ty = right.trim().to_string();
+        if !ty.is_empty() {
+            dict.insert("type".to_string(), Attr::str(ty));
+        }
+    }
+    let mut name = before.trim().to_string();
+    if let Some((left, right)) = before.split_once(" as ") {
+        dict.insert("label".to_string(), Attr::str(unquote(left.trim())));
+        name = unquote(right.trim());
+    } else {
+        name = unquote(&name);
+    }
+    let mut is_key = false;
+    if name.starts_with('*') {
+        is_key = true;
+        name = name[1..].trim().to_string();
+    }
+    if name.starts_with('+') {
+        name = name[1..].trim().to_string();
+    }
+    if name.starts_with('-') || name.starts_with('#') || name.starts_with('~') {
+        name = name[1..].trim().to_string();
+    }
+    if let Some((l, r)) = name.split_once(" as ") {
+        dict.insert("label".to_string(), Attr::str(unquote(l.trim())));
+        name = unquote(r.trim());
+    }
+    if is_key {
+        dict.insert("key".to_string(), Attr::bool(true));
+    }
+    dict.insert("name".to_string(), Attr::str(name));
+    dict
+}
+
+struct ChenFrame {
+    node_idx: usize,
+    fields: Vec<Attr>,
+    nested: Vec<(BTreeMap<String, Attr>, Vec<Attr>)>,
+    open_line: u32,
+    open_col: u32,
+    what: String,
+}
+
+fn chen_finalize(d: &mut Diagram, frame: ChenFrame) {
+    let entry = ensure_dict_attr(&mut d.nodes[frame.node_idx].semantic, "entity");
+    entry.insert("fields".to_string(), Attr::Array(frame.fields));
+}
+
+fn split_chen_link(line: &str) -> Option<(String, String, String, String)> {
+    let tokens = tokenize_quoted(line);
+    if tokens.len() < 3 {
+        return None;
+    }
+    for idx in 1..tokens.len() - 1 {
+        let tok = &tokens[idx];
+        if tok.starts_with('"') {
+            continue;
+        }
+        let is_op = (tok.contains('-') || tok.contains('='))
+            && tok.len() >= 3
+            && !tok.chars().all(|c| c.is_ascii_alphabetic());
+        if is_op {
+            let left = tokens[..idx].join(" ");
+            let right = tokens[idx + 1].clone();
+            let extra = if idx + 2 < tokens.len() {
+                tokens[idx + 2..].join(" ")
+            } else {
+                String::new()
+            };
+            return Some((unquote(&left), tok.clone(), unquote(&right), extra));
+        }
+    }
+    None
+}
+
+fn parse_erd_chen(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let mut frames: Vec<ChenFrame> = Vec::new();
+    let mut i = 0usize;
+    while i < src.lines.len() {
+        let line = &src.lines[i];
+        let t = line.trimmed();
+        if t.is_empty() {
+            i += 1;
+            continue;
+        }
+        if t == "}" {
+            let Some(frame) = frames.last_mut() else {
+                return Err(line_err(line, "unmatched '}' in ER diagram"));
+            };
+            if let Some((mut field, children)) = frame.nested.pop() {
+                field.insert("children".to_string(), Attr::Array(children));
+                if let Some((_, parent_children)) = frame.nested.last_mut() {
+                    parent_children.push(Attr::Dict(field));
+                } else {
+                    frame.fields.push(Attr::Dict(field));
+                }
+            } else {
+                let frame = frames.pop().unwrap();
+                chen_finalize(d, frame);
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(frame) = frames.last_mut() {
+            if t.ends_with('{') {
+                let header = t[..t.len() - 1].trim();
+                let field = parse_erd_field(header);
+                frame.nested.push((field, Vec::new()));
+            } else {
+                let field = parse_erd_field(t);
+                if let Some((_, children)) = frame.nested.last_mut() {
+                    children.push(Attr::Dict(field));
+                } else {
+                    frame.fields.push(Attr::Dict(field));
+                }
+            }
+            i += 1;
+            continue;
+        }
+        let bs = split_brace_block(t);
+        let header = bs.header.as_str();
+        if let Some(rest) =
+            strip_keyword(header, "entity").or_else(|| strip_keyword(header, "relationship"))
+        {
+            let is_rel = strip_keyword(header, "relationship").is_some();
+            let kw = if is_rel { "relationship" } else { "entity" };
+            let decl = parse_decl(rest, line)?;
+            let shape = if is_rel { "diamond" } else { "rect" };
+            let element_kind = if is_rel { "relation" } else { "entity" };
+            let idx = d.declare_node(&decl.key, &decl.label, element_kind, Some(shape), line);
+            if decl.label != decl.key {
+                d.register_alias(&decl.label, &decl.key);
+            }
+            d.nodes[idx]
+                .body
+                .insert("uml_kind".to_string(), Attr::str(kw));
+            d.nodes[idx]
+                .body
+                .insert("erd_flavor".to_string(), Attr::str("chen"));
+            if let Some(stereo) = &decl.stereotype {
+                d.nodes[idx]
+                    .body
+                    .insert("stereotype".to_string(), Attr::str(stereo.clone()));
+            }
+            if let Some(color) = &decl.color {
+                d.nodes[idx]
+                    .body
+                    .insert("color".to_string(), Attr::str(color.clone()));
+                d.nodes[idx].style = Some(style_for_color(color));
+            }
+            {
+                let ent = ensure_dict_attr(&mut d.nodes[idx].semantic, "entity");
+                ent.insert("kind".to_string(), Attr::str(kw));
+                ent.insert("fields".to_string(), Attr::Array(Vec::new()));
+                if let Some(stereo) = &decl.stereotype {
+                    ent.insert("stereotype".to_string(), Attr::str(stereo.clone()));
+                }
+            }
+            if bs.opens {
+                frames.push(ChenFrame {
+                    node_idx: idx,
+                    fields: Vec::new(),
+                    nested: Vec::new(),
+                    open_line: line.no,
+                    open_col: line.col(),
+                    what: kw.to_string(),
+                });
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(note) = parse_note_command(&src.lines, &mut i)? {
+            add_note_node(d, note, None, line, "erd_note");
+            continue;
+        }
+        if let Some((left, op, right, extra)) = split_chen_link(t) {
+            let from = d.endpoint_node(&left, "entity", line);
+            let to = d.endpoint_node(&right, "entity", line);
+            let edge_kind = if op.contains('>') || op.contains('<') {
+                "directed"
+            } else {
+                "undirected"
+            };
+            d.add_edge(from, to, None, Some("association"), edge_kind, line);
+            if let Some(edge) = d.edges.last_mut() {
+                edge.body
+                    .insert("chen_operator".to_string(), Attr::str(op.clone()));
+                edge.body
+                    .insert("erd_flavor".to_string(), Attr::str("chen"));
+                let card: String = op.trim_matches('-').trim_matches('=').to_string();
+                if !card.is_empty() {
+                    edge.body.insert("cardinality".to_string(), Attr::str(card));
+                }
+                if !extra.is_empty() {
+                    edge.body.insert("connected".to_string(), Attr::str(extra));
+                }
+            }
+            i += 1;
+            continue;
+        }
+        return Err(line_err(
+            line,
+            format!("unexpected line in Chen ER diagram: {t}"),
+        ));
+    }
+    if let Some(frame) = frames.last() {
+        return Err(pos_err(
+            frame.open_line,
+            frame.open_col,
+            format!("unterminated {} block in ER diagram", frame.what),
+        ));
+    }
+    Ok(())
+}
+
+struct ErdFrame {
+    node_idx: usize,
+    fields: Vec<Attr>,
+    open_line: u32,
+    open_col: u32,
+}
+
+fn split_crowfoot(head: &str) -> Option<(String, String, String)> {
+    let mut in_quote = false;
+    let mut escaped = false;
+    let bytes = head.as_bytes();
+    for (i, ch) in head.char_indices() {
+        if in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_quote = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_quote = true;
+            continue;
+        }
+        if (ch == '-' || ch == '.') && i + 1 < bytes.len() && bytes[i + 1] == ch as u8 {
+            let mut start = i;
+            while start > 0 {
+                let prev = head[..start].chars().last().unwrap();
+                if matches!(prev, '|' | 'o' | '}' | '{') {
+                    start -= prev.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let mut end = i + 2;
+            while end < head.len() {
+                let next = head[end..].chars().next().unwrap();
+                if matches!(next, '|' | 'o' | '}' | '{') {
+                    end += next.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let left = head[..start].trim();
+            let right = head[end..].trim();
+            if !left.is_empty() && !right.is_empty() {
+                return Some((
+                    left.to_string(),
+                    head[start..end].to_string(),
+                    right.to_string(),
+                ));
+            }
+        }
+    }
+    None
+}
+
+fn parse_erd(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let mut frames: Vec<ErdFrame> = Vec::new();
+    let mut i = 0usize;
+    while i < src.lines.len() {
+        let line = &src.lines[i];
+        let t = line.trimmed();
+        if t.is_empty() {
+            i += 1;
+            continue;
+        }
+        if t == "}" {
+            let Some(frame) = frames.pop() else {
+                return Err(line_err(line, "unmatched '}' in ER diagram"));
+            };
+            let ent = ensure_dict_attr(&mut d.nodes[frame.node_idx].semantic, "entity");
+            ent.insert("fields".to_string(), Attr::Array(frame.fields));
+            i += 1;
+            continue;
+        }
+        if let Some(frame) = frames.last_mut() {
+            let field = parse_erd_field(t);
+            frame.fields.push(Attr::Dict(field));
+            i += 1;
+            continue;
+        }
+        if let Some(note) = parse_note_command(&src.lines, &mut i)? {
+            add_note_node(d, note, None, line, "erd_note");
+            continue;
+        }
+        let bs = split_brace_block(t);
+        let header = bs.header.as_str();
+        if let Some(rest) = strip_keyword(header, "entity") {
+            let decl = parse_decl(rest, line)?;
+            let idx = d.declare_node(&decl.key, &decl.label, "entity", Some("rect"), line);
+            if decl.label != decl.key {
+                d.register_alias(&decl.label, &decl.key);
+            }
+            d.nodes[idx]
+                .body
+                .insert("uml_kind".to_string(), Attr::str("entity"));
+            d.nodes[idx]
+                .body
+                .insert("erd_flavor".to_string(), Attr::str("crowfoot"));
+            if let Some(stereo) = &decl.stereotype {
+                d.nodes[idx]
+                    .body
+                    .insert("stereotype".to_string(), Attr::str(stereo.clone()));
+            }
+            if let Some(color) = &decl.color {
+                d.nodes[idx].style = Some(style_for_color(color));
+            }
+            {
+                let ent = ensure_dict_attr(&mut d.nodes[idx].semantic, "entity");
+                ent.insert("kind".to_string(), Attr::str("entity"));
+                ent.insert("fields".to_string(), Attr::Array(Vec::new()));
+                if let Some(stereo) = &decl.stereotype {
+                    ent.insert("stereotype".to_string(), Attr::str(stereo.clone()));
+                }
+            }
+            let mut fields = Vec::new();
+            if let Some(inline) = &bs.inline
+                && !inline.trim().is_empty()
+            {
+                for part in inline.split(';') {
+                    if !part.trim().is_empty() {
+                        fields.push(Attr::Dict(parse_erd_field(part)));
+                    }
+                }
+            }
+            if bs.opens {
+                frames.push(ErdFrame {
+                    node_idx: idx,
+                    fields,
+                    open_line: line.no,
+                    open_col: line.col(),
+                });
+            } else if !fields.is_empty() {
+                let ent = ensure_dict_attr(&mut d.nodes[idx].semantic, "entity");
+                ent.insert("fields".to_string(), Attr::Array(fields));
+            }
+            i += 1;
+            continue;
+        }
+        let (head, label) = split_label_quoted(t);
+        if let Some((left, op, right)) = split_crowfoot(&head) {
+            let left = normalize_endpoint(&left);
+            let right = normalize_endpoint(&right);
+            let from = d.endpoint_node(&left, "entity", line);
+            let to = d.endpoint_node(&right, "entity", line);
+            let marker = if let Some(pos) = op.find("--") {
+                pos
+            } else {
+                op.find("..").unwrap_or(0)
+            };
+            let card_left = op[..marker].to_string();
+            let card_right = op[marker + 2..].to_string();
+            let edge_kind = if op.contains('>') || op.contains('<') {
+                "directed"
+            } else {
+                "undirected"
+            };
+            d.add_edge(
+                from,
+                to,
+                label.clone(),
+                Some("association"),
+                edge_kind,
+                line,
+            );
+            if let Some(edge) = d.edges.last_mut() {
+                edge.body.insert("arrow".to_string(), Attr::str(op.clone()));
+                edge.body
+                    .insert("erd_flavor".to_string(), Attr::str("crowfoot"));
+                edge.body
+                    .insert("source_cardinality".to_string(), Attr::str(card_left));
+                edge.body
+                    .insert("target_cardinality".to_string(), Attr::str(card_right));
+                edge.body
+                    .insert("identifying".to_string(), Attr::bool(!op.contains('.')));
+            }
+            i += 1;
+            continue;
+        }
+        return Err(line_err(
+            line,
+            format!("unexpected line in ER diagram: {t}"),
+        ));
+    }
+    if let Some(frame) = frames.last() {
+        return Err(pos_err(
+            frame.open_line,
+            frame.open_col,
+            "unterminated entity block in ER diagram",
+        ));
+    }
+    Ok(())
+}
+
+fn split_csv_quoted(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quote = false;
+    let mut escaped = false;
+    for ch in s.chars() {
+        if in_quote {
+            cur.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_quote = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_quote = true;
+                cur.push(ch);
+            }
+            ',' => {
+                out.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+fn parse_number_list(s: &str, line: &Line) -> Result<Vec<Attr>, FrontendError> {
+    let mut out = Vec::new();
+    for part in split_csv_quoted(s) {
+        let cleaned = part.trim().trim_matches('"');
+        let value: f64 = cleaned.parse().map_err(|_| {
+            line_err(
+                line,
+                format!("invalid chart numeric value '{}'", part.trim()),
+            )
+        })?;
+        if !value.is_finite() {
+            return Err(line_err(line, "non-finite chart value"));
+        }
+        out.push(Attr::float(value));
+    }
+    Ok(out)
+}
+
+fn parse_chart(src: &Source, d: &mut Diagram, is_pie: bool) -> Result<(), FrontendError> {
+    let first_line = src.lines.first().map(|l| (l.no, l.col())).unwrap_or((1, 1));
+    if is_pie {
+        let mut categories = Vec::new();
+        let mut values = Vec::new();
+        let mut data = Vec::new();
+        for line in &src.lines {
+            let t = line.trimmed();
+            if t.is_empty() {
+                continue;
+            }
+            let (head, label) = split_label_quoted(t);
+            let Some(label) = label else {
+                return Err(line_err(line, "pie chart line requires ': value'"));
+            };
+            let value: f64 = label.trim().trim_matches('"').parse().map_err(|_| {
+                line_err(line, format!("invalid pie chart value '{}'", label.trim()))
+            })?;
+            if !value.is_finite() {
+                return Err(line_err(line, "non-finite pie chart value"));
+            }
+            let category = unquote(head.trim());
+            categories.push(Attr::str(category.clone()));
+            values.push(Attr::float(value));
+            let mut datum = BTreeMap::new();
+            datum.insert("label".to_string(), Attr::str(category));
+            datum.insert("value".to_string(), Attr::float(value));
+            data.push(Attr::Dict(datum));
+        }
+        let mut series_item = BTreeMap::new();
+        series_item.insert(
+            "name".to_string(),
+            Attr::str(src.title.clone().unwrap_or_else(|| "values".to_string())),
+        );
+        series_item.insert("values".to_string(), Attr::Array(values));
+        let mut chart = BTreeMap::new();
+        chart.insert("kind".to_string(), Attr::str("pie"));
+        chart.insert("categories".to_string(), Attr::Array(categories));
+        chart.insert(
+            "series".to_string(),
+            Attr::Array(vec![Attr::Dict(series_item)]),
+        );
+        chart.insert("data".to_string(), Attr::Array(data));
+        d.charts.push(ChartRec {
+            chart_kind: "pie".to_string(),
+            chart,
+            title: src.title.clone(),
+            style: None,
+            line: first_line.0,
+            col: first_line.1,
+        });
+        return Ok(());
+    }
+    let mut categories: Vec<Attr> = Vec::new();
+    let mut series: Vec<Attr> = Vec::new();
+    let mut kind = "chart".to_string();
+    let mut v_axes: Vec<Attr> = Vec::new();
+    for line in &src.lines {
+        let t = line.trimmed();
+        if t.is_empty() {
+            continue;
+        }
+        if let Some(rest) = strip_keyword(t, "h-axis") {
+            categories = split_csv_quoted(rest)
+                .into_iter()
+                .map(|s| Attr::str(unquote(&s)))
+                .collect();
+            continue;
+        }
+        if let Some(rest) = strip_keyword(t, "v-axis") {
+            v_axes.push(Attr::str(rest.trim().to_string()));
+            continue;
+        }
+        let mut matched = false;
+        for kw in ["bar", "line", "area", "plot"] {
+            if let Some(rest) = strip_keyword(t, kw) {
+                matched = true;
+                let (head, label) = split_label_quoted(rest);
+                let Some(label) = label else {
+                    return Err(line_err(line, "chart series requires ': values'"));
+                };
+                let name = unquote(head.trim());
+                let values = parse_number_list(&label, line)?;
+                let mut item = BTreeMap::new();
+                item.insert("name".to_string(), Attr::str(name));
+                item.insert("kind".to_string(), Attr::str(kw));
+                item.insert("values".to_string(), Attr::Array(values));
+                series.push(Attr::Dict(item));
+                if kw == "bar" {
+                    kind = "bar".to_string();
+                }
+                break;
+            }
+        }
+        if matched {
+            continue;
+        }
+        return Err(line_err(
+            line,
+            format!("unexpected line in chart diagram: {t}"),
+        ));
+    }
+    let mut chart = BTreeMap::new();
+    chart.insert("kind".to_string(), Attr::str(kind.clone()));
+    chart.insert("categories".to_string(), Attr::Array(categories));
+    chart.insert("series".to_string(), Attr::Array(series));
+    if !v_axes.is_empty() {
+        chart.insert("v_axis".to_string(), Attr::Array(v_axes));
+    }
+    d.charts.push(ChartRec {
+        chart_kind: kind,
+        chart,
+        title: src.title.clone(),
+        style: None,
+        line: first_line.0,
+        col: first_line.1,
+    });
+    Ok(())
+}
+
+fn parse_salt_table(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let first_line = src.lines.first().map(|l| (l.no, l.col())).unwrap_or((1, 1));
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut non_table = false;
+    for line in &src.lines {
+        let t = line.trimmed();
+        if t.is_empty() {
+            continue;
+        }
+        if t.starts_with('|') && t.ends_with('|') && t.len() >= 2 {
+            let inner = &t[1..t.len() - 1];
+            let cells: Vec<String> = inner.split('|').map(|c| c.trim().to_string()).collect();
+            rows.push(cells);
+        } else {
+            non_table = true;
+        }
+    }
+    if !rows.is_empty() {
+        let columns: Vec<Attr> = rows[0].iter().map(|c| Attr::str(c.clone())).collect();
+        let row_attrs: Vec<Attr> = rows[1..]
+            .iter()
+            .map(|row| Attr::Array(row.iter().map(|c| Attr::str(c.clone())).collect()))
+            .collect();
+        let mut table = BTreeMap::new();
+        table.insert("columns".to_string(), Attr::Array(columns));
+        table.insert("rows".to_string(), Attr::Array(row_attrs));
+        table.insert("header".to_string(), Attr::bool(true));
+        d.tables.push(TableRec {
+            table_kind: Some("table".to_string()),
+            table,
+            style: None,
+            line: first_line.0,
+            col: first_line.1,
+        });
+    }
+    if non_table {
+        let payload = extension_payload(src, "salt");
+        d.extensions.push(ExtensionRec {
+            kind: "plantuml.salt".to_string(),
+            payload,
+            line: first_line.0,
+            col: first_line.1,
+        });
+    }
+    Ok(())
+}
+
+fn parse_packet_table(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
+    let first_line = src.lines.first().map(|l| (l.no, l.col())).unwrap_or((1, 1));
+    let mut rows: Vec<Attr> = Vec::new();
+    for line in &src.lines {
+        let t = line.trimmed();
+        if t.is_empty() {
+            continue;
+        }
+        let (head, label) = split_label_quoted(t);
+        let Some(label) = label else {
+            return Err(line_err(line, "packet field requires 'bits: name'"));
+        };
+        rows.push(Attr::Array(vec![
+            Attr::str(head.trim().to_string()),
+            Attr::str(label.trim().to_string()),
+        ]));
+    }
+    if rows.is_empty() {
+        let payload = extension_payload(src, "packet");
+        d.extensions.push(ExtensionRec {
+            kind: "plantuml.packet".to_string(),
+            payload,
+            line: first_line.0,
+            col: first_line.1,
+        });
+        return Ok(());
+    }
+    let mut table = BTreeMap::new();
+    table.insert(
+        "columns".to_string(),
+        Attr::Array(vec![Attr::str("bits"), Attr::str("name")]),
+    );
+    table.insert("rows".to_string(), Attr::Array(rows));
+    table.insert("header".to_string(), Attr::bool(true));
+    d.tables.push(TableRec {
+        table_kind: Some("packet".to_string()),
+        table,
+        style: None,
+        line: first_line.0,
+        col: first_line.1,
+    });
+    Ok(())
+}

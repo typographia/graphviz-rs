@@ -105,6 +105,10 @@ svgz = ["dep:flate2"]
 # never in default features, so shipped lib/wasm artifacts are untouched.
 # Set DOT_ALLOC_STATS=1 at run time for the one-line exit ledger.
 alloc-stats = ["dep:alloc-probe"]
+# Opt-in PlantUML text2ir frontend (G-T2I-05): real PlantUML -> Drawing IR
+# parser + DrawIR/SVG smoke materializer in `crate::frontends::plantuml`.
+# Never in default/full; default builds/wasm remain byte-identical.
+text-plantuml = []
 
 [lib]
 name = "graphviz"

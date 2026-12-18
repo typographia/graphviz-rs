@@ -44,6 +44,9 @@ cargo check -q -p graphviz-rs --no-default-features --features core,layout-neato
 # All opt-in engines together (without default full).
 ALL_OPT_IN="core,layout-dot,layout-neato,layout-fdp,layout-sfdp,layout-twopi,layout-circo,layout-osage,layout-patchwork,layout-force,layout-tree,layout-structured,layout-layered,layout-elk-layered,layout-dagre,layout-elk-pack,layout-elk-graph,layout-tala,layout-sequence2,layout-d2-ports,layout-near,layout-stress-extra,layout-tree-extra,layout-treemap-extra,layout-fm3"
 cargo check -q -p graphviz-rs --no-default-features --features "$ALL_OPT_IN"
+# Opt-in PlantUML text2ir frontend (G-T2I-05) builds on core alone and is
+# never part of default/full.
+cargo check -q -p graphviz-rs --no-default-features --features core,text-plantuml
 # Web core still builds without layout engines.
 cargo check -q -p graphviz-rs-web --no-default-features --features core
 # Default `full` and `default` must not pull in opt-in layout engines.
@@ -58,6 +61,9 @@ default = set(features.get('default', []))
 leaked = sorted((opt_in & full) | (opt_in & default))
 if leaked:
     sys.exit(f'opt-in layout features leaked into default/full: {leaked}')
+for opt_in_extra in ('text-plantuml',):
+    if opt_in_extra in full or opt_in_extra in default:
+        sys.exit(f'opt-in feature {opt_in_extra} leaked into default/full')
 if default != {'full'}:
     sys.exit(f'default feature expected to be ["full"], got {sorted(default)}')
 print(f'feature-matrix: default/full exclude {len(opt_in)} opt-in layout features')

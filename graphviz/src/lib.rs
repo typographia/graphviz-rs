@@ -16,6 +16,8 @@ mod dot_syntax_gen;
 pub mod edgepaint;
 mod gts;
 pub mod gvc;
+#[cfg(feature = "text-plantuml")]
+pub mod frontends;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-gvmap"))]
 pub mod gvmap;
 pub mod ir_frontend;
