@@ -2883,7 +2883,12 @@ struct RouteOutput {
     supplied_any: bool,
 }
 
+// Cluster endpoint pseudo-ids sit above node ids; keep the sentinel within
+// 32-bit usize on wasm32 while preserving the 64-bit value/mask layout.
+#[cfg(target_pointer_width = "64")]
 const CLUSTER_ENDPOINT_KEY: usize = 1 << 60;
+#[cfg(not(target_pointer_width = "64"))]
+const CLUSTER_ENDPOINT_KEY: usize = 1 << 30;
 
 fn cluster_attr_name(e: &crate::cgraph::model::Edge, tail: bool) -> Option<String> {
     let base = if tail { "tail" } else { "head" };

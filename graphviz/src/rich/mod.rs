@@ -1109,7 +1109,23 @@ pub struct NodeRt {
     pub epsf: Option<crate::common::epsf::Desc>,
     pub tala_lines: Vec<(Pt, Pt)>,
     pub tala_label_center: Option<Pt>,
+    pub tala_icon: Option<TalaIcon>,
+    pub tala_table: Option<TalaTable>,
     pub label_anchor: Option<LabelAnchor>,
+}
+#[derive(Clone, Debug)]
+pub struct TalaIcon {
+    pub name: String,
+    pub ll: Pt,
+    pub ur: Pt,
+    /// True when ll/ur are relative to the node center (fallback when the
+    /// layout did not publish an absolute tala-icon-box).
+    pub relative: bool,
+}
+#[derive(Clone, Debug)]
+pub struct TalaTable {
+    pub kind: String,
+    pub header_cells: Vec<(Pt, Pt)>,
 }
 #[derive(Clone, Debug)]
 pub struct NodeImage {
@@ -1517,17 +1533,163 @@ fn parse_tala_line_attr(raw: &str) -> Vec<(Pt, Pt)> {
         })
         .collect()
 }
-fn parse_tala_box_center(raw: &str) -> Option<Pt> {
+fn parse_tala_box(raw: &str) -> Option<(Pt, Pt)> {
     let vals: Vec<f64> = raw
         .split(',')
         .filter_map(|v| v.trim().parse::<f64>().ok())
         .filter(|v| v.is_finite())
         .collect();
     if vals.len() == 4 {
-        Some(((vals[0] + vals[2]) / 2.0, (vals[1] + vals[3]) / 2.0))
+        Some((
+            (vals[0].min(vals[2]), vals[1].min(vals[3])),
+            (vals[0].max(vals[2]), vals[1].max(vals[3])),
+        ))
     } else {
         None
     }
+}
+fn parse_tala_box_list(raw: &str) -> Vec<(Pt, Pt)> {
+    raw.split(';').filter_map(parse_tala_box).collect()
+}
+fn parse_tala_box_center(raw: &str) -> Option<Pt> {
+    parse_tala_box(raw).map(|(ll, ur)| ((ll.0 + ur.0) / 2.0, (ll.1 + ur.1) / 2.0))
+}
+fn parse_tala_icon_pos(raw: &str) -> (bool, i8, i8) {
+    let norm = raw.trim().to_ascii_lowercase().replace(['_', ' '], "-");
+    let outside = norm.starts_with("outside") || norm.starts_with("out-");
+    let cleaned = norm
+        .trim_start_matches("outside-")
+        .trim_start_matches("outside")
+        .trim_start_matches("inside-")
+        .trim_start_matches("inside")
+        .trim_start_matches("out-")
+        .trim_start_matches("in-");
+    let mut v = 0i8;
+    let mut h = 0i8;
+    match cleaned {
+        "tl" => {
+            v = -1;
+            h = -1;
+        }
+        "tc" => v = -1,
+        "tr" => {
+            v = -1;
+            h = 1;
+        }
+        "ml" => h = -1,
+        "mc" | "c" | "" => {}
+        "mr" => h = 1,
+        "bl" => {
+            v = 1;
+            h = -1;
+        }
+        "bc" => v = 1,
+        "br" => {
+            v = 1;
+            h = 1;
+        }
+        _ => {
+            for token in cleaned.split('-') {
+                match token {
+                    "top" | "t" | "n" | "north" | "upper" => v = -1,
+                    "bottom" | "b" | "s" | "south" | "lower" => v = 1,
+                    "left" | "l" | "w" | "west" => h = -1,
+                    "right" | "r" | "e" | "east" => h = 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+    (outside, v, h)
+}
+fn node_attr_any<'a>(graph: &'a Graph, id: NodeId, names: &[&str]) -> Option<&'a str> {
+    names
+        .iter()
+        .find_map(|name| graph.node_attr(id, name).filter(|v| !v.trim().is_empty()))
+}
+fn parse_tala_icon(graph: &Graph, id: NodeId, node_w: f64, node_h: f64) -> Option<TalaIcon> {
+    let name = node_attr_any(graph, id, &["icon", "tala-icon", "image", "tala-image"])?;
+    if let Some((ll, ur)) = node_attr_any(graph, id, &["tala-icon-box"])
+        .and_then(parse_tala_box)
+        .filter(|(ll, ur)| ur.0 > ll.0 && ur.1 > ll.1)
+    {
+        return Some(TalaIcon {
+            name: name.trim().to_string(),
+            ll,
+            ur,
+            relative: false,
+        });
+    }
+    // Fallback for graph sources that carry the tala icon-size attrs but not
+    // the published absolute box: derive a geometric placeholder box relative
+    // to the node center without touching the filesystem.
+    let size = node_attr_any(graph, id, &["tala-icon-size", "icon-size", "image-size"])
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0);
+    let w = node_attr_any(graph, id, &["tala-icon-width", "icon-width", "image-width"])
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .or(size)?;
+    let h = node_attr_any(
+        graph,
+        id,
+        &["tala-icon-height", "icon-height", "image-height"],
+    )
+    .and_then(|v| v.trim().parse::<f64>().ok())
+    .filter(|v| v.is_finite() && *v > 0.0)
+    .or(size)?;
+    let (_, v, hpos) = node_attr_any(
+        graph,
+        id,
+        &[
+            "tala-icon-position",
+            "icon-position",
+            "icon-pos",
+            "image-position",
+            "image-pos",
+            "imagepos",
+        ],
+    )
+    .map(parse_tala_icon_pos)
+    .unwrap_or((false, -1, 0));
+    let pad = 5.0;
+    let ix = match hpos {
+        -1 => -node_w / 2.0 + pad,
+        1 => node_w / 2.0 - pad - w,
+        _ => -w / 2.0,
+    };
+    let iy_bottom = match v {
+        -1 => node_h / 2.0 - pad - h,
+        1 => -node_h / 2.0 + pad,
+        _ => -h / 2.0,
+    };
+    Some(TalaIcon {
+        name: name.trim().to_string(),
+        ll: (ix, iy_bottom),
+        ur: (ix + w, iy_bottom + h),
+        relative: true,
+    })
+}
+fn parse_tala_table(graph: &Graph, id: NodeId) -> Option<TalaTable> {
+    let kind = graph
+        .node_attr(id, "tala-table-kind")
+        .filter(|v| !v.trim().is_empty())?
+        .trim()
+        .to_string();
+    let cells = parse_tala_box_list(graph.node_attr(id, "tala-table-cells").unwrap_or(""));
+    if cells.is_empty() {
+        return None;
+    }
+    let cols = graph
+        .node_attr(id, "tala-table-column-count")
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(1)
+        .min(cells.len());
+    Some(TalaTable {
+        kind,
+        header_cells: cells[..cols].to_vec(),
+    })
 }
 fn setup_node(
     graph: &Graph,
@@ -1845,6 +2007,8 @@ fn setup_node(
     let tala_label_center = graph
         .node_attr(id, "tala-label-box")
         .and_then(parse_tala_box_center);
+    let tala_icon = parse_tala_icon(graph, id, lw + rw, ht);
+    let tala_table = parse_tala_table(graph, id);
     NodeRt {
         coord: (0.0, 0.0),
         lw,
@@ -1890,6 +2054,7 @@ fn setup_node(
         },
         epsf: epsf_desc,
         image: if is_record
+            || tala_icon.is_some()
             || matches!(
                 shape::bind_shape(&shape_name),
                 Some(shape::ShapeBind::GeometryOnly("point", ..)) | Some(shape::ShapeBind::Epsf)
@@ -1900,6 +2065,8 @@ fn setup_node(
         },
         tala_lines,
         tala_label_center,
+        tala_icon,
+        tala_table,
         label_anchor: None,
     }
 }
@@ -3219,7 +3386,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     let mut base_prefix: Vec<Prim> = Vec::new();
     let root_glabel = glabel.map(|(mut pos, dimen)| {
         if let Some(anchor) = graph.layout.root_label_anchor
-            && let Some(p) = anchor.fixed
+            && let Some(p) = anchor.fixed.filter(|p| p.0.is_finite() && p.1.is_finite())
         {
             pos = p;
         }
@@ -3461,7 +3628,7 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
     let dot_root = match (graph.layout.root_label_pos, graph.layout.root_label_dimen) {
         (Some(mut pos), Some(dimen)) => {
             if let Some(anchor) = graph.layout.root_label_anchor
-                && let Some(p) = anchor.fixed
+                && let Some(p) = anchor.fixed.filter(|p| p.0.is_finite() && p.1.is_finite())
             {
                 pos = p;
             }
@@ -3905,14 +4072,20 @@ fn emit_clusters_prims(
                 filled: true,
             });
         }
-        let clabel = if let (Some(pos), Some(dimen)) = (geom.label_pos, geom.label_dimen)
-            && let Some(label) = &d.label
-        {
-            let mut label = label.clone();
-            label.pos = pos;
-            label.dimen = dimen;
-            label.set = true;
-            Some(label)
+        let clabel = if let Some(label) = &d.label {
+            let anchor = graph.layout.cluster_label_anchors.get(i).copied().flatten();
+            let resolved = anchor.and_then(|a| crate::layout::resolve_label_anchor(&a, None));
+            let placement = match (geom.label_pos, geom.label_dimen) {
+                (Some(pos), Some(dimen)) => Some((resolved.unwrap_or(pos), dimen)),
+                _ => resolved.map(|pos| (pos, label.dimen)),
+            };
+            placement.map(|(pos, dimen)| {
+                let mut label = label.clone();
+                label.pos = pos;
+                label.dimen = dimen;
+                label.set = true;
+                label
+            })
         } else {
             None
         };
@@ -3942,7 +4115,15 @@ fn emit_clusters_prims(
             };
             children.push(Prim::Role(Role::CLabel));
             if !invisible {
-                emit_plain_label(&mut children, &label, scheme, Some(&ctx));
+                let mut label_prims = Vec::new();
+                emit_plain_label(&mut label_prims, &label, scheme, Some(&ctx));
+                let channel = graph
+                    .layout
+                    .cluster_label_channels
+                    .get(i)
+                    .copied()
+                    .flatten();
+                children.extend(wrap_render_channel(label_prims, channel));
             }
             children.push(Prim::Role(Role::CDraw));
         }
@@ -5790,6 +5971,7 @@ fn emit_node_prims(
     label.pos = n
         .label_anchor
         .and_then(|a| a.fixed)
+        .filter(|p| p.0.is_finite() && p.1.is_finite())
         .or(n.tala_label_center)
         .unwrap_or(n.coord);
     let (xsize, ysize) = node_scale(n);
@@ -6002,6 +6184,12 @@ fn emit_node_prims(
             return out;
         }
     }
+    if let Some(icon) = &n.tala_icon {
+        emit_tala_icon_placeholder(&mut out, icon, n);
+    }
+    if let Some(table) = &n.tala_table {
+        emit_tala_table_styles(&mut out, table, n);
+    }
     if !n.tala_lines.is_empty() && !n.style.invisible {
         let lw = n.style.drawn_penwidth(n.penwidth, n.penwidth_set);
         let lpen = n.style.pen();
@@ -6023,6 +6211,72 @@ fn emit_node_prims(
         out.push(Prim::Role(Role::NDraw));
     }
     out
+}
+/// Geometric placeholder for TALA icon/image nodes (published p1
+/// tala-icon-box or icon-size attrs): outline the icon box and draw a
+/// deterministic X marker. Never loads rasters from disk or network.
+fn emit_tala_icon_placeholder(out: &mut Vec<Prim>, icon: &TalaIcon, n: &NodeRt) {
+    if n.style.invisible {
+        return;
+    }
+    let (mut ll, mut ur) = (icon.ll, icon.ur);
+    if icon.relative {
+        ll = (ll.0 + n.coord.0, ll.1 + n.coord.1);
+        ur = (ur.0 + n.coord.0, ur.1 + n.coord.1);
+    }
+    if !(ll.0.is_finite() && ll.1.is_finite() && ur.0.is_finite() && ur.1.is_finite())
+        || ur.0 <= ll.0
+        || ur.1 <= ll.1
+    {
+        return;
+    }
+    let lw = n.style.drawn_penwidth(n.penwidth, n.penwidth_set);
+    let lpen = n.style.pen();
+    let style = Style::shape(Paint::Str("none".into()), n.colors.stroke.clone(), lw, lpen);
+    let mut comment = String::with_capacity(10 + icon.name.len());
+    comment.push_str("tala icon ");
+    comment.push_str(&icon.name);
+    out.push(Prim::Comment(comment));
+    out.push(Prim::Polygon {
+        pts: vec![ll, (ur.0, ll.1), ur, (ll.0, ur.1)],
+        style: style.clone(),
+        filled: false,
+    });
+    out.push(Prim::Polyline {
+        pts: vec![ll, ur],
+        style: style.clone(),
+    });
+    out.push(Prim::Polyline {
+        pts: vec![(ll.0, ur.1), (ur.0, ll.1)],
+        style,
+    });
+}
+/// Style header cells of TALA table/sql_table/class shapes. Header boxes come
+/// from published tala-table-cells and follow the node's fill style; the
+/// separator grid itself is emitted from tala-table-*-separators.
+fn emit_tala_table_styles(out: &mut Vec<Prim>, table: &TalaTable, n: &NodeRt) {
+    if n.style.invisible || !n.style.filled || table.header_cells.is_empty() {
+        return;
+    }
+    let style = Style::shape(
+        n.colors.fill.clone(),
+        Paint::Str("none".into()),
+        0.0,
+        Pen::None,
+    );
+    for &(ll, ur) in &table.header_cells {
+        if !(ll.0.is_finite() && ll.1.is_finite() && ur.0.is_finite() && ur.1.is_finite())
+            || ur.0 <= ll.0
+            || ur.1 <= ll.1
+        {
+            continue;
+        }
+        out.push(Prim::Polygon {
+            pts: vec![ll, (ur.0, ll.1), ur, (ll.0, ur.1)],
+            style: style.clone(),
+            filled: true,
+        });
+    }
 }
 fn emit_node_xlabel(out: &mut Vec<Prim>, n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) {
     if let Some(xl) = &n.xlabel
@@ -8262,6 +8516,7 @@ fn apply_layout_node_anchors(graph: &Graph, nodes: &mut [NodeRt]) {
             .get(id)
             .and_then(|a| a.as_ref())
             .and_then(|a| a.fixed)
+            .filter(|p| p.0.is_finite() && p.1.is_finite())
             && let Some(xl) = n.xlabel.as_mut()
         {
             xl.pos = pos;
@@ -8272,7 +8527,18 @@ fn apply_layout_node_anchors(graph: &Graph, nodes: &mut [NodeRt]) {
 
 fn apply_layout_edge_anchors(graph: &Graph, edges: &mut [EdgeRt]) {
     for (ei, e) in edges.iter_mut().enumerate() {
-        let spline = graph.layout.splines.get(ei).and_then(|s| s.as_ref());
+        // Prefer the layout-published spline, but fall back to the scaffold's
+        // routed geometry so percent anchors also resolve on dot/nop paths.
+        let fallback = (!e.spl.is_empty()).then(|| crate::cgraph::model::Spline {
+            list: e.spl.clone(),
+            bb: Default::default(),
+        });
+        let spline = graph
+            .layout
+            .splines
+            .get(ei)
+            .and_then(|s| s.as_ref())
+            .or(fallback.as_ref());
         if let Some(anchor) = graph.layout.edge_label_anchor.get(ei).copied().flatten()
             && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
             && let Some(l) = e.label.as_mut()
