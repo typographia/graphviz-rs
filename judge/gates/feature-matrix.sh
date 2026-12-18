@@ -48,7 +48,9 @@ cargo check -q -p graphviz-rs --no-default-features --features "$ALL_OPT_IN"
 # core alone and stay out of default/full; default wasm/core lists unchanged.
 cargo check -q -p graphviz-rs --no-default-features --features core,text-plantuml
 cargo check -q -p graphviz-rs --no-default-features --features core,text-mermaid
+cargo check -q -p graphviz-rs --no-default-features --features core,text-paperdraw
 cargo check -q -p graphviz-rs --no-default-features --features core,text-plantuml,text-mermaid
+cargo check -q -p graphviz-rs --no-default-features --features core,text-plantuml,text-mermaid,text-paperdraw
 python3 -m json.tool >/dev/null <<'JSON'
 {}
 JSON
@@ -59,7 +61,7 @@ pkg = next(p for p in meta['packages'] if p['name'] == 'graphviz-rs')
 features = pkg['features']
 full = set(features.get('full', []))
 default = set(features.get('default', []))
-text_features = {'text-plantuml', 'text-mermaid'}
+text_features = {'text-plantuml', 'text-mermaid', 'text-paperdraw'}
 missing = sorted(text_features - set(features))
 if missing:
     sys.exit(f'feature-matrix: opt-in text features missing: {missing}')
@@ -82,7 +84,7 @@ default = set(features.get('default', []))
 leaked = sorted((opt_in & full) | (opt_in & default))
 if leaked:
     sys.exit(f'opt-in layout features leaked into default/full: {leaked}')
-for opt_in_extra in ('text-plantuml', 'text-mermaid'):
+for opt_in_extra in ('text-plantuml', 'text-mermaid', 'text-paperdraw'):
     if opt_in_extra in full or opt_in_extra in default:
         sys.exit(f'opt-in feature {opt_in_extra} leaked into default/full')
 if default != {'full'}:

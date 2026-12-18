@@ -1,0 +1,32 @@
+{
+  "schema": "paperdraw/v1",
+  "id": "table-plan",
+  "kind": "table",
+  "plan": {
+    "conclusion": "ablation shows each component contributes",
+    "figure_type": "table",
+    "layout_width": "single-column",
+    "palette": "paper"
+  },
+  "preferences": {
+    "avoid_ai_habits": true,
+    "density": "dense",
+    "typefaces": ["Roboto Serif"]
+  },
+  "tables": [
+    {
+      "id": "ablation-table",
+      "kind": "table",
+      "table_plan": {
+        "caption": "Ablation results",
+        "columns": ["Variant", "BLEU", "Delta"],
+        "rows": ["full | 27.5 | -", "no attention | 18.2 | -9.3"],
+        "notes": "higher is better"
+      },
+      "cells": [
+        ["full", "27.5", "-"],
+        ["no attention", "18.2", "-9.3"]
+      ]
+    }
+  ]
+}

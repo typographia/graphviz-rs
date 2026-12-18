@@ -1,0 +1,60 @@
+{
+  "schema": "paperdraw/v1",
+  "id": "experiment-plan",
+  "kind": "experiment",
+  "plan": {
+    "conclusion": "our model beats the baseline on BLEU",
+    "figure_type": "bar comparison",
+    "layout_width": "single-column",
+    "palette": "deep blue and warm orange"
+  },
+  "preferences": {
+    "avoid_ai_habits": true,
+    "colors": ["#1f4e79", "#d9822b"],
+    "density": "compact",
+    "typefaces": ["Source Sans Pro"]
+  },
+  "figure": {
+    "id": "figure-bleu",
+    "kind": "experiment",
+    "figure_plan": {
+      "content": "BLEU score comparison",
+      "composition": "grouped bars",
+      "colors": "deep blue and warm orange",
+      "labels": ["Baseline", "Ours"]
+    }
+  },
+  "table": {
+    "id": "experiment-table",
+    "kind": "experiment",
+    "table_plan": {
+      "caption": "BLEU scores",
+      "columns": ["Model", "BLEU"],
+      "rows": ["baseline | 20.1", "ours | 27.5"],
+      "notes": "best in bold"
+    },
+    "preferences": {"density": "dense"}
+  },
+  "artist": {
+    "id": "artist-variant-1",
+    "figure_id": "figure-bleu",
+    "table_id": "experiment-table",
+    "variant": {"model": "claude", "variant": "1", "selected": true},
+    "preferences": {"density": "medium"}
+  },
+  "proofread": {
+    "id": "proof-1",
+    "figure_id": "figure-bleu",
+    "proofread": {
+      "fact_errors": [],
+      "technical_errors": ["arrow mismatch"]
+    }
+  },
+  "install": {
+    "id": "install-1",
+    "figure_id": "figure-bleu",
+    "table_id": "experiment-table",
+    "install": {"target": "paper.tex", "figure_env": "figure*", "installed": true},
+    "latex_source": {"file": "paper.tex", "section": "Experiments"}
+  }
+}
