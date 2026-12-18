@@ -381,7 +381,375 @@ fn estimate_text_dims(text: &str) -> (f64, f64) {
     if text.is_empty() {
         return (0.0, 0.0);
     }
-    (text.chars().count() as f64 * 7.0, 14.0)
+    let lines = text.matches("\\n").count() + 1;
+    let max_len = text
+        .split("\\n")
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0);
+    (max_len as f64 * 7.0, lines as f64 * 16.0 + 2.0)
+}
+
+fn bool_attr_value(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+fn sql_table_columns(g: &Graph, global: usize) -> Vec<(String, Side, f64)> {
+    let shape = g
+        .node_attr(global, "shape")
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !(shape.contains("sql") || shape.contains("table")) {
+        return Vec::new();
+    }
+    let raw = g
+        .node_attr(global, "columns")
+        .or_else(|| g.node_attr(global, "sql-columns"))
+        .or_else(|| g.node_attr(global, "table-columns"))
+        .unwrap_or("")
+        .trim();
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let items: Vec<(String, Side)> = raw
+        .split([',', ';', '\n'])
+        .flat_map(|part| part.split_whitespace())
+        .filter(|t| !t.trim().is_empty())
+        .map(|tok| {
+            let mut parts = tok.split(':');
+            let name = parts.next().unwrap_or(tok).to_string();
+            let side = parts.next().and_then(Side::parse).unwrap_or(Side::Left);
+            (name, side)
+        })
+        .collect();
+    let n = items.len().max(1);
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, side))| {
+            let frac = (i as f64 + 0.5) / n as f64;
+            (name, side, frac)
+        })
+        .collect()
+}
+
+fn seg_hits_box2(a: Pt, b: Pt, r: &Box2) -> bool {
+    // Axis-aligned segment vs open box interior.
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    if dx.abs() < 1e-9 {
+        let x = a.0;
+        let (lo, hi) = (a.1.min(b.1), a.1.max(b.1));
+        x > r.x + 1e-6 && x < r.right() - 1e-6 && hi > r.y + 1e-6 && lo < r.bottom() - 1e-6
+    } else if dy.abs() < 1e-9 {
+        let y = a.1;
+        let (lo, hi) = (a.0.min(b.0), a.0.max(b.0));
+        y > r.y + 1e-6 && y < r.bottom() - 1e-6 && hi > r.x + 1e-6 && lo < r.right() - 1e-6
+    } else {
+        true
+    }
+}
+
+fn path_clear2(pts: &[Pt], obstacles: &[Box2], sockets: &[Box2], existing: &[Vec<Pt>]) -> bool {
+    for seg in pts.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        if obstacles.iter().any(|r| seg_hits_box2(a, b, r)) {
+            return false;
+        }
+        if sockets.iter().any(|r| seg_hits_box2(a, b, r)) {
+            return false;
+        }
+        for line in existing {
+            for es in line.windows(2) {
+                if seg_hits_box2(a, b, &Box2::new(es[0].0, es[0].1, 1.0, 1.0))
+                    && seg_hits_box2(es[0], es[1], &Box2::new(a.0, a.1, 1.0, 1.0))
+                {
+                    // Coarse existing-wire overlap check only for parallel runs.
+                    let overlap_h = (a.1 - b.1).abs() < 1e-6
+                        && (es[0].1 - es[1].1).abs() < 1e-6
+                        && (a.1 - es[0].1).abs() < 6.0
+                        && (a.0 - b.0).abs().min(1.0) > 0.0;
+                    if overlap_h {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+fn refine_bent_route(
+    pts: &[Pt],
+    start: Pt,
+    end: Pt,
+    from: Side,
+    to: Side,
+    obstacles: &[Box2],
+    sockets: &[Box2],
+    existing: &[Vec<Pt>],
+) -> Option<Vec<Pt>> {
+    if pts.len() <= 2 {
+        return None;
+    }
+    let from_lateral = from.lateral();
+    let to_lateral = to.lateral();
+    let mut cands: Vec<Vec<Pt>> = Vec::new();
+    if from_lateral && !to_lateral {
+        cands.push(vec![start, (end.0, start.1), end]);
+    } else if !from_lateral && to_lateral {
+        cands.push(vec![start, (start.0, end.1), end]);
+    } else if from_lateral && to_lateral {
+        let midx = (start.0 + end.0) / 2.0;
+        cands.push(vec![start, (midx, start.1), (midx, end.1), end]);
+    } else {
+        let midy = (start.1 + end.1) / 2.0;
+        cands.push(vec![start, (start.0, midy), (end.0, midy), end]);
+    }
+    for cand in cands {
+        let simplified: Vec<Pt> = cand
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| {
+                if *i == 0 || *i == cand.len() - 1 {
+                    return true;
+                }
+                let prev = cand[*i - 1];
+                let next = cand[*i + 1];
+                (prev.0 == p.0 && p.0 == next.0) || (prev.1 == p.1 && p.1 == next.1)
+            })
+            .map(|(_, p)| *p)
+            .collect();
+        if simplified.len() >= pts.len() {
+            continue;
+        }
+        if path_clear2(&simplified, obstacles, sockets, existing) {
+            return Some(simplified);
+        }
+    }
+    None
+}
+
+fn route_point_at(pts: &[Pt], frac: f64) -> Pt {
+    if pts.is_empty() {
+        return (0.0, 0.0);
+    }
+    let mut total = 0.0;
+    for seg in pts.windows(2) {
+        total += (seg[1].0 - seg[0].0).abs() + (seg[1].1 - seg[0].1).abs();
+    }
+    if total <= 1e-9 {
+        return pts[0];
+    }
+    let mut want = total * frac.clamp(0.0, 1.0);
+    for seg in pts.windows(2) {
+        let len = (seg[1].0 - seg[0].0).abs() + (seg[1].1 - seg[0].1).abs();
+        if want <= len {
+            let t = if len > 1e-9 { want / len } else { 0.0 };
+            return (
+                seg[0].0 + (seg[1].0 - seg[0].0) * t,
+                seg[0].1 + (seg[1].1 - seg[0].1) * t,
+            );
+        }
+        want -= len;
+    }
+    *pts.last().unwrap()
+}
+
+fn insert_box_crossings(pts: &mut Vec<Pt>, box_: Box2) {
+    if pts.len() < 2 {
+        return;
+    }
+    let mut out = Vec::with_capacity(pts.len());
+    out.push(pts[0]);
+    let edges = [
+        ((box_.x, box_.y), (box_.right(), box_.y)),
+        ((box_.right(), box_.y), (box_.right(), box_.bottom())),
+        ((box_.right(), box_.bottom()), (box_.x, box_.bottom())),
+        ((box_.x, box_.bottom()), (box_.x, box_.y)),
+    ];
+    for seg in pts.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = dx.abs() + dy.abs();
+        if len > 1e-9 {
+            let mut hits: Vec<(f64, f64, f64)> = Vec::new();
+            for (p, q) in edges {
+                let ex = q.0 - p.0;
+                let ey = q.1 - p.1;
+                let denom = dx * ey - dy * ex;
+                if denom.abs() <= 1e-9 {
+                    continue;
+                }
+                let t = ((p.0 - a.0) * ey - (p.1 - a.1) * ex) / denom;
+                let u = ((p.0 - a.0) * dy - (p.1 - a.1) * dx) / denom;
+                if t > 1e-6 && t < 1.0 - 1e-6 && u >= -1e-6 && u <= 1.0 + 1e-6 {
+                    let pt = (a.0 + t * dx, a.1 + t * dy);
+                    if hits
+                        .iter()
+                        .all(|h| (h.0 - pt.0).abs() > 1e-6 || (h.1 - pt.1).abs() > 1e-6)
+                    {
+                        hits.push((pt.0, pt.1, t));
+                    }
+                }
+            }
+            hits.sort_by(|x, y| x.2.total_cmp(&y.2));
+            for (x, y, _) in hits {
+                out.push((x, y));
+            }
+        }
+        out.push(b);
+    }
+    *pts = out;
+}
+
+/// Final pass for `paint=visibility`: drop hidden wire splines and labels
+/// from the published layout after postprocess has assembled them.
+pub(crate) fn clear_paint_hidden_layout(g: &mut Graph) {
+    let flags: Vec<(bool, bool)> = g
+        .edges
+        .iter()
+        .map(|e| {
+            let route = e
+                .attrs
+                .get("ports-paint-hidden")
+                .is_some_and(crate::common::map_bool);
+            let label = route
+                || e.attrs
+                    .get("ports-paint-label-hidden")
+                    .is_some_and(crate::common::map_bool);
+            (route, label)
+        })
+        .collect();
+    for (ei, (route, label)) in flags.into_iter().enumerate() {
+        if route && ei < g.layout.splines.len() {
+            g.layout.splines[ei] = None;
+        }
+        if label {
+            if ei < g.layout.edge_label_pos.len() {
+                g.layout.edge_label_pos[ei] = None;
+            }
+            if ei < g.layout.edge_label_set.len() {
+                g.layout.edge_label_set[ei] = false;
+            }
+            if ei < g.layout.edge_xlabel_pos.len() {
+                g.layout.edge_xlabel_pos[ei] = None;
+            }
+            if ei < g.layout.head_label_pos.len() {
+                g.layout.head_label_pos[ei] = None;
+            }
+            if ei < g.layout.head_label_set.len() {
+                g.layout.head_label_set[ei] = false;
+            }
+            if ei < g.layout.tail_label_pos.len() {
+                g.layout.tail_label_pos[ei] = None;
+            }
+            if ei < g.layout.tail_label_set.len() {
+                g.layout.tail_label_set[ei] = false;
+            }
+        }
+    }
+}
+
+/// Apply the neato scaffold translation to published ports coordinates so
+/// `ports-container-*`, frame title and tap attrs match the final spline frame.
+pub(crate) fn translate_published_geometry(g: &mut Graph, dx: f64, dy: f64) {
+    let mut node_updates: Vec<(usize, Vec<(&'static str, String)>)> = Vec::new();
+    for (id, node) in g.iter_nodes() {
+        let mut updates = Vec::new();
+        for (key, is_y) in [
+            ("ports-container-x0", false),
+            ("ports-container-x1", false),
+            ("ports-container-y0", true),
+            ("ports-container-y1", true),
+            ("ports-frame-title-x0", false),
+            ("ports-frame-title-x1", false),
+            ("ports-frame-title-y0", true),
+            ("ports-frame-title-y1", true),
+        ] {
+            if let Some(v) = node
+                .attrs
+                .get(key)
+                .and_then(|v| v.trim().parse::<f64>().ok())
+            {
+                let nv = v - if is_y { dy } else { dx };
+                updates.push((key, format!("{nv}")));
+            }
+        }
+        if !updates.is_empty() {
+            node_updates.push((id, updates));
+        }
+    }
+    for (id, updates) in node_updates {
+        let node = g.node_mut(id);
+        for (key, val) in updates {
+            node.attrs.set(key, &val);
+        }
+    }
+    let mut edge_updates: Vec<(usize, Vec<(&'static str, String)>)> = Vec::new();
+    for (ei, e) in g.edges.iter().enumerate() {
+        let mut updates = Vec::new();
+        for (key, is_y) in [("ports-tap-x", false), ("ports-tap-y", true)] {
+            if let Some(v) = e.attrs.get(key).and_then(|v| v.trim().parse::<f64>().ok()) {
+                let nv = v - if is_y { dy } else { dx };
+                updates.push((key, format!("{nv}")));
+            }
+        }
+        if !updates.is_empty() {
+            edge_updates.push((ei, updates));
+        }
+    }
+    for (ei, updates) in edge_updates {
+        if let Some(edge) = g.edges.get_mut(ei) {
+            for (key, val) in updates {
+                edge.attrs.set(key, &val);
+            }
+        }
+    }
+}
+
+/// Apply published `ports-host-width/height` expansion to node geometry.
+pub(crate) fn apply_host_geometry(g: &mut Graph) {
+    let mut updates: Vec<(usize, f64, f64, f64, f64)> = Vec::new();
+    for (id, node) in g.iter_nodes() {
+        let Some(w) = node
+            .attrs
+            .get("ports-host-width")
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+        else {
+            continue;
+        };
+        let Some(h) = node
+            .attrs
+            .get("ports-host-height")
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+        else {
+            continue;
+        };
+        let Some(Some(geom)) = g.layout.node_geom.get(id).copied() else {
+            continue;
+        };
+        let cx = (geom.bb.0.0 + geom.bb.1.0) / 2.0;
+        let cy = (geom.bb.0.1 + geom.bb.1.1) / 2.0;
+        updates.push((id, w, h, cx, cy));
+    }
+    for (id, w, h, cx, cy) in updates {
+        if let Some(slot) = g.layout.node_geom.get_mut(id) {
+            *slot = Some(crate::cgraph::model::NodeGeom {
+                bb: ((cx - w / 2.0, cy - h / 2.0), (cx + w / 2.0, cy + h / 2.0)),
+                ht: h,
+                lw: w / 2.0,
+                rw: w / 2.0,
+            });
+        }
+    }
 }
 
 fn pin_marker_size(pin: &Pin, nodes: &[NodeInfo]) -> (f64, f64) {
@@ -572,7 +940,9 @@ fn place_ports(
                 let _ = coord;
                 let (sw, sh) = pin_marker_size(pin, nodes);
                 let marker_box = Box2::new(x, y, sw, sh);
-                let route_anchor = if pin.node.is_some() {
+                let offset_marker =
+                    pin.node.is_some() || matches!(pin.marker, Marker::Square | Marker::Tab);
+                let route_anchor = if offset_marker {
                     marker_box.boundary(side)
                 } else {
                     (x, y)
@@ -1080,7 +1450,7 @@ fn parallel_lane_clear(
 // ---- engine entry --------------------------------------------------------
 
 pub(crate) fn d2_ports_solve(
-    g: &Graph,
+    g: &mut Graph,
     tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
@@ -1193,6 +1563,7 @@ pub(crate) fn d2_ports_solve(
     let mut pins: Vec<Pin> = Vec::new();
     let mut port_map: HashMap<(usize, String), usize> = HashMap::new();
     let mut node_pin: Vec<Option<usize>> = vec![None; n];
+    let mut pending_node_attrs: Vec<(usize, Vec<(&'static str, String)>)> = Vec::new();
     for local in 0..n {
         let global = nodes[local].global;
         if nodes[local].is_port_node {
@@ -1224,7 +1595,8 @@ pub(crate) fn d2_ports_solve(
             continue;
         }
         let raw_ports = g.node_attr(global, "ports").unwrap_or("").trim();
-        if raw_ports.is_empty() {
+        let sql_cols = sql_table_columns(g, global);
+        if raw_ports.is_empty() && sql_cols.is_empty() {
             continue;
         }
         let markers = parse_kv_map(g.node_attr(global, "port_markers").unwrap_or(""));
@@ -1317,6 +1689,48 @@ pub(crate) fn d2_ports_solve(
                 label_w: 0.0,
                 label_h: 0.0,
             });
+        }
+        if !sql_cols.is_empty() {
+            let mut names = Vec::new();
+            for (name, side, frac) in sql_cols {
+                if port_map.contains_key(&(local, name.clone())) {
+                    return Err(fail(format!(
+                        "d2-ports: node '{}' declares SQL column port '{name}' twice",
+                        nodes[local].name
+                    )));
+                }
+                let fixed = if side.lateral() {
+                    Some((if side == Side::Left { 0.0 } else { 1.0 }, 1.0 - frac))
+                } else {
+                    Some((frac, if side == Side::Top { 1.0 } else { 0.0 }))
+                };
+                let idx = pins.len();
+                port_map.insert((local, name.clone()), idx);
+                names.push(format!("{name}:{frac:.4}"));
+                pins.push(Pin {
+                    host: local,
+                    node: None,
+                    side_opt: Some(side),
+                    side,
+                    fixed,
+                    marker: Marker::None,
+                    label: None,
+                    box_: Box2 {
+                        x: 0.0,
+                        y: 0.0,
+                        w: 0.0,
+                        h: 0.0,
+                    },
+                    anchor: (0.0, 0.0),
+                    route_anchor: (0.0, 0.0),
+                    index: 0,
+                    balance: 0,
+                    outside_peers: Vec::new(),
+                    label_w: 0.0,
+                    label_h: 0.0,
+                });
+            }
+            pending_node_attrs.push((global, vec![("ports-sql-columns", names.join(";"))]));
         }
     }
 
@@ -1424,6 +1838,79 @@ pub(crate) fn d2_ports_solve(
         let idx = side_lists[host][side].len();
         pins[pi].index = idx;
         side_lists[host][side].push(pi);
+    }
+
+    // Host expansion for port banks (d2ports `host.measure`): reserve enough
+    // length on each side for its pins, labels, markers and title header.
+    let mut container_flags: Vec<bool> = vec![false; n];
+    for local in 0..n {
+        let global = nodes[local].global;
+        if nodes[local].is_port_node {
+            continue;
+        }
+        let shape = nodes[local].shape.clone();
+        let is_container = shape.contains("container")
+            || shape.contains("tab")
+            || g.node_attr(global, "container")
+                .is_some_and(bool_attr_value)
+            || g.node_attr(global, "grid-frame")
+                .is_some_and(bool_attr_value)
+            || g.node_attr(global, "frame").is_some_and(bool_attr_value);
+        container_flags[local] = is_container;
+        if side_lists[local].iter().all(|s| s.is_empty()) {
+            continue;
+        }
+        let (l, left) = measure_side(local, Side::Left, &side_lists, &pins, &nodes);
+        let (r, right) = measure_side(local, Side::Right, &side_lists, &pins, &nodes);
+        let (t, top) = measure_side(local, Side::Top, &side_lists, &pins, &nodes);
+        let (b, bottom) = measure_side(local, Side::Bottom, &side_lists, &pins, &nodes);
+        let diamond = is_diamond(&nodes, local);
+        let raw_label = g.node_attr(global, "label").unwrap_or("");
+        let has_label = !raw_label.trim().is_empty() && raw_label.trim() != "\\N";
+        let (lw, lh) = if has_label {
+            estimate_text_dims(raw_label)
+        } else {
+            (0.0, 0.0)
+        };
+        let mut header = 0.0;
+        if has_label && ((l + r > 0.0 && t == 0.0 && !diamond) || is_container) {
+            header = lh + 16.0;
+        }
+        let mut new_w = nodes[local]
+            .w
+            .max(lw + 48.0)
+            .max(t)
+            .max(b)
+            .max(left + right + 40.0)
+            .max(144.0);
+        let mut new_h = nodes[local]
+            .h
+            .max((l.max(r) + header + 12.0).max(top + bottom + header));
+        if is_container && has_label {
+            new_h = new_h.max(lh + 16.0 + 12.0);
+        }
+        let has_icon = ["icon", "image", "avatar"].iter().any(|name| {
+            g.node_attr(global, name)
+                .is_some_and(|v| !v.trim().is_empty())
+        });
+        if has_icon {
+            new_w = new_w.max(left + right + 48.0 + 24.0);
+            new_h = new_h.max(top + bottom + header + 48.0 + 24.0);
+        }
+        if new_w > nodes[local].w + 1e-6 || new_h > nodes[local].h + 1e-6 {
+            pending_node_attrs.push((
+                global,
+                vec![
+                    ("ports-host-width", format!("{new_w}")),
+                    ("ports-host-height", format!("{new_h}")),
+                    ("ports-host-original-width", format!("{}", nodes[local].w)),
+                    ("ports-host-original-height", format!("{}", nodes[local].h)),
+                    ("ports-host-expanded", "true".to_string()),
+                ],
+            ));
+            nodes[local].w = new_w;
+            nodes[local].h = new_h;
+        }
     }
 
     // ---- placement of normal and cycle nodes -----------------------------
@@ -1638,6 +2125,86 @@ pub(crate) fn d2_ports_solve(
             }
             cursor_bottom = cy + radius + max_half_h;
         }
+    }
+
+    // Container projection: a container box encloses its descendant nodes;
+    // frame title insets reserve the title strip inside the top edge.
+    let mut container_boxes_vec: Vec<Option<Box2>> = vec![None; n];
+    let mut container_members: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut frame_title_insets: Vec<f64> = vec![0.0; n];
+    for host in 0..n {
+        if !container_flags[host] || nodes[host].is_port_node {
+            continue;
+        }
+        let host_name = nodes[host].name.clone();
+        let global = nodes[host].global;
+        let mut members = Vec::new();
+        for j in 0..n {
+            if j == host || nodes[j].is_port_node {
+                continue;
+            }
+            let gid = nodes[j].global;
+            let parent = [
+                "container",
+                "ports-container",
+                "parent",
+                "container-of",
+                "frame-parent",
+            ]
+            .iter()
+            .find_map(|name| {
+                g.node_attr(gid, name)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+            });
+            if let Some(parent) = parent {
+                if parent == host_name || parent == global.to_string() {
+                    members.push(j);
+                }
+            }
+        }
+        if members.is_empty() {
+            continue;
+        }
+        let mut x0 = f64::INFINITY;
+        let mut y0 = f64::INFINITY;
+        let mut x1 = f64::NEG_INFINITY;
+        let mut y1 = f64::NEG_INFINITY;
+        for &j in &members {
+            let b = node_boxes[j];
+            x0 = x0.min(b.x);
+            y0 = y0.min(b.y);
+            x1 = x1.max(b.right());
+            y1 = y1.max(b.bottom());
+        }
+        let pad = 12.0;
+        let cbox = Box2 {
+            x: x0 - pad,
+            y: y0 - pad,
+            w: (x1 - x0) + 2.0 * pad,
+            h: (y1 - y0) + 2.0 * pad,
+        };
+        node_boxes[host] = cbox;
+        centers[host] = cbox.center();
+        nodes[host].w = cbox.w;
+        nodes[host].h = cbox.h;
+        container_boxes_vec[host] = Some(cbox);
+        let title_raw = ["frame-title", "grid-title"]
+            .iter()
+            .find_map(|name| {
+                g.node_attr(global, name)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+            })
+            .or_else(|| {
+                let label = g.node_attr(global, "label").unwrap_or("");
+                (!label.trim().is_empty() && label.trim() != "\\N").then_some(label)
+            });
+        if let Some(title) = title_raw {
+            let (_, th) = estimate_text_dims(title);
+            frame_title_insets[host] = th + 8.0;
+        }
+        container_members[host] = members;
     }
 
     // ---- place ports on host boxes --------------------------------------
@@ -1870,13 +2437,68 @@ pub(crate) fn d2_ports_solve(
         *coord = best;
     };
 
+    let mut hidden_edges: Vec<usize> = Vec::new();
+    let mut hidden_labels: Vec<usize> = Vec::new();
+    if opts.paint_visibility {
+        for ei in 0..g.edges.len() {
+            if !talapaint::edge_label_visible(g, ei) {
+                hidden_labels.push(ei);
+            }
+        }
+    }
+    let mut tap_info: HashMap<usize, (usize, f64)> = HashMap::new();
+    for (ei, e) in g.edges.iter().enumerate() {
+        let raw = ["tap-edge", "branch-parent", "branch-tap", "tap"]
+            .iter()
+            .find_map(|name| e.attrs.get(name).map(str::trim).filter(|v| !v.is_empty()));
+        let Some(raw) = raw else { continue };
+        let parent = if let Ok(idx) = raw.parse::<usize>() {
+            Some(idx)
+        } else if let Some((tail, head)) = raw.split_once("->") {
+            let tail = tail.trim();
+            let head = head.trim();
+            (0..g.edges.len()).find(|&j| {
+                let ej = &g.edges[j];
+                g.node(ej.tail).name == tail && g.node(ej.head).name == head
+            })
+        } else {
+            None
+        };
+        let frac = ["tap-fraction", "tap-at"]
+            .iter()
+            .find_map(|name| e.attrs.get(name).and_then(|v| v.trim().parse::<f64>().ok()))
+            .unwrap_or(0.5)
+            .clamp(0.0, 1.0);
+        if let Some(parent) = parent
+            && parent != ei
+            && parent < g.edges.len()
+        {
+            tap_info.insert(ei, (parent, frac));
+        }
+    }
+
     for ei in 0..g.edges.len() {
         let Some(info) = edge_infos[ei].clone() else {
             continue;
         };
+        if tap_info.contains_key(&ei) {
+            continue;
+        }
+        if opts.paint_visibility && !talapaint::edge_visible(g, ei) {
+            hidden_edges.push(ei);
+            continue;
+        }
         let mut obstacles: Vec<Box2> = Vec::new();
         let mut sockets: Vec<Box2> = Vec::new();
         for local in 0..n {
+            if container_flags[local]
+                && (container_members[local].contains(&info.u)
+                    || container_members[local].contains(&info.v)
+                    || info.u == local
+                    || info.v == local)
+            {
+                continue;
+            }
             let nd = &nodes[local];
             if nd.is_port_node {
                 match nd.port_marker {
@@ -1978,6 +2600,20 @@ pub(crate) fn d2_ports_solve(
                 false,
             )
         };
+        if container_flags[info.u]
+            && from == Side::Top
+            && info.tail_pin.is_none()
+            && frame_title_insets[info.u] > 0.0
+        {
+            start.1 += frame_title_insets[info.u];
+        }
+        if container_flags[info.v]
+            && to == Side::Top
+            && info.head_pin.is_none()
+            && frame_title_insets[info.v] > 0.0
+        {
+            end.1 += frame_title_insets[info.v];
+        }
         // Fanout offsets for ordinary (non-port) endpoints.
         for (role, node, side, pin_used, pt) in [
             (0usize, info.u, from, tail_pin_used, &mut start),
@@ -2036,10 +2672,23 @@ pub(crate) fn d2_ports_solve(
                 }
             }
         }
-        let pts = match route_pts {
+        let mut pts = match route_pts {
             Some(cand) => cand,
             None => route(start, end, from, to, &obstacles, &sockets, &existing),
         };
+        if let Some(refined) =
+            refine_bent_route(&pts, start, end, from, to, &obstacles, &sockets, &existing)
+        {
+            pts = refined;
+        }
+        for host in 0..n {
+            if let Some(cbox) = container_boxes_vec[host]
+                && info.u != host
+                && info.v != host
+            {
+                insert_box_crossings(&mut pts, cbox);
+            }
+        }
         // Record contact intervals for later cycle-contact clearance.
         for (node, side, pt, pin_used) in [
             (info.u, from, pts[0], tail_pin_used),
@@ -2049,13 +2698,111 @@ pub(crate) fn d2_ports_solve(
                 continue;
             }
             let coord = if side.lateral() { pt.1 } else { pt.0 };
+            let pin_opt = if node == info.u {
+                info.tail_pin
+            } else {
+                info.head_pin
+            };
+            let half = pin_opt
+                .map(|pi| pin_footprint(&pins[pi], &nodes).1 / 2.0 + 4.0)
+                .unwrap_or(8.0)
+                .max(8.0);
             used_contacts
                 .entry((node, side.index()))
                 .or_default()
-                .push((coord - 8.0, coord + 8.0));
+                .push((coord - half, coord + half));
         }
         routes[ei] = Some(pts);
         routed_edges.push(ei);
+    }
+
+    // Mid-edge branch taps: deferred until parent routes are known, then the
+    // tap edge is rerouted to a point along the parent wire.
+    let mut tap_results: Vec<(usize, usize, f64, Pt)> = Vec::new();
+    let mut deferred_taps: Vec<(usize, usize, f64)> = tap_info
+        .iter()
+        .map(|(&ei, &(parent, frac))| (ei, parent, frac))
+        .collect();
+    deferred_taps.sort_by_key(|&(ei, ..)| ei);
+    for (ei, parent, frac) in deferred_taps {
+        let Some(info) = edge_infos[ei].clone() else {
+            continue;
+        };
+        let Some(parent_pts) = routes.get(parent).cloned().flatten() else {
+            continue;
+        };
+        if parent_pts.is_empty() {
+            continue;
+        }
+        let target = route_point_at(&parent_pts, frac);
+        let mut obstacles: Vec<Box2> = Vec::new();
+        let mut sockets: Vec<Box2> = Vec::new();
+        for local in 0..n {
+            if container_flags[local]
+                && (container_members[local].contains(&info.u)
+                    || container_members[local].contains(&info.v)
+                    || info.u == local
+                    || info.v == local)
+            {
+                continue;
+            }
+            let nd = &nodes[local];
+            if nd.is_port_node {
+                match nd.port_marker {
+                    Marker::Tab => obstacles.push(node_boxes[local]),
+                    Marker::Square => sockets.push(node_boxes[local]),
+                    _ => {}
+                }
+                continue;
+            }
+            if opts.paint_visibility && visibility.spacer(nd.global) {
+                continue;
+            }
+            obstacles.push(node_boxes[local]);
+        }
+        let mut existing: Vec<Vec<Pt>> = Vec::new();
+        for (j, r) in routes.iter().enumerate() {
+            if j == parent || j == ei {
+                continue;
+            }
+            if let Some(line) = r {
+                existing.push(line.clone());
+            }
+        }
+        let (from_side, start) = if let Some(pi) = info.tail_pin {
+            (pins[pi].side, pins[pi].route_anchor)
+        } else if let Some(side) = info.tail_forced_side {
+            (side, attach(info.u, side, &node_boxes, &side_lists, &pins))
+        } else {
+            let side = face_of(
+                info.u,
+                info.v,
+                info.head_pin,
+                &node_boxes,
+                &nodes,
+                &pins,
+                &node_pin,
+                &cycle_centers,
+            );
+            (side, attach(info.u, side, &node_boxes, &side_lists, &pins))
+        };
+        let to_side = if (target.0 - start.0).abs() >= (target.1 - start.1).abs() {
+            if target.0 >= start.0 {
+                Side::Right
+            } else {
+                Side::Left
+            }
+        } else if target.1 >= start.1 {
+            Side::Bottom
+        } else {
+            Side::Top
+        };
+        let pts = route(
+            start, target, from_side, to_side, &obstacles, &sockets, &existing,
+        );
+        routes[ei] = Some(pts);
+        routed_edges.push(ei);
+        tap_results.push((ei, parent, frac, target));
     }
 
     // ---- label placement -------------------------------------------------
@@ -2083,6 +2830,9 @@ pub(crate) fn d2_ports_solve(
         }
     }
     let label_dims = |ei: usize, which: u8| -> Option<(f64, f64)> {
+        if opts.paint_visibility && !talapaint::edge_label_visible(g, ei) {
+            return None;
+        }
         let rec = tables.edge_labels.get(ei)?;
         let lab = match which {
             0 => rec.label.as_ref(),
@@ -2265,6 +3015,66 @@ pub(crate) fn d2_ports_solve(
     let xlabel_pos: Vec<Option<Pt>> = xlabel_pos.into_iter().map(map_pos).collect();
     let head_pos: Vec<Option<Pt>> = head_pos.into_iter().map(map_pos).collect();
     let tail_pos: Vec<Option<Pt>> = tail_pos.into_iter().map(map_pos).collect();
+    for host in 0..n {
+        if let Some(b) = container_boxes_vec[host] {
+            let a = to_gv((b.x, b.y));
+            let c = to_gv((b.right(), b.bottom()));
+            let x0 = a.0.min(c.0);
+            let x1 = a.0.max(c.0);
+            let y0 = a.1.min(c.1);
+            let y1 = a.1.max(c.1);
+            let inset = frame_title_insets[host];
+            let mut attrs: Vec<(&'static str, String)> = vec![
+                ("ports-container-x0", format!("{x0}")),
+                ("ports-container-y0", format!("{y0}")),
+                ("ports-container-x1", format!("{x1}")),
+                ("ports-container-y1", format!("{y1}")),
+                (
+                    "ports-container-members",
+                    container_members[host].len().to_string(),
+                ),
+                ("ports-host-width", format!("{}", b.w)),
+                ("ports-host-height", format!("{}", b.h)),
+                ("ports-host-expanded", "true".to_string()),
+            ];
+            if inset > 0.0 {
+                attrs.push(("ports-frame-title-inset", format!("{inset}")));
+                attrs.push(("ports-frame-title-x0", format!("{x0}")));
+                attrs.push(("ports-frame-title-x1", format!("{x1}")));
+                attrs.push(("ports-frame-title-y0", format!("{}", y1 - inset)));
+                attrs.push(("ports-frame-title-y1", format!("{y1}")));
+            }
+            pending_node_attrs.push((nodes[host].global, attrs));
+        }
+    }
+    for (ei, parent, frac, target) in &tap_results {
+        let gv = to_gv(*target);
+        if let Some(edge) = g.edges.get_mut(*ei) {
+            edge.attrs.set("ports-tap-parent", &parent.to_string());
+            edge.attrs.set("ports-tap-fraction", &format!("{frac}"));
+            edge.attrs.set("ports-tap-x", &format!("{}", gv.0));
+            edge.attrs.set("ports-tap-y", &format!("{}", gv.1));
+        }
+    }
+    for &ei in &hidden_edges {
+        if let Some(edge) = g.edges.get_mut(ei) {
+            edge.attrs.set("ports-paint-hidden", "true");
+        }
+    }
+    for &ei in &hidden_labels {
+        if let Some(edge) = g.edges.get_mut(ei) {
+            edge.attrs.set("ports-paint-label-hidden", "true");
+        }
+    }
+    let n_nodes_all = g.iter_nodes().count();
+    for (global, attrs) in pending_node_attrs {
+        if global < n_nodes_all {
+            let node = g.node_mut(global);
+            for (name, val) in attrs {
+                node.attrs.set(name, &val);
+            }
+        }
+    }
     crate::layout::supply_routes(SuppliedRoutes {
         splines,
         edge_label_pos,
