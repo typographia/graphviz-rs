@@ -138,12 +138,12 @@ pub(crate) fn resolve_label_anchor(
     anchor: &crate::cgraph::model::LabelAnchor,
     spline: Option<&crate::cgraph::model::Spline>,
 ) -> Option<(f64, f64)> {
-    if let Some(p) = anchor.fixed {
+    if let Some(p) = anchor.fixed.filter(|p| p.0.is_finite() && p.1.is_finite()) {
         return Some(p);
     }
-    let pct = anchor.percent?;
+    let pct = anchor.percent.filter(|v| v.is_finite())?;
     let spline = spline?;
-    spline_point_at_fraction(spline, pct)
+    spline_point_at_fraction(spline, pct).filter(|p| p.0.is_finite() && p.1.is_finite())
 }
 /// Precomputed cluster geometry an engine hands to the neato scaffold.
 /// Paths follow the renderer's preorder (`g.layout.cluster_paths` order).

@@ -27,12 +27,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 FEATURES="core,layout-dot,layout-neato,layout-fdp,layout-sfdp,layout-twopi,layout-circo,layout-osage,layout-patchwork,layout-force,layout-tree,layout-structured,layout-layered,layout-elk-layered,layout-dagre,layout-elk-pack,layout-elk-graph,layout-tala,layout-sequence2,layout-d2-ports,layout-near,layout-stress-extra,layout-tree-extra,layout-treemap-extra,layout-fm3"
-ART="$ROOT/target/layout-oracle"
+TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+ART="$TARGET_DIR/layout-oracle"
 CAND="$ART/candidates"
 rm -rf "$CAND"
 mkdir -p "$CAND" "$(dirname "$REPORT")"
 cargo build -q -p graphviz-rs --no-default-features --features "$FEATURES" --example layout_dump
-BIN="$ROOT/target/debug/examples/layout_dump"
+BIN="$TARGET_DIR/debug/examples/layout_dump"
 fail=0
 count=0
 for f in tools/layout-oracle/fixtures/*.json; do
@@ -60,5 +61,10 @@ ARGS=(--fixtures tools/layout-oracle/fixtures --candidate-dir "$CAND" --goldens 
 if [ -n "$UPDATE" ]; then ARGS+=(--update-known-gaps); fi
 if [ -n "$RECORD" ]; then ARGS+=(--record-gap "$RECORD" --reason "$REASON"); fi
 if ! python3 tools/layout-oracle/compare.py "${ARGS[@]}"; then fail=1; fi
+# SVG snapshot regression coverage (G-ORACLE-02): TALA labels, containers,
+# table/sql/class shapes, icon placeholders and tween frames.
+if ! cargo test -q -p graphviz-rs --no-default-features --features "$FEATURES" --test svg_snapshots; then
+  fail=1
+fi
 echo "layout-oracle: checked $count fixtures; report: $REPORT"
 exit "$fail"
