@@ -9,6 +9,8 @@ pub mod constraint;
 pub mod elk_pack;
 pub mod embed;
 pub mod engine;
+#[cfg(feature = "layout-fm3")]
+pub(crate) mod fm3;
 pub mod force;
 pub mod grid;
 pub mod kk;
@@ -17,11 +19,15 @@ pub mod kkutils;
 pub mod legal;
 pub mod lu;
 pub mod matrix;
+#[cfg(feature = "layout-stress-extra")]
+pub(crate) mod maxent_stress;
 pub(crate) mod multispline;
 #[cfg(feature = "layout-near")]
 pub(crate) mod near;
 pub mod opt_arrangement;
 pub mod overlap;
+#[cfg(feature = "layout-stress-extra")]
+pub(crate) mod pivot_mds;
 pub mod poly;
 #[cfg(feature = "layout-d2-ports")]
 pub(crate) mod ports;
@@ -29,6 +35,8 @@ pub mod postproc;
 pub mod quad_prog_solve;
 pub mod quad_prog_vpsc;
 pub mod radial;
+#[cfg(feature = "layout-tree-extra")]
+pub(crate) mod radial_tree;
 pub mod router;
 pub mod sequence;
 #[cfg(feature = "layout-sequence2")]
@@ -39,6 +47,8 @@ pub mod solve;
 pub mod splines;
 pub mod state;
 pub mod stress;
+#[cfg(feature = "layout-treemap-extra")]
+pub(crate) mod strip_treemap;
 #[cfg(feature = "layout-tala")]
 pub mod tala;
 #[cfg(any(feature = "layout-d2-ports", feature = "layout-tala"))]

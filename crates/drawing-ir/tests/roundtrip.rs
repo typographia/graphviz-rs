@@ -750,7 +750,7 @@ fn layout_algorithms_are_registered_and_options_checked() {
     );
     rejected(
         &Module::new(vec![layout("forceatlas2", vec![("bogus", Attr::int(1))])]),
-        "algorithm 'forceatlas2' has no option 'bogus' (declared: profile, iterations, gravity, scaling_ratio, prevent_overlap)",
+        "algorithm 'forceatlas2' has no option 'bogus' (declared: profile, iterations, gravity, scaling_ratio, prevent_overlap, approx, theta)",
     );
     rejected(
         &Module::new(vec![layout(

@@ -7,26 +7,37 @@ use crate::layout::neato::adjust::{
     AdjustAttrs, AdjustData, AdjustMode, AdjustNode, DFLT_MARGIN, graph_adjust_mode, sep_factor,
 };
 use crate::layout::neato::elk_pack;
+#[cfg(feature = "layout-fm3")]
+use crate::layout::neato::fm3;
 use crate::layout::neato::force;
 use crate::layout::neato::grid;
 use crate::layout::neato::kk::{self, KkTables};
+#[cfg(feature = "layout-stress-extra")]
+use crate::layout::neato::maxent_stress;
 #[cfg(feature = "layout-near")]
 use crate::layout::neato::near;
+#[cfg(feature = "layout-stress-extra")]
+use crate::layout::neato::pivot_mds;
 #[cfg(feature = "layout-d2-ports")]
 use crate::layout::neato::ports;
 use crate::layout::neato::radial;
+#[cfg(feature = "layout-tree-extra")]
+use crate::layout::neato::radial_tree;
 use crate::layout::neato::sequence;
 #[cfg(feature = "layout-sequence2")]
 use crate::layout::neato::sequence2;
 use crate::layout::neato::state::{
     self, InitKind, MODE_D2_PORTS, MODE_ELK_BOX, MODE_ELK_FIXED, MODE_ELK_FORCE, MODE_ELK_MRTREE,
     MODE_ELK_RADIAL, MODE_ELK_RANDOM, MODE_ELK_RECTANGLE_PACKING, MODE_ELK_SPORE_COMPACTION,
-    MODE_ELK_SPORE_OVERLAP, MODE_FORCEATLAS2, MODE_GRID, MODE_HIER, MODE_IPSEP, MODE_KK,
-    MODE_LINLOG, MODE_MAJOR, MODE_NEAR, MODE_SEQUENCE, MODE_SEQUENCE2, MODE_SGD, MODE_TALA,
-    MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope,
-    graph_name, is_fixed, make_graph_data_scoped, scan_graph_mode_scoped, scope_graph_display_name,
+    MODE_ELK_SPORE_OVERLAP, MODE_FM3, MODE_FORCEATLAS2, MODE_GRID, MODE_HIER, MODE_IPSEP, MODE_KK,
+    MODE_LINLOG, MODE_MAJOR, MODE_MAXENT_STRESS, MODE_NEAR, MODE_PIVOT_MDS, MODE_RADIAL_TREE,
+    MODE_SEQUENCE, MODE_SEQUENCE2, MODE_SGD, MODE_STRIP_TREEMAP, MODE_TALA, MODE_TREE,
+    MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope, graph_name,
+    is_fixed, make_graph_data_scoped, scan_graph_mode_scoped, scope_graph_display_name,
 };
 use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization_kd_mkernel};
+#[cfg(feature = "layout-treemap-extra")]
+use crate::layout::neato::strip_treemap;
 #[cfg(feature = "layout-tala")]
 use crate::layout::neato::tala;
 use crate::layout::neato::tree;
@@ -339,6 +350,113 @@ fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), Lay
     streams.store();
     r
 }
+/// Shared overlap default for the extra force/stress engines: the registry
+/// option `prevent_overlap` defaults to true, which corresponds to running
+/// the overlap adjustment (graphviz `overlap=false`); an explicit graph
+/// `overlap` attribute still wins.
+#[cfg(any(feature = "layout-stress-extra", feature = "layout-fm3"))]
+fn prevent_overlap_default(g: &Graph) -> &'static str {
+    let prevent_overlap = match g.attr(&[], AttrCat::Graph, "prevent_overlap") {
+        Some(v) => crate::common::map_bool(v),
+        None => true,
+    };
+    if prevent_overlap { "false" } else { "true" }
+}
+/// PivotMDS stress-MDS engine (landmark distance embedding).
+#[cfg(feature = "layout-stress-extra")]
+pub(crate) fn pivot_mds_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let overlap = prevent_overlap_default(g);
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(MODE_PIVOT_MDS),
+        Some(overlap),
+        false,
+    );
+    streams.store();
+    r
+}
+/// Maxent-stress engine (stress majorization + entropy repulsion).
+#[cfg(feature = "layout-stress-extra")]
+pub(crate) fn maxent_stress_layout(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let overlap = prevent_overlap_default(g);
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(MODE_MAXENT_STRESS),
+        Some(overlap),
+        false,
+    );
+    streams.store();
+    r
+}
+/// Polar tidy radial tree engine; requires a tree per component.
+#[cfg(feature = "layout-tree-extra")]
+pub(crate) fn radial_tree_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let overlap_default = match g.attr(&[], AttrCat::Graph, "overlap") {
+        Some(_) => None,
+        None => Some("true"),
+    };
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(MODE_RADIAL_TREE),
+        overlap_default,
+        false,
+    );
+    streams.store();
+    r
+}
+/// Strip treemap engine: precomputes cell boxes, publishes them as node
+/// width/height (fixed size) before the scaffold measures nodes, and places
+/// node centres in the neato pass.
+#[cfg(feature = "layout-treemap-extra")]
+pub(crate) fn strip_treemap_layout(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let nlist: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
+    let (cells, _w, _h) = strip_treemap::compute_cells(g, &nlist)?;
+    for name in ["width", "height", "fixedsize"] {
+        g.declare_attr(&[], AttrCat::Node, name);
+    }
+    for (&id, cell) in nlist.iter().zip(cells.iter()) {
+        let w = cell.x1 - cell.x0;
+        let h = cell.y1 - cell.y0;
+        g.set_node_attr(id, "width", &format!("{w:.9}"));
+        g.set_node_attr(id, "height", &format!("{h:.9}"));
+        g.set_node_attr(id, "fixedsize", "true");
+    }
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(MODE_STRIP_TREEMAP),
+        Some("true"),
+        false,
+    );
+    streams.store();
+    r
+}
+/// FM3 multilevel force-directed engine.
+#[cfg(feature = "layout-fm3")]
+pub(crate) fn fm3_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let overlap = prevent_overlap_default(g);
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_FM3), Some(overlap), false);
+    streams.store();
+    r
+}
 fn neato_layout_inner(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -405,6 +523,7 @@ fn neato_layout_inner(
                     | MODE_ELK_SPORE_OVERLAP
                     | MODE_ELK_SPORE_COMPACTION
                     | MODE_ELK_RECTANGLE_PACKING
+                    | MODE_STRIP_TREEMAP
             )
         {
             pack = CL_OFFSET;
@@ -777,7 +896,12 @@ pub(crate) fn neato_layout_component(
             | MODE_ELK_RANDOM
             | MODE_ELK_SPORE_OVERLAP
             | MODE_ELK_SPORE_COMPACTION
-            | MODE_ELK_RECTANGLE_PACKING => 1,
+            | MODE_ELK_RECTANGLE_PACKING
+            | MODE_PIVOT_MDS
+            | MODE_MAXENT_STRESS
+            | MODE_RADIAL_TREE
+            | MODE_STRIP_TREEMAP
+            | MODE_FM3 => 1,
             _ => 100 * g.iter_local_nodes(&scope.path).count() as i32,
         },
     };
@@ -805,6 +929,11 @@ pub(crate) fn neato_layout_component(
                     | MODE_ELK_SPORE_OVERLAP
                     | MODE_ELK_SPORE_COMPACTION
                     | MODE_ELK_RECTANGLE_PACKING
+                    | MODE_PIVOT_MDS
+                    | MODE_MAXENT_STRESS
+                    | MODE_RADIAL_TREE
+                    | MODE_STRIP_TREEMAP
+                    | MODE_FM3
             ))
     {
         return Ok(());
@@ -861,6 +990,20 @@ pub(crate) fn neato_layout_component(
         }
         MODE_ELK_RADIAL => radial::radial_layout(g, &scope, &nlist, &mut pos_by_id)?,
         MODE_ELK_MRTREE => tree::elk_mrtree(g, &scope, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-stress-extra")]
+        MODE_PIVOT_MDS => pivot_mds::pivot_mds_solve(g, &scope, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-stress-extra")]
+        MODE_MAXENT_STRESS => {
+            maxent_stress::maxent_stress_solve(g, &scope, &nlist, &mut pos_by_id)?
+        }
+        #[cfg(feature = "layout-tree-extra")]
+        MODE_RADIAL_TREE => radial_tree::radial_tree_solve(g, &scope, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-treemap-extra")]
+        MODE_STRIP_TREEMAP => {
+            strip_treemap::strip_treemap_solve(g, &scope, &nlist, &mut pos_by_id)?
+        }
+        #[cfg(feature = "layout-fm3")]
+        MODE_FM3 => fm3::fm3_solve(g, &scope, &nlist, &mut pos_by_id)?,
         MODE_FORCEATLAS2 | MODE_LINLOG | MODE_ELK_FORCE => force::solve(
             g,
             ctx,

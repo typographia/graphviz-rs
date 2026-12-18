@@ -281,22 +281,89 @@ def ForceAtlas2Algorithm : Algorithm<"forceatlas2", "force", ["fa2"],
      (opt "iterations", "i64", "300"),
      (opt "gravity", "f64", "1.0"),
      (opt "scaling_ratio", "f64", "2.0"),
-     (opt "prevent_overlap", "bool", "true")],
+     (opt "prevent_overlap", "bool", "true"),
+     (opt "approx", "str", "exact"),
+     (opt "theta", "f64", "0.5")],
     [],
     ["force"],
     "layout-force", 0> {
-  let summary = "ForceAtlas2 force-directed layout (gravity + scaling ratio + overlap removal)";
+  let summary = "ForceAtlas2 force-directed layout (gravity + scaling ratio + overlap removal; exact pairwise or Barnes-Hut repulsion via approx/theta)";
 }
 
 def LinLogAlgorithm : Algorithm<"linlog", "force", [],
     [(opt "profile", "str", "d2"),
      (opt "iterations", "i64", "300"),
      (opt "gravity", "f64", "1.0"),
-     (opt "prevent_overlap", "bool", "true")],
+     (opt "prevent_overlap", "bool", "true"),
+     (opt "approx", "str", "exact"),
+     (opt "theta", "f64", "0.5")],
     [],
     ["force"],
     "layout-force", 0> {
-  let summary = "LinLog layout: linear attraction, logarithmic repulsion";
+  let summary = "LinLog layout: linear attraction, logarithmic repulsion; exact pairwise or Barnes-Hut repulsion via approx/theta";
+}
+
+// ---- Extra registered algorithm families (opt-in graphviz-rs features) ----
+// Each engine is deterministic and independent of the Graphviz 16.1.3
+// byte/pixel baselines; none is part of the default `full` feature.
+
+def PivotMdsAlgorithm : Algorithm<"pivot-mds", "stress", [],
+    [(opt "profile", "str", "d2"),
+     (opt "pivots", "i64", "20"),
+     (opt "iterations", "i64", "100"),
+     (opt "prevent_overlap", "bool", "true")],
+    [],
+    ["stress", "mds"],
+    "layout-stress-extra", 0> {
+  let summary = "PivotMDS stress-MDS layout: landmark distance matrix C/(r*c), deterministic Jacobi eigenvectors and least-squares landmark embedding";
+}
+
+def MaxentStressAlgorithm : Algorithm<"maxent-stress", "stress", [],
+    [(opt "profile", "str", "d2"),
+     (opt "iterations", "i64", "300"),
+     (opt "entropy", "f64", "0.1"),
+     (opt "spacing", "f64", "72.0"),
+     (opt "prevent_overlap", "bool", "true")],
+    [],
+    ["stress"],
+    "layout-stress-extra", 0> {
+  let summary = "Maxent-stress layout: stress majorization with an entropy/repulsion term, deterministic iterations";
+}
+
+def RadialTreeAlgorithm : Algorithm<"radial-tree", "tree", [],
+    [(opt "profile", "str", "d2"),
+     (opt "root", "str", ""),
+     (opt "ring_gap", "f64", "60.0"),
+     (opt "node_gap", "f64", "20.0"),
+     (opt "start_angle", "f64", "0.0")],
+    ["tree_input"],
+    ["tree", "radial"],
+    "layout-tree-extra", 0> {
+  let summary = "polar tidy tree layout: depth rings with non-overlapping angular wedges proportional to subtree leaf extent; input must be a tree per component";
+}
+
+def StripTreemapAlgorithm : Algorithm<"strip-treemap", "treemap", [],
+    [(opt "profile", "str", "d2"),
+     (opt "orientation", "str", "horizontal"),
+     (opt "aspect", "f64", "1.0"),
+     (opt "padding", "f64", "0.0"),
+     (opt "area", "f64", "0.0")],
+    [],
+    ["treemap"],
+    "layout-treemap-extra", 0> {
+  let summary = "strip treemap layout: nodes weighted by area/size attr packed into non-overlapping strip rectangles filling the target area";
+}
+
+def Fm3Algorithm : Algorithm<"fm3", "force", [],
+    [(opt "profile", "str", "d2"),
+     (opt "iterations", "i64", "200"),
+     (opt "scale", "f64", "1.0"),
+     (opt "max_levels", "i64", "8"),
+     (opt "prevent_overlap", "bool", "true")],
+    [],
+    ["force", "multiscale"],
+    "layout-fm3", 0> {
+  let summary = "FM3 multilevel force-directed layout: heavy-edge coarsening, initial placement, per-level force iterations and refinement";
 }
 
 def TreeAlgorithm : Algorithm<"tree", "tree", [],

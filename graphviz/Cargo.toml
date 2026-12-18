@@ -63,6 +63,10 @@ layout-tala = ["layout-neato"]
 layout-sequence2 = ["layout-neato"]
 layout-d2-ports = ["layout-neato"]
 layout-near = ["layout-neato"]
+layout-stress-extra = ["layout-neato"]
+layout-tree-extra = ["layout-neato"]
+layout-treemap-extra = ["layout-neato"]
+layout-fm3 = ["layout-neato"]
 # Optional extra renderers (fig/pic/pov/tk/map/xdot/json); core keeps
 # canon/dot/gv/plain/svg and the rich SVG pipeline.
 render-extra = []

@@ -61,6 +61,16 @@ pub enum Engine {
     D2Ports,
     #[cfg(feature = "layout-near")]
     Near,
+    #[cfg(feature = "layout-stress-extra")]
+    PivotMds,
+    #[cfg(feature = "layout-stress-extra")]
+    MaxentStress,
+    #[cfg(feature = "layout-tree-extra")]
+    RadialTree,
+    #[cfg(feature = "layout-treemap-extra")]
+    StripTreemap,
+    #[cfg(feature = "layout-fm3")]
+    Fm3,
 }
 impl Engine {
     pub fn parse(name: &str) -> Option<Engine> {
@@ -119,6 +129,16 @@ impl Engine {
             "d2-ports" => Some(Engine::D2Ports),
             #[cfg(feature = "layout-near")]
             "near" => Some(Engine::Near),
+            #[cfg(feature = "layout-stress-extra")]
+            "pivot-mds" => Some(Engine::PivotMds),
+            #[cfg(feature = "layout-stress-extra")]
+            "maxent-stress" => Some(Engine::MaxentStress),
+            #[cfg(feature = "layout-tree-extra")]
+            "radial-tree" => Some(Engine::RadialTree),
+            #[cfg(feature = "layout-treemap-extra")]
+            "strip-treemap" => Some(Engine::StripTreemap),
+            #[cfg(feature = "layout-fm3")]
+            "fm3" => Some(Engine::Fm3),
             _ => None,
         }
     }
@@ -178,6 +198,16 @@ impl Engine {
             Engine::D2Ports => "d2-ports",
             #[cfg(feature = "layout-near")]
             Engine::Near => "near",
+            #[cfg(feature = "layout-stress-extra")]
+            Engine::PivotMds => "pivot-mds",
+            #[cfg(feature = "layout-stress-extra")]
+            Engine::MaxentStress => "maxent-stress",
+            #[cfg(feature = "layout-tree-extra")]
+            Engine::RadialTree => "radial-tree",
+            #[cfg(feature = "layout-treemap-extra")]
+            Engine::StripTreemap => "strip-treemap",
+            #[cfg(feature = "layout-fm3")]
+            Engine::Fm3 => "fm3",
         }
     }
     pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
@@ -238,6 +268,16 @@ impl Engine {
             Engine::D2Ports => Some(&D2_PORTS_PLUGIN),
             #[cfg(feature = "layout-near")]
             Engine::Near => Some(&NEAR_PLUGIN),
+            #[cfg(feature = "layout-stress-extra")]
+            Engine::PivotMds => Some(&PIVOT_MDS_PLUGIN),
+            #[cfg(feature = "layout-stress-extra")]
+            Engine::MaxentStress => Some(&MAXENT_STRESS_PLUGIN),
+            #[cfg(feature = "layout-tree-extra")]
+            Engine::RadialTree => Some(&RADIAL_TREE_PLUGIN),
+            #[cfg(feature = "layout-treemap-extra")]
+            Engine::StripTreemap => Some(&STRIP_TREEMAP_PLUGIN),
+            #[cfg(feature = "layout-fm3")]
+            Engine::Fm3 => Some(&FM3_PLUGIN),
             Engine::Neato => {
                 #[cfg(feature = "layout-neato")]
                 {
@@ -1050,6 +1090,26 @@ static D2_PORTS_PLUGIN: D2PortsEngine = D2PortsEngine;
 struct NearEngine;
 #[cfg(feature = "layout-near")]
 static NEAR_PLUGIN: NearEngine = NearEngine;
+#[cfg(feature = "layout-stress-extra")]
+struct PivotMdsEngine;
+#[cfg(feature = "layout-stress-extra")]
+static PIVOT_MDS_PLUGIN: PivotMdsEngine = PivotMdsEngine;
+#[cfg(feature = "layout-stress-extra")]
+struct MaxentStressEngine;
+#[cfg(feature = "layout-stress-extra")]
+static MAXENT_STRESS_PLUGIN: MaxentStressEngine = MaxentStressEngine;
+#[cfg(feature = "layout-tree-extra")]
+struct RadialTreeEngine;
+#[cfg(feature = "layout-tree-extra")]
+static RADIAL_TREE_PLUGIN: RadialTreeEngine = RadialTreeEngine;
+#[cfg(feature = "layout-treemap-extra")]
+struct StripTreemapEngine;
+#[cfg(feature = "layout-treemap-extra")]
+static STRIP_TREEMAP_PLUGIN: StripTreemapEngine = StripTreemapEngine;
+#[cfg(feature = "layout-fm3")]
+struct Fm3Engine;
+#[cfg(feature = "layout-fm3")]
+static FM3_PLUGIN: Fm3Engine = Fm3Engine;
 #[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
@@ -1079,6 +1139,41 @@ impl LayoutEngine for D2PortsEngine {
 impl LayoutEngine for NearEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::near_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-stress-extra")]
+impl LayoutEngine for PivotMdsEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::pivot_mds_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-stress-extra")]
+impl LayoutEngine for MaxentStressEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::maxent_stress_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-tree-extra")]
+impl LayoutEngine for RadialTreeEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::radial_tree_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-treemap-extra")]
+impl LayoutEngine for StripTreemapEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::strip_treemap_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-fm3")]
+impl LayoutEngine for Fm3Engine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::fm3_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }

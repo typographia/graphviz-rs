@@ -74,6 +74,11 @@ pub const MODE_TALA: i32 = 19;
 pub const MODE_SEQUENCE2: i32 = 20;
 pub const MODE_D2_PORTS: i32 = 21;
 pub const MODE_NEAR: i32 = 22;
+pub const MODE_PIVOT_MDS: i32 = 23;
+pub const MODE_MAXENT_STRESS: i32 = 24;
+pub const MODE_RADIAL_TREE: i32 = 25;
+pub const MODE_STRIP_TREEMAP: i32 = 26;
+pub const MODE_FM3: i32 = 27;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitKind {
     Self_,

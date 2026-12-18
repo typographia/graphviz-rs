@@ -15,7 +15,15 @@
 //! fixed and the displacement per iteration is cooled linearly.  The caller
 //! (`neato_layout_component`) runs the usual neato tail after this: overlap
 //! adjustment, spline routing labels and postprocessing.
-use crate::cgraph::model::Graph;
+//!
+//! Repulsion can optionally be accelerated with a Barnes-Hut quadtree
+//! (`approx=barnes_hut`, opening angle `theta`, default 0.5).  The default
+//! `approx=exact` keeps the original all-pairs summation bit-for-bit; the
+//! quadtree partitions the current positions each iteration and sums each
+//! well-separated cell as one point mass at its centre of mass, which keeps
+//! large-graph force iterations deterministic and `O(n log n)`.
+use crate::cgraph::model::{AttrCat, Graph};
+use crate::common::strconv::c_strtod;
 use crate::layout::neato::engine::ProcessStreams;
 use crate::layout::neato::state::{self, InitKind, Scope};
 use crate::layout::{LayoutCtx, LayoutFailure};
@@ -25,6 +33,278 @@ use crate::layout::{LayoutCtx, LayoutFailure};
 const STEP: f64 = 0.05;
 /// Floor for pairwise distances so coincident nodes produce a finite force.
 const MIN_DIST: f64 = 1e-3;
+/// Maximum points in a Barnes-Hut quadtree leaf before it subdivides.
+const BH_LEAF_CAP: usize = 8;
+/// Maximum quadtree depth (coincident nodes stop subdividing here).
+const BH_MAX_DEPTH: usize = 24;
+
+#[derive(Clone, Copy)]
+struct ForceApprox {
+    barnes_hut: bool,
+    theta: f64,
+}
+
+fn force_approx_options(g: &Graph) -> Result<ForceApprox, LayoutFailure> {
+    let approx = match g.attr(&[], AttrCat::Graph, "approx") {
+        Some(raw) if !raw.is_empty() => raw.to_string(),
+        _ => "exact".to_string(),
+    };
+    let barnes_hut = match approx.as_str() {
+        "exact" => false,
+        "barnes_hut" => true,
+        other => {
+            return Err(LayoutFailure::Aborted {
+                message: format!("force layout: approx '{other}' is not one of exact, barnes_hut")
+                    .into(),
+                anchor: "layout/force-options",
+            });
+        }
+    };
+    let theta = match g.attr(&[], AttrCat::Graph, "theta") {
+        Some(raw) if !raw.is_empty() => match c_strtod(raw) {
+            Some((v, _)) if v.is_finite() && v >= 0.0 => v,
+            _ => {
+                return Err(LayoutFailure::Aborted {
+                    message: format!("force layout: theta '{raw}' must be a non-negative number")
+                        .into(),
+                    anchor: "layout/force-options",
+                });
+            }
+        },
+        _ => 0.5,
+    };
+    Ok(ForceApprox { barnes_hut, theta })
+}
+
+#[derive(Clone)]
+struct BhNode {
+    cx: f64,
+    cy: f64,
+    half: f64,
+    mass: f64,
+    comx: f64,
+    comy: f64,
+    children: [usize; 4],
+    items: Vec<usize>,
+}
+
+impl BhNode {
+    fn new(cx: f64, cy: f64, half: f64) -> Self {
+        BhNode {
+            cx,
+            cy,
+            half,
+            mass: 0.0,
+            comx: cx,
+            comy: cy,
+            children: [usize::MAX; 4],
+            items: Vec::new(),
+        }
+    }
+    fn is_leaf(&self) -> bool {
+        self.children[0] == usize::MAX
+    }
+}
+
+fn bh_child_for(node: &BhNode, x: f64, y: f64) -> usize {
+    let right = usize::from(x >= node.cx);
+    let top = usize::from(y >= node.cy);
+    (top << 1) | right
+}
+
+fn bh_insert(tree: &mut Vec<BhNode>, node: usize, idx: usize, pos: &[Vec<f64>], depth: usize) {
+    if tree[node].is_leaf() {
+        tree[node].items.push(idx);
+        let subdivide =
+            tree[node].items.len() > BH_LEAF_CAP && tree[node].half > 1e-12 && depth < BH_MAX_DEPTH;
+        if !subdivide {
+            return;
+        }
+        let (cx, cy, half) = {
+            let n = &tree[node];
+            (n.cx, n.cy, n.half)
+        };
+        let child_half = half * 0.5;
+        let mut ids = [usize::MAX; 4];
+        for (k, slot) in ids.iter_mut().enumerate() {
+            let right = (k & 1) != 0;
+            let top = (k & 2) != 0;
+            let ccx = if right {
+                cx + child_half
+            } else {
+                cx - child_half
+            };
+            let ccy = if top {
+                cy + child_half
+            } else {
+                cy - child_half
+            };
+            *slot = tree.len();
+            tree.push(BhNode::new(ccx, ccy, child_half));
+        }
+        tree[node].children = ids;
+        let items = std::mem::take(&mut tree[node].items);
+        for item in items {
+            let slot = bh_child_for(&tree[node], pos[item][0], pos[item][1]);
+            bh_insert(tree, ids[slot], item, pos, depth + 1);
+        }
+        return;
+    }
+    let slot = bh_child_for(&tree[node], pos[idx][0], pos[idx][1]);
+    let child = tree[node].children[slot];
+    bh_insert(tree, child, idx, pos, depth + 1);
+}
+
+fn bh_fill_mass(
+    tree: &mut [BhNode],
+    node: usize,
+    pos: &[Vec<f64>],
+    degree: &[usize],
+) -> (f64, f64, f64) {
+    let mut mass = 0.0;
+    let mut mx = 0.0;
+    let mut my = 0.0;
+    if tree[node].is_leaf() {
+        for &j in &tree[node].items {
+            let m = (degree[j] + 1) as f64;
+            mass += m;
+            mx += m * pos[j][0];
+            my += m * pos[j][1];
+        }
+    } else {
+        let children = tree[node].children;
+        for c in children {
+            if c != usize::MAX {
+                let (m, x, y) = bh_fill_mass(tree, c, pos, degree);
+                mass += m;
+                mx += x;
+                my += y;
+            }
+        }
+    }
+    let (comx, comy) = if mass > 0.0 {
+        (mx / mass, my / mass)
+    } else {
+        (tree[node].cx, tree[node].cy)
+    };
+    tree[node].mass = mass;
+    tree[node].comx = comx;
+    tree[node].comy = comy;
+    (mass, mx, my)
+}
+
+fn bh_build(tree: &mut Vec<BhNode>, pos: &[Vec<f64>], degree: &[usize], n: usize) {
+    tree.clear();
+    if n == 0 {
+        return;
+    }
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for p in pos.iter().take(n) {
+        min_x = min_x.min(p[0]);
+        min_y = min_y.min(p[1]);
+        max_x = max_x.max(p[0]);
+        max_y = max_y.max(p[1]);
+    }
+    let span = (max_x - min_x).max(max_y - min_y).max(1e-6) * (1.0 + 1e-9);
+    let cx = (min_x + max_x) * 0.5;
+    let cy = (min_y + max_y) * 0.5;
+    tree.push(BhNode::new(cx, cy, span * 0.5));
+    for i in 0..n {
+        bh_insert(tree, 0, i, pos, 0);
+    }
+    bh_fill_mass(tree, 0, pos, degree);
+}
+
+fn bh_accumulate(
+    tree: &[BhNode],
+    node: usize,
+    i: usize,
+    it: usize,
+    pos: &[Vec<f64>],
+    degree: &[usize],
+    theta: f64,
+    sx: &mut f64,
+    sy: &mut f64,
+) {
+    let cell = &tree[node];
+    if cell.is_leaf() {
+        for &j in &cell.items {
+            if j == i {
+                continue;
+            }
+            let m = (degree[j] + 1) as f64;
+            let mut vx = pos[i][0] - pos[j][0];
+            let mut vy = pos[i][1] - pos[j][1];
+            let mut d2 = vx * vx + vy * vy;
+            if d2 < MIN_DIST * MIN_DIST {
+                let (a, b) = if i < j { (i, j) } else { (j, i) };
+                let angle = (a as f64 * 0.754_877_666
+                    + b as f64 * 0.569_840_290
+                    + it as f64 * 0.414_213_562)
+                    * std::f64::consts::TAU;
+                let ux = MIN_DIST * angle.cos();
+                let uy = MIN_DIST * angle.sin();
+                if i == a {
+                    vx = -ux;
+                    vy = -uy;
+                } else {
+                    vx = ux;
+                    vy = uy;
+                }
+                d2 = MIN_DIST * MIN_DIST;
+            }
+            *sx += m * vx / d2;
+            *sy += m * vy / d2;
+        }
+        return;
+    }
+    let px = pos[i][0];
+    let py = pos[i][1];
+    let vx = px - cell.comx;
+    let vy = py - cell.comy;
+    let d2 = vx * vx + vy * vy;
+    let holds_i = (px - cell.cx).abs() <= cell.half && (py - cell.cy).abs() <= cell.half;
+    let width = 2.0 * cell.half;
+    if !holds_i && d2 > MIN_DIST * MIN_DIST && width < theta * d2.sqrt() && cell.mass > 0.0 {
+        *sx += cell.mass * vx / d2;
+        *sy += cell.mass * vy / d2;
+        return;
+    }
+    for c in cell.children {
+        if c != usize::MAX {
+            bh_accumulate(tree, c, i, it, pos, degree, theta, sx, sy);
+        }
+    }
+}
+
+fn barnes_hut_repulsion(
+    pos: &[Vec<f64>],
+    degree: &[usize],
+    forceatlas2: bool,
+    scaling_ratio: f64,
+    theta: f64,
+    it: usize,
+    force: &mut [[f64; 2]],
+    tree: &mut Vec<BhNode>,
+    n: usize,
+) {
+    bh_build(tree, pos, degree, n);
+    for i in 0..n {
+        let mut sx = 0.0;
+        let mut sy = 0.0;
+        bh_accumulate(tree, 0, i, it, pos, degree, theta, &mut sx, &mut sy);
+        let coeff = if forceatlas2 {
+            scaling_ratio * (degree[i] + 1) as f64
+        } else {
+            1.0
+        };
+        force[i][0] += coeff * sx;
+        force[i][1] += coeff * sy;
+    }
+}
 
 pub(crate) fn solve(
     g: &mut Graph,
@@ -65,6 +345,7 @@ pub(crate) fn solve(
     }
     let gravity = state::late_double_graph(g, "gravity", 1.0, -f64::MAX);
     let scaling_ratio = state::late_double_graph(g, "scaling_ratio", 2.0, 0.0);
+    let approx = force_approx_options(g)?;
 
     // Local adjacency over the scope's node list.
     let mut index: std::collections::HashMap<usize, usize> =
@@ -85,39 +366,55 @@ pub(crate) fn solve(
     }
     let iterations = maxiter.clamp(0, 100_000) as usize;
     let mut force = vec![[0.0f64; 2]; n_g];
+    let mut bh_tree: Vec<BhNode> = Vec::new();
     for it in 0..iterations {
         for f in force.iter_mut() {
             *f = [0.0; 2];
         }
         // Pairwise repulsion (both models), symmetric for ForceAtlas2 and
-        // degree-weighted by the neighbour for LinLog.
-        for i in 0..n_g {
-            for j in (i + 1)..n_g {
-                let mut dx = pos_by_id[j][0] - pos_by_id[i][0];
-                let mut dy = pos_by_id[j][1] - pos_by_id[i][1];
-                let mut d2 = dx * dx + dy * dy;
-                if d2 < MIN_DIST * MIN_DIST {
-                    let angle = (i as f64 * 0.754_877_666
-                        + j as f64 * 0.569_840_290
-                        + it as f64 * 0.414_213_562)
-                        * std::f64::consts::TAU;
-                    dx = MIN_DIST * angle.cos();
-                    dy = MIN_DIST * angle.sin();
-                    d2 = dx * dx + dy * dy;
+        // degree-weighted by the neighbour for LinLog.  The Barnes-Hut path
+        // approximates the same sums over a quadtree of the current positions.
+        if approx.barnes_hut {
+            barnes_hut_repulsion(
+                &pos_by_id[..n_g],
+                &degree,
+                layout_mode == state::MODE_FORCEATLAS2,
+                scaling_ratio,
+                approx.theta,
+                it,
+                &mut force,
+                &mut bh_tree,
+                n_g,
+            );
+        } else {
+            for i in 0..n_g {
+                for j in (i + 1)..n_g {
+                    let mut dx = pos_by_id[j][0] - pos_by_id[i][0];
+                    let mut dy = pos_by_id[j][1] - pos_by_id[i][1];
+                    let mut d2 = dx * dx + dy * dy;
+                    if d2 < MIN_DIST * MIN_DIST {
+                        let angle = (i as f64 * 0.754_877_666
+                            + j as f64 * 0.569_840_290
+                            + it as f64 * 0.414_213_562)
+                            * std::f64::consts::TAU;
+                        dx = MIN_DIST * angle.cos();
+                        dy = MIN_DIST * angle.sin();
+                        d2 = dx * dx + dy * dy;
+                    }
+                    let d = d2.sqrt();
+                    let ui = dx / d;
+                    let uj = dy / d;
+                    let (ri, rj) = if layout_mode == state::MODE_FORCEATLAS2 {
+                        let r = scaling_ratio * ((degree[i] + 1) * (degree[j] + 1)) as f64 / d;
+                        (r, r)
+                    } else {
+                        ((degree[j] + 1) as f64 / d, (degree[i] + 1) as f64 / d)
+                    };
+                    force[i][0] -= ri * ui;
+                    force[i][1] -= ri * uj;
+                    force[j][0] += rj * ui;
+                    force[j][1] += rj * uj;
                 }
-                let d = d2.sqrt();
-                let ui = dx / d;
-                let uj = dy / d;
-                let (ri, rj) = if layout_mode == state::MODE_FORCEATLAS2 {
-                    let r = scaling_ratio * ((degree[i] + 1) * (degree[j] + 1)) as f64 / d;
-                    (r, r)
-                } else {
-                    ((degree[j] + 1) as f64 / d, (degree[i] + 1) as f64 / d)
-                };
-                force[i][0] -= ri * ui;
-                force[i][1] -= ri * uj;
-                force[j][0] += rj * ui;
-                force[j][1] += rj * uj;
             }
         }
         // Edge attraction.
