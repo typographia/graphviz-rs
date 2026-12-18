@@ -285,9 +285,17 @@ def GridAlgorithm : Algorithm<"grid", "grid", [],
      (opt "columns", "i64", "0"),
      (opt "gap", "f64", "20.0")],
     ["clusters"],
-    ["grid"],
+    ["grid", "ortho_routing"],
     "layout-structured", 0> {
-  let summary = "2D grid placement of cells (d2 grid layout)";
+  let summary = "2D grid placement of cells (d2 grid layout): bar routes, blocked-route avoidance, captions, cell labels, clearance, gridspacing face spacing, nested panel grids and hints";
+}
+
+def NearAlgorithm : Algorithm<"near", "near", [],
+    [],
+    ["clusters"],
+    ["near", "placement"],
+    "layout-near", 1> {
+  let summary = "constant near placement: nodes tagged near=top-left/top-center/top-right/center-left/center-right/bottom-left/bottom-center/bottom-right are placed around the main graph bounds with 20pt padding (d2 d2near)";
 }
 
 def SequenceAlgorithm : Algorithm<"sequence", "sequence", [],

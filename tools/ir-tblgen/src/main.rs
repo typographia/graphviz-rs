@@ -231,6 +231,7 @@ const ALGORITHM_FAMILIES: &[&str] = &[
     "grid",
     "sequence",
     "ports",
+    "near",
 ];
 
 const OPTION_KINDS: &[&str] = &["str", "i64", "f64", "bool", "bytes", "list", "dict", "any"];

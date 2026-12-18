@@ -10,6 +10,8 @@ use crate::layout::neato::elk_pack;
 use crate::layout::neato::force;
 use crate::layout::neato::grid;
 use crate::layout::neato::kk::{self, KkTables};
+#[cfg(feature = "layout-near")]
+use crate::layout::neato::near;
 #[cfg(feature = "layout-d2-ports")]
 use crate::layout::neato::ports;
 use crate::layout::neato::radial;
@@ -20,9 +22,9 @@ use crate::layout::neato::state::{
     self, InitKind, MODE_D2_PORTS, MODE_ELK_BOX, MODE_ELK_FIXED, MODE_ELK_FORCE, MODE_ELK_MRTREE,
     MODE_ELK_RADIAL, MODE_ELK_RANDOM, MODE_ELK_RECTANGLE_PACKING, MODE_ELK_SPORE_COMPACTION,
     MODE_ELK_SPORE_OVERLAP, MODE_FORCEATLAS2, MODE_GRID, MODE_HIER, MODE_IPSEP, MODE_KK,
-    MODE_LINLOG, MODE_MAJOR, MODE_SEQUENCE, MODE_SEQUENCE2, MODE_SGD, MODE_TALA, MODE_TREE,
-    MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope, graph_name,
-    is_fixed, make_graph_data_scoped, scan_graph_mode_scoped, scope_graph_display_name,
+    MODE_LINLOG, MODE_MAJOR, MODE_NEAR, MODE_SEQUENCE, MODE_SEQUENCE2, MODE_SGD, MODE_TALA,
+    MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope,
+    graph_name, is_fixed, make_graph_data_scoped, scan_graph_mode_scoped, scope_graph_display_name,
 };
 use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization_kd_mkernel};
 #[cfg(feature = "layout-tala")]
@@ -184,6 +186,15 @@ fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(),
     streams.store();
     r
 }
+/// Near engine: constant-near placement around the main graph's bounds
+/// (d2 `d2near`).  Positions are complete; overlap adjustment is skipped.
+#[cfg(feature = "layout-near")]
+pub(crate) fn near_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_NEAR), Some("true"));
+    streams.store();
+    r
+}
 /// TALA engine (terrastruct/TALA plain-graph core): deterministic
 /// per-seed placement, orthogonal routing and seed scoring.
 #[cfg(feature = "layout-tala")]
@@ -312,6 +323,7 @@ fn neato_layout_inner(
                     | MODE_SEQUENCE2
                     | MODE_TALA
                     | MODE_D2_PORTS
+                    | MODE_NEAR
                     | MODE_ELK_MRTREE
                     | MODE_ELK_BOX
                     | MODE_ELK_FIXED
@@ -683,6 +695,7 @@ pub(crate) fn neato_layout_component(
             | MODE_SEQUENCE2
             | MODE_TALA
             | MODE_D2_PORTS
+            | MODE_NEAR
             | MODE_ELK_RADIAL
             | MODE_ELK_MRTREE
             | MODE_ELK_BOX
@@ -709,6 +722,7 @@ pub(crate) fn neato_layout_component(
                     | MODE_SEQUENCE2
                     | MODE_TALA
                     | MODE_D2_PORTS
+                    | MODE_NEAR
                     | MODE_ELK_RADIAL
                     | MODE_ELK_MRTREE
                     | MODE_ELK_BOX
@@ -753,7 +767,7 @@ pub(crate) fn neato_layout_component(
             st,
         )?,
         MODE_TREE => tree::tidy_tree(g, &scope, &nlist, &mut pos_by_id)?,
-        MODE_GRID => grid::grid_solve(g, &scope, &nlist, &mut pos_by_id)?,
+        MODE_GRID => grid::grid_solve(g, tables, &nlist, &mut pos_by_id)?,
         MODE_SEQUENCE => sequence::sequence_solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-sequence2")]
         MODE_SEQUENCE2 => sequence2::sequence2_solve(g, tables, &nlist, &mut pos_by_id)?,
@@ -761,6 +775,8 @@ pub(crate) fn neato_layout_component(
         MODE_TALA => tala::tala_solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-d2-ports")]
         MODE_D2_PORTS => ports::d2_ports_solve(g, tables, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-near")]
+        MODE_NEAR => near::near_solve(g, tables, &nlist, &mut pos_by_id)?,
         MODE_ELK_BOX
         | MODE_ELK_FIXED
         | MODE_ELK_RANDOM
