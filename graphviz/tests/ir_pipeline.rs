@@ -1,0 +1,590 @@
+//! DOT Text -> Drawing IR -> LayoutIR -> DrawIR/SceneIR -> SVG pipeline tests.
+
+use drawing_ir::{
+    Attr, Module, Operation, decode_bitcode, encode_bitcode, parse_generic, print_generic,
+    semantic_hash, verify_module,
+};
+use graphviz::cgraph::model::Graph;
+use graphviz::cgraph::parser::parse_dot;
+use graphviz::gvc::{self, Engine};
+use graphviz::ir_pipeline::{
+    DOT_FRONTEND, DotIrOptions, IrPipelineError, META_LAYOUT_STATE, layout_dot_via_ir,
+    reconstruct_graph, render_dot_via_ir, render_dot_via_ir_with_artifacts,
+    render_dot_via_ir_with_options, run_dot_pipeline, run_dot_pipeline_with_callback,
+    run_dot_pipeline_with_options,
+};
+use graphviz::render::svg::render_svg;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+const MINIMAL: &str = r#"digraph G { a -> b }"#;
+
+const DIAMOND: &str = r#"digraph G {
+  a -> b;
+  a -> c;
+  b -> d;
+  c -> d;
+}"#;
+
+const LABELS: &str = r#"digraph labels {
+  node [shape=box, style="rounded,filled", fillcolor=lightyellow];
+  a [label="{a|b|c}"];
+  b [label=<<b>bold</b> <i>html</i>>, shape=plaintext];
+  a -> b [label="edge label", taillabel="tail", headlabel="head", xlabel="xl"];
+}"#;
+
+const PORTS: &str = r#"digraph ports {
+  node [shape=record];
+  a [label="{<p1>one|<p2>two}"];
+  b [label="{<q1>three|<q2>four}"];
+  a:p1 -> b:q2;
+  a:p2 -> a:p2;
+}"#;
+
+const CLUSTERS: &str = r#"digraph clusters {
+  compound=true;
+  subgraph cluster_a {
+    label="A";
+    a1 -> a2;
+    subgraph cluster_inner {
+      label="Inner";
+      i1 -> i2;
+    }
+  }
+  b -> a1;
+  subgraph cluster_b { label="B"; b1; }
+  a2 -> b1;
+}"#;
+
+const RANKS: &str = r#"digraph ranks {
+  rankdir=LR;
+  a -> b;
+  { rank=same; b; c; }
+  b -> d;
+  c -> d;
+}"#;
+
+const ATTRS: &str = r#"graph G {
+  graph [bgcolor=lightblue, fontname="Helvetica", label="Attr Graph"];
+  node [shape=diamond, color=red, fontsize=10];
+  edge [color=blue, style=dashed];
+  "x y" -- b [label="q"];
+  b -- c;
+  c -- c [label="loop"];
+}"#;
+
+fn source_fixtures() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("minimal", MINIMAL),
+        ("diamond", DIAMOND),
+        ("labels", LABELS),
+        ("ports", PORTS),
+        ("clusters", CLUSTERS),
+        ("ranks", RANKS),
+        ("attrs", ATTRS),
+    ]
+}
+
+fn existing_render(source: &str, engine: Engine, subgraph_layouts: bool, inline: bool) -> String {
+    let mut graph = parse_dot(source).expect("parse dot");
+    if subgraph_layouts {
+        gvc::layout_with_options(&mut graph, engine, true).expect("layout");
+    } else {
+        gvc::layout(&mut graph, engine).expect("layout");
+    }
+    let mut out = Vec::new();
+    render_svg(&graph, &mut out, inline).expect("render svg");
+    String::from_utf8(out).expect("utf8 svg")
+}
+
+fn existing_layout(source: &str, engine: Engine) -> Graph {
+    let mut graph = parse_dot(source).expect("parse dot");
+    gvc::layout(&mut graph, engine).expect("layout");
+    graph
+}
+
+fn collect_ops<'a>(ops: &'a [Operation], name: &str, out: &mut Vec<&'a Operation>) {
+    for op in ops {
+        if op.name == name {
+            out.push(op);
+        }
+        for region in &op.regions {
+            collect_ops(&region.ops, name, out);
+        }
+    }
+}
+
+fn ops_named<'a>(module: &'a Module, name: &str) -> Vec<&'a Operation> {
+    let mut out = Vec::new();
+    collect_ops(&module.ops, name, &mut out);
+    out
+}
+
+fn attr_str<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
+    match op.attrs.get(key) {
+        Some(Attr::Str(s)) => Some(s),
+        _ => None,
+    }
+}
+
+fn attr_f64(op: &Operation, key: &str) -> f64 {
+    match op.attrs.get(key) {
+        Some(Attr::Float(v)) => *v,
+        other => panic!("{} missing float {key}: {other:?}", op.name),
+    }
+}
+
+fn assert_approx(a: f64, b: f64, what: &str) {
+    assert!(
+        (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0),
+        "{what}: {a} != {b}"
+    );
+}
+
+fn assert_ir_roundtrip(module: &Module, label: &str) {
+    verify_module(module).unwrap_or_else(|errors| panic!("{label}: verify failed: {errors:?}"));
+    let text = print_generic(module);
+    let parsed =
+        parse_generic(&text).unwrap_or_else(|err| panic!("{label}: parse_generic failed: {err}"));
+    verify_module(&parsed)
+        .unwrap_or_else(|errors| panic!("{label}: parsed verify failed: {errors:?}"));
+    assert_eq!(
+        print_generic(&parsed),
+        text,
+        "{label}: canonical text roundtrip"
+    );
+    let bytes = encode_bitcode(module).unwrap_or_else(|err| panic!("{label}: encode: {err}"));
+    let decoded = decode_bitcode(&bytes).unwrap_or_else(|err| panic!("{label}: decode: {err}"));
+    assert_eq!(&decoded, module, "{label}: bitcode roundtrip");
+    assert_eq!(
+        semantic_hash(&parsed),
+        semantic_hash(&decoded),
+        "{label}: semantic hash roundtrip"
+    );
+}
+
+fn flatten_graph_spline(graph: &Graph, edge_index: usize) -> Vec<(f64, f64)> {
+    let Some(spline) = graph
+        .layout
+        .splines
+        .get(edge_index)
+        .and_then(|s| s.as_ref())
+    else {
+        return Vec::new();
+    };
+    let mut points: Vec<(f64, f64)> = Vec::new();
+    for bezier in &spline.list {
+        for &point in &bezier.list {
+            if points.last() != Some(&point) {
+                points.push(point);
+            }
+        }
+    }
+    points
+}
+
+#[test]
+fn ir_pipeline_svg_parity_on_fixtures() {
+    for (name, source) in source_fixtures() {
+        let existing = existing_render(source, Engine::Dot, false, false);
+        let via_ir = render_dot_via_ir(source, "dot").unwrap_or_else(|err| panic!("{name}: {err}"));
+        assert_eq!(
+            via_ir, existing,
+            "{name}: SVG bytes via IR differ from baseline"
+        );
+        assert!(via_ir.contains("<svg"), "{name}: missing svg root");
+
+        let inline_existing = existing_render(source, Engine::Dot, false, true);
+        let inline_ir =
+            render_dot_via_ir_with_options(source, &DotIrOptions::new("dot").with_inline_svg(true))
+                .unwrap_or_else(|err| panic!("{name} inline: {err}"));
+        assert_eq!(
+            inline_ir.svg, inline_existing,
+            "{name}: inline SVG bytes via IR differ from baseline"
+        );
+    }
+}
+
+#[test]
+fn ir_pipeline_svg_parity_with_subgraph_layouts() {
+    let source = "digraph G { subgraph { layout=neato; a -> b; } c -> d; }";
+    let engine = Engine::Dot;
+    let existing = existing_render(source, engine, true, false);
+    let options = DotIrOptions::new("dot").with_subgraph_layouts(true);
+    let via_ir = render_dot_via_ir_with_options(source, &options)
+        .unwrap_or_else(|err| panic!("subgraph layouts: {err}"));
+    assert_eq!(via_ir.svg, existing);
+}
+
+#[test]
+fn pipeline_artifacts_verify_and_roundtrip() {
+    let artifacts = run_dot_pipeline(ATTRS, "dot").expect("pipeline");
+    assert_eq!(artifacts.engine, "dot");
+    assert_eq!(artifacts.engine_version, graphviz::VERSION);
+    assert_ir_roundtrip(&artifacts.text_module, "text");
+    assert_ir_roundtrip(&artifacts.layout_module, "layout");
+    assert_ir_roundtrip(&artifacts.draw_module, "draw");
+    assert_ir_roundtrip(&artifacts.pipeline_module, "pipeline");
+
+    // Text module is the registered DOT frontend output.
+    let doc = artifacts
+        .text_module
+        .ops
+        .iter()
+        .find(|op| op.name == "diagram.document")
+        .expect("diagram.document");
+    assert_eq!(attr_str(doc, "source_frontend"), Some(DOT_FRONTEND));
+
+    // Pipeline module records normalize, lower, layout, materialize, render.
+    let pipeline_ops = ops_named(&artifacts.pipeline_module, "pipeline.layout");
+    assert_eq!(pipeline_ops.len(), 1);
+    assert_eq!(attr_str(pipeline_ops[0], "engine"), Some("dot"));
+    assert_eq!(
+        artifacts
+            .stages
+            .iter()
+            .map(|s| s.kind.as_str())
+            .collect::<Vec<_>>(),
+        vec!["normalize", "lower", "layout", "materialize", "render"]
+    );
+    assert!(render_dot_via_ir(ATTRS, "dot").unwrap().contains("<svg"));
+}
+
+#[test]
+fn layout_ir_matches_graph_layout() {
+    for (name, source) in [
+        ("diamond", DIAMOND),
+        ("labels", LABELS),
+        ("ports", PORTS),
+        ("clusters", CLUSTERS),
+        ("attrs", ATTRS),
+    ] {
+        let graph = existing_layout(source, Engine::Dot);
+        let artifacts = layout_dot_via_ir(source, "dot").expect("layout pipeline");
+        verify_module(&artifacts.layout_module).expect("layout verifies");
+        verify_module(&artifacts.draw_module).expect("draw verifies");
+
+        // LayoutIR semantic node ops match NodeGeom boxes.
+        for (id, _node) in graph.iter_nodes() {
+            let id_str = format!("node:{id}");
+            let op = ops_named(&artifacts.layout_module, "layout.node")
+                .into_iter()
+                .find(|op| attr_str(op, "id") == Some(id_str.as_str()))
+                .unwrap_or_else(|| panic!("{name}: layout.node {id_str} missing"));
+            if let Some(geom) = graph.layout.node_geom.get(id).copied().flatten() {
+                assert_approx(
+                    attr_f64(op, "x"),
+                    geom.bb.0.0,
+                    &format!("{name} {id_str} x"),
+                );
+                assert_approx(
+                    attr_f64(op, "y"),
+                    geom.bb.0.1,
+                    &format!("{name} {id_str} y"),
+                );
+                assert_approx(
+                    attr_f64(op, "width"),
+                    geom.bb.1.0 - geom.bb.0.0,
+                    &format!("{name} {id_str} width"),
+                );
+                assert_approx(
+                    attr_f64(op, "height"),
+                    geom.bb.1.1 - geom.bb.0.1,
+                    &format!("{name} {id_str} height"),
+                );
+            }
+            let placed = artifacts
+                .layout
+                .nodes
+                .iter()
+                .find(|n| n.id == id_str)
+                .unwrap_or_else(|| panic!("{name}: bridge node {id_str} missing"));
+            if let Some(geom) = graph.layout.node_geom.get(id).copied().flatten() {
+                assert_approx(
+                    placed.x,
+                    (geom.bb.0.0 + geom.bb.1.0) / 2.0,
+                    &format!("{name} {id_str} center x"),
+                );
+                assert_approx(
+                    placed.y,
+                    (geom.bb.0.1 + geom.bb.1.1) / 2.0,
+                    &format!("{name} {id_str} center y"),
+                );
+            }
+        }
+
+        // LayoutIR edge splines match Graph.layout splines.
+        for (index, _edge) in graph.edges.iter().enumerate() {
+            let id_str = format!("edge:graph:root:{index}");
+            let op = ops_named(&artifacts.layout_module, "layout.edge")
+                .into_iter()
+                .find(|op| attr_str(op, "id") == Some(id_str.as_str()))
+                .unwrap_or_else(|| panic!("{name}: layout.edge {id_str} missing"));
+            let expected = flatten_graph_spline(&graph, index);
+            let placed = artifacts
+                .layout
+                .edges
+                .iter()
+                .find(|e| e.id == id_str)
+                .unwrap_or_else(|| panic!("{name}: bridge edge {id_str} missing"));
+            assert_eq!(
+                placed.points.len(),
+                expected.len(),
+                "{name}: {id_str} spline point count"
+            );
+            for (i, (got, want)) in placed.points.iter().zip(expected.iter()).enumerate() {
+                assert_approx(got.x, want.0, &format!("{name} {id_str} p{i}.x"));
+                assert_approx(got.y, want.1, &format!("{name} {id_str} p{i}.y"));
+            }
+            if let Some(spline) = graph.layout.splines.get(index).and_then(|s| s.as_ref()) {
+                let spline_attr = match op.attrs.get("spline") {
+                    Some(Attr::Dict(map)) => map,
+                    other => panic!("{name}: {id_str} spline attr: {other:?}"),
+                };
+                let beziers = match spline_attr.get("beziers") {
+                    Some(Attr::Array(items)) => items,
+                    other => panic!("{name}: {id_str} beziers: {other:?}"),
+                };
+                assert_eq!(beziers.len(), spline.list.len(), "{name}: {id_str} beziers");
+            }
+        }
+
+        // Clusters and page box.
+        assert_eq!(
+            ops_named(&artifacts.layout_module, "layout.cluster").len(),
+            graph.layout.clusters.len(),
+            "{name}: cluster count"
+        );
+        let page = ops_named(&artifacts.layout_module, "layout.page")[0];
+        let meta = match page.attrs.get("metadata") {
+            Some(Attr::Dict(map)) => map,
+            other => panic!("{name}: page metadata: {other:?}"),
+        };
+        assert!(
+            meta.contains_key(META_LAYOUT_STATE),
+            "{name}: layout state key"
+        );
+        let bbox = match page.attrs.get("bbox") {
+            Some(Attr::Dict(map)) => map,
+            other => panic!("{name}: page bbox: {other:?}"),
+        };
+        let bx = match bbox.get("x") {
+            Some(Attr::Float(v)) => *v,
+            other => panic!("{name}: bbox.x: {other:?}"),
+        };
+        assert_approx(bx, graph.layout.bb.0.0, &format!("{name}: page bbox x"));
+        let graph_size = match ops_named(&artifacts.layout_module, "layout.graph")[0]
+            .attrs
+            .get("graph_size")
+        {
+            Some(Attr::Dict(map)) => map,
+            other => panic!("{name}: graph_size: {other:?}"),
+        };
+        let gw = match graph_size.get("width") {
+            Some(Attr::Float(v)) => *v,
+            other => panic!("{name}: graph_size.width: {other:?}"),
+        };
+        assert_approx(
+            gw,
+            graph.layout.bb.1.0 - graph.layout.bb.0.0,
+            &format!("{name}: graph_size width"),
+        );
+
+        // Reconstructing the graph from IR restores the exact layout.
+        let reconstructed =
+            reconstruct_graph(&artifacts.text_module, &artifacts.layout_module).expect("graph");
+        assert_eq!(
+            reconstructed.layout, graph.layout,
+            "{name}: reconstructed layout differs"
+        );
+    }
+}
+
+#[test]
+fn draw_ir_scene_contains_expected_primitives() {
+    let source = CLUSTERS;
+    let graph = existing_layout(source, Engine::Dot);
+    let artifacts = render_dot_via_ir_with_artifacts(source, "dot").expect("render");
+    verify_module(&artifacts.artifacts.draw_module).expect("draw verifies");
+    let draw = &artifacts.artifacts.draw_module;
+
+    assert_eq!(ops_named(draw, "draw.scene").len(), 1);
+    assert_eq!(ops_named(draw, "draw.page").len(), 1);
+    let shapes = ops_named(draw, "draw.shape");
+    let paths = ops_named(draw, "draw.path");
+    let texts = ops_named(draw, "draw.text");
+    assert!(shapes.len() >= graph.iter_nodes().count() + graph.layout.clusters.len());
+    assert_eq!(paths.len(), graph.edges.len());
+    assert!(texts.len() >= graph.iter_nodes().count());
+    assert!(
+        paths
+            .iter()
+            .any(|p| { attr_str(p, "d").is_some_and(|d| d.starts_with('M') && d.contains('C')) })
+    );
+    assert!(texts.iter().any(|t| {
+        let Attr::Dict(layout) = t.attrs.get("text_layout").expect("text_layout") else {
+            panic!("text_layout not dict");
+        };
+        matches!(layout.get("lines"), Some(Attr::Array(lines)) if lines.iter().any(|l| matches!(l, Attr::Str(s) if s == "Inner")))
+    }));
+    assert!(shapes.iter().any(|s| {
+        matches!(s.attrs.get("geometry"), Some(Attr::Dict(g)) if matches!(g.get("width"), Some(Attr::Float(w)) if *w > 0.0))
+    }));
+    // Edge path/paths carry source metadata.
+    assert!(paths.iter().all(|p| {
+        matches!(p.attrs.get("metadata"), Some(Attr::Dict(m)) if m.contains_key("element_id"))
+    }));
+    assert!(artifacts.svg.contains("Inner"));
+}
+
+#[test]
+fn pipeline_is_deterministic_and_callbacks_fire() {
+    let a = run_dot_pipeline(CLUSTERS, "dot").expect("pipeline a");
+    let b = run_dot_pipeline(CLUSTERS, "dot").expect("pipeline b");
+    assert_eq!(a, b, "artifact structs must be deterministic");
+    assert_eq!(
+        print_generic(&a.layout_module),
+        print_generic(&b.layout_module)
+    );
+    assert_eq!(print_generic(&a.draw_module), print_generic(&b.draw_module));
+    let svg_a = render_dot_via_ir(CLUSTERS, "dot").unwrap();
+    let svg_b = render_dot_via_ir(CLUSTERS, "dot").unwrap();
+    assert_eq!(svg_a, svg_b, "SVG must be deterministic");
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&seen);
+    let artifacts = run_dot_pipeline_with_callback(
+        DIAMOND,
+        &DotIrOptions::new("dot"),
+        move |stage: drawing_ir::pipeline::PipelineStage,
+              artifact: &drawing_ir::pipeline::ArtifactMetadata|
+              -> Result<(), drawing_ir::pipeline::PipelineError> {
+            sink.borrow_mut()
+                .push((stage.as_str().to_string(), artifact.ssa_id));
+            Ok(())
+        },
+    )
+    .expect("callback pipeline");
+    let captured = seen.borrow();
+    assert_eq!(
+        captured
+            .iter()
+            .map(|(stage, _)| stage.as_str())
+            .collect::<Vec<_>>(),
+        vec!["normalize", "lower", "layout", "materialize", "render"]
+    );
+    assert_eq!(captured.len(), artifacts.stages.len());
+}
+
+#[test]
+fn supported_engines_smoke_and_parity() {
+    let mut engines: Vec<&str> = Vec::new();
+    #[cfg(feature = "layout-dot")]
+    engines.push("dot");
+    #[cfg(feature = "layout-neato")]
+    engines.push("neato");
+    #[cfg(feature = "layout-fdp")]
+    engines.push("fdp");
+    #[cfg(feature = "layout-sfdp")]
+    engines.push("sfdp");
+    #[cfg(feature = "layout-twopi")]
+    engines.push("twopi");
+    #[cfg(feature = "layout-circo")]
+    engines.push("circo");
+    #[cfg(feature = "layout-osage")]
+    engines.push("osage");
+    #[cfg(feature = "layout-patchwork")]
+    engines.push("patchwork");
+
+    for engine_name in engines {
+        let engine = Engine::parse(engine_name).expect("engine parses");
+        let source = if engine_name == "patchwork" || engine_name == "osage" {
+            r#"graph { a -- b; a -- c; }"#
+        } else if engine_name == "circo" || engine_name == "twopi" {
+            r#"digraph { a -> b; b -> c; c -> a; d -> a; }"#
+        } else {
+            DIAMOND
+        };
+        let existing = existing_render(source, engine, false, false);
+        let rendered = render_dot_via_ir_with_artifacts(source, engine_name)
+            .unwrap_or_else(|err| panic!("{engine_name}: {err}"));
+        assert_eq!(
+            rendered.svg, existing,
+            "{engine_name}: SVG bytes via IR differ from baseline"
+        );
+        verify_module(&rendered.artifacts.layout_module).expect("layout verifies");
+        verify_module(&rendered.artifacts.draw_module).expect("draw verifies");
+        let artifacts =
+            run_dot_pipeline_with_options(source, &DotIrOptions::new(engine_name)).expect("run");
+        assert_eq!(artifacts.engine, engine_name);
+    }
+}
+
+#[test]
+fn malformed_dot_reports_frontend_error_with_span() {
+    let err = render_dot_via_ir("digraph { a -> }", "dot").expect_err("must fail");
+    match err {
+        IrPipelineError::Frontend(frontend) => {
+            assert_eq!(frontend.frontend, "dot");
+            let span = frontend.span.expect("parse error carries span");
+            assert!(span.line >= 1 && span.column >= 1, "span: {span:?}");
+            assert!(!frontend.message.is_empty());
+        }
+        other => panic!("expected Frontend error, got {other:?}"),
+    }
+}
+
+#[test]
+fn invalid_engine_and_options_fail_closed() {
+    let err = render_dot_via_ir(MINIMAL, "no-such-engine").expect_err("unknown engine");
+    assert!(
+        matches!(err, IrPipelineError::InvalidEngine { .. }),
+        "{err:?}"
+    );
+    let err = render_dot_via_ir(MINIMAL, "").expect_err("empty engine");
+    assert!(
+        matches!(err, IrPipelineError::InvalidEngine { .. }),
+        "{err:?}"
+    );
+    let err = render_dot_via_ir(MINIMAL, "dot ").expect("trimmed engine works");
+    assert!(err.contains("<svg"));
+
+    // Invalid option name fails in pipeline option validation.
+    let bad_name = DotIrOptions::new("dot")
+        .with_layout_options(drawing_ir::pipeline::LayoutOptions::new().set("", Attr::str("x")));
+    let err = render_dot_via_ir_with_options(MINIMAL, &bad_name).expect_err("empty option");
+    assert!(matches!(err, IrPipelineError::Pipeline(_)), "{err:?}");
+
+    // Non-finite option values fail closed.
+    let bad_float = DotIrOptions::new("dot").with_layout_options(
+        drawing_ir::pipeline::LayoutOptions::new().set("nodesep", Attr::float(f64::NAN)),
+    );
+    let err = render_dot_via_ir_with_options(MINIMAL, &bad_float).expect_err("nan option");
+    assert!(matches!(err, IrPipelineError::Pipeline(_)), "{err:?}");
+}
+
+#[test]
+fn malformed_layout_ir_is_rejected() {
+    let mut artifacts = layout_dot_via_ir(MINIMAL, "dot").expect("layout");
+    // Strip the lossless layout state from layout.page metadata.
+    for op in &mut artifacts.layout_module.ops {
+        fn strip(ops: &mut [Operation]) {
+            for op in ops {
+                if op.name == "layout.page" {
+                    if let Some(Attr::Dict(meta)) = op.attrs.get_mut("metadata") {
+                        meta.remove(META_LAYOUT_STATE);
+                    }
+                }
+                for region in &mut op.regions {
+                    strip(&mut region.ops);
+                }
+            }
+        }
+        strip(&mut op.regions[0].ops);
+    }
+    let err = match reconstruct_graph(&artifacts.text_module, &artifacts.layout_module) {
+        Ok(_) => panic!("missing layout state must fail"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, IrPipelineError::InvalidIr { .. }), "{err:?}");
+}
