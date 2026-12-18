@@ -488,6 +488,7 @@ fn layered_engine_maps_direction_and_spacing() {
     assert_eq!(
         names,
         [
+            "profile",
             "direction",
             "spacing_node_node",
             "spacing_layer_layer",

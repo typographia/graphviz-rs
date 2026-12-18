@@ -648,10 +648,7 @@ impl Job {
                 g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
                     .unwrap_or_default(),
             );
-            match self.engine.plugin() {
-                Some(plugin) => plugin.layout(g, &mut ctx),
-                None => Err(LayoutFailure::Unimplemented(self.engine.name())),
-            }
+            crate::layout::profile::layout_with_profile(g, self.engine, &mut ctx)
         };
         *self.diagnostics.borrow_mut() = std::mem::take(&mut ctx.diagnostics);
         result
@@ -1299,8 +1296,5 @@ pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
         g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
             .unwrap_or_default(),
     );
-    match engine.plugin() {
-        Some(plugin) => plugin.layout(g, &mut ctx),
-        None => Err(LayoutFailure::Unimplemented(engine.name())),
-    }
+    crate::layout::profile::layout_with_profile(g, engine, &mut ctx)
 }

@@ -36,7 +36,7 @@ def MotionAttr : StructAttr<"motion", [(key "autoplay", "bool", 0), (key "durati
 def NativeDataRefAttr : StructAttr<"native_data_ref", [(key "kind", "str", 0), (key "sidecar", "str", 0)]> { let summary = "chart/table/formula sidecar data reference"; }
 def FallbackHashAttr : StructAttr<"fallback_hash", [(key "sha256", "str", 1)]> { let summary = "canonical sha256 of the visible fallback subtree"; }
 def ConstraintAttr : StructAttr<"constraint", [(key "constraint", "str", 0), (key "minlen", "i64", 0), (key "overlap", "str", 0), (key "rank", "str", 0), (key "splines", "str", 0), (key "weight", "i64", 0)], open = 1> { let summary = "layout constraints (rank/constraint/weight/align/pin)"; }
-def LayoutOptionsAttr : StructAttr<"layout_options", [(key "nodesep", "f64", 0), (key "overlap", "str", 0), (key "rankdir", "str", 0), (key "ranksep", "f64", 0), (key "splines", "str", 0)], open = 1> { let summary = "engine options common denominator + engine_specific map"; }
+def LayoutOptionsAttr : StructAttr<"layout_options", [(key "nodesep", "f64", 0), (key "overlap", "str", 0), (key "profile", "str", 0), (key "rankdir", "str", 0), (key "ranksep", "f64", 0), (key "splines", "str", 0)], open = 1> { let summary = "engine options common denominator + engine_specific map (profile: graphviz | d2)"; }
 def SplineKindAttr : EnumAttr<"spline_kind", ["line", "polyline", "curved", "ortho", "spline"]> { let summary = "line/polyline/curved/ortho routing kind"; }
 
 // Unified semantic/coverage attributes (all structured values are Attr::Dict).

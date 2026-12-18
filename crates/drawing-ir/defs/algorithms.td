@@ -8,11 +8,18 @@
 // by graphviz-rs yet).  `open = 1` algorithms accept undeclared options
 // (graphviz / ELK engines carry hundreds of DOT/ELK attributes); closed ones
 // reject anything not listed so an option the engine ignores cannot pass.
+//
+// Every algorithm declares the shared `profile` option (string enum):
+//   "graphviz" = Graphviz pixel/byte-compatible reference behavior
+//   "d2"       = d2 / ELK / TALA behavior
+// Graphviz-native engines default to "graphviz"; d2/ELK/TALA-derived and
+// graphviz-rs extra engines default to "d2" (their existing behavior).
 
 // ---- Graphviz engines (implemented in graphviz-rs) ----------------------
 
 def DotAlgorithm : Algorithm<"dot", "layered", ["hierarchical"],
-    [(opt "rankdir", "str", "TB"),
+    [(opt "profile", "str", "graphviz"),
+     (opt "rankdir", "str", "TB"),
      (opt "nodesep", "f64", "0.25"),
      (opt "ranksep", "f64", "0.5"),
      (opt "splines", "str", "spline"),
@@ -27,7 +34,8 @@ def DotAlgorithm : Algorithm<"dot", "layered", ["hierarchical"],
 }
 
 def NeatoAlgorithm : Algorithm<"neato", "stress", [],
-    [(opt "mode", "str", "major"),
+    [(opt "profile", "str", "graphviz"),
+     (opt "mode", "str", "major"),
      (opt "overlap", "str", "true"),
      (opt "overlap_scaling", "f64", "-4.0"),
      (opt "splines", "str", "true"),
@@ -39,7 +47,8 @@ def NeatoAlgorithm : Algorithm<"neato", "stress", [],
 }
 
 def FdpAlgorithm : Algorithm<"fdp", "force", [],
-    [(opt "maxiter", "i64", "600"),
+    [(opt "profile", "str", "graphviz"),
+     (opt "maxiter", "i64", "600"),
      (opt "K", "f64", "0.3"),
      (opt "start", "str", ""),
      (opt "splines", "str", "true")],
@@ -50,7 +59,8 @@ def FdpAlgorithm : Algorithm<"fdp", "force", [],
 }
 
 def SfdpAlgorithm : Algorithm<"sfdp", "multiscale", [],
-    [(opt "maxiter", "i64", "1000"),
+    [(opt "profile", "str", "graphviz"),
+     (opt "maxiter", "i64", "1000"),
      (opt "K", "f64", "0.3"),
      (opt "repulsiveforce", "f64", "1.0"),
      (opt "smoothing", "str", "avg_dist"),
@@ -65,7 +75,8 @@ def SfdpAlgorithm : Algorithm<"sfdp", "multiscale", [],
 }
 
 def TwopiAlgorithm : Algorithm<"twopi", "radial", [],
-    [(opt "root", "str", ""),
+    [(opt "profile", "str", "graphviz"),
+     (opt "root", "str", ""),
      (opt "ranksep", "f64", "1.0"),
      (opt "overlap", "str", "true")],
     [],
@@ -75,7 +86,8 @@ def TwopiAlgorithm : Algorithm<"twopi", "radial", [],
 }
 
 def CircoAlgorithm : Algorithm<"circo", "circular", [],
-    [(opt "mindist", "f64", "1.0"),
+    [(opt "profile", "str", "graphviz"),
+     (opt "mindist", "f64", "1.0"),
      (opt "overlap", "str", "true")],
     [],
     ["circular"],
@@ -84,7 +96,8 @@ def CircoAlgorithm : Algorithm<"circo", "circular", [],
 }
 
 def OsageAlgorithm : Algorithm<"osage", "packing", [],
-    [(opt "packmode", "str", "array"),
+    [(opt "profile", "str", "graphviz"),
+     (opt "packmode", "str", "array"),
      (opt "pack", "f64", "8.0"),
      (opt "overlap", "str", "true"),
      (opt "overlap_scaling", "f64", "-4.0")],
@@ -95,7 +108,7 @@ def OsageAlgorithm : Algorithm<"osage", "packing", [],
 }
 
 def PatchworkAlgorithm : Algorithm<"patchwork", "treemap", [],
-    [],
+    [(opt "profile", "str", "graphviz")],
     [],
     ["treemap"],
     "layout-patchwork", 1> {
@@ -103,7 +116,8 @@ def PatchworkAlgorithm : Algorithm<"patchwork", "treemap", [],
 }
 
 def Nop1Algorithm : Algorithm<"nop1", "routing", ["nop"],
-    [(opt "splines", "str", "spline")],
+    [(opt "profile", "str", "graphviz"),
+     (opt "splines", "str", "spline")],
     [],
     ["routing"],
     "core", 1> {
@@ -111,7 +125,7 @@ def Nop1Algorithm : Algorithm<"nop1", "routing", ["nop"],
 }
 
 def Nop2Algorithm : Algorithm<"nop2", "routing", [],
-    [],
+    [(opt "profile", "str", "graphviz")],
     [],
     ["routing"],
     "core", 1> {
@@ -121,7 +135,8 @@ def Nop2Algorithm : Algorithm<"nop2", "routing", [],
 // ---- Eclipse Layout Kernel (reference: elkjs 0.12.0) --------------------
 
 def ElkLayeredAlgorithm : Algorithm<"elk.layered", "layered", ["elk-layered"],
-    [(opt "elk.direction", "str", "DOWN"),
+    [(opt "profile", "str", "d2"),
+     (opt "elk.direction", "str", "DOWN"),
      (opt "elk.edgeRouting", "str", "ORTHOGONAL"),
      (opt "elk.spacing.nodeNode", "f64", "20.0"),
      (opt "elk.layered.spacing.nodeNodeBetweenLayers", "f64", "20.0"),
@@ -134,7 +149,8 @@ def ElkLayeredAlgorithm : Algorithm<"elk.layered", "layered", ["elk-layered"],
 }
 
 def ElkForceAlgorithm : Algorithm<"elk.force", "force", [],
-    [(opt "elk.direction", "str", "UNDEFINED"),
+    [(opt "profile", "str", "d2"),
+     (opt "elk.direction", "str", "UNDEFINED"),
      (opt "elk.spacing.nodeNode", "f64", "72.0"),
      (opt "elk.force.iterations", "i64", "300")], [], ["force"],
     "layout-elk-graph", 1> {
@@ -142,21 +158,24 @@ def ElkForceAlgorithm : Algorithm<"elk.force", "force", [],
 }
 
 def ElkStressAlgorithm : Algorithm<"elk.stress", "stress", [],
-    [(opt "elk.direction", "str", "UNDEFINED"),
+    [(opt "profile", "str", "d2"),
+     (opt "elk.direction", "str", "UNDEFINED"),
      (opt "elk.spacing.nodeNode", "f64", "72.0")], [], ["stress"],
     "layout-elk-graph", 1> {
   let summary = "ELK stress minimization layout on the stress-majorization path";
 }
 
 def ElkRadialAlgorithm : Algorithm<"elk.radial", "radial", [],
-    [(opt "elk.direction", "str", "UNDEFINED"),
+    [(opt "profile", "str", "d2"),
+     (opt "elk.direction", "str", "UNDEFINED"),
      (opt "elk.spacing.nodeNode", "f64", "72.0")], [], ["radial"],
     "layout-elk-graph", 1> {
   let summary = "ELK radial layout: BFS depth rings with evenly spaced angles";
 }
 
 def ElkMrTreeAlgorithm : Algorithm<"elk.mrtree", "tree", [],
-    [(opt "elk.direction", "str", "DOWN"),
+    [(opt "profile", "str", "d2"),
+     (opt "elk.direction", "str", "DOWN"),
      (opt "elk.spacing.nodeNode", "f64", "20.0"),
      (opt "elk.spacing.nodeNodeBetweenLayers", "f64", "40.0")],
     ["tree_input"], ["tree"], "layout-elk-graph", 1> {
@@ -164,38 +183,43 @@ def ElkMrTreeAlgorithm : Algorithm<"elk.mrtree", "tree", [],
 }
 
 def ElkBoxAlgorithm : Algorithm<"elk.box", "packing", [],
-    [(opt "elk.spacing.nodeNode", "f64", "20.0"),
+    [(opt "profile", "str", "d2"),
+     (opt "elk.spacing.nodeNode", "f64", "20.0"),
      (opt "elk.aspectRatio", "f64", "1.0")],
     [], ["packing"], "layout-elk-pack", 1> {
   let summary = "ELK box packing: shelf rows wrapped near-square in input order";
 }
 
 def ElkFixedAlgorithm : Algorithm<"elk.fixed", "packing", [],
-    [], [], ["packing"], "layout-elk-pack", 1> {
+    [(opt "profile", "str", "d2")], [], ["packing"], "layout-elk-pack", 1> {
   let summary = "ELK fixed layout: keeps each node's pos attribute (0 when missing)";
 }
 
 def ElkRandomAlgorithm : Algorithm<"elk.random", "packing", [],
-    [(opt "elk.randomSeed", "i64", "1"),
+    [(opt "profile", "str", "d2"),
+     (opt "elk.randomSeed", "i64", "1"),
      (opt "elk.spacing.nodeNode", "f64", "20.0")],
     [], ["packing"], "layout-elk-pack", 1> {
   let summary = "ELK random placement: deterministic LCG scatter over a square";
 }
 
 def ElkSporeOverlapAlgorithm : Algorithm<"elk.spore-overlap", "packing", [],
-    [(opt "elk.spacing.nodeNode", "f64", "20.0")],
+    [(opt "profile", "str", "d2"),
+     (opt "elk.spacing.nodeNode", "f64", "20.0")],
     [], ["packing"], "layout-elk-pack", 1> {
   let summary = "ELK SPOrE overlap removal: iterative axis separation from pos or grid";
 }
 
 def ElkSporeCompactionAlgorithm : Algorithm<"elk.spore-compaction", "packing", [],
-    [(opt "elk.spacing.nodeNode", "f64", "20.0")],
+    [(opt "profile", "str", "d2"),
+     (opt "elk.spacing.nodeNode", "f64", "20.0")],
     [], ["packing"], "layout-elk-pack", 1> {
   let summary = "ELK SPOrE compaction: pull toward centroid preserving non-overlap";
 }
 
 def ElkRectanglePackingAlgorithm : Algorithm<"elk.rectangle-packing", "packing", [],
-    [(opt "elk.spacing.nodeNode", "f64", "20.0"),
+    [(opt "profile", "str", "d2"),
+     (opt "elk.spacing.nodeNode", "f64", "20.0"),
      (opt "elk.aspectRatio", "f64", "1.0")],
     [], ["packing"], "layout-elk-pack", 1> {
   let summary = "ELK rectangle packing: shelf pack sorted by height into a near-square";
@@ -204,7 +228,8 @@ def ElkRectanglePackingAlgorithm : Algorithm<"elk.rectangle-packing", "packing",
 // ---- dagre (reference: dagrejs/dagre 3.1.1) ----------------------------
 
 def DagreAlgorithm : Algorithm<"dagre", "layered", ["sugiyama"],
-    [(opt "rankdir", "str", "TB"),
+    [(opt "profile", "str", "d2"),
+     (opt "rankdir", "str", "TB"),
      (opt "align", "str", "TB"),
      (opt "ranker", "str", "network-simplex"),
      (opt "acyclicer", "str", "greedy"),
@@ -231,7 +256,8 @@ def DagreAlgorithm : Algorithm<"dagre", "layered", ["sugiyama"],
 // `tala-prev-direction` metadata; it declines to ordinary layout when
 // direction or seeds change or when grid/sequence markers are authored.
 def TalaAlgorithm : Algorithm<"tala", "layered", [],
-    [(opt "tala-seeds", "str", "1,2,3"),
+    [(opt "profile", "str", "d2"),
+     (opt "tala-seeds", "str", "1,2,3"),
      (opt "tala-continuity", "bool", "false"),
      (opt "tala-paint", "bool", "false"),
      (opt "tala-nested-hints", "bool", "false"),
@@ -246,7 +272,8 @@ def TalaAlgorithm : Algorithm<"tala", "layered", [],
 // Closed option sets: these are exactly the options the engine reads.
 
 def ForceAtlas2Algorithm : Algorithm<"forceatlas2", "force", ["fa2"],
-    [(opt "iterations", "i64", "300"),
+    [(opt "profile", "str", "d2"),
+     (opt "iterations", "i64", "300"),
      (opt "gravity", "f64", "1.0"),
      (opt "scaling_ratio", "f64", "2.0"),
      (opt "prevent_overlap", "bool", "true")],
@@ -257,7 +284,8 @@ def ForceAtlas2Algorithm : Algorithm<"forceatlas2", "force", ["fa2"],
 }
 
 def LinLogAlgorithm : Algorithm<"linlog", "force", [],
-    [(opt "iterations", "i64", "300"),
+    [(opt "profile", "str", "d2"),
+     (opt "iterations", "i64", "300"),
      (opt "gravity", "f64", "1.0"),
      (opt "prevent_overlap", "bool", "true")],
     [],
@@ -267,7 +295,8 @@ def LinLogAlgorithm : Algorithm<"linlog", "force", [],
 }
 
 def TreeAlgorithm : Algorithm<"tree", "tree", [],
-    [(opt "direction", "str", "TB"),
+    [(opt "profile", "str", "d2"),
+     (opt "direction", "str", "TB"),
      (opt "layer_gap", "f64", "40.0"),
      (opt "sibling_gap", "f64", "20.0"),
      (opt "subtree_gap", "f64", "20.0")],
@@ -278,7 +307,8 @@ def TreeAlgorithm : Algorithm<"tree", "tree", [],
 }
 
 def LayeredAlgorithm : Algorithm<"layered", "layered", [],
-    [(opt "direction", "str", "TB"),
+    [(opt "profile", "str", "d2"),
+     (opt "direction", "str", "TB"),
      (opt "spacing_node_node", "f64", "20.0"),
      (opt "spacing_layer_layer", "f64", "40.0"),
      (opt "spacing_edge_node", "f64", "15.0"),
@@ -291,7 +321,8 @@ def LayeredAlgorithm : Algorithm<"layered", "layered", [],
 }
 
 def GridAlgorithm : Algorithm<"grid", "grid", [],
-    [(opt "rows", "i64", "0"),
+    [(opt "profile", "str", "d2"),
+     (opt "rows", "i64", "0"),
      (opt "columns", "i64", "0"),
      (opt "gap", "f64", "20.0")],
     ["clusters"],
@@ -301,7 +332,7 @@ def GridAlgorithm : Algorithm<"grid", "grid", [],
 }
 
 def NearAlgorithm : Algorithm<"near", "near", [],
-    [],
+    [(opt "profile", "str", "d2")],
     ["clusters"],
     ["near", "placement"],
     "layout-near", 1> {
@@ -309,7 +340,8 @@ def NearAlgorithm : Algorithm<"near", "near", [],
 }
 
 def SequenceAlgorithm : Algorithm<"sequence", "sequence", [],
-    [(opt "actor_gap", "f64", "60.0"),
+    [(opt "profile", "str", "d2"),
+     (opt "actor_gap", "f64", "60.0"),
      (opt "message_gap", "f64", "20.0")],
     ["ports", "edge_labels"],
     ["sequence"],
@@ -318,7 +350,8 @@ def SequenceAlgorithm : Algorithm<"sequence", "sequence", [],
 }
 
 def Sequence2Algorithm : Algorithm<"sequence2", "sequence", [],
-    [(opt "actor_gap", "f64", "16.0"),
+    [(opt "profile", "str", "d2"),
+     (opt "actor_gap", "f64", "16.0"),
      (opt "message_gap", "f64", "12.0"),
      (opt "lane_step", "f64", "122.0"),
      (opt "max_width", "f64", "0.0")],
@@ -328,7 +361,8 @@ def Sequence2Algorithm : Algorithm<"sequence2", "sequence", [],
   let summary = "extended sequence diagram layout (d2 d2sequence2): concurrent/in-flight messages, intervals, inward lanes, lifetimes, overtaking, captions, slanted edges, shared rows and width fitting";
 }
 def D2PortsAlgorithm : Algorithm<"d2.ports", "ports", [],
-    [(opt "direction", "str", "down"),
+    [(opt "profile", "str", "d2"),
+     (opt "direction", "str", "down"),
      (opt "spacing", "f64", "60.0"),
      (opt "paint", "str", "off"),
      (opt "cycle_radius", "f64", "120.0"),

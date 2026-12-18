@@ -16,14 +16,15 @@ pub(crate) fn layout_with_overrides(
     engine: Engine,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
+    let effective = crate::layout::profile::effective_engine(g, engine)?;
     let overrides = collect_overrides(g, engine)?;
     let mut plans: Vec<(Vec<usize>, Engine, ExtractedGraph)> = Vec::with_capacity(overrides.len());
     for (path, sub_engine) in overrides {
         plans.push((path.clone(), sub_engine, g.extract_subgraph(&path)));
     }
     prepare_engine(g, engine, ctx);
-    let Some(plugin) = plugin_for(engine) else {
-        return Err(LayoutFailure::Unimplemented(engine.name()));
+    let Some(plugin) = plugin_for(effective) else {
+        return Err(LayoutFailure::Unimplemented(effective.name()));
     };
     plugin.layout(g, ctx)?;
     for (path, sub_engine, mut extracted) in plans {

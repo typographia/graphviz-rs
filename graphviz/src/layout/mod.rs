@@ -13,6 +13,7 @@ pub mod nop;
 pub(crate) mod osage;
 #[cfg(feature = "layout-patchwork")]
 pub(crate) mod patchwork;
+pub(crate) mod profile;
 pub(crate) mod sfdp;
 pub(crate) mod subgraph;
 pub mod support;

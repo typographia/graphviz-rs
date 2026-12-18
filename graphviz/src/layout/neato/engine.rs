@@ -200,10 +200,21 @@ pub(crate) fn elk_mrtree_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<()
 }
 #[cfg(feature = "layout-elk-graph")]
 fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), LayoutFailure> {
-    // The elk graph engines compute complete finite geometry themselves:
-    // graphviz's overlap=true freezes those positions (no overlap adjust).
+    // The placement engines (force/radial/mrtree) compute complete finite
+    // geometry themselves, so graphviz's overlap=true freezes those positions
+    // (no overlap adjust).  ELK stress runs stress majorization, which does
+    // not guarantee separation, so its default is overlap=false (run the
+    // overlap adjust); an explicit graph `overlap` attribute still wins.
+    let overlap_default = if mode == MODE_MAJOR { "false" } else { "true" };
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode), Some("true"), false);
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(mode),
+        Some(overlap_default),
+        false,
+    );
     streams.store();
     r
 }

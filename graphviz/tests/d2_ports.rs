@@ -101,6 +101,7 @@ fn engine_registry_and_options() {
     assert_eq!(
         options,
         [
+            "profile",
             "direction",
             "spacing",
             "paint",
