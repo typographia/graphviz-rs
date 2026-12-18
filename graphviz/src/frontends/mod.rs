@@ -14,3 +14,13 @@ pub mod mermaid;
 pub use mermaid::{
     MermaidFrontend, parse_mermaid_to_module, register_mermaid_frontend, render_preview_svg,
 };
+
+#[cfg(feature = "text-penrose")]
+pub mod penrose;
+
+#[cfg(feature = "text-penrose")]
+pub use penrose::{
+    PenroseFrontend, lower_penrose_to_draw, parse_and_render_penrose_svg,
+    parse_penrose_bundle_to_module, parse_penrose_to_draw_module, register_penrose,
+    register_penrose_frontend, render_penrose_module_svg,
+};
