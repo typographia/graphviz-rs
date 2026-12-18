@@ -90,6 +90,11 @@ impl TextFrontend for DotFrontend {
     }
 
     fn parse(&self, source: &str, _options: &FrontendOptions) -> Result<Module, FrontendError> {
+        // Generated grammar pre-scan (committed dot_syntax_gen tables + generic
+        // PEG interpreter): validate tokens/spans before the cgraph parser.
+        // cgraph remains the byte-parity and semantic authority: a pre-scan
+        // rejection only supplies the diagnostic span when cgraph rejects too.
+        let generated = crate::dot_syntax::parse_dot_syntax(source);
         let mut warnings = Vec::new();
         let graph = match parse_dot_with_warnings(source, &mut warnings) {
             Ok(Some(graph)) => graph,
@@ -105,6 +110,17 @@ impl TextFrontend for DotFrontend {
                 ));
             }
             Err(err) => {
+                if let Err(syntax) = generated {
+                    return Err(FrontendError::at(
+                        FRONTEND_ID,
+                        syntax.message,
+                        Span {
+                            file: None,
+                            line: syntax.line.max(1),
+                            column: syntax.column.max(1),
+                        },
+                    ));
+                }
                 let message = if err.msg.is_empty() {
                     "DOT syntax error".to_string()
                 } else {

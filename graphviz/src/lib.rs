@@ -9,6 +9,9 @@ pub mod cdt;
 pub mod cgraph;
 pub mod cli;
 pub mod common;
+pub mod dot_syntax;
+#[rustfmt::skip]
+mod dot_syntax_gen;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-edgepaint"))]
 pub mod edgepaint;
 mod gts;

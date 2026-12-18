@@ -1,0 +1,16 @@
+[package]
+name = "parser-gen"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+publish = false
+description = "Build-time dendro-peg grammar -> DOT syntax tables/parser generator (zero runtime dependency)"
+
+[dependencies]
+# Minimal vendored subset of dendro-peg's grammar crate (Apache-2.0,
+# dendro-peg @ 494a8bb); see vendor/dendro-peg-grammar/PROVENANCE.md.
+dendro-peg-grammar = { path = "vendor/dendro-peg-grammar" }
+
+[[bin]]
+name = "parser-gen"
+path = "src/main.rs"

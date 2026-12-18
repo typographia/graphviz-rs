@@ -1,0 +1,9 @@
+[package]
+name = "dendro-peg-grammar"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Vendored minimal PEG grammar parser/IR subset from dendro-peg (tools/parser-gen)"
+
+[dependencies]
