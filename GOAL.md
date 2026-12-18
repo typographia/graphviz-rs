@@ -65,13 +65,13 @@
 ## 里程碑（对应 PLAN.md 工作包）
 
 - **M0 基线**：现有 37 算法/16 opt-in 特性/TALA+ELK+dagre+d2 布局与 oracle 已交付；`TextFrontend`/`FrontendRegistry` 契约初版与参考范围（Penrose/PaperDraw）已落地。
-- **M1 共享 IR 主链（P0）**：G-T2I-01/03 已关闭（a3bf4b8/cefc85c）；G-T2I-02 部分关闭（b8ee776 `render_dot_via_ir` 全链路与 parity 10 测试；默认 CLI/Job 切 IR 主路径待 G-T2I-10）。
-- **M2 共享渲染/wasm/门禁（P1）**：DrawIR→SVG 渲染器（408542d）、ir_pipeline DrawIr backend/统一 text2ir facade+wasm render_text（80e0480）已交付，G-T2I-10 部分（wasm 受 size 约束回落 rich DOT；外部前端 facade 接线/默认路径切换待收尾）；G-T2I-11 已关闭：CI run 50339614108/50342420931 全绿（环境门控/llvm/perf-lint/checkout 修复）。
-- **M3 已达成（5141f08、089ed9e）**：Mermaid 23 图型与 PlantUML 29 图型 TextFrontend 落地（opt-in `text-mermaid`/`text-plantuml`，12+13 测试，共享 render_svg smoke）；G-T2I-04/05 关闭。
+- **M1 已达成（a3bf4b8、cefc85c、b8ee776、e9fd6e8）**：DotFrontend/Graph↔IR、pipeline/layout_bridge、原生默认 SVG 路径经 verified IR 投影/reconstruct parity（CLI/Job/library、10 引擎、字节一致，wasm fallback 记录）；G-T2I-01/02/03 关闭。
+- **M2 已达成（408542d、80e0480、21fd988、b0414de）**：DrawIR→SVG 渲染器、ir_pipeline DrawIr backend、统一 text2ir facade/fence 与 wasm render_text JSON、6 前端的 facade 注册/路由与共享 SVG smoke 落地；wasm 默认 dot/rich fallback 与 web feature 转发限制已记录；G-T2I-10/11 关闭（CI 见 run 50347511818 等）。
+- **M3 已达成（5141f08、089ed9e、3fe9a03）**：Mermaid 23 图型（header 由 dendro-peg 生成 parser 驱动）与 PlantUML 29 图型 TextFrontend 落地；G-T2I-04/05/13（含 Mermaid 外部生成 grammar pilot）关闭。
 - **M4 已达成（8eac1d5、a3614e8）**：D2 TextFrontend（`text-d2`）解析 flow/container/sequence/sql_table/ports 等为验证 IR，并经 profile=d2/共享布局/rich SVG 端到端（16 tests）；G-T2I-06 关闭。
 - **M5 已达成（d780924、8e60cfd、6344ef0）**：Penrose（10 tests）、PaperDraw（9 tests）、TextUSM（11 tests）opt-in TextFrontend + verified IR + DrawIR/SVG smoke 落地；G-T2I-07/08/09 关闭。
-- **M6 收敛验收（P5）**：文档/测试/性能/wasm/CI 全绿、全部 G-T2I 关闭、文档同步（G-T2I-12 关闭）。
-- **M7 已达成（d2c960b、a53323d）**：LLVM/TableGen 参考对齐与 `dendro-peg` 集成决策、解析器生成机会矩阵、DOT 生成语法表/预检试点与 `--check` 门禁落地（G-T2I-13 关闭）。
+- **M6 已达成**：文档/测试/性能/wasm/CI 全绿、全部 G-T2I-01..13 关闭、文档同步；最终验证记录见 PLAN.md 与最新提交 Actions run。
+- **M7 已达成（d2c960b、a53323d、3fe9a03）**：LLVM/TableGen 参考对齐与 `dendro-peg` 集成决策、机会矩阵、DOT+Mermaid 生成语法表/parser 试点与 `--check` 门禁落地（G-T2I-13 关闭）。
 
 ## 完成定义（每个 G-T2I 缺口关闭）
 

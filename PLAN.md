@@ -46,7 +46,7 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
   - 目标：`FrontendRegistry` 注册 dot；`text_to_ir(registry,"dot",src)` 返回通过 verifier 的 Module；无效 DOT 返回带 span 的 `FrontendError`；关键语义不可丢失（有字段映射表与 roundtrip 测试）。
   - 验收：DOT 语料（含 cluster/ports/record/HTML/rank/属性默认值/字节标签）全量投影与 verifier 通过；`cargo test -p drawing-ir` 新增回归；错误用例无 panic。
 
-- **G-T2I-02 DOT 的 Text → IR → Layout → DrawIR → SVG 主路径与 Graphviz parity** [状态：部分关闭（b8ee776）：render_dot_via_ir/layout_dot_via_ir 全链路 Text→IR→LayoutIR→DrawIR→SVG 与既有 rich 字节一致（10 个 ir_pipeline 测试、默认 10 引擎）；默认 CLI/Job 路径仍保留旧 rich 直通，待 G-T2I-10 统一渲染迁移后切默认。]
+- **G-T2I-02 DOT 的 Text → IR → Layout → DrawIR → SVG 主路径与 Graphviz parity** [状态：已关闭（b8ee776、e9fd6e8）：render_dot_via_ir 全链路 API + 原生默认 SVG 路径（Job::render/render::svg）经验证 Drawing IR→LayoutIR→DrawIR 投影/reconstruct 后由 rich parity 后端渲染，全量默认测试/CLI/引擎字节一致（ir_pipeline 16 tests 含 CLI/库/多引擎）；wasm 因 2.3MB 预算保留已文档化 rich fallback；非 SVG 格式保持既有路径。]
   - 现状：`gvc::layout` + rich SVG 直接消费 `Graph`/`Layout`，未经过 Drawing IR；default Graphviz 基线已存在。
   - 缺口：实现 IR pipeline 执行器/适配层（DiagramIR→布局输入→LayoutIR→DrawIR/SceneIR→SVG）；让 DOT 默认/兼容路径走同一流程（或在 parity 验证阶段由 IR 驱动并保留旧渲染作为字节参考），保持 16.1.3 输出不变；将 37 个布局引擎接入 IR 路径（至少 Graphviz 10 个先接入，d2/TALA/ELK/dagre 后续接入）。
   - 目标：`dot` 默认 SVG 经 Text-IR-SVG 流程可达；IR 中间产物可打印/编码/验证；新增 API 如 `render_via_ir(frontend, source, options)` 或 `Job` IR 路径；不改变默认 `full` engine list。
@@ -59,12 +59,12 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
 
 ### 2.2 共享渲染、wasm/fence 与工程门禁（M2）
 
-- **G-T2I-10 DrawIR/SceneIR → SVG 共享渲染器与统一入口** [状态：部分关闭（408542d、80e0480）：drawing-ir DrawIR/SceneIR→SVG 渲染器（11 tests）、ir_pipeline DrawIr backend、graphviz text2ir 统一 facade/fence 别名/DOT facade、web wasm render_text JSON facade；wasm 因 2.3MB 预算上限在 wasm 内回落既有 rich DOT 路径（文档记录），外部前端注册到 facade/wasm 与默认 DOT 切 IR 路径仍待 G-T2I-10 收尾]。 [状态：部分关闭（408542d）：drawing-ir 零依赖 DrawIR/SceneIR→SVG 渲染器（11 测试）+ ir_pipeline DrawIR materialize；rich parity 迁移到该渲染器、wasm/fence `render(frontend,source,options)` 别名路由仍待接。]
+- **G-T2I-10 DrawIR/SceneIR → SVG 共享渲染器与统一入口** [状态：已关闭（408542d、80e0480、21fd988、b0414de）：drawing-ir DrawIR/SceneIR→SVG 渲染器、ir_pipeline DrawIr backend、text2ir 统一 facade/fence(别名)+web wasm render_text JSON 契约；全部 6 个 opt-in 前端按 feature 注册到 default_registry 并路由各自 materializer/共享 render_svg（feature-on text2ir 10 tests），dot 默认保持 RichParity；wasm 默认仅 dot/rich（size 预算）且 web 未转发 text feature（文档记录）。]
   - 现状：rich SVG 消费 `Graph`/`Layout`；draw dialect 有 schema/coverage，但没有 DrawIR 渲染器；无 `render(frontend, source, options)` wasm/fence 入口；现有 wasm 仅 Graphviz 基线。
   - 缺口：实现 DrawIR/SceneIR→SVG 渲染（text line/run/frame、shape/path/paint、connector/group/metadata/layer，parity 与 unified theme 两档）；把 Graphviz rich 输出迁到/对齐该渲染器（或经 DrawIR 适配）；提供 JSON/错误结构化的 wasm/API facade；Markdown fence 别名路由（dot/graphviz/gv、d2、mermaid、plantuml/puml、penrose、paperdraw、textusm）。
   - 验收：DOT parity 快照通过；DrawIR 直接单测/SVG 快照；wasm 构建与 size/perf 基线通过；fence 路由/错误 JSON/未知前端测试通过；不破坏现有 `graphviz` API。
 
-- **G-T2I-11 测试/CI 门禁补齐** [状态：部分关闭（51ece4a、a215b11、c4256ed、a53323d）：cross_validate/html_diag_c/plain_dot_c 缺参考产物时结构化跳过（产物存在仍严格比对）、ir-schema llvm-tblgen 门控与 CI apt 安装、perf-lint workspace 分类+L1 清零+基线更新；待最新提交 CI 确认全绿。]
+- **G-T2I-11 测试/CI 门禁补齐** [状态：已关闭（51ece4a、a215b11、c4256ed、a53323d、767a82a）：cross_validate/html_diag_c/plain_dot_c 缺参考产物时结构化跳过（产物存在仍严格比对）、ir-schema llvm 门控/CI 安装、perf-lint workspace 分类+L1 清零+基线、CI checkout fetch-depth 0+policy ack；CI run 50339614108（767a82a）、50342420931（e8b8cc1）、50347511818（e2dad72）均两 job success；最终提交以最新 Actions run 验证。]
   - 现状：`layout-oracle`/perf 等门禁已存在；GitHub Actions `ci.yml` 的 `test (linux)` 因 `cross_validate` 缺少 reference build/共享 golden 目录失败（最近多次提交重复）。
   - 缺口：修复 CI（在 CI 中准备/固化参考 fixture，或把环境依赖用例显式门控并把纯 Rust 基线纳入可重复 golden；不得掩盖真实字节回归）；把 text2ir/前端契约/pipeline/DrawIR 测试纳入门禁；保证默认/all-feature clippy/fmt/test 与 `ir-schema`/`feature-matrix`/`layout-oracle`/`perf-baseline` 全绿。
   - 验收：最新提交 GitHub Actions `ci.yml` 两个 job 均 success（记录 run id/结论）；本地全套命令与门禁全绿；回归清单写入 PLAN。
@@ -81,7 +81,7 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
   - 缺口：优先用 dendro-peg 生成 PlantUML 可声明化语法 parser（或复用参考语义解析），实现 `plantuml` TextFrontend（别名 `puml`）适配/桥接；优先 Class/Sequence/Activity/State/Component/Deployment/UseCase/Object/ERD（及 Table/JSON/YAML?）转 `diagram.*`；输出验证 Module；共享 SVG/表格/序列后端或参考 parity 校验。
   - 验收：至少 8 个核心图型端到端 SVG 通过新主链；全部 29 类可解析编码或有显式 unsupported 错误；夹具/错误/确定性测试；参考差异记录。
 
-- **G-T2I-06 D2 前端与共享布局集成** [状态：进行中：D2 前端适配（d2-frontend 子任务）。]
+- **G-T2I-06 D2 前端与共享布局集成** [状态：已关闭（8eac1d5、a3614e8）：D2 TextFrontend（id=d2/d2lang，feature text-d2）解析 flow/container/连接/属性/sql_table/class/sequence/vars/classes/quotes/comments 等为验证 Drawing IR；16 tests（13 默认 + 3 opt-in 引擎 TALA/Sequence2/D2Ports），IR→cgraph Graph→profile=d2/shared layout→rich SVG 端到端，确定性与错误 span；默认/full 不泄漏。]
   - 现状：d2 布局算法（TALA/ELK/dagre/grid/near/sequence2/d2ports + profile）已在 graphviz-rs 实现；D2 语法前端在 `~/src.diagram-port/d2-rs`/`d2-little`，本仓无 D2 parser。
   - 缺口：优先用 dendro-peg 生成 D2 可声明化语法 parser（手写/桥接仅 lowering/语义层），实现/桥接 D2 `TextFrontend`（id=`d2`）；D2 对象/容器/连接/样式/sequence/table 语法 → `diagram.*`；经共享布局注册表（默认 `profile=d2`，TALA/ELK/dagre/grid/sequence2 等）与 DrawIR→SVG 渲染；编排参考 oracle/golden。
   - 验收：D2 代表性夹具（flow/container/sequence/table/ports）端到端 IR→SVG；结构约束与 known-gaps 记录；D2 布局引擎通过 IR 路径调用的测试；确定性/错误 span。
@@ -103,14 +103,14 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
 
 ### 2.4 文档/验收（M6）
 
-- **G-T2I-12 文档、参考登记与最终验收** [状态：进行中：docs/TEXT2IR/PARSER-GENERATION/ARCHITECTURE-IR/NOTE/IR-COVERAGE/PLAN/GOAL 已同步各阶段；待 G-T2I-10/02 收尾与最终全量回归/CI/推送验收。]
+- **G-T2I-12 文档、参考登记与最终验收** [状态：已关闭：docs/TEXT2IR/ARCHITECTURE-IR/IR-COVERAGE/NOTE/LAYOUT-ALGORITHM-INDEX/PARSER-GENERATION/PLAN/GOAL 全同步；最终全量默认 90 suites/604 passed/0 failed、all-feature 前端/门禁测试全绿、clippy/fmt/ir-schema/parser-generation/layout-oracle/perf-baseline 全绿；最终推送 CI 以 Actions 实际结果为证。]
   - 现状：`docs/TEXT2IR.md`/`ARCHITECTURE-IR.md`/`IR-COVERAGE.md`/`NOTE.md`/`LAYOUT-ALGORITHM-INDEX.md` 已更新到本轮启动状态；旧版 PLAN/GOAL 已由本文件覆盖。
   - 缺口/验收：每完成一个缺口更新对应 docs、schema hash、测试/夹具清单；`GOAL.md` 成功标准逐项有 transcript 证据；最终全量回归 + 门禁 + CI 绿色 + 推送。
 
 
 ### 2.5 LLVM 参考与自动解析器生成（M7）
 
-- **G-T2I-13 解析器生成机会识别与 dendro-peg 集成** [状态：已关闭（d2c960b、a53323d）：docs/PARSER-GENERATION 机会矩阵与集成决策、tools/parser-gen vendored dendro-peg-grammar 生成 DOT 语法表/IR+--check、graphviz/src/dot_syntax(_gen) 预检接入 DotFrontend、parser-generation 门禁与 5+5+14 测试。]
+- **G-T2I-13 解析器生成机会识别与 dendro-peg 集成** [状态：已关闭（d2c960b、a53323d、3fe9a03、dec9b37）：docs/PARSER-GENERATION 机会矩阵+集成决策、tools/parser-gen vendored dendro-peg-grammar 多 profile 生成 DOT+Mermaid 语法表/IR+--check、dot_syntax/mermaid_syntax 接入 DotFrontend/MermaidFrontend、parser-generation 门禁（8+5/6+14+13 tests）。]
   - 现状：DOT/D2/Mermaid/PlantUML/Penrose/PaperDraw/TextUSM 均无统一声明式文法生成链路；`drawing-ir` 的 IR/op/option/verifier 由 TableGen 生成（已用 `llvm-tblgen`）；自有 `dendro-peg` 已具备完整 PEG grammar IR→codegen(Rust/C++)→纯 Rust runtime/generated parser、overlay profile、parse tree/offset 错误、确定性 `regen --check` 与 4628 语料 0 mismatch 的验证方法，但尚未接入本 workspace。
   - 缺口/机会矩阵（需在 PLAN 更新或 `docs/TEXT2IR.md` 记录评估结论）：
     - **DOT**：token/关键字/属性列表/端口/子图/edge/record 字面量等可声明式 PEG；复杂 HTML/record 标签与属性字节语义可作为生成 parser 的 token 回调/手写子解析器边界；作为第一个生成试点；
