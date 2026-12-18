@@ -6,6 +6,8 @@ use crate::common::strconv::c_strtol;
 use crate::layout::neato::adjust::{
     AdjustAttrs, AdjustData, AdjustMode, AdjustNode, DFLT_MARGIN, graph_adjust_mode, sep_factor,
 };
+#[cfg(feature = "layout-elk-graph")]
+use crate::layout::neato::elk_graph;
 #[cfg(feature = "layout-elk-layered")]
 use crate::layout::neato::elk_layered;
 use crate::layout::neato::elk_pack;
@@ -31,8 +33,8 @@ use crate::layout::neato::sequence2;
 use crate::layout::neato::state::{
     self, InitKind, MODE_D2_PORTS, MODE_DAGRE, MODE_ELK_BOX, MODE_ELK_FIXED, MODE_ELK_FORCE,
     MODE_ELK_LAYERED, MODE_ELK_MRTREE, MODE_ELK_RADIAL, MODE_ELK_RANDOM,
-    MODE_ELK_RECTANGLE_PACKING, MODE_ELK_SPORE_COMPACTION, MODE_ELK_SPORE_OVERLAP, MODE_FM3,
-    MODE_FORCEATLAS2, MODE_GRID, MODE_HIER, MODE_IPSEP, MODE_KK, MODE_LINLOG, MODE_MAJOR,
+    MODE_ELK_RECTANGLE_PACKING, MODE_ELK_SPORE_COMPACTION, MODE_ELK_SPORE_OVERLAP, MODE_ELK_STRESS,
+    MODE_FM3, MODE_FORCEATLAS2, MODE_GRID, MODE_HIER, MODE_IPSEP, MODE_KK, MODE_LINLOG, MODE_MAJOR,
     MODE_MAXENT_STRESS, MODE_NEAR, MODE_PIVOT_MDS, MODE_RADIAL_TREE, MODE_SEQUENCE, MODE_SEQUENCE2,
     MODE_SGD, MODE_STRIP_TREEMAP, MODE_TALA, MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH,
     MODEL_SUBSET, NeatoState, Scope, graph_name, is_fixed, make_graph_data_scoped,
@@ -200,7 +202,7 @@ pub(crate) fn elk_force_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(),
 /// Stress majorization layout (elk.stress) on the neato MODE_MAJOR path.
 #[cfg(feature = "layout-elk-graph")]
 pub(crate) fn elk_stress_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    elk_graph_layout(g, ctx, MODE_MAJOR)
+    elk_graph_layout(g, ctx, MODE_ELK_STRESS)
 }
 /// Radial BFS-ring layout around a root (elk.radial).
 #[cfg(feature = "layout-elk-graph")]
@@ -219,7 +221,7 @@ fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(),
     // (no overlap adjust).  ELK stress runs stress majorization, which does
     // not guarantee separation, so its default is overlap=false (run the
     // overlap adjust); an explicit graph `overlap` attribute still wins.
-    let overlap_default = if mode == MODE_MAJOR { "false" } else { "true" };
+    let overlap_default = "true";
     let mut streams = ProcessStreams::take();
     let r = neato_layout_inner(
         g,
@@ -601,6 +603,9 @@ fn neato_layout_inner(
                     | MODE_D2_PORTS
                     | MODE_NEAR
                     | MODE_ELK_MRTREE
+                    | MODE_ELK_FORCE
+                    | MODE_ELK_STRESS
+                    | MODE_ELK_RADIAL
                     | MODE_ELK_BOX
                     | MODE_ELK_FIXED
                     | MODE_ELK_RANDOM
@@ -968,7 +973,8 @@ pub(crate) fn neato_layout_component(
                     late_int_graph(g, "elk.force.iterations", 300, 0)
                 }
             }
-            MODE_TREE
+            MODE_ELK_STRESS
+            | MODE_TREE
             | MODE_GRID
             | MODE_SEQUENCE
             | MODE_SEQUENCE2
@@ -1013,6 +1019,7 @@ pub(crate) fn neato_layout_component(
                     | MODE_NEAR
                     | MODE_ELK_RADIAL
                     | MODE_ELK_MRTREE
+                    | MODE_ELK_STRESS
                     | MODE_ELK_BOX
                     | MODE_ELK_FIXED
                     | MODE_ELK_RANDOM
@@ -1083,7 +1090,11 @@ pub(crate) fn neato_layout_component(
             elk_pack::solve(g, &scope, layout_mode, &nlist, &mut pos_by_id)?
         }
         MODE_ELK_RADIAL => radial::radial_layout(g, &scope, &nlist, &mut pos_by_id)?,
-        MODE_ELK_MRTREE => tree::elk_mrtree(g, &scope, &nlist, &mut pos_by_id)?,
+        MODE_ELK_MRTREE => crate::layout::neato::elk_mrtree::solve(g, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-elk-graph")]
+        MODE_ELK_FORCE => elk_graph::solve_force(g, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-elk-graph")]
+        MODE_ELK_STRESS => elk_graph::solve_stress(g, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-stress-extra")]
         MODE_PIVOT_MDS => pivot_mds::pivot_mds_solve(g, &scope, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-stress-extra")]
@@ -1098,7 +1109,7 @@ pub(crate) fn neato_layout_component(
         }
         #[cfg(feature = "layout-fm3")]
         MODE_FM3 => fm3::fm3_solve(g, &scope, &nlist, &mut pos_by_id)?,
-        MODE_FORCEATLAS2 | MODE_LINLOG | MODE_ELK_FORCE => force::solve(
+        MODE_FORCEATLAS2 | MODE_LINLOG => force::solve(
             g,
             ctx,
             &scope,
