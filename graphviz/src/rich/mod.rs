@@ -1076,6 +1076,8 @@ pub struct NodeRt {
     pub fill_name: String,
     pub image: Option<NodeImage>,
     pub epsf: Option<crate::common::epsf::Desc>,
+    pub tala_lines: Vec<(Pt, Pt)>,
+    pub tala_label_center: Option<Pt>,
 }
 #[derive(Clone, Debug)]
 pub struct NodeImage {
@@ -1471,6 +1473,30 @@ fn node_image(graph: &Graph, id: NodeId, shape_name: &str) -> Option<NodeImage> 
         kind,
     })
 }
+fn parse_tala_line_attr(raw: &str) -> Vec<(Pt, Pt)> {
+    raw.split(';')
+        .filter_map(|part| {
+            let vals: Vec<f64> = part
+                .split(',')
+                .filter_map(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .collect();
+            (vals.len() == 4).then_some(((vals[0], vals[1]), (vals[2], vals[3])))
+        })
+        .collect()
+}
+fn parse_tala_box_center(raw: &str) -> Option<Pt> {
+    let vals: Vec<f64> = raw
+        .split(',')
+        .filter_map(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .collect();
+    if vals.len() == 4 {
+        Some(((vals[0] + vals[2]) / 2.0, (vals[1] + vals[3]) / 2.0))
+    } else {
+        None
+    }
+}
 fn setup_node(
     graph: &Graph,
     id: NodeId,
@@ -1770,6 +1796,23 @@ fn setup_node(
         Paint::Str(DEFAULT_FILL.into())
     };
     let attr_penwidth = graph.node_attr(id, "penwidth").filter(|v| !v.is_empty());
+    let tala_lines = match graph.node_attr(id, "tala-table-kind") {
+        Some(kind) => {
+            let raw = if kind.eq_ignore_ascii_case("class") {
+                graph
+                    .node_attr(id, "tala-table-compartment-separators")
+                    .or_else(|| graph.node_attr(id, "tala-table-separators"))
+                    .unwrap_or("")
+            } else {
+                graph.node_attr(id, "tala-table-separators").unwrap_or("")
+            };
+            parse_tala_line_attr(raw)
+        }
+        None => Vec::new(),
+    };
+    let tala_label_center = graph
+        .node_attr(id, "tala-label-box")
+        .and_then(parse_tala_box_center);
     NodeRt {
         coord: (0.0, 0.0),
         lw,
@@ -1823,6 +1866,8 @@ fn setup_node(
         } else {
             node_image(graph, id, &shape_name)
         },
+        tala_lines,
+        tala_label_center,
     }
 }
 fn edge_continuation(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
@@ -5664,7 +5709,7 @@ fn emit_node_prims(
         styled: !matches!(n.shape, Shape::Epsf) && n.shape.name() != "point",
     }];
     let mut label = n.label.clone();
-    label.pos = n.coord;
+    label.pos = n.tala_label_center.unwrap_or(n.coord);
     let (xsize, ysize) = node_scale(n);
     let is_point = n.shape.name() == "point";
     let (penwidth, pen) = if is_point {
@@ -5873,6 +5918,21 @@ fn emit_node_prims(
             }
             emit_fields(&mut out, root, n.coord, n);
             return out;
+        }
+    }
+    if !n.tala_lines.is_empty() && !n.style.invisible {
+        let lw = n.style.drawn_penwidth(n.penwidth, n.penwidth_set);
+        let lpen = n.style.pen();
+        for &(a, b) in &n.tala_lines {
+            out.push(Prim::Polyline {
+                pts: vec![a, b],
+                style: Style::shape(
+                    Paint::Str(DEFAULT_FILL.into()),
+                    n.colors.stroke.clone(),
+                    lw,
+                    lpen,
+                ),
+            });
         }
     }
     if !is_point {

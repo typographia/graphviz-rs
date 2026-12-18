@@ -77,7 +77,17 @@
 //! 6. Full OVG edge routing (P4): each node side exposes TALA-like snap ports
 //!    (quarter/midpoint/three-quarter, pulled to MinPortClearance=20 from
 //!    corners when the side allows), with P2 multi-edge slot assignment ordered
-//!    by neighbour target coordinate then id.  The OVG visibility grid is built
+//!    by neighbour target coordinate then id. Shapes are resolved through a
+//!    registry (`tala-shape-kind`) covering rect/box, ellipse/oval/circle,
+//!    diamond, hexagon, record, table/sql_table, class, actor/person and
+//!    image/icon: their SnapPointPercentages follow d2 TALA/d2ports policies
+//!    (three per side or the shape equivalent; tables expose body-row side
+//!    ports), non-rectangular routes start/end on the shape boundary clipped
+//!    by the shape outline (ellipse, polygons/person, diamond, hexagon), and
+//!    rect/box nodes keep the original rectangular offset path unchanged.
+//!    Host nodes materialise deterministic width/height expansion for icon /
+//!    image size, explicit font metrics, border spacing and explicit port
+//!    banks; rectangle-only graphs without those attrs are untouched.  The OVG visibility grid is built
 //!    from node boxes expanded by MinRouteNodeClearance=20, all snap/assigned
 //!    port coordinates, node centres, edge halfway lines and three outer
 //!    boundary layers (OVG padding 20); points strictly inside expanded node
@@ -151,7 +161,9 @@
 //!    \`g.layout.bb\` includes cluster boxes.  A graph without clusters takes
 //!    the unchanged plain-graph path.  Limitations: containers are layout
 //!    are layout regions plus the d2 endpoint/table/sequence extensions in
-//!    item 12 (icons and arbitrary node shapes are still not ported); cluster
+//!    item 12 (icons/images and the common shape registry are covered there;
+//!    arbitrary user shapes and non-rectangle outlines outside the registry
+//!    are still not ported); cluster
 //!    membership shared by two sibling clusters is rejected; edge labels use
 //!    the existing node-box label model (cluster boxes are not label
 //!    obstacles).
@@ -284,8 +296,15 @@
 //!      attaches to that cell/column boundary with an orthogonal internal
 //!      stub to the node border. Limitations: widths/heights are in points,
 //!      text metrics are deterministic approximations rather than font
-//!      rasterization, and renderer drawing of table separators is left to
-//!      the published record_rects/attrs.
+//!      rasterization. The rich SVG renderer consumes the published
+//!      `tala-table-separators` / `tala-table-compartment-separators` lines
+//!      (and `tala-label-box` for icon-reserved labels), so table header/grid
+//!      lines and class compartment dividers render in `-Tsvg`. Icons/images
+//!      (`icon`/`image`, `icon-width`/`image-width`, `icon-position`,
+//!      `border-spacing`, explicit `ports` banks) reserve deterministic box
+//!      space and publish `tala-icon-*` geometry without loading external
+//!      image files; icon placement/label docking remains geometric rather
+//!      than raster/theme based.
 //!    - Sequence diagrams: graphs with node \`role\`/\`tala-role\`/
 //!      \`sequence-role\` values \`actor|note|span|group|caption\` (or graph
 //!      \`tala-sequence=true\`) dispatch to the shared sequence layout core
@@ -314,9 +333,10 @@
 //! with left-side fallback against node boxes rather than full four-corner
 //! rotation/table-row loop policy.  Full tunnel/corridor/container-interior
 //! routing, directed face/elastic multiports, curve/spline post-processing,
-//! d2 grids/icons/arbitrary shapes, non-rectangular node shapes/ports and
-//! exact D2 pixel parity are not ported (container endpoints, table/class
-//! geometry/ports and sequence roles are covered in item 12).
+//! d2 grids, arbitrary user shapes, named non-table ports and exact D2 pixel
+//! parity are not ported (container endpoints, common shape registry/ports,
+//! icons, table/class geometry/ports, renderer separator output and sequence
+//! roles are covered in item 12).
 //! Rendering goes through the neato scaffold with supplied splines/labels and
 //! \`overlap=true\` so graphviz does not move the TALA coordinates.
 use crate::cgraph::model::{AttrCat, Bezier, Graph, Layout, Spline};
@@ -1970,6 +1990,7 @@ struct TableModel {
     cells: Vec<TableCell>,
     separator_x: Vec<f64>,
     separator_y: Vec<f64>,
+    compartment_boundaries: Vec<f64>,
     compartments: usize,
     width: f64,
     height: f64,
@@ -2200,6 +2221,7 @@ fn load_table_model(g: &Graph, id: usize) -> Option<TableModel> {
     }
 
     let mut compartments = 1usize;
+    let mut class_sections: Vec<usize> = Vec::new();
     let mut header_row: Vec<String>;
     if kind == TableKind::Class {
         header_row = if !headers.is_empty() {
@@ -2245,6 +2267,14 @@ fn load_table_model(g: &Graph, id: usize) -> Option<TableModel> {
             }
             compartments =
                 1usize + usize::from(!field_rows.is_empty()) + usize::from(!method_rows.is_empty());
+            let field_count = field_rows.len();
+            let method_count = method_rows.len();
+            if field_count > 0 || method_count > 0 {
+                class_sections.push(1);
+                if field_count > 0 && method_count > 0 {
+                    class_sections.push(1 + field_count);
+                }
+            }
             grid = field_rows;
             grid.extend(method_rows);
         } else {
@@ -2252,6 +2282,16 @@ fn load_table_model(g: &Graph, id: usize) -> Option<TableModel> {
                 .and_then(|raw| parse_numbers(raw).into_iter().max_by(|a, b| a.total_cmp(b)))
                 .map(|v| (v as usize).max(1))
                 .unwrap_or(1);
+            if compartments > 1 && !grid.is_empty() {
+                class_sections.push(1);
+                let body = grid.len();
+                if compartments > 2 && body > compartments - 1 {
+                    let per = body / (compartments - 1);
+                    for k in 1..(compartments - 1) {
+                        class_sections.push(1 + per * k);
+                    }
+                }
+            }
         }
         if header_row.is_empty() {
             header_row.push(String::new());
@@ -2381,6 +2421,11 @@ fn load_table_model(g: &Graph, id: usize) -> Option<TableModel> {
     }
     let separator_x = col_frac.iter().skip(1).map(|(x, _)| *x).collect::<Vec<_>>();
     let separator_y = row_frac.iter().skip(1).map(|(y, _)| *y).collect::<Vec<_>>();
+    let compartment_boundaries: Vec<f64> = class_sections
+        .iter()
+        .filter(|&&rows_before| rows_before > 0 && rows_before < total_rows)
+        .filter_map(|&rows_before| separator_y.get(rows_before - 1).copied())
+        .collect();
 
     let col_names = if !columns.is_empty() {
         let mut names = columns;
@@ -2398,6 +2443,7 @@ fn load_table_model(g: &Graph, id: usize) -> Option<TableModel> {
         cells,
         separator_x,
         separator_y,
+        compartment_boundaries,
         compartments: compartments.max(1),
         width,
         height,
@@ -2621,30 +2667,987 @@ fn format_num(v: f64) -> String {
     }
 }
 
-/// Pre-pass for TALA table/class node shapes. RouterTables (and therefore the
-/// neato geometry scaffold) measures node boxes before the engine runs, so the
-/// computed table dimensions are materialised as standard width/height
-/// attributes in inches. No graph without table-like nodes is touched.
+const ICON_PADDING: f64 = 5.0;
+const ICON_DEFAULT_SIZE: f64 = 32.0;
+const ICON_DEFAULT_IMAGE_SIZE: f64 = 64.0;
+const PORT_BANK_SPACING: f64 = SIDE_EDGE_SPACING;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TalaShapeKind {
+    Rect,
+    Ellipse,
+    Circle,
+    Diamond,
+    Hexagon,
+    Record,
+    Table,
+    SqlTable,
+    Class,
+    Person,
+    Image,
+}
+
+impl TalaShapeKind {
+    fn canonical(self) -> &'static str {
+        match self {
+            TalaShapeKind::Rect => "rect",
+            TalaShapeKind::Ellipse => "ellipse",
+            TalaShapeKind::Circle => "circle",
+            TalaShapeKind::Diamond => "diamond",
+            TalaShapeKind::Hexagon => "hexagon",
+            TalaShapeKind::Record => "record",
+            TalaShapeKind::Table => "table",
+            TalaShapeKind::SqlTable => "sql_table",
+            TalaShapeKind::Class => "class",
+            TalaShapeKind::Person => "person",
+            TalaShapeKind::Image => "image",
+        }
+    }
+    fn is_rect_boundary(self) -> bool {
+        matches!(
+            self,
+            TalaShapeKind::Rect
+                | TalaShapeKind::Record
+                | TalaShapeKind::Table
+                | TalaShapeKind::SqlTable
+                | TalaShapeKind::Class
+                | TalaShapeKind::Image
+        )
+    }
+    fn is_ellipse(self) -> bool {
+        matches!(self, TalaShapeKind::Ellipse | TalaShapeKind::Circle)
+    }
+    fn is_table_like(self) -> bool {
+        matches!(
+            self,
+            TalaShapeKind::Table | TalaShapeKind::SqlTable | TalaShapeKind::Class
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ShapeSpec {
+    kind: TalaShapeKind,
+    row_y_fracs: Vec<f64>,
+}
+
+impl ShapeSpec {
+    fn rect() -> Self {
+        ShapeSpec {
+            kind: TalaShapeKind::Rect,
+            row_y_fracs: Vec::new(),
+        }
+    }
+}
+
+fn map_shape_name(raw: &str) -> TalaShapeKind {
+    let norm = raw.trim().to_ascii_lowercase().replace(['-', ' '], "_");
+    match norm.as_str() {
+        "table" | "table_node" | "table_node_shape" => TalaShapeKind::Table,
+        "sql_table" | "sqltable" | "sql" | "sql_table_shape" => TalaShapeKind::SqlTable,
+        "class" | "class_box" | "classbox" | "uml_class" | "class_shape" => TalaShapeKind::Class,
+        "ellipse" | "oval" | "egg" => TalaShapeKind::Ellipse,
+        "circle" | "doublecircle" | "mcircle" => TalaShapeKind::Circle,
+        "diamond" | "mdiamond" => TalaShapeKind::Diamond,
+        "hexagon" => TalaShapeKind::Hexagon,
+        "record" | "mrecord" => TalaShapeKind::Record,
+        "actor" | "person" | "c4person" | "c4_person" | "user" | "player" => TalaShapeKind::Person,
+        "image" | "icon" | "picture" | "img" => TalaShapeKind::Image,
+        _ => TalaShapeKind::Rect,
+    }
+}
+
+fn tala_shape_kind(g: &Graph, id: usize, table: Option<&TableModel>) -> TalaShapeKind {
+    if let Some(model) = table {
+        return match model.kind {
+            TableKind::Table => TalaShapeKind::Table,
+            TableKind::SqlTable => TalaShapeKind::SqlTable,
+            TableKind::Class => TalaShapeKind::Class,
+        };
+    }
+    if let Some(raw) = node_attr_any(g, id, &["tala-shape", "tala_table_shape"]) {
+        if let Some(kind) = node_kind_value(raw) {
+            return match kind {
+                TableKind::Table => TalaShapeKind::Table,
+                TableKind::SqlTable => TalaShapeKind::SqlTable,
+                TableKind::Class => TalaShapeKind::Class,
+            };
+        }
+        return map_shape_name(raw);
+    }
+    if let Some(raw) = node_attr_any(g, id, &["shape"]) {
+        return map_shape_name(raw);
+    }
+    TalaShapeKind::Rect
+}
+
+fn shape_spec_for_node(g: &Graph, id: usize, table: Option<&TableModel>) -> ShapeSpec {
+    let kind = tala_shape_kind(g, id, table);
+    let mut row_y_fracs = Vec::new();
+    if kind.is_table_like() {
+        if let Some(model) = table {
+            if model.rows > 1 {
+                for r in 1..model.rows {
+                    if let Some(cell) = model.cells.iter().find(|c| c.row == r && c.col == 0) {
+                        row_y_fracs.push(cell.fy + cell.fh * 0.5);
+                    }
+                }
+            }
+        }
+        if row_y_fracs.is_empty() {
+            row_y_fracs.push(0.5);
+        }
+    }
+    ShapeSpec { kind, row_y_fracs }
+}
+
+fn shape_snap_rel(spec: &ShapeSpec, side: Side) -> Vec<(f64, f64)> {
+    let three_top = || vec![(0.25, 0.0), (0.5, 0.0), (0.75, 0.0)];
+    let three_left = || vec![(0.0, 0.25), (0.0, 0.5), (0.0, 0.75)];
+    let three_bottom = || vec![(0.25, 1.0), (0.5, 1.0), (0.75, 1.0)];
+    let three_right = || vec![(1.0, 0.25), (1.0, 0.5), (1.0, 0.75)];
+    match spec.kind {
+        TalaShapeKind::Rect | TalaShapeKind::Record | TalaShapeKind::Image => match side {
+            Side::Top => three_top(),
+            Side::Left => three_left(),
+            Side::Bottom => three_bottom(),
+            Side::Right => three_right(),
+        },
+        TalaShapeKind::Ellipse | TalaShapeKind::Circle => match side {
+            Side::Top => vec![(0.25, 0.066), (0.5, 0.0), (0.75, 0.066)],
+            Side::Left => vec![(0.066, 0.25), (0.0, 0.5), (0.066, 0.75)],
+            Side::Bottom => vec![(0.25, 0.934), (0.5, 1.0), (0.75, 0.934)],
+            Side::Right => vec![(0.934, 0.25), (1.0, 0.5), (0.934, 0.75)],
+        },
+        TalaShapeKind::Diamond => match side {
+            Side::Top => vec![(0.5, 0.0)],
+            Side::Left => vec![(0.0, 0.5)],
+            Side::Bottom => vec![(0.5, 1.0)],
+            Side::Right => vec![(1.0, 0.5)],
+        },
+        TalaShapeKind::Hexagon => match side {
+            Side::Top => vec![(0.25, 0.0), (0.5, 0.0), (0.75, 0.0)],
+            Side::Left => vec![(0.125, 0.25), (0.0, 0.5), (0.125, 0.75)],
+            Side::Bottom => vec![(0.25, 1.0), (0.5, 1.0), (0.75, 1.0)],
+            Side::Right => vec![(0.875, 0.25), (1.0, 0.5), (0.875, 0.75)],
+        },
+        TalaShapeKind::Person => match side {
+            Side::Top => vec![(0.21, 0.122), (0.5, 0.0), (0.79, 0.122)],
+            Side::Left => vec![(0.135, 0.35), (0.08, 0.75)],
+            Side::Bottom => vec![(0.25, 0.985), (0.5, 1.0), (0.75, 0.985)],
+            Side::Right => vec![(0.865, 0.35), (0.92, 0.75)],
+        },
+        TalaShapeKind::Table | TalaShapeKind::SqlTable | TalaShapeKind::Class => match side {
+            Side::Top => three_top(),
+            Side::Bottom => three_bottom(),
+            Side::Left => spec.row_y_fracs.iter().map(|&y| (0.0, y)).collect(),
+            Side::Right => spec.row_y_fracs.iter().map(|&y| (1.0, y)).collect(),
+        },
+    }
+}
+
+fn shape_center_index(kind: TalaShapeKind, side: Side, len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    match (kind, side) {
+        (TalaShapeKind::Person, Side::Left | Side::Right) => 0,
+        _ => len / 2,
+    }
+}
+
+const PERSON_POLY: &[(f64, f64)] = &[
+    (0.5, 0.0),
+    (0.79, 0.122),
+    (0.865, 0.35),
+    (0.92, 0.75),
+    (0.75, 0.985),
+    (0.5, 1.0),
+    (0.25, 0.985),
+    (0.08, 0.75),
+    (0.135, 0.35),
+    (0.21, 0.122),
+];
+
+fn shape_polygon(kind: TalaShapeKind) -> Option<&'static [(f64, f64)]> {
+    const DIAMOND: &[(f64, f64)] = &[(0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5)];
+    const HEXAGON: &[(f64, f64)] = &[
+        (0.25, 0.0),
+        (0.75, 0.0),
+        (1.0, 0.5),
+        (0.75, 1.0),
+        (0.25, 1.0),
+        (0.0, 0.5),
+    ];
+    match kind {
+        TalaShapeKind::Diamond => Some(DIAMOND),
+        TalaShapeKind::Hexagon => Some(HEXAGON),
+        TalaShapeKind::Person => Some(PERSON_POLY),
+        _ => None,
+    }
+}
+
+fn polygon_y_at_x(poly: &[(f64, f64)], mut x: f64, want_max: bool) -> Option<f64> {
+    let min_x = poly.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let max_x = poly.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+    x = x.clamp(min_x, max_x);
+    let mut hits: Vec<f64> = Vec::new();
+    for i in 0..poly.len() {
+        let (x0, y0) = poly[i];
+        let (x1, y1) = poly[(i + 1) % poly.len()];
+        if (x0 - x).abs() <= 1e-9 && (x1 - x).abs() <= 1e-9 {
+            hits.push(y0);
+            hits.push(y1);
+        } else if (x0 - x) * (x1 - x) <= 0.0 && (x0 - x1).abs() > 1e-12 {
+            let u = (x - x0) / (x1 - x0);
+            if (-1e-9..=1.0 + 1e-9).contains(&u) {
+                hits.push(y0 + u * (y1 - y0));
+            }
+        } else if (x0 - x).abs() <= 1e-9 {
+            hits.push(y0);
+        } else if (x1 - x).abs() <= 1e-9 {
+            hits.push(y1);
+        }
+    }
+    if want_max {
+        hits.into_iter().max_by(|a, b| a.total_cmp(b))
+    } else {
+        hits.into_iter().min_by(|a, b| a.total_cmp(b))
+    }
+}
+
+fn polygon_x_at_y(poly: &[(f64, f64)], mut y: f64, want_max: bool) -> Option<f64> {
+    let min_y = poly.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let max_y = poly.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+    y = y.clamp(min_y, max_y);
+    let mut hits: Vec<f64> = Vec::new();
+    for i in 0..poly.len() {
+        let (x0, y0) = poly[i];
+        let (x1, y1) = poly[(i + 1) % poly.len()];
+        if (y0 - y).abs() <= 1e-9 && (y1 - y).abs() <= 1e-9 {
+            hits.push(x0);
+            hits.push(x1);
+        } else if (y0 - y) * (y1 - y) <= 0.0 && (y0 - y1).abs() > 1e-12 {
+            let u = (y - y0) / (y1 - y0);
+            if (-1e-9..=1.0 + 1e-9).contains(&u) {
+                hits.push(x0 + u * (x1 - x0));
+            }
+        } else if (y0 - y).abs() <= 1e-9 {
+            hits.push(x0);
+        } else if (y1 - y).abs() <= 1e-9 {
+            hits.push(x1);
+        }
+    }
+    if want_max {
+        hits.into_iter().max_by(|a, b| a.total_cmp(b))
+    } else {
+        hits.into_iter().min_by(|a, b| a.total_cmp(b))
+    }
+}
+
+fn shape_side_boundary_t(box_: &Rect, kind: TalaShapeKind, side: Side, t: f64) -> Pt {
+    let t = t.clamp(0.0, 1.0);
+    if kind.is_rect_boundary() {
+        return side.point_at(box_, side.along_start(box_) + t * side.along_len(box_));
+    }
+    match kind {
+        k if k.is_ellipse() => {
+            let cx = box_.cx();
+            let cy = box_.cy();
+            let rx = box_.w / 2.0;
+            let ry = box_.h / 2.0;
+            match side {
+                Side::Top | Side::Bottom => {
+                    let x = box_.x + t * box_.w;
+                    let dx = if rx > 0.0 { (x - cx) / rx } else { 0.0 }.clamp(-1.0, 1.0);
+                    let dy = (1.0 - dx * dx).max(0.0).sqrt();
+                    let y = if matches!(side, Side::Top) {
+                        cy - ry * dy
+                    } else {
+                        cy + ry * dy
+                    };
+                    (x, y)
+                }
+                Side::Left | Side::Right => {
+                    let y = box_.y + t * box_.h;
+                    let dy = if ry > 0.0 { (y - cy) / ry } else { 0.0 }.clamp(-1.0, 1.0);
+                    let dx = (1.0 - dy * dy).max(0.0).sqrt();
+                    let x = if matches!(side, Side::Left) {
+                        cx - rx * dx
+                    } else {
+                        cx + rx * dx
+                    };
+                    (x, y)
+                }
+            }
+        }
+        _ => {
+            if let Some(poly) = shape_polygon(kind) {
+                match side {
+                    Side::Top | Side::Bottom => {
+                        if let Some(y) = polygon_y_at_x(poly, t, matches!(side, Side::Bottom)) {
+                            return (box_.x + t * box_.w, box_.y + y * box_.h);
+                        }
+                    }
+                    Side::Left | Side::Right => {
+                        if let Some(x) = polygon_x_at_y(poly, t, matches!(side, Side::Right)) {
+                            return (box_.x + x * box_.w, box_.y + t * box_.h);
+                        }
+                    }
+                }
+            }
+            side.point_at(box_, side.along_start(box_) + t * side.along_len(box_))
+        }
+    }
+}
+
+fn shape_side_boundary_coord(box_: &Rect, kind: TalaShapeKind, side: Side, coord: f64) -> Pt {
+    if kind.is_rect_boundary() {
+        return match side {
+            Side::Top => (coord.clamp(box_.x, box_.right()), box_.y),
+            Side::Bottom => (coord.clamp(box_.x, box_.right()), box_.bottom()),
+            Side::Left => (box_.x, coord.clamp(box_.y, box_.bottom())),
+            Side::Right => (box_.right(), coord.clamp(box_.y, box_.bottom())),
+        };
+    }
+    if kind.is_ellipse() {
+        let cx = box_.cx();
+        let cy = box_.cy();
+        let rx = box_.w / 2.0;
+        let ry = box_.h / 2.0;
+        return match side {
+            Side::Top | Side::Bottom => {
+                let x = coord.clamp(box_.x, box_.right());
+                let dx = if rx > 0.0 { (x - cx) / rx } else { 0.0 }.clamp(-1.0, 1.0);
+                let dy = (1.0 - dx * dx).max(0.0).sqrt();
+                let y = if matches!(side, Side::Top) {
+                    cy - ry * dy
+                } else {
+                    cy + ry * dy
+                };
+                (x, y)
+            }
+            Side::Left | Side::Right => {
+                let y = coord.clamp(box_.y, box_.bottom());
+                let dy = if ry > 0.0 { (y - cy) / ry } else { 0.0 }.clamp(-1.0, 1.0);
+                let dx = (1.0 - dy * dy).max(0.0).sqrt();
+                let x = if matches!(side, Side::Left) {
+                    cx - rx * dx
+                } else {
+                    cx + rx * dx
+                };
+                (x, y)
+            }
+        };
+    }
+    if let Some(poly) = shape_polygon(kind) {
+        return match side {
+            Side::Top | Side::Bottom => {
+                let x_frac = if box_.w > EPS {
+                    ((coord - box_.x) / box_.w).clamp(0.0, 1.0)
+                } else {
+                    0.5
+                };
+                let y_frac =
+                    polygon_y_at_x(poly, x_frac, matches!(side, Side::Bottom)).unwrap_or(0.5);
+                (box_.x + x_frac * box_.w, box_.y + y_frac * box_.h)
+            }
+            Side::Left | Side::Right => {
+                let y_frac = if box_.h > EPS {
+                    ((coord - box_.y) / box_.h).clamp(0.0, 1.0)
+                } else {
+                    0.5
+                };
+                let x_frac =
+                    polygon_x_at_y(poly, y_frac, matches!(side, Side::Right)).unwrap_or(0.5);
+                (box_.x + x_frac * box_.w, box_.y + y_frac * box_.h)
+            }
+        };
+    }
+    match side {
+        Side::Top => (coord.clamp(box_.x, box_.right()), box_.y),
+        Side::Bottom => (coord.clamp(box_.x, box_.right()), box_.bottom()),
+        Side::Left => (box_.x, coord.clamp(box_.y, box_.bottom())),
+        Side::Right => (box_.right(), coord.clamp(box_.y, box_.bottom())),
+    }
+}
+
+fn port_offset_point(
+    shape: Option<&ShapeSpec>,
+    box_: &Rect,
+    port: Pt,
+    side: Side,
+    clearance: f64,
+) -> Pt {
+    if shape.is_none_or(|s| s.kind.is_rect_boundary()) {
+        let n = side.normal();
+        return (port.0 + n.0 * clearance, port.1 + n.1 * clearance);
+    }
+    match side {
+        Side::Top => (port.0, box_.y - clearance),
+        Side::Bottom => (port.0, box_.bottom() + clearance),
+        Side::Left => (box_.x - clearance, port.1),
+        Side::Right => (box_.right() + clearance, port.1),
+    }
+}
+
+fn shape_snap_points_abs(spec: &ShapeSpec, box_: &Rect, side: Side) -> Vec<Pt> {
+    shape_snap_rel(spec, side)
+        .into_iter()
+        .map(|(fx, fy)| (box_.x + fx * box_.w, box_.y + fy * box_.h))
+        .collect()
+}
+
+fn shape_side_center_point(spec: &ShapeSpec, box_: &Rect, side: Side) -> Pt {
+    if spec.kind == TalaShapeKind::Rect {
+        side.point(box_)
+    } else {
+        shape_side_ports(spec, box_, side, 1)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| side.point(box_))
+    }
+}
+
+fn shape_side_ports(spec: &ShapeSpec, box_: &Rect, side: Side, count: usize) -> Vec<Pt> {
+    if count == 0 {
+        return Vec::new();
+    }
+    if spec.kind == TalaShapeKind::Rect {
+        let offsets = port_offsets(side.along_len(box_), count);
+        let base = side.along_start(box_);
+        return offsets
+            .into_iter()
+            .map(|off| side.point_at(box_, base + off))
+            .collect();
+    }
+    let snaps = shape_snap_points_abs(spec, box_, side);
+    let len = snaps.len();
+    if count <= len {
+        if count == 1 {
+            return vec![snaps[shape_center_index(spec.kind, side, len)]];
+        }
+        if count == 2 && len >= 2 {
+            if len == 2 {
+                return snaps;
+            }
+            return vec![snaps[0], snaps[len - 1]];
+        }
+        let mut out = Vec::with_capacity(count);
+        for i in 0..count {
+            let idx = if count <= 1 {
+                0
+            } else {
+                (i * (len - 1)) / (count - 1)
+            };
+            out.push(snaps[idx.min(len - 1)]);
+        }
+        return out;
+    }
+    let extent = side.along_len(box_);
+    let offsets = port_offsets(extent, count);
+    offsets
+        .into_iter()
+        .map(|off| {
+            let t = if extent > EPS { off / extent } else { 0.5 };
+            shape_side_boundary_t(box_, spec.kind, side, t)
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug)]
+struct IconSpec {
+    w: f64,
+    h: f64,
+    outside: bool,
+    v: i8,
+    hpos: i8,
+    body: bool,
+}
+
+fn parse_icon_pos(raw: &str) -> (bool, i8, i8) {
+    let norm = raw.trim().to_ascii_lowercase().replace(['_', ' '], "-");
+    let mut outside = norm.starts_with("outside") || norm.starts_with("out-");
+    let cleaned = norm
+        .trim_start_matches("outside-")
+        .trim_start_matches("outside")
+        .trim_start_matches("inside-")
+        .trim_start_matches("inside")
+        .trim_start_matches("out-")
+        .trim_start_matches("in-");
+    let mut v = 0i8;
+    let mut h = 0i8;
+    match cleaned {
+        "tl" => {
+            v = -1;
+            h = -1;
+        }
+        "tc" => v = -1,
+        "tr" => {
+            v = -1;
+            h = 1;
+        }
+        "ml" => h = -1,
+        "mc" | "c" | "" => {}
+        "mr" => h = 1,
+        "bl" => {
+            v = 1;
+            h = -1;
+        }
+        "bc" => v = 1,
+        "br" => {
+            v = 1;
+            h = 1;
+        }
+        _ => {
+            for token in cleaned.split('-') {
+                match token {
+                    "top" | "t" | "n" | "north" | "upper" => v = -1,
+                    "bottom" | "b" | "s" | "south" | "lower" => v = 1,
+                    "middle" | "m" | "middle-center" => {}
+                    "left" | "l" | "w" | "west" => h = -1,
+                    "right" | "r" | "e" | "east" => h = 1,
+                    "center" | "centre" => {}
+                    _ => {}
+                }
+            }
+        }
+    }
+    if norm.starts_with("outside") {
+        outside = true;
+    }
+    (outside, v, h)
+}
+
+fn icon_pos_label(v: i8, h: i8, outside: bool) -> String {
+    let vert = match v {
+        -1 => "top",
+        1 => "bottom",
+        _ => "middle",
+    };
+    let horiz = match h {
+        -1 => "left",
+        1 => "right",
+        _ => "center",
+    };
+    let prefix = if outside { "outside" } else { "inside" };
+    if v == 0 {
+        if h == 0 {
+            format!("{prefix}-center")
+        } else {
+            format!("{prefix}-{horiz}")
+        }
+    } else if h == 0 {
+        format!("{prefix}-{vert}-center")
+    } else {
+        format!("{prefix}-{vert}-{horiz}")
+    }
+}
+
+fn parse_icon_spec(g: &Graph, id: usize, kind: TalaShapeKind) -> Option<IconSpec> {
+    let image_attr =
+        node_attr_any(g, id, &["image", "tala-image"]).filter(|s| !s.trim().is_empty());
+    let icon_attr = node_attr_any(g, id, &["icon", "tala-icon"]).filter(|s| !s.trim().is_empty());
+    let has_icon = image_attr.is_some() || icon_attr.is_some();
+    if !has_icon && kind != TalaShapeKind::Image {
+        return None;
+    }
+    if kind == TalaShapeKind::Image && !has_icon {
+        return None;
+    }
+    let size_attr = node_attr_any(
+        g,
+        id,
+        &[
+            "icon-size",
+            "image-size",
+            "tala-icon-size",
+            "tala-image-size",
+        ],
+    )
+    .and_then(parse_f64_attr);
+    let mut w_attr = node_attr_any(
+        g,
+        id,
+        &[
+            "icon-width",
+            "image-width",
+            "tala-icon-width",
+            "tala-image-width",
+        ],
+    )
+    .and_then(parse_f64_attr);
+    let mut h_attr = node_attr_any(
+        g,
+        id,
+        &[
+            "icon-height",
+            "image-height",
+            "tala-icon-height",
+            "tala-image-height",
+        ],
+    )
+    .and_then(parse_f64_attr);
+    if let Some(s) = size_attr {
+        if w_attr.is_none() {
+            w_attr = Some(s);
+        }
+        if h_attr.is_none() {
+            h_attr = Some(s);
+        }
+    }
+    let default_dims = if kind == TalaShapeKind::Image {
+        let w = node_attr_any(g, id, &["width"])
+            .and_then(parse_f64_attr)
+            .map(|v| v * POINTS_PER_INCH)
+            .unwrap_or(ICON_DEFAULT_IMAGE_SIZE);
+        let h = node_attr_any(g, id, &["height"])
+            .and_then(parse_f64_attr)
+            .map(|v| v * POINTS_PER_INCH)
+            .unwrap_or(ICON_DEFAULT_IMAGE_SIZE);
+        (w, h)
+    } else {
+        (ICON_DEFAULT_SIZE, ICON_DEFAULT_SIZE)
+    };
+    let w = match (w_attr, h_attr) {
+        (Some(w), Some(h)) => (w, h),
+        (Some(w), None) => (w, w),
+        (None, Some(h)) => (h, h),
+        (None, None) => default_dims,
+    };
+    if !w.0.is_finite() || !w.1.is_finite() || w.0 <= 0.0 || w.1 <= 0.0 {
+        return None;
+    }
+    let pos_raw = node_attr_any(
+        g,
+        id,
+        &[
+            "icon-position",
+            "icon-pos",
+            "image-position",
+            "image-pos",
+            "imagepos",
+            "iconpos",
+            "tala-icon-position",
+        ],
+    );
+    let (outside, v, h) = match pos_raw {
+        Some(raw) if !raw.trim().is_empty() => parse_icon_pos(raw),
+        _ => {
+            if kind == TalaShapeKind::Image {
+                (false, 0, 0)
+            } else {
+                (false, -1, 0)
+            }
+        }
+    };
+    Some(IconSpec {
+        w: w.0.max(1.0),
+        h: w.1.max(1.0),
+        outside,
+        v,
+        hpos: h,
+        body: kind == TalaShapeKind::Image,
+    })
+}
+
+fn parse_port_counts(g: &Graph, id: usize) -> Option<[usize; 4]> {
+    fn add_count(counts: &mut [usize; 4], found: &mut bool, side: Side, n: usize) {
+        if n > 0 {
+            counts[side_key(side) as usize] = counts[side_key(side) as usize].max(n);
+            *found = true;
+        }
+    }
+    let mut counts = [0usize; 4];
+    let mut found = false;
+    let side_from_token = |tok: &str| -> Option<Side> {
+        match tok.trim().to_ascii_lowercase().as_str() {
+            "top" | "t" | "n" | "north" | "up" => Some(Side::Top),
+            "bottom" | "b" | "s" | "south" | "down" => Some(Side::Bottom),
+            "left" | "l" | "w" | "west" => Some(Side::Left),
+            "right" | "r" | "e" | "east" => Some(Side::Right),
+            _ => None,
+        }
+    };
+    if let Some(raw) = node_attr_any(g, id, &["ports", "tala-ports", "node-ports", "port-list"]) {
+        for item in raw.split([' ', '\t', ';', '\n', '\r', '|']) {
+            let item = item.trim();
+            if item.is_empty() {
+                continue;
+            }
+            if let Some((name, value)) = item.split_once('=') {
+                if let Some(side) = side_from_token(name) {
+                    if let Some(n) = parse_f64_attr(value) {
+                        add_count(&mut counts, &mut found, side, n.max(0.0) as usize);
+                    }
+                }
+                continue;
+            }
+            for field in item.split(':') {
+                if let Some(side) = side_from_token(field) {
+                    counts[side_key(side) as usize] += 1;
+                    found = true;
+                }
+            }
+        }
+    }
+    if let Some(raw) = node_attr_any(
+        g,
+        id,
+        &[
+            "port-banks",
+            "tala-port-banks",
+            "port-bank",
+            "tala-port-bank",
+        ],
+    ) {
+        for item in raw.split([',', ';', ' ', '\t', '|']) {
+            if let Some((name, value)) = item.trim().split_once('=') {
+                if let Some(side) = side_from_token(name) {
+                    if let Some(n) = parse_f64_attr(value) {
+                        add_count(&mut counts, &mut found, side, n.max(0.0) as usize);
+                    }
+                }
+            }
+        }
+    }
+    for (side, names) in [
+        (
+            Side::Top,
+            [
+                "ports-top",
+                "port-count-top",
+                "tala-ports-top",
+                "port-top",
+                "ports_top",
+            ],
+        ),
+        (
+            Side::Bottom,
+            [
+                "ports-bottom",
+                "port-count-bottom",
+                "tala-ports-bottom",
+                "port-bottom",
+                "ports_bottom",
+            ],
+        ),
+        (
+            Side::Left,
+            [
+                "ports-left",
+                "port-count-left",
+                "tala-ports-left",
+                "port-left",
+                "ports_left",
+            ],
+        ),
+        (
+            Side::Right,
+            [
+                "ports-right",
+                "port-count-right",
+                "tala-ports-right",
+                "port-right",
+                "ports_right",
+            ],
+        ),
+    ] {
+        if let Some(raw) = node_attr_any(g, id, &names) {
+            if let Some(v) = parse_f64_attr(raw) {
+                add_count(&mut counts, &mut found, side, v.max(0.0) as usize);
+            }
+        }
+    }
+    if found { Some(counts) } else { None }
+}
+
+fn parse_border_spacing(g: &Graph, id: usize) -> Option<(f64, f64)> {
+    let mut out: Option<(f64, f64)> = None;
+    if let Some(raw) = node_attr_any(
+        g,
+        id,
+        &[
+            "border-spacing",
+            "tala-border-spacing",
+            "node-border-spacing",
+            "border-padding",
+            "tala-border-padding",
+        ],
+    ) {
+        let vals = parse_float_list(raw);
+        if vals.len() >= 2 {
+            out = Some((vals[0].max(0.0), vals[1].max(0.0)));
+        } else if vals.len() == 1 {
+            out = Some((vals[0].max(0.0), vals[0].max(0.0)));
+        }
+    }
+    let bx = node_attr_any(
+        g,
+        id,
+        &[
+            "border-spacing-x",
+            "tala-border-spacing-x",
+            "border-padding-x",
+        ],
+    )
+    .and_then(parse_f64_attr)
+    .map(|v| v.max(0.0));
+    let by = node_attr_any(
+        g,
+        id,
+        &[
+            "border-spacing-y",
+            "tala-border-spacing-y",
+            "border-padding-y",
+        ],
+    )
+    .and_then(parse_f64_attr)
+    .map(|v| v.max(0.0));
+    if bx.is_some() || by.is_some() {
+        let cur = out.unwrap_or((0.0, 0.0));
+        out = Some((bx.unwrap_or(cur.0), by.unwrap_or(cur.1)));
+    }
+    out
+}
+
+fn has_explicit_font_attrs(g: &Graph, id: usize) -> bool {
+    ["fontsize", "fontname", "font", "tala-fontsize", "tala-font"]
+        .iter()
+        .any(|name| {
+            g.node(id).attrs.get(name).is_some_and(|v| !v.is_empty())
+                || attr_variants(name)
+                    .iter()
+                    .any(|cand| g.node(id).attrs.get(cand).is_some_and(|v| !v.is_empty()))
+        })
+}
+
+fn estimate_node_label_dims(g: &Graph, id: usize) -> (f64, f64) {
+    let raw = match g.node_attr(id, "label") {
+        Some(s) => s.to_string(),
+        None => g.node(id).name.clone(),
+    };
+    if raw.trim().is_empty() {
+        return (0.0, 0.0);
+    }
+    let fontsize = node_attr_any(g, id, &["fontsize"])
+        .and_then(parse_f64_attr)
+        .unwrap_or(14.0)
+        .max(1.0);
+    let text = raw
+        .replace("\\n", "\n")
+        .replace("\\l", "\n")
+        .replace("\\r", "\n");
+    let lines: Vec<&str> = text.split('\n').collect();
+    let max_chars = lines
+        .iter()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0) as f64;
+    let line_count = lines.len().max(1) as f64;
+    (
+        max_chars * fontsize * 0.58 + 16.0,
+        line_count * fontsize * 1.25 + 8.0,
+    )
+}
+
+/// Pre-pass for TALA table/class node shapes, icons/images, explicit font
+/// sizing and host port-bank expansion. RouterTables (and therefore the neato
+/// geometry scaffold) measures node boxes before the engine runs, so the
+/// computed dimensions are materialised as standard width/height attributes
+/// in inches. Nodes without table/class shapes or icon/image/font/ports
+/// sizing attributes are left untouched (preserving the rectangular
+/// pure-graph path).
 pub(crate) fn prepare_tala_shapes(g: &mut Graph) {
     let n = g.iter_nodes().count();
     let mut updates: Vec<(usize, f64, f64)> = Vec::new();
     for id in 0..n {
-        let Some(model) = load_table_model(g, id) else {
-            continue;
-        };
-        let mut w = model.width;
-        let mut h = model.height;
-        if let Some(seed_w) = g.node_attr(id, "width") {
-            if let Some(v) = parse_f64_attr(seed_w) {
-                w = w.max(v * POINTS_PER_INCH);
+        let table = load_table_model(g, id);
+        let kind = tala_shape_kind(g, id, table.as_ref());
+        let icon = parse_icon_spec(g, id, kind);
+        let port_counts = parse_port_counts(g, id);
+        let border = parse_border_spacing(g, id);
+        let has_font = has_explicit_font_attrs(g, id);
+        let mut w_pt = 0.0f64;
+        let mut h_pt = 0.0f64;
+        let mut has_sizing = false;
+        if let Some(model) = &table {
+            w_pt = model.width;
+            h_pt = model.height;
+            has_sizing = true;
+            if let Some(seed_w) = node_attr_any(g, id, &["width"]).and_then(parse_f64_attr) {
+                w_pt = w_pt.max(seed_w * POINTS_PER_INCH);
+            }
+            if let Some(seed_h) = node_attr_any(g, id, &["height"]).and_then(parse_f64_attr) {
+                h_pt = h_pt.max(seed_h * POINTS_PER_INCH);
             }
         }
-        if let Some(seed_h) = g.node_attr(id, "height") {
-            if let Some(v) = parse_f64_attr(seed_h) {
-                h = h.max(v * POINTS_PER_INCH);
+        let trigger = icon.is_some() || port_counts.is_some() || border.is_some() || has_font;
+        if trigger {
+            let (lw, lh) = estimate_node_label_dims(g, id);
+            let attr_w = node_attr_any(g, id, &["width"])
+                .and_then(parse_f64_attr)
+                .map(|v| v * POINTS_PER_INCH)
+                .unwrap_or(0.0);
+            let attr_h = node_attr_any(g, id, &["height"])
+                .and_then(parse_f64_attr)
+                .map(|v| v * POINTS_PER_INCH)
+                .unwrap_or(0.0);
+            let mut w = w_pt.max(attr_w).max(54.0).max(lw);
+            let mut h = h_pt.max(attr_h).max(36.0).max(lh);
+            if let Some(icon) = icon {
+                if icon.body {
+                    w = w.max(icon.w);
+                    h = h.max(icon.h);
+                } else {
+                    let pad = ICON_PADDING;
+                    match (icon.v, icon.hpos) {
+                        (-1, 0) | (1, 0) => {
+                            h += icon.h + pad;
+                            w = w.max(icon.w + 2.0 * pad);
+                        }
+                        (0, -1) | (0, 1) => {
+                            w += icon.w + pad;
+                            h = h.max(icon.h + 2.0 * pad);
+                        }
+                        _ => {
+                            if icon.v != 0 {
+                                h += icon.h + pad;
+                                w = w.max(icon.w + 2.0 * pad);
+                            } else if icon.hpos != 0 {
+                                w += icon.w + pad;
+                                h = h.max(icon.h + 2.0 * pad);
+                            } else {
+                                w = w.max(icon.w + 2.0 * pad);
+                                h = h.max(icon.h + 2.0 * pad);
+                            }
+                        }
+                    }
+                }
             }
+            if let Some(counts) = port_counts {
+                let req = |c: usize| -> f64 {
+                    if c <= 1 {
+                        0.0
+                    } else {
+                        2.0 * MIN_PORT_CLEARANCE + (c as f64 - 1.0) * PORT_BANK_SPACING
+                    }
+                };
+                let req_w = req(counts[side_key(Side::Top) as usize])
+                    .max(req(counts[side_key(Side::Bottom) as usize]));
+                let req_h = req(counts[side_key(Side::Left) as usize])
+                    .max(req(counts[side_key(Side::Right) as usize]));
+                w = w.max(req_w);
+                h = h.max(req_h);
+            }
+            if let Some((bx, by)) = border {
+                w += 2.0 * bx;
+                h += 2.0 * by;
+            }
+            updates.push((id, w / POINTS_PER_INCH, h / POINTS_PER_INCH));
+        } else if has_sizing {
+            updates.push((id, w_pt / POINTS_PER_INCH, h_pt / POINTS_PER_INCH));
         }
-        updates.push((id, w / POINTS_PER_INCH, h / POINTS_PER_INCH));
     }
     for (id, w, h) in updates {
         let node = g.node_mut(id);
@@ -2653,85 +3656,230 @@ pub(crate) fn prepare_tala_shapes(g: &mut Graph) {
     }
 }
 
+fn format_box_attr(x0: f64, y0: f64, x1: f64, y1: f64) -> String {
+    format!(
+        "{},{},{},{}",
+        format_num(x0),
+        format_num(y0),
+        format_num(x1),
+        format_num(y1)
+    )
+}
+
 /// Post-pass after the scaffold produced final node geometry: publish table /
 /// class grid rectangles into g.layout.record_rects and deterministic
-/// tala-table-* attrs (final graphviz points, y-up).
+/// tala-table-* attrs, plus shape/port/icon geometry attrs (final graphviz
+/// points, y-up).
 pub(crate) fn publish_tala_geometry(g: &mut Graph) {
     let n = g.iter_nodes().count();
     if g.layout.record_rects.len() < n {
         g.layout.record_rects.resize(n, None);
     }
+    // Collect all published attr updates first so we can borrow g.layout and
+    // mutate nodes afterward.
+    let mut table_attr_updates: Vec<(usize, Vec<(&'static str, String)>)> = Vec::new();
     for id in 0..n {
-        let Some(model) = load_table_model(g, id) else {
-            continue;
-        };
-        let Some(geom) = g.layout.node_geom.get(id).cloned().flatten() else {
-            continue;
-        };
-        let bb = geom.bb;
-        let width = bb.1.0 - bb.0.0;
-        let height = bb.1.1 - bb.0.1;
-        let mut rects: Vec<crate::cgraph::model::Boxf> = Vec::with_capacity(model.cells.len());
-        let mut cell_text = String::new();
-        for cell in &model.cells {
-            let x0 = bb.0.0 + cell.fx * width;
-            let x1 = x0 + cell.fw * width;
-            let top = bb.1.1 - cell.fy * height;
-            let bottom = top - cell.fh * height;
-            let (lo_y, hi_y) = (bottom.min(top), bottom.max(top));
-            rects.push(((x0, lo_y), (x1, hi_y)));
-            if !cell_text.is_empty() {
-                cell_text.push(';');
+        let table = load_table_model(g, id);
+        let spec = shape_spec_for_node(g, id, table.as_ref());
+        let geom = g.layout.node_geom.get(id).cloned().flatten();
+        let kind = spec.kind;
+        let mut attr_updates: Vec<(&'static str, String)> = Vec::new();
+        attr_updates.push(("tala-shape-kind", kind.canonical().to_string()));
+        if let Some(model) = &table {
+            let Some(geom) = geom else {
+                continue;
+            };
+            let bb = geom.bb;
+            let width = bb.1.0 - bb.0.0;
+            let height = bb.1.1 - bb.0.1;
+            let mut rects: Vec<crate::cgraph::model::Boxf> = Vec::with_capacity(model.cells.len());
+            let mut cell_text = String::new();
+            for cell in &model.cells {
+                let x0 = bb.0.0 + cell.fx * width;
+                let x1 = x0 + cell.fw * width;
+                let top = bb.1.1 - cell.fy * height;
+                let bottom = top - cell.fh * height;
+                let (lo_y, hi_y) = (bottom.min(top), bottom.max(top));
+                rects.push(((x0, lo_y), (x1, hi_y)));
+                if !cell_text.is_empty() {
+                    cell_text.push(';');
+                }
+                cell_text.push_str(&format_box_attr(x0, lo_y, x1, hi_y));
             }
-            cell_text.push_str(&format!(
-                "{},{},{},{}",
-                format_num(x0),
-                format_num(lo_y),
-                format_num(x1),
-                format_num(hi_y)
+            g.layout.record_rects[id] = Some(rects);
+            let mut sep_text = String::new();
+            for &fx in &model.separator_x {
+                let x = bb.0.0 + fx * width;
+                if !sep_text.is_empty() {
+                    sep_text.push(';');
+                }
+                sep_text.push_str(&format!(
+                    "{},{},{},{}",
+                    format_num(x),
+                    format_num(bb.0.1),
+                    format_num(x),
+                    format_num(bb.1.1)
+                ));
+            }
+            for &fy in &model.separator_y {
+                let y = bb.1.1 - fy * height;
+                if !sep_text.is_empty() {
+                    sep_text.push(';');
+                }
+                sep_text.push_str(&format!(
+                    "{},{},{},{}",
+                    format_num(bb.0.0),
+                    format_num(y),
+                    format_num(bb.1.0),
+                    format_num(y)
+                ));
+            }
+            let mut comp_text = String::new();
+            let comp_rows: &[f64] =
+                if model.kind == TableKind::Class && !model.compartment_boundaries.is_empty() {
+                    &model.compartment_boundaries
+                } else {
+                    &model.separator_y
+                };
+            for &fy in comp_rows {
+                let y = bb.1.1 - fy * height;
+                if !comp_text.is_empty() {
+                    comp_text.push(';');
+                }
+                comp_text.push_str(&format!(
+                    "{},{},{},{}",
+                    format_num(bb.0.0),
+                    format_num(y),
+                    format_num(bb.1.0),
+                    format_num(y)
+                ));
+            }
+            if model.kind == TableKind::Class {
+                for &fx in &model.separator_x {
+                    let x = bb.0.0 + fx * width;
+                    if !comp_text.is_empty() {
+                        comp_text.push(';');
+                    }
+                    comp_text.push_str(&format!(
+                        "{},{},{},{}",
+                        format_num(x),
+                        format_num(bb.0.1),
+                        format_num(x),
+                        format_num(bb.1.1)
+                    ));
+                }
+            }
+            attr_updates.push(("tala-table-kind", model.kind.as_str().to_string()));
+            attr_updates.push(("tala-table-column-count", model.cols.to_string()));
+            attr_updates.push(("tala-table-row-count", model.rows.to_string()));
+            attr_updates.push(("tala-table-compartments", model.compartments.to_string()));
+            attr_updates.push(("tala-table-cells", cell_text));
+            attr_updates.push(("tala-table-separators", sep_text.clone()));
+            attr_updates.push((
+                "tala-table-compartment-separators",
+                if comp_text.is_empty() {
+                    sep_text
+                } else {
+                    comp_text
+                },
             ));
         }
-        g.layout.record_rects[id] = Some(rects);
-        let mut sep_text = String::new();
-        for &fx in &model.separator_x {
-            let x = bb.0.0 + fx * width;
-            if !sep_text.is_empty() {
-                sep_text.push(';');
+        if let Some(geom) = geom {
+            let bb = geom.bb;
+            let width = bb.1.0 - bb.0.0;
+            let height = bb.1.1 - bb.0.1;
+            let mut snap_text = String::new();
+            for (label, side) in [
+                ("top", Side::Top),
+                ("left", Side::Left),
+                ("bottom", Side::Bottom),
+                ("right", Side::Right),
+            ] {
+                if !snap_text.is_empty() {
+                    snap_text.push('|');
+                }
+                snap_text.push_str(label);
+                snap_text.push(':');
+                let rel = shape_snap_rel(&spec, side);
+                for (i, (fx, fy)) in rel.into_iter().enumerate() {
+                    if i > 0 {
+                        snap_text.push(';');
+                    }
+                    let x = bb.0.0 + fx * width;
+                    let y = bb.1.1 - fy * height;
+                    snap_text.push_str(&format!("{},{}", format_num(x), format_num(y)));
+                }
             }
-            sep_text.push_str(&format!(
-                "{},{},{},{}",
-                format_num(x),
-                format_num(bb.0.1),
-                format_num(x),
-                format_num(bb.1.1)
-            ));
-        }
-        for &fy in &model.separator_y {
-            let y = bb.1.1 - fy * height;
-            if !sep_text.is_empty() {
-                sep_text.push(';');
+            attr_updates.push(("tala-port-snap-points", snap_text));
+            if let Some(icon) = parse_icon_spec(g, id, kind) {
+                let pad = ICON_PADDING;
+                let (mut iw, mut ih) = (icon.w, icon.h);
+                if !icon.body {
+                    iw = iw.min((width - 2.0 * pad).max(1.0));
+                    ih = ih.min((height - 2.0 * pad).max(1.0));
+                } else {
+                    iw = iw.min(width.max(1.0));
+                    ih = ih.min(height.max(1.0));
+                }
+                let ix = match icon.hpos {
+                    -1 => bb.0.0 + pad,
+                    1 => bb.1.0 - pad - iw,
+                    _ => bb.0.0 + (width - iw) / 2.0,
+                };
+                let iy_top = match icon.v {
+                    -1 => bb.1.1 - pad,
+                    1 => bb.0.1 + pad + ih,
+                    _ => bb.0.1 + (height + ih) / 2.0,
+                };
+                let iy_bottom = iy_top - ih;
+                let icon_box = (ix, iy_bottom, ix + iw, iy_bottom + ih);
+                let (bx0, by0, bx1, by1) = (bb.0.0, bb.0.1, bb.1.0, bb.1.1);
+                let body = if icon.body {
+                    (bx0, by0, bx1, by1)
+                } else if icon.v < 0 {
+                    (bx0, by0, bx1, (iy_bottom - pad).max(by0))
+                } else if icon.v > 0 {
+                    (bx0, (iy_bottom + ih + pad).min(by1), bx1, by1)
+                } else if icon.hpos < 0 {
+                    ((ix + iw + pad).min(bx1), by0, bx1, by1)
+                } else if icon.hpos > 0 {
+                    (bx0, by0, (ix - pad).max(bx0), by1)
+                } else {
+                    (bx0, by0, bx1, by1)
+                };
+                let body_valid = body.2 > body.0 + 1e-6 && body.3 > body.1 + 1e-6;
+                let label_box = if body_valid {
+                    body
+                } else {
+                    (bx0, by0, bx1, by1)
+                };
+                attr_updates.push(("tala-icon-width", format_num(icon.w)));
+                attr_updates.push(("tala-icon-height", format_num(icon.h)));
+                attr_updates.push((
+                    "tala-icon-position",
+                    icon_pos_label(icon.v, icon.hpos, icon.outside),
+                ));
+                attr_updates.push((
+                    "tala-icon-box",
+                    format_box_attr(icon_box.0, icon_box.1, icon_box.2, icon_box.3),
+                ));
+                attr_updates.push((
+                    "tala-label-box",
+                    format_box_attr(label_box.0, label_box.1, label_box.2, label_box.3),
+                ));
             }
-            sep_text.push_str(&format!(
-                "{},{},{},{}",
-                format_num(bb.0.0),
-                format_num(y),
-                format_num(bb.1.0),
-                format_num(y)
-            ));
         }
+        if !attr_updates.is_empty() {
+            table_attr_updates.push((id, attr_updates));
+        }
+    }
+    for (id, attrs) in table_attr_updates {
         let node = g.node_mut(id);
-        node.attrs.set("tala-table-kind", model.kind.as_str());
-        node.attrs
-            .set("tala-table-column-count", &model.cols.to_string());
-        node.attrs
-            .set("tala-table-row-count", &model.rows.to_string());
-        node.attrs
-            .set("tala-table-compartments", &model.compartments.to_string());
-        node.attrs.set("tala-table-cells", &cell_text);
-        node.attrs.set("tala-table-separators", &sep_text);
+        for (name, value) in attrs {
+            node.attrs.set(name, &value);
+        }
     }
 }
-
 #[derive(Clone, Copy)]
 struct NodeSpec {
     w: f64,
@@ -3150,6 +4298,11 @@ fn tala_solve_impl(
         .iter()
         .map(|&global| load_table_model(g, global))
         .collect();
+    let shapes: Vec<ShapeSpec> = nlist
+        .iter()
+        .enumerate()
+        .map(|(li, &global)| shape_spec_for_node(g, global, table_models[li].as_ref()))
+        .collect();
     let mut edges: Vec<EdgeSpec> = Vec::new();
     for (ei, edge) in g.edges.iter().enumerate() {
         let (Some(&u), Some(&v)) = (local_of.get(edge.tail), local_of.get(edge.head)) else {
@@ -3223,6 +4376,7 @@ fn tala_solve_impl(
             &edges,
             &clusters,
             nlist,
+            &shapes,
             options,
             hints_opt,
             export,
@@ -3239,7 +4393,16 @@ fn tala_solve_impl(
         let geo = collect_continuity(g, nlist, &node_specs, &edges);
         if geo.prev_present.iter().any(|&p| p) {
             let boxes = resolve_continuity_boxes(&geo, &node_specs, &edges, direction);
-            let routes = continuity_routes(&boxes, &edges, direction, &[], &[], hints_opt, &geo);
+            let routes = continuity_routes(
+                &boxes,
+                &edges,
+                direction,
+                &[],
+                &[],
+                hints_opt,
+                &geo,
+                &shapes,
+            );
             let labels = place_labels(&boxes, &routes, &edges);
             let score = score_candidate(&boxes, &routes, &labels, &edges);
             best = Some(Candidate {
@@ -3253,7 +4416,8 @@ fn tala_solve_impl(
     }
     if best.is_none() {
         for &seed in &seeds {
-            let candidate = layout_attempt(&node_specs, &edges, direction, seed, &components);
+            let candidate =
+                layout_attempt(&node_specs, &edges, direction, seed, &components, &shapes);
             let replace = match &best {
                 None => true,
                 Some(current) => {
@@ -3424,6 +4588,7 @@ fn layout_seed(
     edges: &[EdgeSpec],
     direction: Direction,
     seed: i64,
+    shapes: &[ShapeSpec],
 ) -> Candidate {
     let n = node_specs.len();
     let mut rng = Lcg48::new(seed);
@@ -3573,8 +4738,8 @@ fn layout_seed(
     // final routing/scoring pass.  Every pass is deterministic and accepted
     // only when the TALA candidate objective does not worsen; otherwise the
     // best snapshot is kept (rollback).
-    let polished = polish_geometry(&optimized_boxes, edges, direction, &rank);
-    let baseline = finish_candidate(baseline_boxes, edges, direction);
+    let polished = polish_geometry(&optimized_boxes, edges, direction, &rank, shapes);
+    let baseline = finish_candidate(baseline_boxes, edges, direction, shapes);
     // Keep the candidate score contract (hard defects, soft penalty, balanced
     // area): only publish the polished placement when it beats the unoptimized
     // baseline for this seed (ties keep the baseline deterministically).
@@ -3586,7 +4751,7 @@ fn layout_seed(
     // P3 swap/transpose cleanup runs after optimization/polish.  Every trial is
     // re-routed and validated for rank spacing/no overlaps; only strictly
     // improving candidates are published, otherwise the input is kept.
-    apply_swap_transpose(chosen, edges, direction, &rank)
+    apply_swap_transpose(chosen, edges, direction, &rank, shapes)
 }
 
 fn connected_components(n: usize, edges: &[EdgeSpec]) -> Vec<Vec<usize>> {
@@ -3634,9 +4799,10 @@ fn layout_attempt(
     direction: Direction,
     seed: i64,
     components: &[Vec<usize>],
+    shapes: &[ShapeSpec],
 ) -> Candidate {
     if components.len() <= 1 {
-        return layout_seed(node_specs, edges, direction, seed);
+        return layout_seed(node_specs, edges, direction, seed, shapes);
     }
     let n = node_specs.len();
     let mut remap = vec![usize::MAX; n];
@@ -3646,6 +4812,8 @@ fn layout_attempt(
             remap[global] = li;
         }
         let comp_specs: Vec<NodeSpec> = comp.iter().map(|&global| node_specs[global]).collect();
+        let comp_shapes: Vec<ShapeSpec> =
+            comp.iter().map(|&global| shapes[global].clone()).collect();
         let mut comp_edges = Vec::new();
         let mut edge_slots = Vec::new();
         for (slot, edge) in edges.iter().enumerate() {
@@ -3663,7 +4831,7 @@ fn layout_attempt(
                 edge_slots.push(slot);
             }
         }
-        let candidate = layout_seed(&comp_specs, &comp_edges, direction, seed);
+        let candidate = layout_seed(&comp_specs, &comp_edges, direction, seed, &comp_shapes);
         let bounds = candidate_content_bounds(&candidate);
         layouts.push(ComponentLayout {
             nodes: comp.clone(),
@@ -4901,11 +6069,20 @@ fn continuity_routes(
     cluster_boxes: &[Rect],
     hints: Option<&NestedHints>,
     geo: &ContinuityGeometry,
+    shapes: &[ShapeSpec],
 ) -> Vec<Vec<Pt>> {
     let mut routes = if clusters.is_empty() {
-        route_all_edges(boxes, edges, direction)
+        route_all_edges(boxes, edges, direction, shapes)
     } else {
-        route_all_edges_clustered(boxes, edges, direction, clusters, cluster_boxes, hints)
+        route_all_edges_clustered(
+            boxes,
+            edges,
+            direction,
+            clusters,
+            cluster_boxes,
+            hints,
+            shapes,
+        )
     };
     for (ei, edge) in edges.iter().enumerate() {
         if geo.prev_present.get(edge.u).copied().unwrap_or(false)
@@ -4921,8 +6098,13 @@ fn continuity_routes(
     routes
 }
 
-fn finish_candidate(boxes: Vec<Rect>, edges: &[EdgeSpec], direction: Direction) -> Candidate {
-    let routes = route_all_edges(&boxes, edges, direction);
+fn finish_candidate(
+    boxes: Vec<Rect>,
+    edges: &[EdgeSpec],
+    direction: Direction,
+    shapes: &[ShapeSpec],
+) -> Candidate {
+    let routes = route_all_edges(&boxes, edges, direction, shapes);
     let labels = place_labels(&boxes, &routes, edges);
     let score = score_candidate(&boxes, &routes, &labels, edges);
     Candidate {
@@ -5449,6 +6631,7 @@ fn consider_polish_candidate(
     direction: Direction,
     ranks: &[usize],
     vertical: bool,
+    shapes: &[ShapeSpec],
 ) {
     if candidate.len() != current.len() || !boxes_changed(current, &candidate) {
         return;
@@ -5456,7 +6639,7 @@ fn consider_polish_candidate(
     if !boxes_valid_in_order(current, &candidate, ranks, vertical) {
         return;
     }
-    let scored = finish_candidate(candidate.clone(), edges, direction);
+    let scored = finish_candidate(candidate.clone(), edges, direction, shapes);
     if compare_scores(&scored.score, &best.score) != Ordering::Greater {
         *current = candidate;
         *best = scored;
@@ -5472,10 +6655,11 @@ fn polish_geometry(
     edges: &[EdgeSpec],
     direction: Direction,
     ranks: &[usize],
+    shapes: &[ShapeSpec],
 ) -> Candidate {
     let vertical = direction.vertical();
     let mut current = boxes.to_vec();
-    let mut best = finish_candidate(current.clone(), edges, direction);
+    let mut best = finish_candidate(current.clone(), edges, direction, shapes);
     let passes: [fn(&[Rect], &[EdgeSpec], &[usize], bool) -> Vec<Rect>; 7] = [
         |b, _e, r, v| polish_gap_normalization(b, r, v),
         |b, _e, r, v| polish_parallel_bands(b, r, v),
@@ -5495,6 +6679,7 @@ fn polish_geometry(
             direction,
             ranks,
             vertical,
+            shapes,
         );
     }
     best
@@ -5582,6 +6767,7 @@ fn apply_swap_transpose(
     edges: &[EdgeSpec],
     direction: Direction,
     ranks: &[usize],
+    shapes: &[ShapeSpec],
 ) -> Candidate {
     let n = candidate.boxes.len();
     if n <= 1 || edges.is_empty() {
@@ -5619,7 +6805,7 @@ fn apply_swap_transpose(
                 {
                     continue;
                 }
-                let trial = finish_candidate(trial_boxes.clone(), edges, direction);
+                let trial = finish_candidate(trial_boxes.clone(), edges, direction, shapes);
                 if improves_without_worsening(&trial, &best) {
                     current = trial_boxes;
                     best = trial;
@@ -5647,7 +6833,7 @@ fn apply_swap_transpose(
         {
             continue;
         }
-        let trial = finish_candidate(trial_boxes.clone(), edges, direction);
+        let trial = finish_candidate(trial_boxes.clone(), edges, direction, shapes);
         if improves_without_worsening(&trial, &best) {
             current = trial_boxes;
             best = trial;
@@ -7112,7 +8298,12 @@ fn port_offsets(side_len: f64, count: usize) -> Vec<f64> {
     }
 }
 
-fn assign_edge_ports(boxes: &[Rect], edges: &[EdgeSpec], direction: Direction) -> Vec<EdgePort> {
+fn assign_edge_ports(
+    boxes: &[Rect],
+    edges: &[EdgeSpec],
+    direction: Direction,
+    shapes: &[ShapeSpec],
+) -> Vec<EdgePort> {
     let mut ports = vec![
         EdgePort {
             src_side: Side::Bottom,
@@ -7179,10 +8370,21 @@ fn assign_edge_ports(boxes: &[Rect], edges: &[EdgeSpec], direction: Direction) -
                 .then_with(|| a.edge.cmp(&b.edge))
                 .then_with(|| a.is_src.cmp(&b.is_src))
         });
-        let offsets = port_offsets(side.along_len(node_box), slots.len());
-        let base = side.along_start(node_box);
-        for (slot, off) in slots.iter().zip(offsets) {
-            let p = side.point_at(node_box, base + off);
+        let spec = shapes.get(node);
+        let points: Vec<Pt> = match spec {
+            Some(s) if s.kind != TalaShapeKind::Rect => {
+                shape_side_ports(s, node_box, side, slots.len())
+            }
+            _ => {
+                let offsets = port_offsets(side.along_len(node_box), slots.len());
+                let base = side.along_start(node_box);
+                offsets
+                    .into_iter()
+                    .map(|off| side.point_at(node_box, base + off))
+                    .collect()
+            }
+        };
+        for (slot, p) in slots.iter().zip(points) {
             if slot.is_src {
                 ports[slot.edge].src_port = p;
             } else {
@@ -7305,7 +8507,13 @@ struct OvgGrid {
 }
 
 impl OvgGrid {
-    fn build(boxes: &[Rect], edges: &[EdgeSpec], ports: &[EdgePort], clearance: f64) -> Self {
+    fn build(
+        boxes: &[Rect],
+        edges: &[EdgeSpec],
+        ports: &[EdgePort],
+        shapes: &[ShapeSpec],
+        clearance: f64,
+    ) -> Self {
         let mut xs: Vec<f64> = Vec::new();
         let mut ys: Vec<f64> = Vec::new();
         for b in boxes {
@@ -7331,14 +8539,21 @@ impl OvgGrid {
             let p = &ports[ei];
             let ns = p.src_side.normal();
             let nt = p.dst_side.normal();
-            let off_s = (
-                p.src_port.0 + ns.0 * MIN_PORT_CLEARANCE,
-                p.src_port.1 + ns.1 * MIN_PORT_CLEARANCE,
+            let off_s = port_offset_point(
+                shapes.get(edge.u),
+                &boxes[edge.u],
+                p.src_port,
+                p.src_side,
+                MIN_PORT_CLEARANCE,
             );
-            let off_t = (
-                p.dst_port.0 + nt.0 * MIN_PORT_CLEARANCE,
-                p.dst_port.1 + nt.1 * MIN_PORT_CLEARANCE,
+            let off_t = port_offset_point(
+                shapes.get(edge.v),
+                &boxes[edge.v],
+                p.dst_port,
+                p.dst_side,
+                MIN_PORT_CLEARANCE,
             );
+            let _ = (ns, nt);
             for pt in [p.src_port, p.dst_port, off_s, off_t] {
                 xs.push(pt.0);
                 ys.push(pt.1);
@@ -7686,19 +8901,24 @@ fn best_l_route(
     costs: &RouteCosts,
     routed_segments: &[(Pt, Pt)],
     inflate_non_endpoints: bool,
+    shapes: &[ShapeSpec],
 ) -> Option<(Vec<Pt>, f64, usize)> {
     if edge_u == edge_v {
         return None;
     }
-    let ns = p.src_side.normal();
-    let nt = p.dst_side.normal();
-    let off_s = (
-        p.src_port.0 + ns.0 * MIN_PORT_CLEARANCE,
-        p.src_port.1 + ns.1 * MIN_PORT_CLEARANCE,
+    let off_s = port_offset_point(
+        shapes.get(edge_u),
+        &boxes[edge_u],
+        p.src_port,
+        p.src_side,
+        MIN_PORT_CLEARANCE,
     );
-    let off_t = (
-        p.dst_port.0 + nt.0 * MIN_PORT_CLEARANCE,
-        p.dst_port.1 + nt.1 * MIN_PORT_CLEARANCE,
+    let off_t = port_offset_point(
+        shapes.get(edge_v),
+        &boxes[edge_v],
+        p.dst_port,
+        p.dst_side,
+        MIN_PORT_CLEARANCE,
     );
     let mut best: Option<(Vec<Pt>, f64, usize)> = None;
     for cand in l_route_candidates(p.src_port, off_s, p.dst_port, off_t) {
@@ -7736,18 +8956,23 @@ fn fallback_route(
     p: &EdgePort,
     direction: Direction,
     costs: &RouteCosts,
+    shapes: &[ShapeSpec],
 ) -> (Vec<Pt>, f64) {
     let ps = p.src_port;
     let pt = p.dst_port;
-    let ns = p.src_side.normal();
-    let nt = p.dst_side.normal();
-    let off_s = (
-        ps.0 + ns.0 * MIN_PORT_CLEARANCE,
-        ps.1 + ns.1 * MIN_PORT_CLEARANCE,
+    let off_s = port_offset_point(
+        shapes.get(edge_u),
+        &boxes[edge_u],
+        ps,
+        p.src_side,
+        MIN_PORT_CLEARANCE,
     );
-    let off_t = (
-        pt.0 + nt.0 * MIN_PORT_CLEARANCE,
-        pt.1 + nt.1 * MIN_PORT_CLEARANCE,
+    let off_t = port_offset_point(
+        shapes.get(edge_v),
+        &boxes[edge_v],
+        pt,
+        p.dst_side,
+        MIN_PORT_CLEARANCE,
     );
     let mut route = if (ps.0 - pt.0).abs() < EPS || (ps.1 - pt.1).abs() < EPS {
         vec![ps, pt]
@@ -7781,18 +9006,23 @@ fn dijkstra_route(
     p: &EdgePort,
     boxes: &[Rect],
     costs: &RouteCosts,
+    shapes: &[ShapeSpec],
 ) -> Option<(Vec<Pt>, f64)> {
     let ps = p.src_port;
     let pt = p.dst_port;
-    let ns = p.src_side.normal();
-    let nt = p.dst_side.normal();
-    let off_s = (
-        ps.0 + ns.0 * MIN_PORT_CLEARANCE,
-        ps.1 + ns.1 * MIN_PORT_CLEARANCE,
+    let off_s = port_offset_point(
+        shapes.get(edge_u),
+        &boxes[edge_u],
+        ps,
+        p.src_side,
+        MIN_PORT_CLEARANCE,
     );
-    let off_t = (
-        pt.0 + nt.0 * MIN_PORT_CLEARANCE,
-        pt.1 + nt.1 * MIN_PORT_CLEARANCE,
+    let off_t = port_offset_point(
+        shapes.get(edge_v),
+        &boxes[edge_v],
+        pt,
+        p.dst_side,
+        MIN_PORT_CLEARANCE,
     );
     let ix_s = coord_index(&grid.xs, off_s.0)?;
     let iy_s = coord_index(&grid.ys, off_s.1)?;
@@ -7977,6 +9207,7 @@ struct OvgRouter<'a> {
     boxes: &'a [Rect],
     edges: &'a [EdgeSpec],
     ports: &'a [EdgePort],
+    shapes: &'a [ShapeSpec],
     direction: Direction,
     costs: RouteCosts,
     strict: Option<OvgGrid>,
@@ -7994,6 +9225,7 @@ impl<'a> OvgRouter<'a> {
         boxes: &'a [Rect],
         edges: &'a [EdgeSpec],
         ports: &'a [EdgePort],
+        shapes: &'a [ShapeSpec],
         direction: Direction,
         costs: RouteCosts,
     ) -> Self {
@@ -8001,6 +9233,7 @@ impl<'a> OvgRouter<'a> {
             boxes,
             edges,
             ports,
+            shapes,
             direction,
             costs,
             strict: None,
@@ -8018,7 +9251,13 @@ impl<'a> OvgRouter<'a> {
         if self.strict.is_some() {
             return;
         }
-        let grid = OvgGrid::build(self.boxes, self.edges, self.ports, MIN_ROUTE_NODE_CLEARANCE);
+        let grid = OvgGrid::build(
+            self.boxes,
+            self.edges,
+            self.ports,
+            self.shapes,
+            MIN_ROUTE_NODE_CLEARANCE,
+        );
         let nodes = grid.nx * grid.ny;
         let mut crossing = CrossingIndex::new(nodes);
         for route in &self.routed_routes {
@@ -8033,7 +9272,7 @@ impl<'a> OvgRouter<'a> {
         if self.relaxed.is_some() {
             return;
         }
-        let grid = OvgGrid::build(self.boxes, self.edges, self.ports, 0.0);
+        let grid = OvgGrid::build(self.boxes, self.edges, self.ports, self.shapes, 0.0);
         let nodes = grid.nx * grid.ny;
         let mut crossing = CrossingIndex::new(nodes);
         for route in &self.routed_routes {
@@ -8064,8 +9303,13 @@ impl<'a> OvgRouter<'a> {
         let edge_u = edge.u;
         let edge_v = edge.v;
         if edge_u == edge_v {
-            let route =
-                simplify_polyline(self_loop_route_avoiding(self.boxes, self.edges, ei, edge_u));
+            let route = simplify_polyline(self_loop_route_avoiding(
+                self.boxes,
+                self.edges,
+                ei,
+                edge_u,
+                self.shapes,
+            ));
             let cost = route_length(&route);
             return (route, cost, false);
         }
@@ -8088,6 +9332,7 @@ impl<'a> OvgRouter<'a> {
             &self.costs,
             &self.routed_segments,
             true,
+            self.shapes,
         );
         if let Some((route, cost, crossings)) = l_strict {
             if crossings == 0 || self.routed_segments.is_empty() {
@@ -8107,6 +9352,7 @@ impl<'a> OvgRouter<'a> {
                     &p,
                     self.boxes,
                     &self.costs,
+                    self.shapes,
                 )
             };
             if let Some((droute, dcost)) = dijkstra {
@@ -8130,6 +9376,7 @@ impl<'a> OvgRouter<'a> {
                 &p,
                 self.boxes,
                 &self.costs,
+                self.shapes,
             )
         };
         if let Some((route, cost)) = dijkstra {
@@ -8149,6 +9396,7 @@ impl<'a> OvgRouter<'a> {
                 &p,
                 self.boxes,
                 &self.costs,
+                self.shapes,
             )
         };
         if let Some((route, cost)) = relaxed {
@@ -8162,21 +9410,34 @@ impl<'a> OvgRouter<'a> {
             &self.costs,
             &self.routed_segments,
             false,
+            self.shapes,
         ) {
             return (route, cost, false);
         }
-        let (route, cost) =
-            fallback_route(self.boxes, edge_u, edge_v, &p, self.direction, &self.costs);
+        let (route, cost) = fallback_route(
+            self.boxes,
+            edge_u,
+            edge_v,
+            &p,
+            self.direction,
+            &self.costs,
+            self.shapes,
+        );
         (route, cost, true)
     }
 }
 
-fn route_all_edges(boxes: &[Rect], edges: &[EdgeSpec], direction: Direction) -> Vec<Vec<Pt>> {
+fn route_all_edges(
+    boxes: &[Rect],
+    edges: &[EdgeSpec],
+    direction: Direction,
+    shapes: &[ShapeSpec],
+) -> Vec<Vec<Pt>> {
     if edges.is_empty() {
         return Vec::new();
     }
     let costs = routing_costs(boxes, edges);
-    let mut ports = assign_edge_ports(boxes, edges, direction);
+    let mut ports = assign_edge_ports(boxes, edges, direction, shapes);
     let extensions = apply_table_anchors(boxes, edges, &mut ports, None);
     let flavors: Vec<RouteFlavor> = if edges.len() < 2 {
         vec![RouteFlavor::ShortestToLongest]
@@ -8190,7 +9451,7 @@ fn route_all_edges(boxes: &[Rect], edges: &[EdgeSpec], direction: Direction) -> 
     let mut best: Option<(usize, f64, Vec<Vec<Pt>>)> = None;
     for flavor in flavors {
         let order = flavor_order(boxes, edges, flavor);
-        let mut router = OvgRouter::new(boxes, edges, &ports, direction, costs);
+        let mut router = OvgRouter::new(boxes, edges, &ports, shapes, direction, costs);
         let mut routes: Vec<Vec<Pt>> = vec![Vec::new(); edges.len()];
         let mut blind = 0usize;
         let mut total_cost = 0.0f64;
@@ -8214,7 +9475,7 @@ fn route_all_edges(boxes: &[Rect], edges: &[EdgeSpec], direction: Direction) -> 
         }
     }
     let mut routes = best.unwrap().2;
-    postprocess_routes(boxes, edges, &ports, &costs, &mut routes);
+    postprocess_routes(boxes, edges, &ports, &costs, &mut routes, shapes);
     apply_port_extensions(&mut routes, edges, &extensions);
     routes
 }
@@ -8231,21 +9492,33 @@ enum LoopSide {
 // single-loop route) with slightly spread ports so the rectangles stay
 // distinct.  If the right-side route enters any non-endpoint node box, the
 // left side is tried instead and the cleaner side wins (right on ties).
-fn self_loop_route_with(r: &Rect, rank: usize, side: LoopSide) -> Vec<Pt> {
+fn self_loop_route_with(r: &Rect, rank: usize, side: LoopSide, kind: TalaShapeKind) -> Vec<Pt> {
     let spread = (rank as f64 * SELF_LOOP_PORT_SPREAD).min(0.34);
     let y0 = r.y + r.h * (0.35 - spread);
     let y1 = r.y + r.h * (0.65 + spread);
     let offset = MIN_PORT_CLEARANCE + (rank as f64 + 1.0) * SELF_LOOP_STEP;
+    let boundary_x = |y: f64, s: Side| -> f64 {
+        if kind.is_rect_boundary() {
+            match s {
+                Side::Left => r.x,
+                _ => r.right(),
+            }
+        } else {
+            shape_side_boundary_coord(r, kind, s, y).0
+        }
+    };
     match side {
         LoopSide::Right => {
-            let x = r.right();
-            let out = x + offset;
-            vec![(x, y0), (out, y0), (out, y1), (x, y1)]
+            let x0 = boundary_x(y0, Side::Right);
+            let x1 = boundary_x(y1, Side::Right);
+            let out = r.right() + offset;
+            vec![(x0, y0), (out, y0), (out, y1), (x1, y1)]
         }
         LoopSide::Left => {
-            let x = r.x;
-            let out = x - offset;
-            vec![(out, y0), (x, y0), (x, y1), (out, y1)]
+            let x0 = boundary_x(y0, Side::Left);
+            let x1 = boundary_x(y1, Side::Left);
+            let out = r.x - offset;
+            vec![(out, y0), (x0, y0), (x1, y1), (out, y1)]
         }
     }
 }
@@ -8267,18 +9540,28 @@ fn self_loop_clearance_score(route: &[Pt], boxes: &[Rect], host: usize) -> (usiz
     (hits, count)
 }
 
-fn self_loop_route_avoiding(boxes: &[Rect], edges: &[EdgeSpec], ei: usize, host: usize) -> Vec<Pt> {
+fn self_loop_route_avoiding(
+    boxes: &[Rect],
+    edges: &[EdgeSpec],
+    ei: usize,
+    host: usize,
+    shapes: &[ShapeSpec],
+) -> Vec<Pt> {
     let rank = edges
         .iter()
         .take(ei)
         .filter(|e| e.u == host && e.v == host)
         .count();
-    let right = self_loop_route_with(&boxes[host], rank, LoopSide::Right);
+    let kind = shapes
+        .get(host)
+        .map(|s| s.kind)
+        .unwrap_or(TalaShapeKind::Rect);
+    let right = self_loop_route_with(&boxes[host], rank, LoopSide::Right, kind);
     let right_score = self_loop_clearance_score(&right, boxes, host);
     if right_score == (0, 0) {
         return right;
     }
-    let left = self_loop_route_with(&boxes[host], rank, LoopSide::Left);
+    let left = self_loop_route_with(&boxes[host], rank, LoopSide::Left, kind);
     let left_score = self_loop_clearance_score(&left, boxes, host);
     if left_score < right_score {
         left
@@ -8533,7 +9816,13 @@ fn balance_parallel_segments(boxes: &[Rect], edges: &[EdgeSpec], routes: &mut [V
     }
 }
 
-fn trace_route_endpoints(boxes: &[Rect], edges: &[EdgeSpec], routes: &mut [Vec<Pt>]) {
+fn trace_route_endpoints(
+    boxes: &[Rect],
+    edges: &[EdgeSpec],
+    routes: &mut [Vec<Pt>],
+    shapes: &[ShapeSpec],
+    ports: &[EdgePort],
+) {
     let snap = |p: Pt, r: &Rect| -> Pt {
         let dl = (p.0 - r.x).abs();
         let dr = (p.0 - r.right()).abs();
@@ -8558,6 +9847,31 @@ fn trace_route_endpoints(boxes: &[Rect], edges: &[EdgeSpec], routes: &mut [Vec<P
             continue;
         }
         let n = routes[ei].len();
+        let src_shape = shapes.get(edge.u);
+        let dst_shape = shapes.get(edge.v);
+        if src_shape.is_some_and(|s| !s.kind.is_rect_boundary())
+            || dst_shape.is_some_and(|s| !s.kind.is_rect_boundary())
+        {
+            if let Some(s) = src_shape.filter(|s| !s.kind.is_rect_boundary()) {
+                let side = ports.get(ei).map(|p| p.src_side).unwrap_or(Side::Right);
+                let coord = if matches!(side, Side::Left | Side::Right) {
+                    routes[ei][0].1
+                } else {
+                    routes[ei][0].0
+                };
+                routes[ei][0] = shape_side_boundary_coord(&boxes[edge.u], s.kind, side, coord);
+            }
+            if let Some(s) = dst_shape.filter(|s| !s.kind.is_rect_boundary()) {
+                let side = ports.get(ei).map(|p| p.dst_side).unwrap_or(Side::Left);
+                let coord = if matches!(side, Side::Left | Side::Right) {
+                    routes[ei][n - 1].1
+                } else {
+                    routes[ei][n - 1].0
+                };
+                routes[ei][n - 1] = shape_side_boundary_coord(&boxes[edge.v], s.kind, side, coord);
+            }
+            continue;
+        }
         let new_first = snap(routes[ei][0], &boxes[edge.u]);
         if !point_nearly_equal(new_first, routes[ei][0]) {
             if (routes[ei][0].0 - routes[ei][1].0).abs() < EPS {
@@ -8582,9 +9896,10 @@ fn trace_route_endpoints(boxes: &[Rect], edges: &[EdgeSpec], routes: &mut [Vec<P
 fn postprocess_routes(
     boxes: &[Rect],
     edges: &[EdgeSpec],
-    _ports: &[EdgePort],
+    ports: &[EdgePort],
     _costs: &RouteCosts,
     routes: &mut [Vec<Pt>],
+    shapes: &[ShapeSpec],
 ) {
     for route in routes.iter_mut() {
         if route.len() > 2 {
@@ -8595,7 +9910,7 @@ fn postprocess_routes(
     swap_same_side_ports(boxes, edges, routes);
     straight_fallback_routes(boxes, edges, routes);
     balance_parallel_segments(boxes, edges, routes);
-    trace_route_endpoints(boxes, edges, routes);
+    trace_route_endpoints(boxes, edges, routes, shapes, ports);
 }
 
 fn sort_dedup(values: &mut Vec<f64>) {
@@ -10124,12 +11439,14 @@ fn layout_cluster_recursive(
     seed: i64,
     inherited_direction: Direction,
 ) -> Result<ClusterLayout, LayoutFailure> {
+    let shapes: Vec<ShapeSpec> = vec![ShapeSpec::rect(); node_specs.len()];
     layout_cluster_recursive_hinted(
         ci,
         g,
         clusters,
         node_specs,
         edges,
+        &shapes,
         seed,
         inherited_direction,
         None,
@@ -10143,6 +11460,7 @@ fn layout_cluster_recursive_hinted(
     clusters: &[ClusterInfo],
     node_specs: &[NodeSpec],
     edges: &[EdgeSpec],
+    shapes: &[ShapeSpec],
     seed: i64,
     inherited_direction: Direction,
     hints: Option<&NestedHints>,
@@ -10152,7 +11470,7 @@ fn layout_cluster_recursive_hinted(
     let mut child_layouts: Vec<(usize, ClusterLayout)> = Vec::new();
     for &ch in &clusters[ci].children {
         let cl = layout_cluster_recursive_hinted(
-            ch, g, clusters, node_specs, edges, seed, direction, hints,
+            ch, g, clusters, node_specs, edges, shapes, seed, direction, hints,
         )?;
         child_layouts.push((ch, cl));
     }
@@ -10188,11 +11506,13 @@ fn layout_cluster_recursive_hinted(
     }
     let mut items: Vec<ScopeItem> = Vec::new();
     let mut specs: Vec<NodeSpec> = Vec::new();
+    let mut scope_shapes: Vec<ShapeSpec> = Vec::new();
     let mut item_of_node: BTreeMap<usize, usize> = BTreeMap::new();
     for &local in &clusters[ci].direct_nodes {
         let idx = items.len();
         items.push(ScopeItem::Node(local));
         specs.push(node_specs[local]);
+        scope_shapes.push(shapes[local].clone());
         item_of_node.insert(local, idx);
     }
     let mut cluster_item: BTreeMap<usize, usize> = BTreeMap::new();
@@ -10203,6 +11523,7 @@ fn layout_cluster_recursive_hinted(
             w: cl.bbox.w,
             h: cl.bbox.h,
         });
+        scope_shapes.push(ShapeSpec::rect());
         for &n in &clusters[ch].all_nodes {
             item_of_node.insert(n, idx);
         }
@@ -10241,7 +11562,14 @@ fn layout_cluster_recursive_hinted(
         }
     }
     let components = connected_components(items.len(), &proj_edges);
-    let candidate = layout_attempt(&specs, &proj_edges, direction, seed, &components);
+    let candidate = layout_attempt(
+        &specs,
+        &proj_edges,
+        direction,
+        seed,
+        &components,
+        &scope_shapes,
+    );
     let mut node_boxes: BTreeMap<usize, Rect> = BTreeMap::new();
     let mut cluster_boxes: BTreeMap<usize, Rect> = BTreeMap::new();
     for (idx, item) in items.iter().enumerate() {
@@ -10323,6 +11651,7 @@ fn layout_root_clustered(
     clusters: &[ClusterInfo],
     node_specs: &[NodeSpec],
     edges: &[EdgeSpec],
+    shapes: &[ShapeSpec],
     seed: i64,
     direction: Direction,
     hints: Option<&NestedHints>,
@@ -10334,18 +11663,20 @@ fn layout_root_clustered(
     let mut child_layouts: Vec<(usize, ClusterLayout)> = Vec::new();
     for &ci in &top_clusters {
         let cl = layout_cluster_recursive_hinted(
-            ci, g, clusters, node_specs, edges, seed, direction, hints,
+            ci, g, clusters, node_specs, edges, shapes, seed, direction, hints,
         )?;
         child_layouts.push((ci, cl));
     }
     let direct = root_direct_nodes(n_nodes, clusters);
     let mut items: Vec<ScopeItem> = Vec::new();
     let mut specs: Vec<NodeSpec> = Vec::new();
+    let mut scope_shapes: Vec<ShapeSpec> = Vec::new();
     let mut item_of_node: BTreeMap<usize, usize> = BTreeMap::new();
     for &local in &direct {
         let idx = items.len();
         items.push(ScopeItem::Node(local));
         specs.push(node_specs[local]);
+        scope_shapes.push(shapes[local].clone());
         item_of_node.insert(local, idx);
     }
     let mut cluster_item: BTreeMap<usize, usize> = BTreeMap::new();
@@ -10356,6 +11687,7 @@ fn layout_root_clustered(
             w: cl.bbox.w,
             h: cl.bbox.h,
         });
+        scope_shapes.push(ShapeSpec::rect());
         for &n in &clusters[ch].all_nodes {
             item_of_node.insert(n, idx);
         }
@@ -10395,7 +11727,14 @@ fn layout_root_clustered(
         });
     }
     let components = connected_components(items.len(), &proj_edges);
-    let candidate = layout_attempt(&specs, &proj_edges, direction, seed, &components);
+    let candidate = layout_attempt(
+        &specs,
+        &proj_edges,
+        direction,
+        seed,
+        &components,
+        &scope_shapes,
+    );
     for (idx, item) in items.iter().enumerate() {
         let b = candidate.boxes[idx];
         match *item {
@@ -10850,12 +12189,13 @@ fn route_all_edges_clustered(
     clusters: &[ClusterInfo],
     cluster_boxes: &[Rect],
     hints: Option<&NestedHints>,
+    shapes: &[ShapeSpec],
 ) -> Vec<Vec<Pt>> {
     if edges.is_empty() {
         return Vec::new();
     }
     let costs = routing_costs(boxes, edges);
-    let mut ports = assign_edge_ports(boxes, edges, direction);
+    let mut ports = assign_edge_ports(boxes, edges, direction, shapes);
     let extensions = apply_table_anchors(boxes, edges, &mut ports, Some(cluster_boxes));
     let mut node_chains: Vec<Vec<usize>> = vec![Vec::new(); boxes.len()];
     for (ci, c) in clusters.iter().enumerate() {
@@ -10925,7 +12265,11 @@ fn route_all_edges_clustered(
                         (ports[ei].src_port, ports[ei].src_side)
                     } else {
                         let side = side_facing_center(bb, dst_center);
-                        (side.point(bb), side)
+                        let p = shapes
+                            .get(edge.u)
+                            .map(|s| shape_side_center_point(s, bb, side))
+                            .unwrap_or_else(|| side.point(bb));
+                        (p, side)
                     }
                 } else {
                     ((0.0, 0.0), Side::Right)
@@ -10939,7 +12283,11 @@ fn route_all_edges_clustered(
                         (ports[ei].dst_port, ports[ei].dst_side)
                     } else {
                         let side = side_facing_center(bb, src_center);
-                        (side.point(bb), side)
+                        let p = shapes
+                            .get(edge.v)
+                            .map(|s| shape_side_center_point(s, bb, side))
+                            .unwrap_or_else(|| side.point(bb));
+                        (p, side)
                     }
                 } else {
                     ((0.0, 0.0), Side::Left)
@@ -10952,6 +12300,7 @@ fn route_all_edges_clustered(
                         &cluster_boxes[ci],
                         0,
                         LoopSide::Right,
+                        TalaShapeKind::Rect,
                     ));
                     total_cost += route_length(&route);
                     for seg in route.windows(2) {
@@ -11003,7 +12352,8 @@ fn route_all_edges_clustered(
                 continue;
             }
             if edge.u == edge.v {
-                let route = simplify_polyline(self_loop_route_avoiding(boxes, edges, ei, edge.u));
+                let route =
+                    simplify_polyline(self_loop_route_avoiding(boxes, edges, ei, edge.u, shapes));
                 total_cost += route_length(&route);
                 for seg in route.windows(2) {
                     if !point_nearly_equal(seg[0], seg[1]) {
@@ -11233,6 +12583,7 @@ fn tala_solve_clustered(
     edges: &[EdgeSpec],
     clusters: &[ClusterInfo],
     nlist: &[usize],
+    shapes: &[ShapeSpec],
     options: TalaOptions,
     hints: Option<&NestedHints>,
     export: &mut Option<ExportPrev>,
@@ -11259,6 +12610,7 @@ fn tala_solve_clustered(
                 &cluster_boxes,
                 hints,
                 &geo,
+                shapes,
             );
             let labels = place_labels(&node_boxes, &routes, edges);
             let score =
@@ -11275,8 +12627,9 @@ fn tala_solve_clustered(
     }
     if best.is_none() {
         for &seed in seeds {
-            let layout =
-                layout_root_clustered(g, clusters, node_specs, edges, seed, direction, hints)?;
+            let layout = layout_root_clustered(
+                g, clusters, node_specs, edges, shapes, seed, direction, hints,
+            )?;
             let routes = route_all_edges_clustered(
                 &layout.node_boxes,
                 edges,
@@ -11284,6 +12637,7 @@ fn tala_solve_clustered(
                 clusters,
                 &layout.cluster_boxes,
                 hints,
+                shapes,
             );
             let labels = place_labels(&layout.node_boxes, &routes, edges);
             let score = score_candidate_with_clusters(
@@ -11655,8 +13009,9 @@ mod optimizer_tests {
                 h: 36.0,
             },
         ];
-        let before = finish_candidate(boxes.clone(), &edges, Direction::Down);
-        let after = apply_swap_transpose(before.clone(), &edges, Direction::Down, &ranks);
+        let shapes = vec![ShapeSpec::rect(); boxes.len()];
+        let before = finish_candidate(boxes.clone(), &edges, Direction::Down, &shapes);
+        let after = apply_swap_transpose(before.clone(), &edges, Direction::Down, &ranks, &shapes);
         assert_ne!(
             compare_scores(&after.score, &before.score),
             Ordering::Greater,
@@ -11668,7 +13023,7 @@ mod optimizer_tests {
                 assert!(!after.boxes[i].overlaps(&after.boxes[j]));
             }
         }
-        let again = apply_swap_transpose(before, &edges, Direction::Down, &ranks);
+        let again = apply_swap_transpose(before, &edges, Direction::Down, &ranks, &shapes);
         assert_eq!(
             after.boxes.iter().map(|b| (b.x, b.y)).collect::<Vec<_>>(),
             again.boxes.iter().map(|b| (b.x, b.y)).collect::<Vec<_>>()
@@ -11825,8 +13180,9 @@ mod routing_tests {
     fn ovg_grid_blocks_expanded_node_interiors() {
         let boxes = vec![box_(0.0, 0.0, 54.0, 36.0), box_(0.0, 100.0, 54.0, 36.0)];
         let edges = vec![edge(0, 1)];
-        let ports = assign_edge_ports(&boxes, &edges, Direction::Down);
-        let grid = OvgGrid::build(&boxes, &edges, &ports, MIN_ROUTE_NODE_CLEARANCE);
+        let shapes = vec![ShapeSpec::rect(); boxes.len()];
+        let ports = assign_edge_ports(&boxes, &edges, Direction::Down, &shapes);
+        let grid = OvgGrid::build(&boxes, &edges, &ports, &shapes, MIN_ROUTE_NODE_CLEARANCE);
         let ix_mid = coord_index(&grid.xs, 27.0).expect("mid x line");
         let iy_inside = coord_index(&grid.ys, 18.0).expect("node interior y line");
         let iy_between = coord_index(&grid.ys, 68.0).expect("corridor y line");
@@ -11966,12 +13322,13 @@ mod routing_tests {
     #[test]
     fn complex_self_loops_nest_and_avoid_neighbor_nodes() {
         let boxes = vec![box_(0.0, 0.0, 54.0, 36.0), box_(500.0, 0.0, 54.0, 36.0)];
+        let shapes = vec![ShapeSpec::rect(); boxes.len()];
         let edges: Vec<EdgeSpec> = (0..3)
             .map(|i| EdgeSpec::plain(i, 0, 0, [None; 4]))
             .collect();
-        let r0 = self_loop_route_avoiding(&boxes, &edges, 0, 0);
-        let r1 = self_loop_route_avoiding(&boxes, &edges, 1, 0);
-        let r2 = self_loop_route_avoiding(&boxes, &edges, 2, 0);
+        let r0 = self_loop_route_avoiding(&boxes, &edges, 0, 0, &shapes);
+        let r1 = self_loop_route_avoiding(&boxes, &edges, 1, 0, &shapes);
+        let r2 = self_loop_route_avoiding(&boxes, &edges, 2, 0, &shapes);
         let max_x = |r: &[Pt]| r.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
         assert!((max_x(&r0) - (54.0 + MIN_PORT_CLEARANCE + SELF_LOOP_STEP)).abs() < 1e-6);
         assert!((max_x(&r1) - max_x(&r0) - SELF_LOOP_STEP).abs() < 1e-6);
@@ -11983,7 +13340,8 @@ mod routing_tests {
 
         // A neighbor node immediately to the right forces the left side.
         let blocked = vec![box_(0.0, 0.0, 54.0, 36.0), box_(90.0, 0.0, 54.0, 36.0)];
-        let left = self_loop_route_avoiding(&blocked, &edges, 0, 0);
+        let blocked_shapes = vec![ShapeSpec::rect(); blocked.len()];
+        let left = self_loop_route_avoiding(&blocked, &edges, 0, 0, &blocked_shapes);
         assert!(left.iter().all(|p| p.0 <= 1e-6));
         assert!(!route_enters_box(&left, &blocked[1]));
     }
