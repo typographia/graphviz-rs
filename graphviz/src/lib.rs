@@ -16,6 +16,7 @@ pub mod gvc;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-gvmap"))]
 pub mod gvmap;
 pub mod ir_frontend;
+pub mod ir_pipeline;
 pub mod layout;
 pub(crate) mod plugins;
 pub mod render;
@@ -56,6 +57,17 @@ impl Graphviz {
         engine: gvc::Engine,
     ) -> Result<(), gvc::LayoutFailure> {
         gvc::layout_with_options(g, engine, self.options.subgraph_layouts)
+    }
+    /// Render DOT source to SVG through the shared IR pipeline while honoring
+    /// this instance's options; existing CLI/Job defaults are unchanged.
+    pub fn render_dot_via_ir(
+        &self,
+        source: &str,
+        engine: gvc::Engine,
+    ) -> Result<String, ir_pipeline::IrPipelineError> {
+        let options = ir_pipeline::DotIrOptions::new(engine.name())
+            .with_subgraph_layouts(self.options.subgraph_layouts);
+        ir_pipeline::render_dot_via_ir_with_options(source, &options).map(|r| r.svg)
     }
 }
 pub fn run(argv: &[String]) -> i32 {
