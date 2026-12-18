@@ -40,7 +40,7 @@ pub mod splines;
 pub mod state;
 pub mod stress;
 #[cfg(feature = "layout-tala")]
-pub(crate) mod tala;
+pub mod tala;
 #[cfg(any(feature = "layout-d2-ports", feature = "layout-tala"))]
 pub(crate) mod talapaint;
 pub mod tree;

@@ -8,6 +8,10 @@
 //! `d2-ports` engine when its `paint=visibility` option (or the `paint`
 //! graph attribute) is enabled.  They are written to be reusable by TALA as
 //! well; TALA's existing default geometry is intentionally left untouched.
+#![allow(
+    dead_code,
+    reason = "shared helper module also compiled by layout-tala without d2-ports callers"
+)]
 use crate::cgraph::model::{AttrCat, Graph};
 
 /// Alpha range (low, high) of a DOT paint value.  Unspecified and theme-like
