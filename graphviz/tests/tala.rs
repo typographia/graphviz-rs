@@ -1732,6 +1732,113 @@ fn label_placement_is_bounded_and_deterministic_on_many_labels() {
 // P6 clusters / containers
 // ---------------------------------------------------------------------------
 
+#[test]
+fn tala_label_anchor_percent_fixed_and_arrowhead_dock() {
+    let g = run(
+        r##"digraph G { "tala-seeds"="1"; a -> b [label="cap", headlabel="H", taillabel="T", arrowhead=diamond, "label-percent"="0.25"]; }"##,
+    );
+    let main = g.layout.edge_label_anchor[0].expect("main anchor");
+    assert_eq!(main.percent, Some(0.25));
+    assert!(main.fixed.is_some());
+    let head = g.layout.head_label_anchor[0].expect("head anchor");
+    assert_eq!(head.percent, Some(1.0));
+    assert!(head.fixed.is_some());
+    let tail = g.layout.tail_label_anchor[0].expect("tail anchor");
+    assert_eq!(tail.percent, Some(0.0));
+    assert!(tail.fixed.is_some());
+    let records = edge_label_records(&g);
+    let boxes = node_boxes(&g);
+    for (idx, label) in [
+        (2usize, records[0].head.as_ref()),
+        (3usize, records[0].tail.as_ref()),
+    ] {
+        let Some(label) = label else { continue };
+        let pos = if idx == 2 {
+            g.layout.head_label_pos[0].expect("head pos")
+        } else {
+            g.layout.tail_label_pos[0].expect("tail pos")
+        };
+        let rect = label_rect(pos, (label.dimen.0, label.dimen.1));
+        for &(_, bb) in &boxes {
+            assert!(
+                !boxes_overlap(rect, bb),
+                "arrowhead label overlaps endpoint box: {rect:?} {bb:?}"
+            );
+        }
+    }
+    let g2 =
+        run(r##"digraph G { "tala-seeds"="1"; a -> b [label="cap", "label-fixed"="120,60"]; }"##);
+    let anchor = g2.layout.edge_label_anchor[0].expect("fixed anchor");
+    assert!(anchor.fixed.is_some());
+    assert!(anchor.percent.is_some());
+}
+
+#[test]
+fn tala_label_grid_detour_and_padding_avoid_obstacles() {
+    let g = run(
+        r##"digraph G { "tala-seeds"="1"; a -> b [label="alpha label"]; a -> c [label="beta label"]; b -> d [label="gamma"]; c -> d [label="delta"]; a -> d [label="epsilon"]; }"##,
+    );
+    let records = edge_label_records(&g);
+    let boxes = node_boxes(&g);
+    let mut placed: Vec<(Pt, Pt)> = Vec::new();
+    for (ei, rec) in records.iter().enumerate() {
+        if let Some(label) = &rec.label {
+            let pos = g.layout.edge_label_pos[ei].expect("main label position");
+            let dimen = (label.dimen.0, label.dimen.1);
+            let rect = label_rect(pos, dimen);
+            for &(_, bb) in &boxes {
+                assert!(
+                    !boxes_overlap(rect, bb),
+                    "label overlaps node: {rect:?} {bb:?}"
+                );
+            }
+            placed.push((pos, dimen));
+        }
+    }
+    for i in 0..placed.len() {
+        for j in i + 1..placed.len() {
+            let a = label_rect(placed[i].0, placed[i].1);
+            let b = label_rect(placed[j].0, placed[j].1);
+            assert!(!boxes_overlap(a, b), "labels overlap: {a:?} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn tala_parallel_duplicate_routes_stay_ordered() {
+    let g =
+        run(r##"digraph G { direction=right; "tala-seeds"="1"; a -> b; a -> b; a -> b; a -> c }"##);
+    assert_eq!(g.edges.len(), 4);
+    let routes: Vec<Vec<Pt>> = (0..g.edges.len())
+        .map(|ei| route_vertices(&g, ei))
+        .collect();
+    let boxes: BTreeMap<usize, (Pt, Pt)> = node_boxes(&g).into_iter().collect();
+    let a_box = boxes[&0];
+    let b_box = boxes[&1];
+    for r in &routes[..3] {
+        assert!(r.len() >= 2);
+        assert!((r[0].0 - a_box.1.0).abs() < 1e-4);
+        assert!((r[r.len() - 1].0 - b_box.0.0).abs() < 1e-4);
+    }
+    let mut src_y: Vec<f64> = routes[..3].iter().map(|r| r[0].1).collect();
+    let mut dst_y: Vec<f64> = routes[..3].iter().map(|r| r[r.len() - 1].1).collect();
+    src_y.sort_by(|a, b| a.total_cmp(b));
+    dst_y.sort_by(|a, b| a.total_cmp(b));
+    for w in src_y.windows(2) {
+        assert!(
+            w[1] - w[0] > 1e-3,
+            "duplicate source ports must be distinct"
+        );
+    }
+    for w in dst_y.windows(2) {
+        assert!(
+            w[1] - w[0] > 1e-3,
+            "duplicate target ports must be distinct"
+        );
+    }
+    check_routes_orthogonal_and_clear(&g);
+}
+
 fn cluster_index(g: &Graph, name: &str) -> usize {
     g.layout
         .cluster_paths
