@@ -1,6 +1,6 @@
-//! parser-gen: compiles the declarative DOT PEG grammar (`grammars/dot.gram`)
-//! into deterministic Rust literal/keyword/rule tables and a literal matcher
-//! for the DOT syntax pre-scan.
+//! parser-gen: compiles declarative PEG grammars (`grammars/*.gram`) into
+//! deterministic Rust literal/keyword/rule tables and literal matchers for
+//! the in-repo syntax pre-scans (DOT, Mermaid header).
 //!
 //! The grammar parser/IR is the vendored minimal subset of dendro-peg's
 //! `dendro-peg-grammar` crate (Apache-2.0, commit 494a8bb).  Generation is a
@@ -14,13 +14,76 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// Terminal (lexical boundary) references available to the DOT grammar.
-const TERMINALS: &[(&str, &str)] = &[
+const DOT_TERMINALS: &[(&str, &str)] = &[
     ("Id", "Id"),
     ("Num", "Num"),
     ("Str", "Str"),
     ("Html", "Html"),
     ("EndOfInput", "EndOfInput"),
 ];
+
+/// Terminal references available to the Mermaid header grammar.
+const MERMAID_TERMINALS: &[(&str, &str)] =
+    &[("TailText", "TailText"), ("EndOfInput", "EndOfInput")];
+
+/// Declarative grammar profile: fixes the token vocabulary, literal-to-token
+/// mapping and generated runtime type path for one grammar family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    Dot,
+    Mermaid,
+}
+
+impl Profile {
+    pub fn name(self) -> &'static str {
+        match self {
+            Profile::Dot => "dot",
+            Profile::Mermaid => "mermaid",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Profile::Dot => "DOT",
+            Profile::Mermaid => "Mermaid header",
+        }
+    }
+
+    fn terminals(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Profile::Dot => DOT_TERMINALS,
+            Profile::Mermaid => MERMAID_TERMINALS,
+        }
+    }
+
+    fn token_kind_path(self) -> &'static str {
+        match self {
+            Profile::Dot => "crate::dot_syntax::DotTokenKind",
+            Profile::Mermaid => "crate::mermaid_syntax::MermaidTokenKind",
+        }
+    }
+
+    fn token_kind_name(self) -> &'static str {
+        match self {
+            Profile::Dot => "DotTokenKind",
+            Profile::Mermaid => "MermaidTokenKind",
+        }
+    }
+
+    fn keyword_token_variant(self) -> &'static str {
+        match self {
+            Profile::Dot => "Id",
+            Profile::Mermaid => "Word",
+        }
+    }
+
+    fn literal_token(self, text: &str) -> Result<&'static str, String> {
+        match self {
+            Profile::Dot => dot_literal_token(text),
+            Profile::Mermaid => mermaid_literal_token(text),
+        }
+    }
+}
 
 pub fn default_grammar_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("grammars/dot.gram")
@@ -30,18 +93,59 @@ pub fn default_out_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../graphviz/src/dot_syntax_gen.rs")
 }
 
+/// Declarative grammar path for a profile name (`dot`, `mermaid`).
+pub fn grammar_path(profile: &str) -> Result<PathBuf, String> {
+    let profile = profile_from_name(profile)?;
+    Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("grammars")
+        .join(format!("{}.gram", profile.name())))
+}
+
+/// Committed generated artifact path for a profile name.
+pub fn out_path(profile: &str) -> Result<PathBuf, String> {
+    let profile = profile_from_name(profile)?;
+    Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../graphviz/src")
+        .join(format!("{}_syntax_gen.rs", profile.name())))
+}
+
+/// Infer the profile from a grammar file stem (`dot.gram`, `mermaid.gram`).
+pub fn profile_for_grammar_path(grammar_path: &Path) -> Result<Profile, String> {
+    let stem = grammar_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| {
+            format!(
+                "cannot infer grammar profile from '{}'",
+                grammar_path.display()
+            )
+        })?;
+    profile_from_name(stem)
+}
+
+fn profile_from_name(name: &str) -> Result<Profile, String> {
+    match name {
+        "dot" => Ok(Profile::Dot),
+        "mermaid" => Ok(Profile::Mermaid),
+        other => Err(format!(
+            "unknown grammar profile '{other}' (expected 'dot' or 'mermaid')"
+        )),
+    }
+}
+
 type TerminalName = &'static str;
 
-fn terminal_name(name: &str) -> Result<TerminalName, String> {
-    TERMINALS
+fn terminal_name(profile: Profile, name: &str) -> Result<TerminalName, String> {
+    profile
+        .terminals()
         .iter()
         .find(|(rule, _)| *rule == name)
         .map(|(_, variant)| *variant)
         .ok_or_else(|| format!("unknown rule or terminal reference '{name}'"))
 }
 
-/// Map a grammar literal spelling to the DOT token class used by the runtime.
-fn literal_token(text: &str) -> Result<&'static str, String> {
+/// Map a DOT grammar literal spelling to the DOT token class.
+fn dot_literal_token(text: &str) -> Result<&'static str, String> {
     let token = match text {
         "{" => "LBrace",
         "}" => "RBrace",
@@ -65,6 +169,18 @@ fn literal_token(text: &str) -> Result<&'static str, String> {
         }
     };
     Ok(token)
+}
+
+/// Map a Mermaid header grammar literal spelling to a word token class.
+fn mermaid_literal_token(text: &str) -> Result<&'static str, String> {
+    if !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Ok("Keyword")
+    } else {
+        Err(format!(
+            "grammar literal {text:?} has no Mermaid header token mapping \
+             (expected an ASCII alphanumeric header word)"
+        ))
+    }
 }
 
 fn collect_literals(expr: &PegExpr, out: &mut BTreeMap<String, ()>) {
@@ -97,6 +213,7 @@ enum Temp {
 }
 
 struct Compiler {
+    profile: Profile,
     literals: BTreeMap<String, u16>,
     rules: BTreeMap<String, u16>,
     exprs: Vec<Temp>,
@@ -114,7 +231,7 @@ impl Compiler {
                 Temp::Literal(id)
             }
             PegExpr::Reference(name) => {
-                if let Ok(terminal) = terminal_name(name) {
+                if let Ok(terminal) = terminal_name(self.profile, name) {
                     Temp::Terminal(terminal)
                 } else if let Some(&rule) = self.rules.get(name) {
                     Temp::Rule(rule)
@@ -124,13 +241,15 @@ impl Compiler {
             }
             PegExpr::FunctionCall { name, .. } => {
                 return Err(format!(
-                    "function call rule '{name}' is not supported in the DOT grammar"
+                    "function call rule '{name}' is not supported in the {} grammar",
+                    self.profile.label()
                 ));
             }
             PegExpr::Regex(text) => {
                 return Err(format!(
-                    "regex terminal {text:?} is not supported in the DOT grammar; \
-                     define a named lexical terminal instead"
+                    "regex terminal {text:?} is not supported in the {} grammar; \
+                     define a named lexical terminal instead",
+                    self.profile.label()
                 ));
             }
             PegExpr::Sequence(items) => {
@@ -168,9 +287,15 @@ impl Compiler {
     }
 }
 
-/// Compile `grammar_text` (dendro-peg / DuckDB PEG rule syntax) into the
-/// deterministic Rust source for `dot_syntax_gen.rs`.
+/// Compile `grammar_text` using the DOT grammar profile (backwards-compatible
+/// convenience wrapper for the original DOT pilot).
 pub fn generate(grammar_text: &str) -> Result<String, String> {
+    generate_for_profile(Profile::Dot, grammar_text)
+}
+
+/// Compile `grammar_text` (dendro-peg / DuckDB PEG rule syntax) into the
+/// deterministic Rust source for the profile's committed syntax tables.
+pub fn generate_for_profile(profile: Profile, grammar_text: &str) -> Result<String, String> {
     let rules = parse_peg_rules(grammar_text).map_err(|e| format!("grammar parse: {e}"))?;
     if rules.is_empty() {
         return Err("grammar has no rules".to_string());
@@ -179,8 +304,9 @@ pub fn generate(grammar_text: &str) -> Result<String, String> {
         if !rule.parameters.is_empty() {
             return Err(format!(
                 "rule '{}' is parameterized; parameterized macros are not supported \
-                 by the DOT generator",
-                rule.name
+                 by the {} generator",
+                rule.name,
+                profile.label()
             ));
         }
     }
@@ -193,7 +319,7 @@ pub fn generate(grammar_text: &str) -> Result<String, String> {
     for (idx, text) in literals.keys().enumerate() {
         let id = u16::try_from(idx)
             .map_err(|_| "grammar has too many distinct literals for u16".to_string())?;
-        literal_token(text)?;
+        profile.literal_token(text)?;
         literal_map.insert(text.clone(), id);
     }
 
@@ -207,6 +333,7 @@ pub fn generate(grammar_text: &str) -> Result<String, String> {
         .get("Document")
         .ok_or_else(|| "grammar must define the root rule 'Document'".to_string())?;
     let mut compiler = Compiler {
+        profile,
         literals: literal_map,
         rules: rule_map,
         exprs: Vec::new(),
@@ -219,15 +346,25 @@ pub fn generate(grammar_text: &str) -> Result<String, String> {
 
     let mut keywords: Vec<&str> = Vec::new();
     for text in literals.keys() {
-        if literal_token(text)? == "Keyword" {
+        if profile.literal_token(text)? == "Keyword" {
             keywords.push(text);
         }
     }
 
+    let name = profile.name();
+    let token_kind_path = profile.token_kind_path();
+    let token_kind_name = profile.token_kind_name();
+    let keyword_variant = profile.keyword_token_variant();
     let mut out = String::new();
-    out.push_str("// @generated by parser-gen from tools/parser-gen/grammars/dot.gram.\n");
+    let _ = writeln!(
+        out,
+        "// @generated by parser-gen from tools/parser-gen/grammars/{name}.gram."
+    );
     out.push_str("// Do not edit by hand; regenerate with:\n");
-    out.push_str("//   cargo run -q -p parser-gen -- --grammar tools/parser-gen/grammars/dot.gram --out graphviz/src/dot_syntax_gen.rs\n");
+    let _ = writeln!(
+        out,
+        "//   cargo run -q -p parser-gen -- --grammar tools/parser-gen/grammars/{name}.gram --out graphviz/src/{name}_syntax_gen.rs"
+    );
     out.push_str(
         "// The declarative grammar is parsed only at generation time; runtime consumes\n",
     );
@@ -247,7 +384,7 @@ pub fn generate(grammar_text: &str) -> Result<String, String> {
 
     out.push_str("#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n");
     out.push_str("pub(crate) enum Terminal {\n");
-    for (_, variant) in TERMINALS {
+    for (_, variant) in profile.terminals() {
         let _ = writeln!(out, "    {variant},");
     }
     out.push_str("}\n\n");
@@ -316,22 +453,22 @@ pub fn generate(grammar_text: &str) -> Result<String, String> {
 
     out.push_str("pub(crate) fn match_literal(\n");
     out.push_str("    id: u16,\n");
-    out.push_str("    kind: crate::dot_syntax::DotTokenKind,\n");
+    let _ = writeln!(out, "    kind: {token_kind_path},");
     out.push_str("    text: &str,\n");
     out.push_str(") -> bool {\n");
-    out.push_str("    use crate::dot_syntax::DotTokenKind;\n");
+    let _ = writeln!(out, "    use {token_kind_path};");
     out.push_str("    match id {\n");
     for (idx, text) in literals.keys().enumerate() {
-        let token = literal_token(text)?;
+        let token = profile.literal_token(text)?;
         if token == "Keyword" {
             let _ = writeln!(
                 out,
-                "        {idx} => kind == DotTokenKind::Id && text.eq_ignore_ascii_case(LITERALS[{idx}]), // {text:?}"
+                "        {idx} => kind == {token_kind_name}::{keyword_variant} && text.eq_ignore_ascii_case(LITERALS[{idx}]), // {text:?}"
             );
         } else {
             let _ = writeln!(
                 out,
-                "        {idx} => kind == DotTokenKind::{token}, // {text:?}"
+                "        {idx} => kind == {token_kind_name}::{token}, // {text:?}"
             );
         }
     }
@@ -341,11 +478,12 @@ pub fn generate(grammar_text: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// Generate from a grammar file on disk.
+/// Generate from a grammar file on disk, selecting the profile from its stem.
 pub fn generate_file(grammar_path: &Path) -> Result<String, String> {
+    let profile = profile_for_grammar_path(grammar_path)?;
     let text = std::fs::read_to_string(grammar_path)
         .map_err(|e| format!("cannot read {}: {e}", grammar_path.display()))?;
-    generate(&text)
+    generate_for_profile(profile, &text)
 }
 
 /// Check the committed artifact is byte-identical to fresh generation.
@@ -362,4 +500,12 @@ pub fn check(grammar_path: &Path, out_path: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Default output path for a grammar path (inferred from its profile stem).
+pub fn default_out_for_grammar(grammar_path: &Path) -> Result<PathBuf, String> {
+    let profile = profile_for_grammar_path(grammar_path)?;
+    Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../graphviz/src")
+        .join(format!("{}_syntax_gen.rs", profile.name())))
 }

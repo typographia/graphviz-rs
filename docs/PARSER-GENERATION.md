@@ -1,9 +1,10 @@
 # Parser Generation (G-T2I-13): LLVM/dendro-peg analysis, DOT pilot, adoption plan
 
-Status: DOT pilot implemented and gated; opportunity matrix and integration decision recorded.
-The declarative grammar is compile-time input only. The generated Rust tables are committed
-(`graphviz/src/dot_syntax_gen.rs`), the runtime never reads `.gram` files, and no runtime
-dependency was added.
+Status: DOT pilot and Mermaid header external-frontend pilot implemented and gated;
+opportunity matrix and integration decision recorded. The declarative grammars are
+compile-time input only. The generated Rust tables are committed
+(`graphviz/src/dot_syntax_gen.rs`, `graphviz/src/mermaid_syntax_gen.rs`), the runtime never
+reads `.gram` files, and no runtime dependency was added.
 
 ## 1. Reference architecture mapping (LLVM/MLIR TableGen vs dendro-peg)
 
@@ -107,11 +108,13 @@ runtime**.
    tables replace hard-coded keyword/literal tables in the cgraph parser/lexer boundary
    where byte parity allows. Keep semantic actions/default binding/HTML/record/error spelling
    hand-written in cgraph.
-3. **P2: one external frontend grammar package.** Add a grammar/spec per external frontend
-   (starting with Mermaid flowchart or D2 object/connection syntax) under
-   `tools/parser-gen/grammars/`; emit frontend-specific tables via the same generator and
-   hand-write only lowering + semantic profile logic. Generalize the PEG IR emitter if a
-   second grammar needs different lexical terminals/tree actions.
+3. **P2 (done in this branch): Mermaid header external pilot.** Added
+   `tools/parser-gen/grammars/mermaid.gram`, a Mermaid profile in `parser-gen` (terminal
+   vocabulary, literal mapping, runtime type path, output path inferred from the grammar
+   stem), and the committed `graphviz/src/mermaid_syntax_gen.rs`. The hand-written
+   `classify_header` keyword table in `frontends::mermaid` is replaced by the generated
+   PEG parser; only rule-to-kind lowering and the rest of the diagram semantics stay
+   hand-written (see §5).
 4. **P3: shared grammar-IR/codegen backend.** Factor the generator backend over the
    vendored dendro-peg grammar IR (rule/overlay/profile model), add per-grammar `--check`
    targets to the gate, and keep `drawing-ir-tblgen` as the single schema/verifier generator.
@@ -133,3 +136,51 @@ runtime**.
   16.1.3 baseline tests unchanged; `drawing-ir` schema hash unchanged.
 - **Verifier fail-closed:** existing `verify_module` / TableGen schema gate remains mandatory;
   parser generation does not bypass IR validation.
+
+## 5. External-frontend pilot: Mermaid header grammar
+
+The second grammar package uses the same dendro-peg grammar IR subset and deterministic
+generator but targets an external frontend (Mermaid, opt-in `text-mermaid`).
+
+- **Declarative grammar:** `tools/parser-gen/grammars/mermaid.gram` declares the header
+  skeleton `Document <- Header Tail? EndOfInput`, 23 header-kind rules keyed by 23 canonical
+  Mermaid kinds (31 case-insensitive keyword aliases: `flowchart`/`graph`,
+  `classDiagram`/`class`, `stateDiagram`/`state`, `C4Context`…`c4`, beta suffixes such as
+  `sankey-beta`, etc.), plus the `TailText` and `EndOfInput` terminals.
+- **Multi-grammar generator:** `tools/parser-gen` selects a profile from the grammar file stem
+  (`dot.gram` -> `Profile::Dot`, `mermaid.gram` -> `Profile::Mermaid`) and emits
+  `graphviz/src/<profile>_syntax_gen.rs`. `--out` defaults from the profile; the existing DOT
+  invocation and `graphviz/src/dot_syntax_gen.rs` remain byte-identical. The Mermaid artifact
+  has sorted `KEYWORDS`/`LITERALS` (31 each), `Terminal`, the compact PEG `Expr`/`CHILDREN`/
+  `RULES`/`DOCUMENT_RULE` tables, and `match_literal` matching a `MermaidTokenKind::Word`
+  case-insensitively. Its module declaration uses `#[rustfmt::skip]`.
+- **Integration point:** `graphviz/src/mermaid_syntax.rs` (feature-gated with
+  `text-mermaid`) tokenizes the trimmed header line into a leading ASCII-alphanumeric
+  `Word`, a trimmed `Tail` remainder and `Eof`, then runs the generic packrat PEG interpreter
+  over the generated tables. `frontends/mermaid.rs::classify_header` calls
+  `mermaid_syntax::parse_header`; the parse tree's matched keyword rule name is lowered to
+  `MermaidKind` by the small hand-written `kind_from_header_rule` match, and the trimmed
+  `rest` is returned unchanged. The former hand-written header keyword `TABLE` is gone.
+  Header boundary semantics are preserved: `flowchartX` is rejected while
+  `flowchart TD`, `sankey-beta`, `C4Container` and leading-punctuation inputs behave as
+  before.
+- **What remains hand-written:** the rule-to-`MermaidKind` lowering, per-kind body parsers
+  (flowchart/class/state/sequence/ER/chart/extra kinds), directive/comment/frontmatter
+  handling, semantic IR encoding, and compatibility error strings/spans in
+  `frontends/mermaid.rs`. Only the header lexical/syntax skeleton is generated.
+- **Error spans and determinism:** `MermaidHeaderError` reports message, byte offset, 1-based
+  column, token index and sorted expected literals/terminals; the frontend still returns
+  `FrontendError` with the header line/column span and the existing
+  `unrecognized Mermaid diagram header` message for unsupported/mutated headers. Generated
+  tables and parse results are deterministic across runs.
+- **Regenerate/check and tests:**
+  - `cargo run -q -p parser-gen -- --grammar tools/parser-gen/grammars/mermaid.gram --out graphviz/src/mermaid_syntax_gen.rs --check`
+  - `cargo test -q -p graphviz-rs --features text-mermaid --test parser_generation`
+  - `cargo test -q -p graphviz-rs --features text-mermaid --test mermaid_frontend`
+  - `bash judge/gates/parser-generation.sh` (checks both DOT and Mermaid artifacts, generator,
+    parser-generation and frontend tests)
+- **Limitations:** the Mermaid grammar intentionally covers only header classification (no
+  body statement/edge/sequence grammar yet); unsupported header rules remain an explicit
+  error, and default builds/graphviz DOT output are unaffected because the Mermaid modules are
+  compiled only with `text-mermaid`.
+

@@ -1,34 +1,36 @@
-//! parser-gen CLI: emit or `--check` the committed DOT generated tables.
+//! parser-gen CLI: emit or `--check` the committed grammar-generated tables.
 use std::path::PathBuf;
 
 fn usage() -> String {
     format!(
         "parser-gen [--grammar FILE] [--out FILE] [--check|--stdout]\n\
-         defaults: grammar={} out={}",
+         defaults: grammar={} out={}\n\
+         grammar profile (dot|mermaid) is inferred from the grammar file stem;\n\
+         --out defaults to graphviz/src/<profile>_syntax_gen.rs",
         parser_gen::default_grammar_path().display(),
         parser_gen::default_out_path().display()
     )
 }
 
 fn run() -> Result<(), String> {
-    let mut grammar = parser_gen::default_grammar_path();
-    let mut out = parser_gen::default_out_path();
+    let mut grammar: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
     let mut check = false;
     let mut stdout = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--grammar" | "-g" => {
-                grammar = PathBuf::from(
+                grammar = Some(PathBuf::from(
                     args.next()
                         .ok_or_else(|| "--grammar requires a path".to_string())?,
-                );
+                ));
             }
             "--out" | "-o" => {
-                out = PathBuf::from(
+                out = Some(PathBuf::from(
                     args.next()
                         .ok_or_else(|| "--out requires a path".to_string())?,
-                );
+                ));
             }
             "--check" => check = true,
             "--stdout" => stdout = true,
@@ -42,6 +44,11 @@ fn run() -> Result<(), String> {
     if check && stdout {
         return Err("--check and --stdout are mutually exclusive".to_string());
     }
+    let grammar = grammar.unwrap_or_else(parser_gen::default_grammar_path);
+    let out = match out {
+        Some(out) => out,
+        None => parser_gen::default_out_for_grammar(&grammar)?,
+    };
     if check {
         parser_gen::check(&grammar, &out)?;
         println!("parser-gen: {} is up to date", out.display());

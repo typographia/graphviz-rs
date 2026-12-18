@@ -241,3 +241,181 @@ fn dot_frontend_registry_still_parses_and_returns_generated_spans() {
     assert!(span.line >= 1 && span.column >= 1);
     assert!(!lexical.message.is_empty());
 }
+
+#[cfg(feature = "text-mermaid")]
+fn flatten_mermaid(
+    parse: &graphviz::mermaid_syntax::MermaidHeaderParse,
+    index: u32,
+    out: &mut Vec<(String, usize, usize)>,
+) {
+    let node = &parse.nodes[index as usize];
+    out.push((
+        node.rule_name().to_string(),
+        node.start_token,
+        node.end_token,
+    ));
+    for &child in &node.children {
+        flatten_mermaid(parse, child, out);
+    }
+}
+
+#[cfg(feature = "text-mermaid")]
+#[test]
+fn generated_mermaid_header_tables_parse_tree_and_spans() {
+    use graphviz::mermaid_syntax::{
+        MermaidTokenKind, header_keywords, header_literals, parse_header,
+    };
+
+    let keywords = header_keywords();
+    assert_eq!(keywords.len(), 31);
+    let mut sorted = keywords.to_vec();
+    sorted.sort_unstable();
+    assert_eq!(
+        keywords,
+        sorted.as_slice(),
+        "header keyword table must be sorted/deterministic"
+    );
+    assert_eq!(header_literals(), keywords);
+    for expected in [
+        "flowchart",
+        "graph",
+        "sequencediagram",
+        "statediagram",
+        "classdiagram",
+        "erdiagram",
+        "pie",
+        "requirementdiagram",
+        "c4context",
+        "c4container",
+        "c4component",
+        "c4dynamic",
+        "c4deployment",
+        "c4",
+        "architecture",
+        "xychart",
+        "treemap",
+        "gitgraph",
+        "sankey",
+        "mindmap",
+        "timeline",
+        "journey",
+        "zenuml",
+        "packet",
+        "kanban",
+        "radar",
+        "gantt",
+        "block",
+        "class",
+        "state",
+        "quadrantchart",
+    ] {
+        assert!(
+            keywords.contains(&expected),
+            "missing header keyword {expected}"
+        );
+    }
+
+    let parse = parse_header("FLOWCHART LR").expect("generated header parse");
+    assert_eq!(parse.keyword_rule, "Flowchart");
+    assert_eq!(parse.rest, "LR");
+    assert_eq!(parse.root().rule_name(), "Document");
+    assert_eq!(parse.root().start_token, 0);
+    assert_eq!(parse.root().end_token, parse.tokens.len());
+    let kinds: Vec<MermaidTokenKind> = parse.tokens.iter().map(|t| t.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            MermaidTokenKind::Word,
+            MermaidTokenKind::Tail,
+            MermaidTokenKind::Eof
+        ]
+    );
+    assert_eq!(parse.tokens[0].text, "FLOWCHART");
+    assert_eq!(parse.tokens[1].text, "LR");
+    assert_eq!(parse.tokens[1].offset, 10);
+    assert_eq!(parse.tokens[1].column, 11);
+    assert!(parse.tokens.windows(2).all(|w| w[0].offset <= w[1].offset));
+
+    let mut spans = Vec::new();
+    flatten_mermaid(&parse, parse.root, &mut spans);
+    assert!(
+        spans.iter().any(|(name, start, end)| name == "Header"
+            && *start == 0
+            && *end <= parse.tokens.len())
+    );
+    assert!(
+        spans
+            .iter()
+            .any(|(name, start, end)| name == "Flowchart" && *start == 0 && *end == 1)
+    );
+    for (_, start, end) in &spans {
+        assert!(start <= end && *end <= parse.tokens.len());
+    }
+
+    for (header, rule) in [
+        ("flowchart", "Flowchart"),
+        ("graph", "Flowchart"),
+        ("classDiagram", "Class"),
+        ("class", "Class"),
+        ("stateDiagram", "State"),
+        ("state", "State"),
+        ("sequenceDiagram", "Sequence"),
+        ("erDiagram", "Er"),
+        ("pie", "Pie"),
+        ("mindmap", "Mindmap"),
+        ("journey", "Journey"),
+        ("timeline", "Timeline"),
+        ("gantt", "Gantt"),
+        ("requirementDiagram", "Requirement"),
+        ("gitGraph", "GitGraph"),
+        ("C4Context", "C4"),
+        ("c4", "C4"),
+        ("sankey-beta", "Sankey"),
+        ("quadrantChart", "Quadrant"),
+        ("zenuml", "ZenUml"),
+        ("block-beta", "Block"),
+        ("packet-beta", "Packet"),
+        ("kanban", "Kanban"),
+        ("architecture-beta", "Architecture"),
+        ("radar-beta", "Radar"),
+        ("treemap-beta", "Treemap"),
+        ("xychart-beta", "XYChart"),
+    ] {
+        let parsed = parse_header(header)
+            .unwrap_or_else(|err| panic!("header {header:?} must parse: {err}"));
+        assert_eq!(parsed.keyword_rule, rule, "header {header:?}");
+    }
+
+    let parsed = parse_header("  C4Container extra stuff  ").expect("c4 alias");
+    assert_eq!(parsed.keyword_rule, "C4");
+    assert_eq!(parsed.rest, "extra stuff");
+    let mut parsed_spans = Vec::new();
+    flatten_mermaid(&parsed, parsed.root, &mut parsed_spans);
+    let again = parse_header("  C4Container extra stuff  ").expect("repeat");
+    assert_eq!(parsed.tokens, again.tokens);
+    let mut again_spans = Vec::new();
+    flatten_mermaid(&again, again.root, &mut again_spans);
+    assert_eq!(parsed_spans, again_spans);
+    assert!(
+        parsed_spans
+            .iter()
+            .any(|(name, start, end)| name == "C4" && *start == 0 && *end == 1)
+    );
+
+    for bad in ["bogus", "", "flowchartX", "graph1", "_flowchart"] {
+        let err = parse_header(bad).expect_err("unsupported header must fail");
+        assert_eq!(err.column, 1, "{bad:?}: {}", err.message);
+        assert_eq!(err.offset, 0, "{bad:?}");
+        assert!(!err.expected.is_empty(), "{bad:?}");
+        assert!(
+            err.message.contains("Mermaid header syntax error"),
+            "{bad:?}: {}",
+            err.message
+        );
+        assert_eq!(
+            parse_header(bad).expect_err("deterministic error"),
+            err,
+            "{bad:?}"
+        );
+    }
+}

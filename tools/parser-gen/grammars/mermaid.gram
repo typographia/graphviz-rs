@@ -1,0 +1,46 @@
+# Declarative Mermaid header PEG grammar for the generated header classifier.
+#
+# Syntax: dendro-peg / DuckDB PEG rule syntax (`Rule <- expr`, ordered choice
+# `/`, sequence, `?`, `*`, `+`, single-quoted literals).  This file is parsed
+# by the vendored dendro-peg-grammar crate at generator time only; generated
+# Rust tables/code are committed and the runtime never reads this file.
+#
+# Lexical boundary (terminals implemented over the Mermaid header tokenizer):
+#   TailText    remaining header text after the leading header word
+#   EndOfInput  end-of-input sentinel
+#
+# Header literals become the generated Mermaid header keyword table (matched
+# case-insensitively against the complete leading ASCII-alphanumeric word, so
+# `flowchart TD` matches Flowchart while `flowchartX` does not).  Semantic
+# lowering (keyword rule -> MermaidKind and the rest of the diagram parser)
+# stays hand-written in `frontends::mermaid`.
+
+Document <- Header Tail? EndOfInput
+
+Header <- Requirement / Quadrant / Sequence / State / Class / Er / C4 / Architecture / XYChart / Treemap / Flowchart / GitGraph / Sankey / Mindmap / Timeline / Journey / ZenUml / Packet / Kanban / Radar / Gantt / Block / Pie
+
+Requirement <- 'requirementdiagram'
+Quadrant <- 'quadrantchart'
+Sequence <- 'sequencediagram'
+State <- 'statediagram' / 'state'
+Class <- 'classdiagram' / 'class'
+Er <- 'erdiagram'
+C4 <- 'c4context' / 'c4container' / 'c4component' / 'c4dynamic' / 'c4deployment' / 'c4'
+Architecture <- 'architecture'
+XYChart <- 'xychart'
+Treemap <- 'treemap'
+Flowchart <- 'flowchart' / 'graph'
+GitGraph <- 'gitgraph'
+Sankey <- 'sankey'
+Mindmap <- 'mindmap'
+Timeline <- 'timeline'
+Journey <- 'journey'
+ZenUml <- 'zenuml'
+Packet <- 'packet'
+Kanban <- 'kanban'
+Radar <- 'radar'
+Gantt <- 'gantt'
+Block <- 'block'
+Pie <- 'pie'
+
+Tail <- TailText
