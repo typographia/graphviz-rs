@@ -214,6 +214,11 @@ fn layered_family_profile_graphviz_matches_dot() {
         );
         let graphviz = layout(gv_src, engine);
         assert_same_layout(&graphviz, &dot, name);
+        let explicit_d2 = layout(
+            "digraph G { profile=d2; a -> b; a -> c; b -> d; c -> d }",
+            engine,
+        );
+        assert_same_layout(&explicit_d2, &default, name);
     }
 }
 
@@ -657,4 +662,206 @@ fn profile_shared_layered_ports_interactions() {
     );
     assert!(msg.contains("port_constraints"), "{msg}");
     assert!(msg.contains("bogus"), "{msg}");
+}
+
+#[cfg(feature = "layout-elk-pack")]
+#[test]
+fn packing_family_d2_profile_is_identity_and_graphviz_maps_to_osage() {
+    const PACK: &str = "digraph G { node [width=1.0, height=0.5]; a; b; c; d; e }";
+    const PACK_D2: &str = "digraph G { profile=d2; node [width=1.0, height=0.5]; a; b; c; d; e }";
+    const PACK_GV: &str =
+        "digraph G { profile=graphviz; node [width=1.0, height=0.5]; a; b; c; d; e }";
+    let engines = [
+        Engine::ElkBox,
+        Engine::ElkFixed,
+        Engine::ElkRandom,
+        Engine::ElkSporeOverlap,
+        Engine::ElkSporeCompaction,
+        Engine::ElkRectanglePacking,
+    ];
+    #[cfg(feature = "layout-osage")]
+    let osage = layout(PACK, Engine::Osage);
+    #[cfg(feature = "layout-osage")]
+    let mut differed = false;
+    for engine in engines {
+        let base = layout(PACK, engine);
+        let d2 = layout(PACK_D2, engine);
+        assert_same_layout(&d2, &base, "packing profile=d2 identity");
+        #[cfg(feature = "layout-osage")]
+        {
+            let gv = layout(PACK_GV, engine);
+            assert_same_layout(&gv, &osage, "packing profile=graphviz vs osage");
+            differed |= gv.layout.pos != base.layout.pos;
+        }
+        #[cfg(not(feature = "layout-osage"))]
+        {
+            let msg = failure_message(PACK_GV, engine);
+            assert!(msg.contains("layout-osage"), "{msg}");
+            assert!(msg.contains("not compiled"), "{msg}");
+        }
+    }
+    #[cfg(feature = "layout-osage")]
+    assert!(
+        differed,
+        "at least one packing engine changes geometry under profile=graphviz"
+    );
+}
+
+#[test]
+#[allow(
+    clippy::vec_init_then_push,
+    reason = "compiled engines are assembled under cfg feature flags"
+)]
+fn graphviz_native_engines_explicit_graphviz_matches_default() {
+    let mut engines: Vec<(Engine, &str)> = Vec::new();
+    #[cfg(feature = "layout-dot")]
+    engines.push((Engine::Dot, "dot"));
+    #[cfg(feature = "layout-neato")]
+    engines.push((Engine::Neato, "neato"));
+    #[cfg(feature = "layout-fdp")]
+    engines.push((Engine::Fdp, "fdp"));
+    #[cfg(feature = "layout-sfdp")]
+    engines.push((Engine::Sfdp, "sfdp"));
+    #[cfg(feature = "layout-twopi")]
+    engines.push((Engine::Twopi, "twopi"));
+    #[cfg(feature = "layout-circo")]
+    engines.push((Engine::Circo, "circo"));
+    #[cfg(feature = "layout-osage")]
+    engines.push((Engine::Osage, "osage"));
+    #[cfg(feature = "layout-patchwork")]
+    engines.push((Engine::Patchwork, "patchwork"));
+    let explicit_src = "digraph G { profile=graphviz; a -> b; a -> c; b -> d; c -> d }";
+    for (engine, name) in engines {
+        let base = layout(DIAMOND, engine);
+        let explicit = layout(explicit_src, engine);
+        assert_same_layout(&explicit, &base, name);
+    }
+    // nop1/nop2 validate existing positions, so feed a positioned graph.
+    let nop_src = r#"digraph G { a [pos="0,0"]; b [pos="100,0"]; a -> b }"#;
+    let nop_explicit = r#"digraph G { profile=graphviz; a [pos="0,0"]; b [pos="100,0"]; a -> b }"#;
+    for (engine, name) in [(Engine::Nop1, "nop1"), (Engine::Nop2, "nop2")] {
+        let base = layout(nop_src, engine);
+        let explicit = layout(nop_explicit, engine);
+        assert_same_layout(&explicit, &base, name);
+    }
+}
+
+#[cfg(any(
+    feature = "layout-dot",
+    any(feature = "layout-tala", feature = "layout-layered")
+))]
+#[test]
+fn profile_value_is_case_insensitive_and_trimmed() {
+    #[cfg(feature = "layout-dot")]
+    {
+        let base = layout(DIAMOND, Engine::Dot);
+        let spaced = layout(
+            "digraph G { profile=\"  GRAPHVIZ  \"; a -> b; a -> c; b -> d; c -> d }",
+            Engine::Dot,
+        );
+        assert_same_layout(&spaced, &base, "profile=organized graphviz");
+    }
+    #[cfg(any(feature = "layout-tala", feature = "layout-layered"))]
+    {
+        let d2 = layout(
+            "digraph G { profile=d2; a -> b; a -> c; b -> d; c -> d }",
+            Engine::Dot,
+        );
+        let mixed = layout(
+            "digraph G { profile=\" D2 \"; a -> b; a -> c; b -> d; c -> d }",
+            Engine::Dot,
+        );
+        assert_same_layout(&mixed, &d2, "profile=case/trimmed d2");
+    }
+}
+
+#[cfg(not(feature = "layout-elk-graph"))]
+#[test]
+fn d2_profile_missing_elk_graph_feature_for_force_stress_radial() {
+    for (engine, name, target) in [
+        (Engine::Neato, "neato", "elk-stress"),
+        (Engine::Fdp, "fdp", "elk-force"),
+        (Engine::Twopi, "twopi", "elk-radial"),
+    ] {
+        let msg = failure_message("digraph G { profile=d2; a -> b }", engine);
+        assert!(msg.contains("layout-elk-graph"), "{name}: {msg}");
+        assert!(msg.contains(target), "{name}: {msg}");
+        assert!(msg.contains("not compiled"), "{name}: {msg}");
+    }
+}
+
+#[cfg(not(feature = "layout-elk-pack"))]
+#[test]
+fn d2_profile_missing_elk_pack_feature_for_osage() {
+    let msg = failure_message("digraph G { profile=d2; a -> b }", Engine::Osage);
+    assert!(msg.contains("layout-elk-pack"), "{msg}");
+    assert!(msg.contains("elk-box"), "{msg}");
+    assert!(msg.contains("not compiled"), "{msg}");
+}
+
+#[cfg(all(feature = "layout-elk-graph", not(feature = "layout-fdp")))]
+#[test]
+fn graphviz_profile_missing_fdp_feature_for_elk_force() {
+    let msg = failure_message("digraph G { profile=graphviz; a -> b }", Engine::ElkForce);
+    assert!(msg.contains("layout-fdp"), "{msg}");
+    assert!(msg.contains("not compiled"), "{msg}");
+}
+
+#[cfg(all(feature = "layout-elk-graph", not(feature = "layout-twopi")))]
+#[test]
+fn graphviz_profile_missing_twopi_feature_for_elk_radial() {
+    let msg = failure_message("digraph G { profile=graphviz; a -> b }", Engine::ElkRadial);
+    assert!(msg.contains("layout-twopi"), "{msg}");
+    assert!(msg.contains("not compiled"), "{msg}");
+}
+
+#[cfg(all(feature = "layout-elk-graph", not(feature = "layout-tree")))]
+#[test]
+fn graphviz_profile_missing_tree_feature_for_elk_mrtree() {
+    let msg = failure_message("digraph G { profile=graphviz; a -> b }", Engine::ElkMrTree);
+    assert!(msg.contains("layout-tree"), "{msg}");
+    assert!(msg.contains("not compiled"), "{msg}");
+}
+
+#[cfg(all(feature = "layout-elk-pack", not(feature = "layout-osage")))]
+#[test]
+fn graphviz_profile_missing_osage_feature_for_elk_packing() {
+    let msg = failure_message("digraph G { profile=graphviz; a -> b }", Engine::ElkBox);
+    assert!(msg.contains("layout-osage"), "{msg}");
+    assert!(msg.contains("not compiled"), "{msg}");
+}
+
+#[cfg(all(
+    feature = "layout-dot",
+    any(feature = "layout-tala", feature = "layout-layered")
+))]
+#[test]
+fn job_and_subgraph_layout_paths_apply_profile_mapping() {
+    #[cfg(feature = "layout-tala")]
+    let expected = layout(DIAMOND, Engine::Tala);
+    #[cfg(all(not(feature = "layout-tala"), feature = "layout-layered"))]
+    let expected = layout(DIAMOND, Engine::Layered);
+
+    let mut job_graph =
+        parse_dot("digraph G { profile=d2; a -> b; a -> c; b -> d; c -> d }").expect("parse");
+    let job = gvc::Job {
+        engine: Engine::Dot,
+        format: gvc::Format::Svg,
+        diagnostics: std::cell::RefCell::new(graphviz::layout::Diagnostics::default()),
+        y_invert: false,
+        subgraph_layouts: false,
+    };
+    job.layout(&mut job_graph)
+        .expect("Job::layout profile mapping");
+    assert_same_layout(&job_graph, &expected, "Job::layout profile=d2");
+
+    let mut subgraph_graph =
+        parse_dot("digraph G { profile=d2; a -> b; a -> c; b -> d; c -> d }").expect("parse");
+    gvc::layout_with_options(&mut subgraph_graph, Engine::Dot, true)
+        .expect("layout_with_options profile mapping");
+    assert_same_layout(
+        &subgraph_graph,
+        &expected,
+        "layout_with_overrides profile=d2",
+    );
 }
