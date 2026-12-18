@@ -60,6 +60,7 @@ layout-dagre = ["layout-dot"]
 layout-elk-pack = ["layout-neato"]
 layout-elk-graph = ["layout-neato"]
 layout-tala = ["layout-neato"]
+layout-d2-ports = ["layout-neato"]
 # Optional extra renderers (fig/pic/pov/tk/map/xdot/json); core keeps
 # canon/dot/gv/plain/svg and the rich SVG pipeline.
 render-extra = []

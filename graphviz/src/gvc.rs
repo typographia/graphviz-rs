@@ -55,6 +55,8 @@ pub enum Engine {
     ElkMrTree,
     #[cfg(feature = "layout-tala")]
     Tala,
+    #[cfg(feature = "layout-d2-ports")]
+    D2Ports,
 }
 impl Engine {
     pub fn parse(name: &str) -> Option<Engine> {
@@ -107,6 +109,8 @@ impl Engine {
             "elk-mrtree" => Some(Engine::ElkMrTree),
             #[cfg(feature = "layout-tala")]
             "tala" => Some(Engine::Tala),
+            #[cfg(feature = "layout-d2-ports")]
+            "d2-ports" => Some(Engine::D2Ports),
             _ => None,
         }
     }
@@ -160,6 +164,8 @@ impl Engine {
             Engine::ElkMrTree => "elk-mrtree",
             #[cfg(feature = "layout-tala")]
             Engine::Tala => "tala",
+            #[cfg(feature = "layout-d2-ports")]
+            Engine::D2Ports => "d2-ports",
         }
     }
     pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
@@ -214,6 +220,8 @@ impl Engine {
             Engine::ElkMrTree => Some(&ELK_MRTREE_PLUGIN),
             #[cfg(feature = "layout-tala")]
             Engine::Tala => Some(&TALA_PLUGIN),
+            #[cfg(feature = "layout-d2-ports")]
+            Engine::D2Ports => Some(&D2_PORTS_PLUGIN),
             Engine::Neato => {
                 #[cfg(feature = "layout-neato")]
                 {
@@ -1017,6 +1025,10 @@ static ELK_MRTREE_PLUGIN: ElkMrTreeEngine = ElkMrTreeEngine;
 struct TalaEngine;
 #[cfg(feature = "layout-tala")]
 static TALA_PLUGIN: TalaEngine = TalaEngine;
+#[cfg(feature = "layout-d2-ports")]
+struct D2PortsEngine;
+#[cfg(feature = "layout-d2-ports")]
+static D2_PORTS_PLUGIN: D2PortsEngine = D2PortsEngine;
 #[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
@@ -1032,6 +1044,13 @@ impl LayoutEngine for DotEngine {
 impl LayoutEngine for TalaEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::tala_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-d2-ports")]
+impl LayoutEngine for D2PortsEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::d2_ports_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
