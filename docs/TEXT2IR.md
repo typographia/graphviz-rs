@@ -127,3 +127,12 @@ text 前端（TextFrontend）──► Module（Drawing IR：diagram.* / penrose
 | TextUSM | 缩进层级/列表项/图表类型头/表格/序列块 | 图型语义映射与共享渲染 geometry |
 
 落地门禁：机会矩阵与集成决策文档；DOT（及至少 1 个外部前端）的生成 parser 试点与 `regen --check` 字节一致；合法性/错误 span/确定性/Graphviz 基线不回归；TableGen schema `--check` 持续通过。
+
+
+## 8. 实现进展（持续同步）
+
+- DOT TextFrontend/IR 桥：`graphviz/src/ir_frontend.rs`（a3bf4b8）；DOT IR 主链 `ir_pipeline`（b8ee776）；pipeline/layout_bridge（cefc85c）。
+- 统一 facade/fence/wasm：`graphviz/src/text2ir.rs`、`web/src/lib.rs`（80e0480）；wasm 因 size 预算在 wasm 内 DOT 仍走 rich 等价路径（已记录）。
+- opt-in 外部前端（feature 默认关、不在 full）：`text-plantuml` 089ed9e、`text-mermaid` 5141f08、`text-d2` 8eac1d5、`text-paperdraw` 8e60cfd、`text-penrose` d780924、`text-textusm` 6344ef0；统一共享 `drawing_ir::render_svg` 做 SVG smoke，完整布局引擎接入按各模块限制记录。
+- 自动解析器生成：`docs/PARSER-GENERATION.md`、`tools/parser-gen`（vendored dendro-peg-grammar）、`graphviz/src/dot_syntax.rs`（d2c960b）。
+- 门禁：CI 修复与 perf-lint 清理见 PLAN G-T2I-11；最新 CI 绿灯记录以 PLAN 为准。

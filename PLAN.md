@@ -86,24 +86,24 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
   - 缺口：优先用 dendro-peg 生成 D2 可声明化语法 parser（手写/桥接仅 lowering/语义层），实现/桥接 D2 `TextFrontend`（id=`d2`）；D2 对象/容器/连接/样式/sequence/table 语法 → `diagram.*`；经共享布局注册表（默认 `profile=d2`，TALA/ELK/dagre/grid/sequence2 等）与 DrawIR→SVG 渲染；编排参考 oracle/golden。
   - 验收：D2 代表性夹具（flow/container/sequence/table/ports）端到端 IR→SVG；结构约束与 known-gaps 记录；D2 布局引擎通过 IR 路径调用的测试；确定性/错误 span。
 
-- **G-T2I-07 Penrose 参考与前端/IR 桥** [状态：进行中：Penrose 前端/IR 桥（penrose-frontend 子任务）。]
+- **G-T2I-07 Penrose 参考与前端/IR 桥** [状态：已关闭（d780924、e665c78）：Penrose TextFrontend（id=penrose/pen，feature text-penrose）解析 Domain/Substance/Style bundle→verified penrose.* IR；10 tests（3 参考 trio、错误 span、确定性、lowering shapes/labels→DrawIR/SVG smoke）；未移植 optimizer 明示限制。]
   - 现状：`penrose.*` dialect/类型/coverage 已建模；参考 `~/src.svg/penrose` @ `d46d92b7b`；无 TextFrontend/adapter/optimizer 桥。
   - 缺口：优先用 dendro-peg 生成 Penrose 三语法可声明化 parser，Penrose `domain/substance/style` trio → `penrose.*` Module（保留程序文本/selector/optimization/variation），并提供 shape/label/optimize → DiagramIR/DrawIR lowering 的适配层（可选外部 Penrose optimizer 或已有 IR 结果导入；不要求复刻完整 OCaml/TS solver）。
   - 验收：至少 3 个参考示例（set theory/Euler、graph/edgeworth 类）解析为验证通过 `penrose.*` IR；形状/标签/约束投影到 DiagramIR/DrawIR 并渲染 SVG；确定性/错误测试；参考版本与许可证记录。
 
-- **G-T2I-08 PaperDraw 参考与前端/IR 桥** [状态：待做（PaperDraw）。]
+- **G-T2I-08 PaperDraw 参考与前端/IR 桥** [状态：已关闭（8e60cfd、080fa0b）：PaperDraw TextFrontend（id=paperdraw/pdraw，feature text-paperdraw）支持 JSON manifest 与参考风格 markdown plan→verified paperdraw.* Module；9 tests + fixtures，plan/figure/table→DiagramIR/DrawIR/SVG lowering。]
   - 现状：`paperdraw.*` dialect/类型/coverage 已建模；参考 `~/src.svg/PaperDraw` @ `5de7daa`；无 adapter。
   - 缺口：优先用 dendro-peg 生成 PaperDraw 声明式语法 parser（或明确结构化导入边界），PaperDraw plan/figure/table/artist/proofread/install 的 `TextFrontend`/桥接（JSON/YAML/规划文件格式按参考实现定）；figure/table 规划 → DiagramIR/DrawIR（复用表格/渲染能力）；保留 paperdraw kinds/provenance。
   - 验收：至少 plan/first-figure/experiment/table 4 类夹具导入验证通过的 `paperdraw.*` Module；table/figure lowering → DrawIR/SVG；错误/确定性测试；与参考规格映射文档。
 
-- **G-T2I-09 TextUSM 前端（缩进文本）** [状态：待做（TextUSM）。]
+- **G-T2I-09 TextUSM 前端（缩进文本）** [状态：已关闭（6344ef0、2b02e7e）：TextUSM 缩进文本 TextFrontend（id=textusm/usm，feature text-textusm）支持 userstorymap/mindmap/sequence/table/er/kanban/freeform 7 类→verified DiagramIR；11 tests，DrawIR/SVG preview smoke。]
   - 现状：`~/src.diagram-port/textusm` 仅作交互/语法参考（Elm/TS/Go，非 Rust）；本仓无缩进文本前端。
   - 缺口：优先用 dendro-peg 生成缩进文本 grammar parser，实现 TextUSM 风格缩进文本 `TextFrontend`（id=`textusm`）；优先覆盖 User Story Map/Mind Map/Sequence/Table/ER Diagram/Kanban 等至少 6 类图型 → DiagramIR；输出验证 Module；未知图型/缩进错误结构化报错。
   - 验收：至少 6 类样例端到端 IR→SVG；错误 span/确定性/roundtrip 测试；限制（其余图型 unsupported 清单）文档化。
 
 ### 2.4 文档/验收（M6）
 
-- **G-T2I-12 文档、参考登记与最终验收** [状态：进行中：已同步 TEXT2IR/PLAN/GOAL/ARCHITECTURE-IR/NOTE/IR-COVERAGE/PARSER-GENERATION；待全部 G-T2I 完成后终验。]
+- **G-T2I-12 文档、参考登记与最终验收** [状态：进行中：docs/TEXT2IR/PARSER-GENERATION/ARCHITECTURE-IR/NOTE/IR-COVERAGE/PLAN/GOAL 已同步各阶段；待 G-T2I-10/02 收尾与最终全量回归/CI/推送验收。]
   - 现状：`docs/TEXT2IR.md`/`ARCHITECTURE-IR.md`/`IR-COVERAGE.md`/`NOTE.md`/`LAYOUT-ALGORITHM-INDEX.md` 已更新到本轮启动状态；旧版 PLAN/GOAL 已由本文件覆盖。
   - 缺口/验收：每完成一个缺口更新对应 docs、schema hash、测试/夹具清单；`GOAL.md` 成功标准逐项有 transcript 证据；最终全量回归 + 门禁 + CI 绿色 + 推送。
 

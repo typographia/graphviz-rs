@@ -7,6 +7,10 @@
       "PERF004": 2,
       "PERF006": 1
     },
+    "graphviz/src/frontends/d2.rs": {
+      "PERF006": 34,
+      "PERF012": 19
+    },
     "graphviz/src/frontends/mermaid.rs": {
       "PERF006": 9,
       "PERF012": 11
@@ -20,9 +24,23 @@
       "PERF012": 18,
       "PERF014": 1
     },
+    "graphviz/src/frontends/paperdraw.rs": {
+      "PERF006": 7,
+      "PERF012": 18
+    },
+    "graphviz/src/frontends/penrose.rs": {
+      "PERF006": 47,
+      "PERF012": 10,
+      "PERF013": 1
+    },
     "graphviz/src/frontends/plantuml.rs": {
       "PERF006": 23,
       "PERF012": 42
+    },
+    "graphviz/src/frontends/textusm.rs": {
+      "PERF006": 11,
+      "PERF012": 24,
+      "PERF016": 1
     },
     "graphviz/src/ir_frontend.rs": {
       "PERF006": 15,

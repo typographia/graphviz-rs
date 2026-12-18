@@ -69,7 +69,7 @@
 - **M2 共享渲染/wasm/门禁（P1）**：DrawIR→SVG 渲染器（408542d）、ir_pipeline DrawIr backend/统一 text2ir facade+wasm render_text（80e0480）已交付，G-T2I-10 部分（wasm 受 size 约束回落 rich DOT；外部前端 facade 接线/默认路径切换待收尾）；G-T2I-11 已关闭：CI run 50339614108/50342420931 全绿（环境门控/llvm/perf-lint/checkout 修复）。
 - **M3 已达成（5141f08、089ed9e）**：Mermaid 23 图型与 PlantUML 29 图型 TextFrontend 落地（opt-in `text-mermaid`/`text-plantuml`，12+13 测试，共享 render_svg smoke）；G-T2I-04/05 关闭。
 - **M4 已达成（8eac1d5、a3614e8）**：D2 TextFrontend（`text-d2`）解析 flow/container/sequence/sql_table/ports 等为验证 IR，并经 profile=d2/共享布局/rich SVG 端到端（16 tests）；G-T2I-06 关闭。
-- **M5 Penrose / PaperDraw / TextUSM（P4）**：待做（G-T2I-07/08/09）。
+- **M5 已达成（d780924、8e60cfd、6344ef0）**：Penrose（10 tests）、PaperDraw（9 tests）、TextUSM（11 tests）opt-in TextFrontend + verified IR + DrawIR/SVG smoke 落地；G-T2I-07/08/09 关闭。
 - **M6 收敛验收（P5）**：文档/测试/性能/wasm/CI 全绿、全部 G-T2I 关闭、文档同步（G-T2I-12 关闭）。
 - **M7 已达成（d2c960b、a53323d）**：LLVM/TableGen 参考对齐与 `dendro-peg` 集成决策、解析器生成机会矩阵、DOT 生成语法表/预检试点与 `--check` 门禁落地（G-T2I-13 关闭）。
 
