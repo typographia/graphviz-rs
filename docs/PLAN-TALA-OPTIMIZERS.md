@@ -1,6 +1,6 @@
 # TALA 剩余优化器移植计划
 
-Status: P1 (81c0b1a, placement annealing/compaction) and P2 (36cc5c7, geometry polish: gap normalization, parallel bands, symmetry probe, equidistance, axis alignment, snap; multi-edge port spreading with SideEdgeSpacing=40 and MinPortClearance=20) done, merged to master.
+Status: P1 (81c0b1a, placement annealing/compaction), P2 (36cc5c7, geometry polish: gap normalization, parallel bands, symmetry probe, equidistance, axis alignment, snap; multi-edge port spreading with SideEdgeSpacing=40 and MinPortClearance=20), and P3 (c38e02a, weakly connected component shelf bin packing with IdealGapSize=150/ContainerPadding=60, rescale, gated swap/transpose cleanup) done, merged to master.
 
 Current state: crate graphviz-rs has engine tala (feature layout-tala) aligned with d2 TALA plain-graph core (seed parsing/selection/scoring, layered ordering/placement, grid Dijkstra orthogonal routing, label centers). Reference: d2 clone 3c8f51c at /home/nzinfo/gv-rs-work/ref/d2/d2layouts/d2talalayout, analysis at /home/nzinfo/gv-rs-work/tala-analysis/spec.md, fixtures chain/diamond/right_branch/fork_skip.
 
