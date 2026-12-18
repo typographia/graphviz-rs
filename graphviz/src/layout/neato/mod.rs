@@ -6,6 +6,8 @@ pub mod compute_hierarchy;
 pub mod constrained_majorization;
 pub mod constrained_majorization_ipsep;
 pub mod constraint;
+#[cfg(feature = "layout-elk-layered")]
+pub mod elk_layered;
 pub mod elk_pack;
 pub mod embed;
 pub mod engine;

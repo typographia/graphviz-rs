@@ -6,6 +6,8 @@ use crate::common::strconv::c_strtol;
 use crate::layout::neato::adjust::{
     AdjustAttrs, AdjustData, AdjustMode, AdjustNode, DFLT_MARGIN, graph_adjust_mode, sep_factor,
 };
+#[cfg(feature = "layout-elk-layered")]
+use crate::layout::neato::elk_layered;
 use crate::layout::neato::elk_pack;
 #[cfg(feature = "layout-fm3")]
 use crate::layout::neato::fm3;
@@ -27,13 +29,14 @@ use crate::layout::neato::sequence;
 #[cfg(feature = "layout-sequence2")]
 use crate::layout::neato::sequence2;
 use crate::layout::neato::state::{
-    self, InitKind, MODE_D2_PORTS, MODE_ELK_BOX, MODE_ELK_FIXED, MODE_ELK_FORCE, MODE_ELK_MRTREE,
-    MODE_ELK_RADIAL, MODE_ELK_RANDOM, MODE_ELK_RECTANGLE_PACKING, MODE_ELK_SPORE_COMPACTION,
-    MODE_ELK_SPORE_OVERLAP, MODE_FM3, MODE_FORCEATLAS2, MODE_GRID, MODE_HIER, MODE_IPSEP, MODE_KK,
-    MODE_LINLOG, MODE_MAJOR, MODE_MAXENT_STRESS, MODE_NEAR, MODE_PIVOT_MDS, MODE_RADIAL_TREE,
-    MODE_SEQUENCE, MODE_SEQUENCE2, MODE_SGD, MODE_STRIP_TREEMAP, MODE_TALA, MODE_TREE,
-    MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope, graph_name,
-    is_fixed, make_graph_data_scoped, scan_graph_mode_scoped, scope_graph_display_name,
+    self, InitKind, MODE_D2_PORTS, MODE_ELK_BOX, MODE_ELK_FIXED, MODE_ELK_FORCE, MODE_ELK_LAYERED,
+    MODE_ELK_MRTREE, MODE_ELK_RADIAL, MODE_ELK_RANDOM, MODE_ELK_RECTANGLE_PACKING,
+    MODE_ELK_SPORE_COMPACTION, MODE_ELK_SPORE_OVERLAP, MODE_FM3, MODE_FORCEATLAS2, MODE_GRID,
+    MODE_HIER, MODE_IPSEP, MODE_KK, MODE_LINLOG, MODE_MAJOR, MODE_MAXENT_STRESS, MODE_NEAR,
+    MODE_PIVOT_MDS, MODE_RADIAL_TREE, MODE_SEQUENCE, MODE_SEQUENCE2, MODE_SGD, MODE_STRIP_TREEMAP,
+    MODE_TALA, MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState,
+    Scope, graph_name, is_fixed, make_graph_data_scoped, scan_graph_mode_scoped,
+    scope_graph_display_name,
 };
 use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization_kd_mkernel};
 #[cfg(feature = "layout-treemap-extra")]
@@ -267,6 +270,42 @@ pub(crate) fn tala_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layo
     }
     tala::publish_tala_geometry(g);
     Ok(())
+}
+/// ELK Layered engine (elkjs 0.12.0 semantics): independent five-phase
+/// layered pipeline with ELK options and port constraints.
+#[cfg(feature = "layout-elk-layered")]
+pub(crate) fn elk_layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let ends: Vec<(String, String)> = g
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(ei, _)| {
+            (
+                g.edge_attr(&[], ei, "tailport").unwrap_or("").to_string(),
+                g.edge_attr(&[], ei, "headport").unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    for ei in 0..g.edges.len() {
+        g.set_edge_attr(&[], ei, "tailport", "");
+        g.set_edge_attr(&[], ei, "headport", "");
+    }
+    elk_layered::set_port_ends(ends.clone());
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(MODE_ELK_LAYERED),
+        Some("true"),
+        false,
+    );
+    streams.store();
+    for (ei, (t, h)) in ends.into_iter().enumerate() {
+        g.set_edge_attr(&[], ei, "tailport", &t);
+        g.set_edge_attr(&[], ei, "headport", &h);
+    }
+    r
 }
 /// d2 port-aware layout/routing engine (d2ports + talapaint helpers):
 /// computes complete geometry and supplies splines/labels itself.
@@ -514,6 +553,7 @@ fn neato_layout_inner(
                     | MODE_SEQUENCE
                     | MODE_SEQUENCE2
                     | MODE_TALA
+                    | MODE_ELK_LAYERED
                     | MODE_D2_PORTS
                     | MODE_NEAR
                     | MODE_ELK_MRTREE
@@ -889,6 +929,7 @@ pub(crate) fn neato_layout_component(
             | MODE_SEQUENCE
             | MODE_SEQUENCE2
             | MODE_TALA
+            | MODE_ELK_LAYERED
             | MODE_D2_PORTS
             | MODE_NEAR
             | MODE_ELK_RADIAL
@@ -921,6 +962,7 @@ pub(crate) fn neato_layout_component(
                     | MODE_SEQUENCE
                     | MODE_SEQUENCE2
                     | MODE_TALA
+                    | MODE_ELK_LAYERED
                     | MODE_D2_PORTS
                     | MODE_NEAR
                     | MODE_ELK_RADIAL
@@ -978,6 +1020,8 @@ pub(crate) fn neato_layout_component(
         MODE_SEQUENCE2 => sequence2::sequence2_solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-tala")]
         MODE_TALA => tala::tala_solve(g, tables, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-elk-layered")]
+        MODE_ELK_LAYERED => elk_layered::solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-d2-ports")]
         MODE_D2_PORTS => ports::d2_ports_solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-near")]
