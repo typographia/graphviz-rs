@@ -21,6 +21,7 @@ pub mod layout_bridge;
 pub mod model;
 pub mod pipeline;
 pub mod schema_gen;
+pub mod svg;
 pub mod text;
 pub mod verify;
 
@@ -37,6 +38,7 @@ pub use pipeline::{
     LoweringRuleRegistry, PipelineBuild, PipelineBuilder, PipelineError, PipelineOptions,
     PipelineStage, Provenance, StageCallback,
 };
+pub use svg::{SvgRenderError, render_svg, render_svg_str};
 pub use text::{parse_generic, print_generic, semantic_hash};
 pub use verify::{VerifyError, verify_module};
 
