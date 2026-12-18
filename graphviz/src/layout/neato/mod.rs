@@ -21,6 +21,8 @@ pub(crate) mod multispline;
 pub mod opt_arrangement;
 pub mod overlap;
 pub mod poly;
+#[cfg(feature = "layout-d2-ports")]
+pub(crate) mod ports;
 pub mod postproc;
 pub mod quad_prog_solve;
 pub mod quad_prog_vpsc;
@@ -37,6 +39,8 @@ pub mod state;
 pub mod stress;
 #[cfg(feature = "layout-tala")]
 pub(crate) mod tala;
+#[cfg(any(feature = "layout-d2-ports", feature = "layout-tala"))]
+pub(crate) mod talapaint;
 pub mod tree;
 pub mod voronoi;
 pub mod vpsc;

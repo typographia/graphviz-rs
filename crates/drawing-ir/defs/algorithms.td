@@ -309,3 +309,14 @@ def Sequence2Algorithm : Algorithm<"sequence2", "sequence", [],
     "layout-sequence2", 1> {
   let summary = "extended sequence diagram layout (d2 d2sequence2): concurrent/in-flight messages, intervals, inward lanes, lifetimes, overtaking, captions, slanted edges, shared rows and width fitting";
 }
+def D2PortsAlgorithm : Algorithm<"d2.ports", "ports", [],
+    [(opt "direction", "str", "down"),
+     (opt "spacing", "f64", "60.0"),
+     (opt "paint", "str", "off"),
+     (opt "cycle_radius", "f64", "120.0"),
+     (opt "branch_gap", "f64", "28.0")],
+    ["ports", "clusters", "edge_labels"],
+    ["ports", "ortho_routing", "visibility_routing", "label_placement"],
+    "layout-d2-ports", 1> {
+  let summary = "d2 port-aware layout/routing engine: named ports on node sides (PAVA placement), branch alignment, cycle rings, visibility-grid orthogonal routing, port-adjacent labels, optional talapaint visibility";
+}
