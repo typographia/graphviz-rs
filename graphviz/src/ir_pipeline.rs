@@ -31,6 +31,22 @@
 //! Text IR + LayoutIR therefore restores 'Graph::layout' exactly and yields
 //! byte-identical SVG to parse_dot + gvc::layout + render_svg.
 //!
+//! ## Render backends
+//!
+//! [`DotIrOptions::render_backend`] selects the final SVG stage:
+//! [`SvgRenderBackend::RichParity`] (default, byte-identical Graphviz rich
+//! SVG) or [`SvgRenderBackend::DrawIr`] (renders the verified draw.scene via
+//! `drawing_ir::render_svg_str`).  The DrawIR backend deliberately differs in
+//! formatting: no XML DOCTYPE/comment or Graphviz page transform, DrawIR
+//! classes/sanitized ids, layout-space coordinates emitted directly (the rich
+//! backend applies the page y-flip/margin transform), DrawIR default text
+//! anchors/fonts (the materialized raw labels are not Graphviz-escaped), and
+//! structured render errors for Graphviz-only shape tokens outside the DrawIR
+//! geometry vocabulary (text-only shapes skip the outline; record shapes are
+//! approximated by their outer rect/roundrect).  Both backends share the same
+//! verified IR artifacts; byte parity is only asserted for the default rich
+//! parity backend.
+//!
 //! All errors are typed values (IrPipelineError); the module never panics
 //! on malformed DOT, unknown engines/options or malformed artifacts.
 
@@ -167,6 +183,50 @@ fn invalid_ir(message: impl Into<String>) -> IrPipelineError {
     }
 }
 
+/// SVG renderer used for the final pipeline stage.
+///
+/// Both backends consume the verified DrawIR/SceneIR materialized by the
+/// pipeline and produce valid standalone SVG; neither bypasses the IR.
+///
+/// - [`SvgRenderBackend::RichParity`] (default) reconstructs the Graphviz
+///   rich page model and emits the byte-compatible Graphviz 16.1.3 SVG
+///   output (XML declaration, DOCTYPE, Graphviz comment, page transform,
+///   centered text anchors, Graphviz colors/ids).
+/// - [`SvgRenderBackend::DrawIr`] renders `draw.scene`/`draw.page` directly
+///   through `drawing_ir::render_svg_str` (zero-dependency shared renderer).
+///   Formatting differs from rich parity deliberately: no Graphviz XML
+///   prologue or page transform, DrawIR class and sanitized id markup,
+///   default left-aligned text anchors (the materialized DrawIR text ops do
+///   not carry Graphviz text-anchor metrics), and DrawIR style normalization.
+///   Geometry/text content comes from the same LayoutIR / DrawIR artifacts;
+///   byte parity is not claimed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SvgRenderBackend {
+    /// Byte-compatible Graphviz rich SVG backend (default).
+    #[default]
+    RichParity,
+    /// Shared zero-dependency DrawIR/SceneIR -> SVG renderer.
+    DrawIr,
+}
+
+impl SvgRenderBackend {
+    /// Stable backend name used in pipeline artifact metadata.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SvgRenderBackend::RichParity => "rich-parity",
+            SvgRenderBackend::DrawIr => "draw-ir",
+        }
+    }
+
+    /// Render stage implementation name recorded in pipeline.document.
+    pub fn render_stage(self) -> &'static str {
+        match self {
+            SvgRenderBackend::RichParity => "graphviz-rich-svg",
+            SvgRenderBackend::DrawIr => "drawing-ir-svg",
+        }
+    }
+}
+
 /// Options for the DOT IR pipeline driver.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DotIrOptions {
@@ -176,6 +236,8 @@ pub struct DotIrOptions {
     pub subgraph_layouts: bool,
     /// Render inline SVG (no XML declaration/DOCTYPE) when true.
     pub inline_svg: bool,
+    /// Final SVG backend (default rich parity preserves the byte baseline).
+    pub render_backend: SvgRenderBackend,
     /// Options recorded on the pipeline layout stage and validated against the
     /// engine's declared option table.
     pub layout_options: LayoutOptions,
@@ -187,6 +249,7 @@ impl Default for DotIrOptions {
             engine: "dot".to_string(),
             subgraph_layouts: false,
             inline_svg: false,
+            render_backend: SvgRenderBackend::RichParity,
             layout_options: LayoutOptions::new(),
         }
     }
@@ -207,6 +270,11 @@ impl DotIrOptions {
 
     pub fn with_inline_svg(mut self, inline: bool) -> Self {
         self.inline_svg = inline;
+        self
+    }
+
+    pub fn with_render_backend(mut self, backend: SvgRenderBackend) -> Self {
+        self.render_backend = backend;
         self
     }
 
@@ -374,22 +442,61 @@ pub fn render_dot_via_ir_with_options(
     options: &DotIrOptions,
 ) -> Result<DotIrRender, IrPipelineError> {
     let artifacts = run_pipeline_impl(source, options, None, true)?;
-    let svg = render_from_artifacts(&artifacts, options.inline_svg)?;
+    let svg =
+        render_from_artifacts_with_backend(&artifacts, options.inline_svg, options.render_backend)?;
     Ok(DotIrRender { svg, artifacts })
 }
 
-/// Render SVG from already computed pipeline artifacts by reconstructing the
-/// cgraph Graph from the verified Text IR + LayoutIR.
+/// Render SVG from already computed pipeline artifacts using the default
+/// rich parity backend (byte-compatible with Graphviz 16.1.3).
 pub fn render_from_artifacts(
     artifacts: &DotPipelineArtifacts,
     inline_svg: bool,
 ) -> Result<String, IrPipelineError> {
-    let graph = reconstruct_graph(&artifacts.text_module, &artifacts.layout_module)?;
-    let mut bytes = Vec::new();
-    render_svg(&graph, &mut bytes, inline_svg)?;
-    String::from_utf8(bytes).map_err(|err| IrPipelineError::Render {
-        message: format!("SVG output is not valid UTF-8: {err}"),
-    })
+    render_from_artifacts_with_backend(artifacts, inline_svg, SvgRenderBackend::RichParity)
+}
+
+/// Render SVG from already computed pipeline artifacts with an explicit
+/// backend.  Both backends consume the materialized DrawIR/SceneIR artifacts;
+/// the rich parity backend reconstructs the cgraph Graph from the verified
+/// Text IR + LayoutIR, while the DrawIR backend serializes draw.scene directly
+/// through `drawing_ir::render_svg_str`.
+pub fn render_from_artifacts_with_backend(
+    artifacts: &DotPipelineArtifacts,
+    inline_svg: bool,
+    backend: SvgRenderBackend,
+) -> Result<String, IrPipelineError> {
+    match backend {
+        SvgRenderBackend::RichParity => {
+            let graph = reconstruct_graph(&artifacts.text_module, &artifacts.layout_module)?;
+            let mut bytes = Vec::new();
+            render_svg(&graph, &mut bytes, inline_svg)?;
+            String::from_utf8(bytes).map_err(|err| IrPipelineError::Render {
+                message: format!("SVG output is not valid UTF-8: {err}"),
+            })
+        }
+        SvgRenderBackend::DrawIr => render_drawir_module(&artifacts.draw_module, inline_svg),
+    }
+}
+
+/// Render a verified DrawIR/SceneIR module through the shared zero-dependency
+/// SVG renderer.  This is the same path used by non-DOT frontends in the
+/// unified text2ir facade.
+pub fn render_drawir_module(
+    draw_module: &Module,
+    inline_svg: bool,
+) -> Result<String, IrPipelineError> {
+    verify_stage(draw_module)?;
+    let mut svg =
+        drawing_ir::render_svg_str(draw_module).map_err(|err| IrPipelineError::Render {
+            message: format!("DrawIR SVG renderer failed: {err}"),
+        })?;
+    if inline_svg
+        && let Some(rest) = svg.strip_prefix("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    {
+        svg = rest.to_string();
+    }
+    Ok(svg)
 }
 
 /// Reconstruct the cgraph Graph from a DOT Drawing IR module and a LayoutIR
@@ -468,7 +575,7 @@ fn run_pipeline_impl(
         .materialize()?;
     if record_render {
         builder = builder.render(
-            "graphviz-rich-svg",
+            options.render_backend.render_stage(),
             "svg",
             Some(FidelityLevel::NativeStable),
         )?;
@@ -1155,40 +1262,51 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
         let shape = node.attrs.get("shape").unwrap_or("ellipse");
         let fillcolor = node.attrs.get("fillcolor");
         let style = node.attrs.get("style");
-        let mut geometry = BTreeMap::new();
-        geometry.insert("x".to_string(), Attr::float(x));
-        geometry.insert("y".to_string(), Attr::float(y));
-        geometry.insert("width".to_string(), Attr::float(width));
-        geometry.insert("height".to_string(), Attr::float(height));
-        geometry.insert("shape".to_string(), Attr::str(shape));
-        if let Some(color) = fillcolor {
-            geometry.insert("fillcolor".to_string(), Attr::str(color));
-        }
-        if let Some(style) = style {
-            geometry.insert("style".to_string(), Attr::str(style));
-        }
-        let mut meta = BTreeMap::new();
-        meta.insert("semantic_role".to_string(), Attr::str("node"));
-        meta.insert("element_id".to_string(), Attr::str(diagram_id.clone()));
-        if let Some(tooltip) = node.attrs.get("tooltip") {
-            meta.insert("tooltip".to_string(), Attr::str(tooltip));
-        }
-        let default_fill = if matches!(shape, "plaintext" | "none" | "plain") {
-            "none"
-        } else {
-            "#ffffff"
+        let shape_lower = shape.to_ascii_lowercase();
+        let draw_shape = match shape_lower.as_str() {
+            // Graphviz text-only shapes have no DrawIR outline primitive.
+            "plaintext" | "none" | "plain" => None,
+            // Record shapes are approximated by their outer box in DrawIR.
+            "record" => Some("rect"),
+            "mrecord" => Some("roundrect"),
+            _ => Some(shape),
         };
-        let op = Operation::new("draw.shape")
-            .with_attr("id", Attr::str(format!("node-shape:{diagram_id}")))
-            .with_attr("geometry", Attr::Dict(geometry))
-            .with_attr("fill", style_fill(fillcolor, default_fill))
-            .with_attr(
-                "stroke",
-                style_stroke(node.attrs.get("color"), None, "#000000"),
-            )
-            .with_attr("metadata", Attr::Dict(meta))
-            .with_result(alloc(), Type::new("draw.shape"));
-        primitives.push(op);
+        if let Some(draw_shape) = draw_shape {
+            let mut geometry = BTreeMap::new();
+            geometry.insert("x".to_string(), Attr::float(x));
+            geometry.insert("y".to_string(), Attr::float(y));
+            geometry.insert("width".to_string(), Attr::float(width));
+            geometry.insert("height".to_string(), Attr::float(height));
+            geometry.insert("shape".to_string(), Attr::str(draw_shape));
+            if let Some(color) = fillcolor {
+                geometry.insert("fillcolor".to_string(), Attr::str(color));
+            }
+            if let Some(style) = style {
+                geometry.insert("style".to_string(), Attr::str(style));
+            }
+            let mut meta = BTreeMap::new();
+            meta.insert("semantic_role".to_string(), Attr::str("node"));
+            meta.insert("element_id".to_string(), Attr::str(diagram_id.clone()));
+            if let Some(tooltip) = node.attrs.get("tooltip") {
+                meta.insert("tooltip".to_string(), Attr::str(tooltip));
+            }
+            let default_fill = if matches!(shape, "plaintext" | "none" | "plain") {
+                "none"
+            } else {
+                "#ffffff"
+            };
+            let op = Operation::new("draw.shape")
+                .with_attr("id", Attr::str(format!("node-shape:{diagram_id}")))
+                .with_attr("geometry", Attr::Dict(geometry))
+                .with_attr("fill", style_fill(fillcolor, default_fill))
+                .with_attr(
+                    "stroke",
+                    style_stroke(node.attrs.get("color"), None, "#000000"),
+                )
+                .with_attr("metadata", Attr::Dict(meta))
+                .with_result(alloc(), Type::new("draw.shape"));
+            primitives.push(op);
+        }
 
         let label = node.attrs.get("label").unwrap_or(node.name.as_str());
         if !label.is_empty() && !matches!(shape, "none" | "plain") {

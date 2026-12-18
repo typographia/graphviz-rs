@@ -28,6 +28,8 @@ pub mod layout;
 pub(crate) mod plugins;
 pub mod render;
 pub mod rich;
+pub mod text2ir;
+pub use text2ir::{Text2IrError, Text2IrOptions, parse_text, render_text};
 pub const VERSION: &str = "16.1.3";
 pub const BUILD_DATE: &str = "20261206.1658";
 /// Options declared when constructing a [`Graphviz`] instance.

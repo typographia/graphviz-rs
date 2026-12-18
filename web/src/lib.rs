@@ -5,6 +5,74 @@ use wasm_bindgen::prelude::*;
 pub fn version() -> String {
     graphviz::VERSION.to_string()
 }
+/// JSON string escaping for the wasm text2ir facade (deterministic, no
+/// external serializer dependency).
+fn json_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if (ch as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", ch as u32);
+            }
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+fn render_text_json(
+    frontend: &str,
+    source: &str,
+    options: &graphviz::text2ir::Text2IrOptions,
+) -> String {
+    let mut out = String::new();
+    match graphviz::text2ir::render_text(frontend, source, options) {
+        Ok(rendered) => {
+            out.push_str("{\"ok\":true,\"svg\":");
+            out.push_str(&json_escape(&rendered.svg));
+            out.push_str(",\"frontend\":");
+            out.push_str(&json_escape(&rendered.frontend));
+            out.push('}');
+        }
+        Err(err) => {
+            let (line, column) = err
+                .span
+                .as_ref()
+                .map(|span| (span.line, span.column))
+                .unwrap_or((0, 0));
+            out.push_str("{\"ok\":false,\"error\":{\"frontend\":");
+            out.push_str(&json_escape(&err.frontend));
+            out.push_str(",\"message\":");
+            out.push_str(&json_escape(&err.message));
+            let _ = write!(out, ",\"line\":{line},\"column\":{column},\"code\":");
+            out.push_str(&json_escape(err.code));
+            out.push_str("}}");
+        }
+    }
+    out
+}
+/// Render text source with a named frontend through the unified text2ir
+/// facade, returning deterministic JSON:
+/// `{"ok":true,"svg":"...","frontend":"dot"}` or
+/// `{"ok":false,"error":{"frontend":"...","message":"...","line":N,"column":N,"code":"..."}}`.
+/// Supports Markdown code fences and frontend aliases.
+pub fn native_render_text(frontend: &str, source: &str) -> String {
+    render_text_json(
+        frontend,
+        source,
+        &graphviz::text2ir::Text2IrOptions::default(),
+    )
+}
+#[wasm_bindgen]
+pub fn render_text(frontend: &str, source: &str) -> String {
+    native_render_text(frontend, source)
+}
 fn parse_format(format: &str) -> Option<(graphviz::gvc::Engine, graphviz::gvc::Format)> {
     use graphviz::gvc::{Engine, Format};
     match format {
@@ -139,7 +207,10 @@ impl Graphviz {
 }
 #[cfg(test)]
 mod tests {
-    use super::{Graphviz, native_convert, native_convert_with_options};
+    use super::{
+        Graphviz, json_escape, native_convert, native_convert_with_options, native_render_text,
+        render_text_json,
+    };
     const TRIANGLE: &str = "digraph{a [pos=\"0,0\"] b [pos=\"100,100\"] a -> b}";
     #[test]
     fn canon_matches_the_cli_contract() {
@@ -230,5 +301,78 @@ mod tests {
         ] {
             assert!(native_convert("digraph{}", format).is_ok(), "{format}");
         }
+    }
+    #[test]
+    fn render_text_returns_success_json_with_dot_default() {
+        let out = native_render_text("dot", "digraph G { a -> b }");
+        assert!(out.starts_with("{\"ok\":true,\"svg\":\"<?xml "), "{out}");
+        assert!(
+            out.contains("\\n<svg ") || out.contains("\\n<!DOCTYPE"),
+            "{out}"
+        );
+        assert!(out.contains("<svg"), "{out}");
+        assert!(out.ends_with(",\"frontend\":\"dot\"}"), "{out}");
+        assert!(!out.contains('\n'), "JSON must escape SVG newlines: {out}");
+
+        // Markdown fence + alias normalization resolves to the same output.
+        let fenced = native_render_text("dot", "```gv\ndigraph G { a -> b }\n```");
+        assert_eq!(fenced, out);
+        let alias = native_render_text("graphviz", "digraph G { a -> b }");
+        assert_eq!(alias, out);
+        // Auto frontend with fence info works as well.
+        let auto = native_render_text("", "```dot\ndigraph G { a -> b }\n```");
+        assert_eq!(auto, out);
+    }
+
+    #[test]
+    fn render_text_json_escape_is_minimal_and_deterministic() {
+        assert_eq!(json_escape("a\"b\\c\n\t\u{1}"), r#""a\"b\\c\n\t\u0001""#);
+    }
+
+    #[test]
+    fn render_text_error_json_has_structured_fields() {
+        let unknown = native_render_text("nope", "digraph {}");
+        assert!(
+            unknown.starts_with("{\"ok\":false,\"error\":{\"frontend\":\"nope\",\"message\":"),
+            "{unknown}"
+        );
+        assert!(
+            unknown.contains("\"line\":0,\"column\":0,\"code\":\"unknown_frontend\""),
+            "{unknown}"
+        );
+        assert!(unknown.ends_with("}}"), "{unknown}");
+
+        let reserved = native_render_text("puml", "whatever");
+        assert!(reserved.contains("\"frontend\":\"plantuml\""), "{reserved}");
+        assert!(
+            reserved.contains("\"code\":\"unsupported_frontend\""),
+            "{reserved}"
+        );
+        assert!(reserved.contains("\"line\":0,\"column\":0"), "{reserved}");
+
+        let malformed = native_render_text("dot", "digraph { a -> }");
+        assert!(malformed.contains("\"frontend\":\"dot\""), "{malformed}");
+        assert!(
+            malformed.contains("\"code\":\"parse_error\""),
+            "{malformed}"
+        );
+        assert!(
+            !malformed.contains("\"line\":0,\"column\":0"),
+            "{malformed}"
+        );
+        assert!(malformed.contains("\"line\":"), "{malformed}");
+    }
+
+    #[test]
+    fn render_text_drawir_backend_route_json() {
+        let options = graphviz::text2ir::Text2IrOptions::default()
+            .with_render_backend(graphviz::ir_pipeline::SvgRenderBackend::DrawIr);
+        let out = render_text_json("dot", "digraph G { a -> b }", &options);
+        assert!(out.starts_with("{\"ok\":true,\"svg\":"), "{out}");
+        assert!(out.contains("class=\\\"draw-scene\\\""), "{out}");
+        assert!(out.contains("class=\\\"draw-shape\\\""), "{out}");
+        assert!(out.ends_with(",\"frontend\":\"dot\"}"), "{out}");
+        let rich = native_render_text("dot", "digraph G { a -> b }");
+        assert_ne!(out, rich);
     }
 }

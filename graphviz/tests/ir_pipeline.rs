@@ -8,10 +8,10 @@ use graphviz::cgraph::model::Graph;
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::gvc::{self, Engine};
 use graphviz::ir_pipeline::{
-    DOT_FRONTEND, DotIrOptions, IrPipelineError, META_LAYOUT_STATE, layout_dot_via_ir,
-    reconstruct_graph, render_dot_via_ir, render_dot_via_ir_with_artifacts,
-    render_dot_via_ir_with_options, run_dot_pipeline, run_dot_pipeline_with_callback,
-    run_dot_pipeline_with_options,
+    DOT_FRONTEND, DotIrOptions, IrPipelineError, META_LAYOUT_STATE, SvgRenderBackend,
+    layout_dot_via_ir, reconstruct_graph, render_dot_via_ir, render_dot_via_ir_with_artifacts,
+    render_dot_via_ir_with_options, render_from_artifacts, render_from_artifacts_with_backend,
+    run_dot_pipeline, run_dot_pipeline_with_callback, run_dot_pipeline_with_options,
 };
 use graphviz::render::svg::render_svg;
 use std::cell::RefCell;
@@ -587,4 +587,198 @@ fn malformed_layout_ir_is_rejected() {
         Err(err) => err,
     };
     assert!(matches!(err, IrPipelineError::InvalidIr { .. }), "{err:?}");
+}
+
+#[test]
+fn default_render_backend_is_rich_parity_and_byte_identical() {
+    let options = DotIrOptions::new("dot");
+    assert_eq!(options.render_backend, SvgRenderBackend::RichParity);
+    assert_eq!(SvgRenderBackend::default(), SvgRenderBackend::RichParity);
+    assert_eq!(SvgRenderBackend::RichParity.as_str(), "rich-parity");
+    assert_eq!(SvgRenderBackend::DrawIr.as_str(), "draw-ir");
+    assert_eq!(
+        SvgRenderBackend::RichParity.render_stage(),
+        "graphviz-rich-svg"
+    );
+    assert_eq!(SvgRenderBackend::DrawIr.render_stage(), "drawing-ir-svg");
+
+    let baseline = existing_render(MINIMAL, Engine::Dot, false, false);
+    let via_default = render_dot_via_ir_with_options(MINIMAL, &options).expect("default backend");
+    assert_eq!(via_default.svg, baseline);
+    assert_eq!(via_default.svg, render_dot_via_ir(MINIMAL, "dot").unwrap());
+    let explicit_rich = render_dot_via_ir_with_options(
+        MINIMAL,
+        &DotIrOptions::new("dot").with_render_backend(SvgRenderBackend::RichParity),
+    )
+    .expect("explicit rich");
+    assert_eq!(explicit_rich.svg, baseline);
+    assert_eq!(
+        render_from_artifacts(&via_default.artifacts, false).unwrap(),
+        baseline
+    );
+    assert_eq!(
+        render_from_artifacts_with_backend(
+            &via_default.artifacts,
+            false,
+            SvgRenderBackend::RichParity
+        )
+        .unwrap(),
+        baseline
+    );
+    // Rich pipeline metadata keeps the historical render stage name.
+    let ops = ops_named(&via_default.artifacts.pipeline_module, "pipeline.render");
+    assert_eq!(ops.len(), 1);
+    assert!(print_generic(&via_default.artifacts.pipeline_module).contains("graphviz-rich-svg"));
+}
+
+#[test]
+fn drawir_backend_renders_valid_svg_for_dot_flows() {
+    let options = DotIrOptions::new("dot").with_render_backend(SvgRenderBackend::DrawIr);
+    for (name, source) in [
+        ("minimal", MINIMAL),
+        ("diamond", DIAMOND),
+        ("labels", LABELS),
+        ("ports", PORTS),
+        ("clusters", CLUSTERS),
+        ("ranks", RANKS),
+        ("attrs", ATTRS),
+    ] {
+        let rich = render_dot_via_ir_with_options(source, &DotIrOptions::new("dot"))
+            .unwrap_or_else(|err| panic!("{name} rich: {err}"));
+        let draw = render_dot_via_ir_with_options(source, &options)
+            .unwrap_or_else(|err| panic!("{name} drawir: {err}"));
+        verify_module(&draw.artifacts.draw_module).expect("draw verifies");
+        assert!(
+            draw.svg
+                .starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg "),
+            "{name}: unexpected svg prologue: {}",
+            &draw.svg[..draw.svg.len().min(120)]
+        );
+        assert!(draw.svg.contains("class=\"draw-scene\""), "{name}");
+        assert!(draw.svg.contains("class=\"draw-page\""), "{name}");
+        assert!(draw.svg.contains("class=\"draw-shape\""), "{name}");
+        assert!(draw.svg.contains("class=\"draw-path\""), "{name}");
+        assert!(
+            !draw.svg.contains("NaN") && !draw.svg.contains("inf"),
+            "{name}"
+        );
+        assert!(draw.svg.trim_end().ends_with("</svg>"), "{name}");
+        assert_ne!(
+            draw.svg, rich.svg,
+            "{name}: backends are not byte-identical"
+        );
+        assert_eq!(
+            print_generic(&draw.artifacts.draw_module),
+            print_generic(&rich.artifacts.draw_module),
+            "{name}: DrawIR artifacts are shared"
+        );
+        assert_eq!(
+            render_from_artifacts_with_backend(&rich.artifacts, false, SvgRenderBackend::DrawIr)
+                .expect("render artifacts"),
+            draw.svg,
+            "{name}: artifact render matches pipeline"
+        );
+        assert_eq!(
+            render_dot_via_ir_with_options(source, &options)
+                .expect("repeat")
+                .svg,
+            draw.svg,
+            "{name}: deterministic"
+        );
+    }
+
+    let draw_pipeline = print_generic(
+        &render_dot_via_ir_with_options(MINIMAL, &options)
+            .expect("drawir")
+            .artifacts
+            .pipeline_module,
+    );
+    assert!(
+        draw_pipeline.contains("drawing-ir-svg"),
+        "DrawIR render stage metadata: {draw_pipeline}"
+    );
+    assert!(
+        !draw_pipeline.contains("graphviz-rich-svg"),
+        "DrawIR render stage must not be labeled rich parity"
+    );
+
+    // Inline mode strips the XML declaration for the DrawIR backend too.
+    let inline = render_dot_via_ir_with_options(MINIMAL, &options.clone().with_inline_svg(true))
+        .expect("inline drawir");
+    assert!(
+        inline.svg.starts_with("<svg "),
+        "{}",
+        &inline.svg[..40.min(inline.svg.len())]
+    );
+}
+
+fn svg_ellipse_attr(svg: &str, attr: &str) -> Vec<f64> {
+    let needle = format!("{attr}=\"");
+    let mut values = Vec::new();
+    for chunk in svg.split("<ellipse").skip(1) {
+        let tag = chunk.split("/>").next().unwrap_or(chunk);
+        if let Some(pos) = tag.find(&needle) {
+            let rest = &tag[pos + needle.len()..];
+            let raw = rest.split('"').next().unwrap_or("");
+            if let Ok(value) = raw.trim().parse::<f64>() {
+                values.push(value);
+            }
+        }
+    }
+    values
+}
+
+#[test]
+fn drawir_backend_geometry_and_text_diff_diagnostics() {
+    let rich = render_dot_via_ir_with_options(MINIMAL, &DotIrOptions::new("dot")).expect("rich");
+    let draw = render_dot_via_ir_with_options(
+        MINIMAL,
+        &DotIrOptions::new("dot").with_render_backend(SvgRenderBackend::DrawIr),
+    )
+    .expect("drawir");
+
+    // Geometry content parity: the materialized DrawIR emits the same ellipse
+    // centers/radii in layout coordinates that the rich page transforms with
+    // its y-flip/margin transform (rich cy is the negated layout y).
+    let rich_cx = svg_ellipse_attr(&rich.svg, "cx");
+    let rich_cy = svg_ellipse_attr(&rich.svg, "cy");
+    let rich_rx = svg_ellipse_attr(&rich.svg, "rx");
+    let rich_ry = svg_ellipse_attr(&rich.svg, "ry");
+    let draw_cx = svg_ellipse_attr(&draw.svg, "cx");
+    let draw_cy = svg_ellipse_attr(&draw.svg, "cy");
+    let draw_rx = svg_ellipse_attr(&draw.svg, "rx");
+    let draw_ry = svg_ellipse_attr(&draw.svg, "ry");
+    assert_eq!(rich_cx.len(), 2, "rich ellipses: {}", rich.svg);
+    assert_eq!(draw_cx.len(), rich_cx.len(), "draw ellipses: {}", draw.svg);
+    for i in 0..rich_cx.len() {
+        assert!((rich_cx[i] - draw_cx[i]).abs() < 1e-9, "cx[{i}]");
+        assert!(
+            (rich_cy[i] + draw_cy[i]).abs() < 1e-9,
+            "cy[{i}] rich {} draw {}",
+            rich_cy[i],
+            draw_cy[i]
+        );
+        assert!((rich_rx[i] - draw_rx[i]).abs() < 1e-9, "rx[{i}]");
+        assert!((rich_ry[i] - draw_ry[i]).abs() < 1e-9, "ry[{i}]");
+    }
+    assert!(
+        draw.svg.contains("edge-path"),
+        "draw backend emits edge path"
+    );
+    // Text content differences are explicit known gaps of the shared
+    // renderer/materialization:
+    // - rich expands attribute escapes (\N -> node name), sets anchor=middle
+    //   and baseline offsets; DrawIR keeps raw materialized label text.
+    assert!(rich.svg.contains("text-anchor=\"middle\""));
+    assert!(rich.svg.contains(">a</text>") && rich.svg.contains(">b</text>"));
+    assert!(!draw.svg.contains("text-anchor="));
+    assert!(draw.svg.contains(">\\N</text>"));
+    assert!(draw.svg.contains("class=\"draw-text\""));
+    // Formatting/id differences: rich emits DOCTYPE/comment/page transform
+    // and plain Graphviz ids; DrawIR emits namespaced DrawIR markup.
+    assert!(rich.svg.contains("<!DOCTYPE svg"));
+    assert!(rich.svg.contains("transform=\"scale(1 1)"));
+    assert!(!draw.svg.contains("<!DOCTYPE svg"));
+    assert!(!draw.svg.contains("transform=\"scale(1 1)"));
+    assert!(draw.svg.contains("id=\"node-shape_u3A_node_u3A_0\""));
 }
