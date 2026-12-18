@@ -4061,7 +4061,7 @@ fn emit_clusters_prims(
                     } else {
                         Paint::Str("none".into())
                     },
-                    ..style.clone()
+                    ..style
                 };
                 round_corners(
                     &mut children,
@@ -4081,7 +4081,7 @@ fn emit_clusters_prims(
                 } else {
                     Paint::Str("none".into())
                 },
-                ..style.clone()
+                ..style
             };
             let af = [ll, (ur.0, ll.1), ur, (ll.0, ur.1)];
             striped_box(&mut children, af, &d.stripes, &sstyle, false);
@@ -4095,7 +4095,7 @@ fn emit_clusters_prims(
                 pts: box_pts,
                 style: Style {
                     stroke: pen_paint(),
-                    ..style.clone()
+                    ..style
                 },
                 filled,
             });
@@ -7570,7 +7570,7 @@ fn emit_multicolor_edges(out: &mut Vec<Prim>, e: &EdgeRt, segs: &[ColorSeg], pen
                 }
             } else if left.abs() < 1e-5 {
                 out.push(Prim::Path {
-                    pts: right.clone(),
+                    pts: right,
                     style: Style::shape(e.colors.fill.clone(), paint, penwidth, e.style.pen()),
                     filled: false,
                 });
