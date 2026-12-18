@@ -1,0 +1,59 @@
+{
+  "id": "d2_ports_05_fan_bottom",
+  "family": "d2-ports",
+  "engine": "d2-ports",
+  "description": "d2ports fan_bottom",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "ports": "p:bottom"
+        }
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a:p",
+        "head": "b"
+      },
+      {
+        "tail": "a:p",
+        "head": "c"
+      },
+      {
+        "tail": "a:p",
+        "head": "d"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "direction: down\nvars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n  p: {shape: port {side: bottom}}\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"c\": {\n  width: 72\n  height: 36\n}\n\"d\": {\n  width: 72\n  height: 36\n}\na.p -> b\na.p -> c\na.p -> d\n"
+  },
+  "acyclic": true,
+  "orthogonal": true,
+  "schema": 1
+}

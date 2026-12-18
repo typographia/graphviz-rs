@@ -1,0 +1,51 @@
+{
+  "id": "elk-stress_02_triangle",
+  "family": "elk-stress",
+  "engine": "elk-stress",
+  "description": "ELK stress triangle",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "b",
+        "head": "c"
+      },
+      {
+        "tail": "c",
+        "head": "a"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "stress"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

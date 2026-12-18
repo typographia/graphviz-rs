@@ -1,0 +1,163 @@
+{
+  "fixture": "tala_09_labels",
+  "family": "tala",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "tala",
+  "nodes": {
+    "a": {
+      "x": 36,
+      "y": 23,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "y0": 5,
+      "x1": 72,
+      "y1": 41
+    },
+    "b": {
+      "x": 240,
+      "y": 23,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 204,
+      "y0": 5,
+      "x1": 276,
+      "y1": 41
+    },
+    "c": {
+      "x": 240,
+      "y": 79,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 204,
+      "y0": 61,
+      "x1": 276,
+      "y1": 97
+    },
+    "d": {
+      "x": 445,
+      "y": 23,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 409,
+      "y0": 5,
+      "x1": 481,
+      "y1": 41
+    }
+  },
+  "edges": [
+    {
+      "id": "(a -> b)[0]",
+      "tail": "a",
+      "head": "b",
+      "label": {
+        "text": "request",
+        "x": 138,
+        "y": 8.5,
+        "width": 42,
+        "height": 17,
+        "position": "OUTSIDE_TOP_CENTER",
+        "has_position": true
+      },
+      "route": [
+        [
+          72,
+          23
+        ],
+        [
+          204,
+          23
+        ]
+      ]
+    },
+    {
+      "id": "(a -> c)[0]",
+      "tail": "a",
+      "head": "c",
+      "label": {
+        "text": "cache",
+        "x": 120,
+        "y": 64.5,
+        "width": 32,
+        "height": 17,
+        "position": "UNLOCKED_TOP",
+        "percentage": 0.5922330021858215,
+        "has_position": true
+      },
+      "route": [
+        [
+          36,
+          41
+        ],
+        [
+          36,
+          79
+        ],
+        [
+          204,
+          79
+        ]
+      ]
+    },
+    {
+      "id": "(b -> d)[0]",
+      "tail": "b",
+      "head": "d",
+      "label": {
+        "text": "commit",
+        "x": 342.5,
+        "y": 2.5,
+        "width": 43,
+        "height": 17,
+        "position": "OUTSIDE_TOP_CENTER",
+        "has_position": true
+      },
+      "route": [
+        [
+          276,
+          17
+        ],
+        [
+          409,
+          17
+        ]
+      ]
+    },
+    {
+      "id": "(c -> d)[0]",
+      "tail": "c",
+      "head": "d",
+      "label": {
+        "text": "reply",
+        "x": 323.5,
+        "y": 56.5,
+        "width": 27,
+        "height": 17,
+        "position": "OUTSIDE_TOP_CENTER",
+        "has_position": true
+      },
+      "route": [
+        [
+          276,
+          79
+        ],
+        [
+          343,
+          79
+        ],
+        [
+          343,
+          33
+        ],
+        [
+          409,
+          33
+        ]
+      ]
+    }
+  ]
+}

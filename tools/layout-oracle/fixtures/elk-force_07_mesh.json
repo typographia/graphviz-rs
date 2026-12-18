@@ -1,0 +1,82 @@
+{
+  "id": "elk-force_07_mesh",
+  "family": "elk-force",
+  "engine": "elk-force",
+  "description": "ELK force mesh",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "f",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "b",
+        "head": "c"
+      },
+      {
+        "tail": "a",
+        "head": "d"
+      },
+      {
+        "tail": "b",
+        "head": "e"
+      },
+      {
+        "tail": "c",
+        "head": "f"
+      },
+      {
+        "tail": "d",
+        "head": "e"
+      },
+      {
+        "tail": "e",
+        "head": "f"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "force"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

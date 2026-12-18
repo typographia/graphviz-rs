@@ -1,0 +1,58 @@
+{
+  "id": "elk_layered_05_cycle",
+  "family": "elk-layered",
+  "engine": "elk-layered",
+  "description": "ELK layered cycle (DOWN/ORTHOGONAL)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "elk.direction": "DOWN",
+      "elk.edgeRouting": "ORTHOGONAL"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "b",
+        "head": "c"
+      },
+      {
+        "tail": "c",
+        "head": "a"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "layered",
+      "elk.direction": "DOWN",
+      "elk.edgeRouting": "ORTHOGONAL",
+      "elk.spacing.nodeNode": 20,
+      "elk.layered.spacing.nodeNodeBetweenLayers": 20
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

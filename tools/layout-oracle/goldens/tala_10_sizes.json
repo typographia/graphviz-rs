@@ -1,0 +1,117 @@
+{
+  "fixture": "tala_10_sizes",
+  "family": "tala",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "tala",
+  "nodes": {
+    "hub": {
+      "x": 158,
+      "y": 27,
+      "width": 108,
+      "height": 54,
+      "kind": "rectangle",
+      "x0": 104,
+      "x1": 212,
+      "y1": 54
+    },
+    "x": {
+      "x": 36,
+      "y": 148,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "y0": 130,
+      "x1": 72,
+      "y1": 166
+    },
+    "y": {
+      "x": 158,
+      "y": 148,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 122,
+      "y0": 130,
+      "x1": 194,
+      "y1": 166
+    },
+    "z": {
+      "x": 280,
+      "y": 148,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 244,
+      "y0": 130,
+      "x1": 316,
+      "y1": 166
+    }
+  },
+  "edges": [
+    {
+      "id": "(hub -> x)[0]",
+      "tail": "hub",
+      "head": "x",
+      "label": null,
+      "route": [
+        [
+          158,
+          54
+        ],
+        [
+          158,
+          92
+        ],
+        [
+          36,
+          92
+        ],
+        [
+          36,
+          130
+        ]
+      ]
+    },
+    {
+      "id": "(hub -> y)[0]",
+      "tail": "hub",
+      "head": "y",
+      "label": null,
+      "route": [
+        [
+          158,
+          54
+        ],
+        [
+          158,
+          130
+        ]
+      ]
+    },
+    {
+      "id": "(hub -> z)[0]",
+      "tail": "hub",
+      "head": "z",
+      "label": null,
+      "route": [
+        [
+          158,
+          54
+        ],
+        [
+          158,
+          92
+        ],
+        [
+          280,
+          92
+        ],
+        [
+          280,
+          130
+        ]
+      ]
+    }
+  ]
+}

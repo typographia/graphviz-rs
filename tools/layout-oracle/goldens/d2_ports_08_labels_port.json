@@ -1,0 +1,56 @@
+{
+  "fixture": "d2_ports_08_labels_port",
+  "family": "d2-ports",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "d2-ports",
+  "nodes": {
+    "a": {
+      "x": 72,
+      "y": 56.5,
+      "width": 144,
+      "height": 113,
+      "kind": "rectangle",
+      "x1": 144,
+      "y1": 113
+    },
+    "b": {
+      "x": 281,
+      "y": 75,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 245,
+      "y0": 57,
+      "x1": 317,
+      "y1": 93
+    }
+  },
+  "edges": [
+    {
+      "id": "(a.p -> b)[0]",
+      "tail": "a.p",
+      "head": "b",
+      "label": {
+        "text": "msg",
+        "x": 197.5,
+        "y": 60.5,
+        "width": 23,
+        "height": 17,
+        "position": "UNLOCKED_TOP",
+        "percentage": 0.5,
+        "has_position": true
+      },
+      "route": [
+        [
+          149,
+          75
+        ],
+        [
+          245,
+          75
+        ]
+      ]
+    }
+  ]
+}

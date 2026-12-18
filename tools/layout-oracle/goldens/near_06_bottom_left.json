@@ -1,0 +1,57 @@
+{
+  "fixture": "near_06_bottom_left",
+  "family": "near",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "near",
+  "nodes": {
+    "a": {
+      "x": 36,
+      "y": 18,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x1": 72,
+      "y1": 36
+    },
+    "b": {
+      "x": 168,
+      "y": 18,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 132,
+      "x1": 204,
+      "y1": 36
+    },
+    "note": {
+      "x": -56,
+      "y": 74,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": -92,
+      "y0": 56,
+      "x1": -20,
+      "y1": 92
+    }
+  },
+  "edges": [
+    {
+      "id": "(a -> b)[0]",
+      "tail": "a",
+      "head": "b",
+      "label": null,
+      "route": [
+        [
+          72,
+          18
+        ],
+        [
+          132,
+          18
+        ]
+      ]
+    }
+  ]
+}

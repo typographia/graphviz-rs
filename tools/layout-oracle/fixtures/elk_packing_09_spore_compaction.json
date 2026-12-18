@@ -1,0 +1,53 @@
+{
+  "id": "elk_packing_09_spore_compaction",
+  "family": "elk-packing",
+  "engine": "elk-spore-compaction",
+  "description": "ELK packing spore_compaction (elk-spore-compaction)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "f",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": []
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "sporeCompaction"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

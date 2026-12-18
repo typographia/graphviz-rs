@@ -1,0 +1,41 @@
+{
+  "id": "d2_ports_01_single_right",
+  "family": "d2-ports",
+  "engine": "d2-ports",
+  "description": "d2ports single_right",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "ports": "p:right"
+        }
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a:p",
+        "head": "b"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "direction: down\nvars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n  p: {shape: port {side: right}}\n}\n\"b\": {\n  width: 72\n  height: 36\n}\na.p -> b\n"
+  },
+  "acyclic": true,
+  "orthogonal": true,
+  "schema": 1
+}

@@ -1,0 +1,71 @@
+{
+  "id": "elk_layered_09_labels",
+  "family": "elk-layered",
+  "engine": "elk-layered",
+  "description": "ELK layered labels (RIGHT/POLYLINE)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "elk.direction": "RIGHT",
+      "elk.edgeRouting": "POLYLINE"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b",
+        "label": "send"
+      },
+      {
+        "tail": "a",
+        "head": "c",
+        "label": "cache"
+      },
+      {
+        "tail": "b",
+        "head": "d",
+        "label": "commit"
+      },
+      {
+        "tail": "c",
+        "head": "d",
+        "label": "ack"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "layered",
+      "elk.direction": "RIGHT",
+      "elk.edgeRouting": "POLYLINE",
+      "elk.spacing.nodeNode": 20,
+      "elk.layered.spacing.nodeNodeBetweenLayers": 20
+    }
+  },
+  "acyclic": true,
+  "schema": 1
+}

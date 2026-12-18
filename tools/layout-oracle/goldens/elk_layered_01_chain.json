@@ -1,0 +1,73 @@
+{
+  "fixture": "elk_layered_01_chain",
+  "family": "elk-layered",
+  "tool": "elkjs",
+  "version": "0.12.0",
+  "engine": "elk-layered",
+  "nodes": {
+    "a": {
+      "x": 48,
+      "y": 30,
+      "width": 72,
+      "height": 36,
+      "x0": 12,
+      "y0": 12,
+      "x1": 84,
+      "y1": 48
+    },
+    "b": {
+      "x": 48,
+      "y": 86,
+      "width": 72,
+      "height": 36,
+      "x0": 12,
+      "y0": 68,
+      "x1": 84,
+      "y1": 104
+    },
+    "c": {
+      "x": 48,
+      "y": 142,
+      "width": 72,
+      "height": 36,
+      "x0": 12,
+      "y0": 124,
+      "x1": 84,
+      "y1": 160
+    }
+  },
+  "edges": [
+    {
+      "id": "e0",
+      "tail": "a",
+      "head": "b",
+      "label": null,
+      "route": [
+        [
+          48,
+          48
+        ],
+        [
+          48,
+          68
+        ]
+      ]
+    },
+    {
+      "id": "e1",
+      "tail": "b",
+      "head": "c",
+      "label": null,
+      "route": [
+        [
+          48,
+          104
+        ],
+        [
+          48,
+          124
+        ]
+      ]
+    }
+  ]
+}

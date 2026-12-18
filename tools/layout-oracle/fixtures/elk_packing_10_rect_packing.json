@@ -1,0 +1,53 @@
+{
+  "id": "elk_packing_10_rect_packing",
+  "family": "elk-packing",
+  "engine": "elk-rectangle-packing",
+  "description": "ELK packing rect_packing (elk-rectangle-packing)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 90,
+        "height": 46
+      },
+      {
+        "id": "c",
+        "width": 108,
+        "height": 56
+      },
+      {
+        "id": "d",
+        "width": 90,
+        "height": 46
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "f",
+        "width": 126,
+        "height": 66
+      }
+    ],
+    "edges": []
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "rectpacking"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

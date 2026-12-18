@@ -1,0 +1,73 @@
+{
+  "id": "elk-stress_07_mesh5",
+  "family": "elk-stress",
+  "engine": "elk-stress",
+  "description": "ELK stress mesh5",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "b",
+        "head": "c"
+      },
+      {
+        "tail": "c",
+        "head": "d"
+      },
+      {
+        "tail": "d",
+        "head": "e"
+      },
+      {
+        "tail": "e",
+        "head": "a"
+      },
+      {
+        "tail": "a",
+        "head": "c"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "stress"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

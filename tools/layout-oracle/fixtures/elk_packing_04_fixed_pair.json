@@ -1,0 +1,50 @@
+{
+  "id": "elk_packing_04_fixed_pair",
+  "family": "elk-packing",
+  "engine": "elk-fixed",
+  "description": "ELK packing fixed_pair (elk-fixed)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "pos": "72,72",
+          "pin": "true"
+        }
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "pos": "180,108",
+          "pin": "true"
+        }
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "pos": "288,72",
+          "pin": "true"
+        }
+      }
+    ],
+    "edges": []
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "fixed"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

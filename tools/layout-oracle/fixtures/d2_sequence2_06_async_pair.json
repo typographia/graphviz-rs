@@ -1,0 +1,47 @@
+{
+  "id": "d2_sequence2_06_async_pair",
+  "family": "d2-sequence2",
+  "engine": "sequence2",
+  "description": "d2 sequence2 async_pair",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b",
+        "label": "async",
+        "attrs": {
+          "sequence-kind": "async",
+          "sequence-drop": "90"
+        }
+      },
+      {
+        "tail": "b",
+        "head": "a",
+        "label": "reply"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "layout: sequence\nvars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"a\" -> \"b\": \"async\"\n\"b\" -> \"a\": \"reply\"\n"
+  },
+  "orthogonal": false,
+  "schema": 1
+}

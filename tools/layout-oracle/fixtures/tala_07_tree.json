@@ -1,0 +1,85 @@
+{
+  "id": "tala_07_tree",
+  "family": "tala",
+  "engine": "tala",
+  "description": "TALA tree graph, direction=down",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "tala-seeds": "1",
+      "direction": "down"
+    },
+    "nodes": [
+      {
+        "id": "r",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "f",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "r",
+        "head": "a"
+      },
+      {
+        "tail": "r",
+        "head": "b"
+      },
+      {
+        "tail": "a",
+        "head": "c"
+      },
+      {
+        "tail": "a",
+        "head": "d"
+      },
+      {
+        "tail": "b",
+        "head": "e"
+      },
+      {
+        "tail": "b",
+        "head": "f"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "direction: down\nvars: {d2-config: {layout-engine: tala}}\n\"r\": {\n  width: 72\n  height: 36\n}\n\"a\": {\n  width: 72\n  height: 36\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"c\": {\n  width: 72\n  height: 36\n}\n\"d\": {\n  width: 72\n  height: 36\n}\n\"e\": {\n  width: 72\n  height: 36\n}\n\"f\": {\n  width: 72\n  height: 36\n}\n\"r\" -> \"a\"\n\"r\" -> \"b\"\n\"a\" -> \"c\"\n\"a\" -> \"d\"\n\"b\" -> \"e\"\n\"b\" -> \"f\"\n"
+  },
+  "acyclic": true,
+  "schema": 1
+}

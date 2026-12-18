@@ -1,0 +1,67 @@
+{
+  "id": "dagre_03_fanout_bt",
+  "family": "dagre",
+  "engine": "dagre",
+  "description": "dagre fanout_bt rankdir=BT",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "rankdir": "BT"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "a",
+        "head": "c"
+      },
+      {
+        "tail": "a",
+        "head": "d"
+      },
+      {
+        "tail": "a",
+        "head": "e"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "dagre",
+    "version": "3.1.1",
+    "options": {
+      "rankdir": "BT"
+    }
+  },
+  "acyclic": true,
+  "schema": 1
+}

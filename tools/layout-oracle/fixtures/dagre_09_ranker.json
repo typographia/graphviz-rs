@@ -1,0 +1,75 @@
+{
+  "id": "dagre_09_ranker",
+  "family": "dagre",
+  "engine": "dagre",
+  "description": "dagre ranker rankdir=TB",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "rankdir": "TB",
+      "ranker": "longest-path",
+      "acyclicer": "greedy"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "a",
+        "head": "c"
+      },
+      {
+        "tail": "b",
+        "head": "d"
+      },
+      {
+        "tail": "c",
+        "head": "d"
+      },
+      {
+        "tail": "d",
+        "head": "e"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "dagre",
+    "version": "3.1.1",
+    "options": {
+      "rankdir": "TB",
+      "ranker": "longest-path",
+      "acyclicer": "greedy"
+    }
+  },
+  "acyclic": true,
+  "schema": 1
+}

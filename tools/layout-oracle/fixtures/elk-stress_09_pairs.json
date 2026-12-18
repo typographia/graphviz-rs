@@ -1,0 +1,70 @@
+{
+  "id": "elk-stress_09_pairs",
+  "family": "elk-stress",
+  "engine": "elk-stress",
+  "description": "ELK stress pairs",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "f",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "c",
+        "head": "d"
+      },
+      {
+        "tail": "e",
+        "head": "f"
+      },
+      {
+        "tail": "b",
+        "head": "c"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "stress"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

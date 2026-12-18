@@ -1,0 +1,48 @@
+{
+  "id": "elk_packing_03_box_sizes",
+  "family": "elk-packing",
+  "engine": "elk-box",
+  "description": "ELK packing box_sizes (elk-box)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 90,
+        "height": 46
+      },
+      {
+        "id": "c",
+        "width": 108,
+        "height": 56
+      },
+      {
+        "id": "d",
+        "width": 126,
+        "height": 66
+      },
+      {
+        "id": "e",
+        "width": 144,
+        "height": 76
+      }
+    ],
+    "edges": []
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "box"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

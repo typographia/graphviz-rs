@@ -1,0 +1,66 @@
+{
+  "id": "dagre_07_labels_tb",
+  "family": "dagre",
+  "engine": "dagre",
+  "description": "dagre labels_tb rankdir=TB",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "rankdir": "TB"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b",
+        "label": "one"
+      },
+      {
+        "tail": "a",
+        "head": "c",
+        "label": "two"
+      },
+      {
+        "tail": "b",
+        "head": "d",
+        "label": "three"
+      },
+      {
+        "tail": "c",
+        "head": "d",
+        "label": "four"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "dagre",
+    "version": "3.1.1",
+    "options": {
+      "rankdir": "TB"
+    }
+  },
+  "acyclic": true,
+  "schema": 1
+}

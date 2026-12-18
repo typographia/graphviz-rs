@@ -1,0 +1,56 @@
+{
+  "id": "elk_packing_07_random_seed7",
+  "family": "elk-packing",
+  "engine": "elk-random",
+  "description": "ELK packing random_seed7 (elk-random)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "elk.randomSeed": "7"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "random",
+      "elk.randomSeed": 7
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

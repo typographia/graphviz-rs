@@ -1,0 +1,58 @@
+{
+  "id": "d2_sequence2_10_interleaved",
+  "family": "d2-sequence2",
+  "engine": "sequence2",
+  "description": "d2 sequence2 interleaved",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "c",
+        "label": "skip"
+      },
+      {
+        "tail": "b",
+        "head": "c",
+        "label": "to-c"
+      },
+      {
+        "tail": "a",
+        "head": "b",
+        "label": "to-b"
+      },
+      {
+        "tail": "c",
+        "head": "b",
+        "label": "back"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "layout: sequence\nvars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"c\": {\n  width: 72\n  height: 36\n}\n\"a\" -> \"c\": \"skip\"\n\"b\" -> \"c\": \"to-c\"\n\"a\" -> \"b\": \"to-b\"\n\"c\" -> \"b\": \"back\"\n"
+  },
+  "orthogonal": false,
+  "schema": 1
+}

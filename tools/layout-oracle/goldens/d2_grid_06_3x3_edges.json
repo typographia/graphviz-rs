@@ -1,0 +1,200 @@
+{
+  "fixture": "d2_grid_06_3x3_edges",
+  "family": "d2-grid",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "grid",
+  "nodes": {
+    "a": {
+      "x": 36,
+      "y": 18,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x1": 72,
+      "y1": 36
+    },
+    "b": {
+      "x": 148,
+      "y": 18,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 112,
+      "x1": 184,
+      "y1": 36
+    },
+    "c": {
+      "x": 260,
+      "y": 18,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 224,
+      "x1": 296,
+      "y1": 36
+    },
+    "d": {
+      "x": 36,
+      "y": 94,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "y0": 76,
+      "x1": 72,
+      "y1": 112
+    },
+    "e": {
+      "x": 148,
+      "y": 94,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 112,
+      "y0": 76,
+      "x1": 184,
+      "y1": 112
+    },
+    "f": {
+      "x": 260,
+      "y": 94,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 224,
+      "y0": 76,
+      "x1": 296,
+      "y1": 112
+    },
+    "g": {
+      "x": 36,
+      "y": 170,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "y0": 152,
+      "x1": 72,
+      "y1": 188
+    },
+    "h": {
+      "x": 148,
+      "y": 170,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 112,
+      "y0": 152,
+      "x1": 184,
+      "y1": 188
+    },
+    "i": {
+      "x": 260,
+      "y": 170,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 224,
+      "y0": 152,
+      "x1": 296,
+      "y1": 188
+    }
+  },
+  "edges": [
+    {
+      "id": "(a -> b)[0]",
+      "tail": "a",
+      "head": "b",
+      "label": null,
+      "route": [
+        [
+          72,
+          18
+        ],
+        [
+          112,
+          18
+        ]
+      ]
+    },
+    {
+      "id": "(b -> c)[0]",
+      "tail": "b",
+      "head": "c",
+      "label": null,
+      "route": [
+        [
+          184,
+          18
+        ],
+        [
+          224,
+          18
+        ]
+      ]
+    },
+    {
+      "id": "(d -> e)[0]",
+      "tail": "d",
+      "head": "e",
+      "label": null,
+      "route": [
+        [
+          72,
+          94
+        ],
+        [
+          112,
+          94
+        ]
+      ]
+    },
+    {
+      "id": "(e -> f)[0]",
+      "tail": "e",
+      "head": "f",
+      "label": null,
+      "route": [
+        [
+          184,
+          94
+        ],
+        [
+          224,
+          94
+        ]
+      ]
+    },
+    {
+      "id": "(g -> h)[0]",
+      "tail": "g",
+      "head": "h",
+      "label": null,
+      "route": [
+        [
+          72,
+          170
+        ],
+        [
+          112,
+          170
+        ]
+      ]
+    },
+    {
+      "id": "(h -> i)[0]",
+      "tail": "h",
+      "head": "i",
+      "label": null,
+      "route": [
+        [
+          184,
+          170
+        ],
+        [
+          224,
+          170
+        ]
+      ]
+    }
+  ]
+}

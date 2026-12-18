@@ -1,0 +1,90 @@
+{
+  "id": "elk_layered_04_tree_up",
+  "family": "elk-layered",
+  "engine": "elk-layered",
+  "description": "ELK layered tree_up (UP/SPLINES)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "elk.direction": "UP",
+      "elk.edgeRouting": "SPLINES"
+    },
+    "nodes": [
+      {
+        "id": "r",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "f",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "r",
+        "head": "a"
+      },
+      {
+        "tail": "r",
+        "head": "b"
+      },
+      {
+        "tail": "a",
+        "head": "c"
+      },
+      {
+        "tail": "a",
+        "head": "d"
+      },
+      {
+        "tail": "b",
+        "head": "e"
+      },
+      {
+        "tail": "b",
+        "head": "f"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "layered",
+      "elk.direction": "UP",
+      "elk.edgeRouting": "SPLINES",
+      "elk.spacing.nodeNode": 20,
+      "elk.layered.spacing.nodeNodeBetweenLayers": 20
+    }
+  },
+  "acyclic": true,
+  "schema": 1
+}
