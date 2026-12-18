@@ -32,7 +32,7 @@ graphviz-rs 移植所对应的参考版本。
 | elk.layered | layered | graphviz-rs layout-elk-layered（已实现：ELK 选项映射到 layered/dot 管线） | 开放 |
 | elk.force、elk.stress、elk.radial、elk.mrtree | force、stress、radial、tree | graphviz-rs layout-elk-graph（已实现：FR 力导向、neato 应力、同心环径向、森林多根树） | 开放 |
 | elk.box、elk.fixed、elk.random、elk.spore-overlap、elk.spore-compaction、elk.rectangle-packing | packing | graphviz-rs layout-elk-pack（已实现：货架装箱、保留 pos、确定性随机、迭代分离、向心紧缩、按高排序矩形装箱） | 开放 |
-| tala | layered | graphviz-rs `layout-tala`（已实现纯图核心：tala-seeds 解析/去重/上限、逐种子确定性尝试、硬缺陷/软惩罚/BalancedArea 评分选择、层次排序与放置、网格 Dijkstra 正交路由、标签放置；完整优化器/OVG/容器等见模块文档偏差） | 开放 |
+| tala | layered | graphviz-rs `layout-tala`（已实现 P1-P6：多 seed 评分选择、退火+紧缩放置、几何修整、连通分量装箱、完整 OVG 端口/转向/交叉/偏心代价路由、4 类标签放置与多自环、嵌套 cluster 容器盒与跨簇路由；容器端点/表格/序列与交互连续性未移植） | 开放 |
 | dagre（别名 sugiyama） | layered | graphviz-rs layout-dagre（已实现：rankdir/间距/边距映射到 dot 管线，ranker/acyclicer/align/rankalign 为已声明的空操作） | 开放 |
 | forceatlas2（别名 fa2）、linlog | force | graphviz-rs `layout-force`（已实现） | 封闭 |
 | tree | tree | graphviz-rs `layout-tree`（已实现） | 封闭 |
