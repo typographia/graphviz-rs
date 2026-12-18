@@ -14,10 +14,10 @@ pub mod dot_syntax;
 mod dot_syntax_gen;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-edgepaint"))]
 pub mod edgepaint;
+#[cfg(any(feature = "text-plantuml", feature = "text-d2"))]
+pub mod frontends;
 mod gts;
 pub mod gvc;
-#[cfg(feature = "text-plantuml")]
-pub mod frontends;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-gvmap"))]
 pub mod gvmap;
 pub mod ir_frontend;

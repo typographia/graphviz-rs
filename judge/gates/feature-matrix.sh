@@ -47,6 +47,9 @@ cargo check -q -p graphviz-rs --no-default-features --features "$ALL_OPT_IN"
 # Opt-in PlantUML text2ir frontend (G-T2I-05) builds on core alone and is
 # never part of default/full.
 cargo check -q -p graphviz-rs --no-default-features --features core,text-plantuml
+# Opt-in D2 text2ir frontend (G-T2I-06) builds on core alone and is never
+# part of default/full.
+cargo check -q -p graphviz-rs --no-default-features --features core,text-d2
 # Web core still builds without layout engines.
 cargo check -q -p graphviz-rs-web --no-default-features --features core
 # Default `full` and `default` must not pull in opt-in layout engines.
@@ -61,7 +64,7 @@ default = set(features.get('default', []))
 leaked = sorted((opt_in & full) | (opt_in & default))
 if leaked:
     sys.exit(f'opt-in layout features leaked into default/full: {leaked}')
-for opt_in_extra in ('text-plantuml',):
+for opt_in_extra in ('text-plantuml', 'text-d2'):
     if opt_in_extra in full or opt_in_extra in default:
         sys.exit(f'opt-in feature {opt_in_extra} leaked into default/full')
 if default != {'full'}:
