@@ -125,6 +125,10 @@ text-paperdraw = []
 # Domain/Substance/Style bundle into verified `penrose.*` Drawing IR and
 # lowers basic shapes/labels to shared DrawIR/SVG.  Never in default/full.
 text-penrose = []
+# Opt-in TextUSM indented-text frontend (G-T2I-09): parses User Story Map /
+# Mind Map / Sequence / Table / ER / Kanban / Freeform into verified Drawing IR
+# + DrawIR/SVG preview.  Never in default/full.
+text-textusm = []
 
 [lib]
 name = "graphviz"

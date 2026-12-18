@@ -19,7 +19,8 @@ pub mod edgepaint;
     feature = "text-mermaid",
     feature = "text-d2",
     feature = "text-paperdraw",
-    feature = "text-penrose"
+    feature = "text-penrose",
+    feature = "text-textusm"
 ))]
 pub mod frontends;
 mod gts;
@@ -34,6 +35,8 @@ pub use frontends::{MermaidFrontend, register_mermaid_frontend};
 pub use frontends::{PaperDrawFrontend, register_paperdraw};
 #[cfg(feature = "text-penrose")]
 pub use frontends::{PenroseFrontend, register_penrose_frontend};
+#[cfg(feature = "text-textusm")]
+pub use frontends::{TextUsmFrontend, register_textusm_frontend};
 pub mod layout;
 pub(crate) mod plugins;
 pub mod render;
