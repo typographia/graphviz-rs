@@ -121,6 +121,10 @@ text-d2 = []
 # plan -> verified paperdraw.* Drawing IR + DiagramIR/DrawIR/SVG bridge in
 # `crate::frontends::paperdraw`.  Never in default/full.
 text-paperdraw = []
+# Opt-in Penrose text2ir frontend (G-T2I-07): parses a deterministic
+# Domain/Substance/Style bundle into verified `penrose.*` Drawing IR and
+# lowers basic shapes/labels to shared DrawIR/SVG.  Never in default/full.
+text-penrose = []
 
 [lib]
 name = "graphviz"

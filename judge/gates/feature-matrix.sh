@@ -46,10 +46,10 @@ ALL_OPT_IN="core,layout-dot,layout-neato,layout-fdp,layout-sfdp,layout-twopi,lay
 cargo check -q -p graphviz-rs --no-default-features --features "$ALL_OPT_IN"
 # Opt-in text2ir frontend features (library-only, zero extra deps) build on
 # core alone and stay out of default/full; default wasm/core lists unchanged.
-for text_feature in text-plantuml text-mermaid text-d2 text-paperdraw; do
+for text_feature in text-plantuml text-mermaid text-d2 text-paperdraw text-penrose; do
   cargo check -q -p graphviz-rs --no-default-features --features "core,$text_feature"
 done
-cargo check -q -p graphviz-rs --no-default-features --features core,text-plantuml,text-mermaid,text-d2,text-paperdraw
+cargo check -q -p graphviz-rs --no-default-features --features core,text-plantuml,text-mermaid,text-d2,text-paperdraw,text-penrose
 # Web core still builds without layout engines.
 cargo check -q -p graphviz-rs-web --no-default-features --features core
 # Default `full` and `default` must not pull in opt-in layout engines.
@@ -64,7 +64,7 @@ default = set(features.get('default', []))
 leaked = sorted((opt_in & full) | (opt_in & default))
 if leaked:
     sys.exit(f'opt-in layout features leaked into default/full: {leaked}')
-for opt_in_extra in ('text-plantuml', 'text-mermaid', 'text-d2', 'text-paperdraw'):
+for opt_in_extra in ('text-plantuml', 'text-mermaid', 'text-d2', 'text-paperdraw', 'text-penrose'):
     if opt_in_extra in full or opt_in_extra in default:
         sys.exit(f'opt-in feature {opt_in_extra} leaked into default/full')
 if default != {'full'}:

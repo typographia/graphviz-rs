@@ -26,3 +26,13 @@ pub use paperdraw::{
     PaperDrawFrontend, lower_paperdraw_to_diagram, lower_paperdraw_to_draw,
     parse_paperdraw_to_module, register_paperdraw, render_paperdraw_svg,
 };
+
+#[cfg(feature = "text-penrose")]
+pub mod penrose;
+
+#[cfg(feature = "text-penrose")]
+pub use penrose::{
+    PenroseFrontend, lower_penrose_to_draw, parse_and_render_penrose_svg,
+    parse_penrose_bundle_to_module, parse_penrose_to_draw_module, register_penrose,
+    register_penrose_frontend, render_penrose_module_svg,
+};
