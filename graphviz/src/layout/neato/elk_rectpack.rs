@@ -905,7 +905,10 @@ fn remove_empty_row_at(rows: &mut Vec<usize>, rp: &RP, next_row_index: usize) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "port of reference algorithm passes geometry/state parameters together"
+)]
 fn place_below(
     rp: &mut RP,
     rows: &mut Vec<usize>,
@@ -950,7 +953,10 @@ fn place_below(
     true
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "port of reference algorithm passes geometry/state parameters together"
+)]
 fn place_beside(
     rp: &mut RP,
     rows: &mut Vec<usize>,
@@ -1029,7 +1035,6 @@ fn compact_row_range(
     let next_row_index = row_index + 1;
     let row_id = rows[row_index];
     let mut current_stack = usize::MAX;
-    let mut block_index: Vec<usize> = Vec::new();
     let mut idx: isize = 0;
     while (idx as usize) < rp.rows[row_id].blocks.len() || idx < 0 {
         let bi = idx as usize;
@@ -1169,7 +1174,6 @@ fn compact_row_range(
                 rp.stack_update(stack);
             }
         }
-        block_index.push(value);
         idx += 1;
     }
     (changed, compact_again)
@@ -1383,12 +1387,15 @@ fn shifted_x(rp: &RP, y: f64, placed: &[usize], last: usize, spacing: f64) -> f6
     if !found { 0.0 } else { closest_right + spacing }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "port of the ELK rectpacking reference algorithm passes geometry/state together"
+)]
 fn candidate(
     rp: &RP,
     id: usize,
     last: usize,
-    drawing: Drawing,
+    drawing: &Drawing,
     placed: &[usize],
     spacing: f64,
     shift: bool,
@@ -1582,7 +1589,7 @@ fn approximate(
                 rp,
                 id,
                 last,
-                current,
+                &current,
                 &placed,
                 spacing,
                 shift,
@@ -1592,7 +1599,7 @@ fn approximate(
                 rp,
                 id,
                 last,
-                current,
+                &current,
                 &placed,
                 spacing,
                 shift,
@@ -1602,7 +1609,7 @@ fn approximate(
                 rp,
                 id,
                 last,
-                current,
+                &current,
                 &placed,
                 spacing,
                 shift,
@@ -1612,7 +1619,7 @@ fn approximate(
                 rp,
                 id,
                 last,
-                current,
+                &current,
                 &placed,
                 spacing,
                 shift,

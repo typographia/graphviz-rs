@@ -229,7 +229,10 @@ impl Group {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "port of reference algorithm passes geometry/state parameters together"
+)]
 fn place_boxes_grouping(
     g: &Graph,
     nlist: &[usize],
@@ -714,7 +717,7 @@ pub(crate) fn solve(
 }
 
 // Re-export placeholder references to helpers used by modules.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "kept for parity/feature-gated reference wiring")]
 fn _uses(_: fn(&Graph, &str, &str) -> Result<f64, LayoutFailure>) {}
 
 pub(crate) fn run_underlying_named(

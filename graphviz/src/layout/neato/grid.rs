@@ -1542,7 +1542,7 @@ fn discover_clusters(g: &Graph, nlist: &[usize], local_of: &[usize]) -> Vec<Clus
         raw[ci] = nodes;
     }
     for ci in 0..out.len() {
-        out[ci].all_nodes = raw[ci].clone();
+        out[ci].all_nodes.clone_from(&raw[ci]);
     }
     let mut direct: Vec<Vec<usize>> = Vec::with_capacity(out.len());
     for ci in 0..out.len() {
@@ -1565,7 +1565,7 @@ fn discover_clusters(g: &Graph, nlist: &[usize], local_of: &[usize]) -> Vec<Clus
         direct.push(d);
     }
     for ci in 0..out.len() {
-        out[ci].direct_nodes = direct[ci].clone();
+        out[ci].direct_nodes.clone_from(&direct[ci]);
         let raw_label = g
             .subgraph(&out[ci].path)
             .attrs

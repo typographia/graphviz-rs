@@ -984,7 +984,7 @@ impl Graph {
         let mut out = Graph::new_with_html(self.kind, &src.name, src.name_html, self.strict);
         out.attrs = src.attrs.clone();
         out.seq = src.seq;
-        out.cmd_graph_attrs = src.cmd_graph_attrs.clone();
+        out.cmd_graph_attrs.clone_from(&src.cmd_graph_attrs);
         out.node_table = members
             .iter()
             .map(|&oid| self.node_table[oid].clone())
@@ -1020,7 +1020,7 @@ impl Graph {
                 );
                 dst.attrs = src_sub.attrs.clone();
                 dst.seq = src_sub.seq;
-                dst.cmd_graph_attrs = src_sub.cmd_graph_attrs.clone();
+                dst.cmd_graph_attrs.clone_from(&src_sub.cmd_graph_attrs);
                 for (key, &oid) in src_sub.nodes.iter() {
                     if let Some(Some(local)) = orig_to_local.get(oid) {
                         dst.nodes.insert(key, *local);

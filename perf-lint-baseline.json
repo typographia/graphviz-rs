@@ -2,6 +2,125 @@
   "counts": {
     "graphviz/src/cdt.rs": {
       "PERF001": 1
+    },
+    "graphviz/src/ir_frontend.rs": {
+      "PERF006": 15,
+      "PERF012": 6
+    },
+    "graphviz/src/ir_pipeline.rs": {
+      "PERF006": 4,
+      "PERF012": 23
+    },
+    "graphviz/src/layout/dagre/acyclic.rs": {
+      "PERF006": 5,
+      "PERF007": 2
+    },
+    "graphviz/src/layout/dagre/graph.rs": {
+      "PERF006": 2,
+      "PERF007": 2
+    },
+    "graphviz/src/layout/dagre/mod.rs": {
+      "PERF007": 2,
+      "PERF012": 3
+    },
+    "graphviz/src/layout/dagre/nesting.rs": {
+      "PERF006": 3,
+      "PERF007": 1
+    },
+    "graphviz/src/layout/dagre/order.rs": {
+      "PERF006": 6,
+      "PERF007": 1
+    },
+    "graphviz/src/layout/dagre/pipeline.rs": {
+      "PERF006": 3,
+      "PERF007": 1,
+      "PERF017": 1
+    },
+    "graphviz/src/layout/dagre/position.rs": {
+      "PERF006": 35,
+      "PERF007": 2,
+      "PERF012": 2
+    },
+    "graphviz/src/layout/dagre/rank.rs": {
+      "PERF006": 6,
+      "PERF007": 1,
+      "PERF014": 1
+    },
+    "graphviz/src/layout/dot/dotinit.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/layout/dot/layered.rs": {
+      "PERF007": 1,
+      "PERF012": 1
+    },
+    "graphviz/src/layout/neato/elk_common.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/layout/neato/elk_layered.rs": {
+      "PERF007": 2,
+      "PERF012": 1
+    },
+    "graphviz/src/layout/neato/elk_mrtree.rs": {
+      "PERF007": 5,
+      "PERF014": 3
+    },
+    "graphviz/src/layout/neato/elk_pack.rs": {
+      "PERF007": 1
+    },
+    "graphviz/src/layout/neato/elk_spore.rs": {
+      "PERF007": 1
+    },
+    "graphviz/src/layout/neato/engine.rs": {
+      "PERF012": 2
+    },
+    "graphviz/src/layout/neato/fm3.rs": {
+      "PERF007": 1
+    },
+    "graphviz/src/layout/neato/force.rs": {
+      "PERF007": 1
+    },
+    "graphviz/src/layout/neato/grid.rs": {
+      "PERF006": 1,
+      "PERF007": 2,
+      "PERF012": 1
+    },
+    "graphviz/src/layout/neato/maxent_stress.rs": {
+      "PERF007": 1
+    },
+    "graphviz/src/layout/neato/near.rs": {
+      "PERF006": 1,
+      "PERF007": 1
+    },
+    "graphviz/src/layout/neato/pivot_mds.rs": {
+      "PERF007": 1
+    },
+    "graphviz/src/layout/neato/ports.rs": {
+      "PERF006": 3,
+      "PERF007": 1,
+      "PERF012": 11
+    },
+    "graphviz/src/layout/neato/radial.rs": {
+      "PERF007": 1
+    },
+    "graphviz/src/layout/neato/radial_tree.rs": {
+      "PERF007": 1
+    },
+    "graphviz/src/layout/neato/sequence.rs": {
+      "PERF007": 2,
+      "PERF012": 1
+    },
+    "graphviz/src/layout/neato/sequence2.rs": {
+      "PERF007": 1,
+      "PERF012": 1
+    },
+    "graphviz/src/layout/neato/tala.rs": {
+      "PERF006": 2,
+      "PERF009": 2,
+      "PERF012": 18,
+      "PERF017": 4
+    },
+    "graphviz/src/layout/neato/tree.rs": {
+      "PERF007": 1
     }
   }
 }

@@ -774,16 +774,19 @@ pub fn run_with_options(argv: &[String], subgraph_layouts: bool) -> i32 {
         args.remove(pos);
         enabled = true;
     }
-    if !enabled
-        && std::env::var("GRAPHVIZ_RS_SUBGRAPH_LAYOUTS")
-            .map(|v| {
-                matches!(
-                    v.as_str(),
-                    "1" | "true" | "TRUE" | "yes" | "YES" | "on" | "ON"
-                )
-            })
-            .unwrap_or(false)
-    {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "CLI startup boundary reads the opt-in subgraph_layouts toggle once before parsing"
+    )]
+    let env_enabled = std::env::var("GRAPHVIZ_RS_SUBGRAPH_LAYOUTS")
+        .map(|v| {
+            matches!(
+                v.as_str(),
+                "1" | "true" | "TRUE" | "yes" | "YES" | "on" | "ON"
+            )
+        })
+        .unwrap_or(false);
+    if !enabled && env_enabled {
         enabled = true;
     }
     let previous = std::panic::take_hook();

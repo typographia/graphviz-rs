@@ -164,7 +164,10 @@ pub(crate) fn take_supplied_routes() -> Option<SuppliedRoutes> {
     SUPPLIED_ROUTES.with(|slot| slot.borrow_mut().take())
 }
 
-#[cfg_attr(not(feature = "layout-tala"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "layout-tala"),
+    allow(dead_code, reason = "only called by the opt-in TALA layout feature")
+)]
 fn style_has_invis(raw: Option<&str>) -> bool {
     raw.is_some_and(|s| {
         s.split(',').any(|p| {
@@ -176,7 +179,10 @@ fn style_has_invis(raw: Option<&str>) -> bool {
     })
 }
 
-#[cfg_attr(not(feature = "layout-tala"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "layout-tala"),
+    allow(dead_code, reason = "only called by the opt-in TALA layout feature")
+)]
 fn channel_from_attrs(
     opacity: Option<&str>,
     style: Option<&str>,
@@ -203,7 +209,10 @@ fn channel_from_attrs(
 /// Optional graph-attribute visual channels for opt-in engines (G-INF-02):
 /// reads node/edge opacity, visible and style=invis.  Engines publish these
 /// only when they opt in, so default Graphviz byte output is unchanged.
-#[cfg_attr(not(feature = "layout-tala"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "layout-tala"),
+    allow(dead_code, reason = "only called by the opt-in TALA layout feature")
+)]
 pub(crate) fn attr_visual_channels(
     g: &Graph,
 ) -> (

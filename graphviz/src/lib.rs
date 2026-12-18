@@ -64,10 +64,12 @@ impl Graphviz {
         &self,
         source: &str,
         engine: gvc::Engine,
-    ) -> Result<String, ir_pipeline::IrPipelineError> {
+    ) -> Result<String, Box<ir_pipeline::IrPipelineError>> {
         let options = ir_pipeline::DotIrOptions::new(engine.name())
             .with_subgraph_layouts(self.options.subgraph_layouts);
-        ir_pipeline::render_dot_via_ir_with_options(source, &options).map(|r| r.svg)
+        ir_pipeline::render_dot_via_ir_with_options(source, &options)
+            .map(|r| r.svg)
+            .map_err(Box::new)
     }
 }
 pub fn run(argv: &[String]) -> i32 {

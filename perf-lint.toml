@@ -14,7 +14,13 @@ relaxed = [
     "web",
 ]
 # Scope integrity：workspace 内不在上两层的一切 member 必须显式列在这里。
-excluded = []
+excluded = [
+    # drawing-ir: zero-dep IR schema/verifier/pipeline/serializer; not a hot
+    # layout/render path and has no perf-lint AST baseline.
+    "crates/drawing-ir",
+    # tools/ir-tblgen: build-time TableGen schema generator, not shipped.
+    "tools/ir-tblgen",
+]
 
 [clippy]
 strict_packages = [

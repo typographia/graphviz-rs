@@ -2352,7 +2352,7 @@ fn postprocess(
     let mut supplied_clusters: Vec<crate::layout::SuppliedCluster> = Vec::new();
     for outcome in all_outcomes.iter().chain(outcome) {
         if !outcome.clusters.is_empty() {
-            supplied_clusters = outcome.clusters.clone();
+            supplied_clusters.clone_from(&outcome.clusters);
             break;
         }
     }
@@ -2732,7 +2732,7 @@ fn postprocess(
         g.layout.root_label_pos = Some(l.pos);
         g.layout.root_label_dimen = Some(l.dimen);
     }
-    g.layout.cluster_paths = effective_cluster_paths.clone();
+    g.layout.cluster_paths.clone_from(&effective_cluster_paths);
     g.layout.clusters = effective_cluster_paths
         .iter()
         .enumerate()

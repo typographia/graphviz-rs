@@ -61,6 +61,11 @@
 //! Per-op source spans are not tracked by the current cgraph parser, so ops
 //! carry `provenance={frontend:"dot"}` and parse failures carry line/column.
 
+#![allow(
+    clippy::result_large_err,
+    reason = "structured DOT IR frontend/pipeline errors carry rich spans and context; the cold error path is not hot"
+)]
+
 use crate::cdt::Dict;
 use crate::cgraph::model::{AttrDef, AttrList, Edge, Graph, GraphKind, NodeId, ParseEvent};
 use crate::cgraph::parser::parse_dot_with_warnings;

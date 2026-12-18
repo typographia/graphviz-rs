@@ -173,7 +173,10 @@ impl Radial {
             offset,
         );
     }
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "port of reference algorithm passes geometry/state parameters together"
+    )]
     fn position_nodes(
         &mut self,
         node: usize,
@@ -384,16 +387,16 @@ impl Radial {
         self.spacing = spacing;
         let root = self.root;
         let nodes = self.successors(root);
-        self.extend(nodes, sorter);
+        self.extend(&nodes, sorter);
     }
-    fn extend(&mut self, nodes: Vec<usize>, sorter: &str) {
+    fn extend(&mut self, nodes: &[usize], sorter: &str) {
         if nodes.is_empty() {
             return;
         }
         let old: Vec<V2> = nodes.iter().map(|&n| self.nodes[n].pos).collect();
         let mut guard = 0usize;
-        while self.overlap_layer(&nodes) {
-            self.contract_layer(&nodes, false);
+        while self.overlap_layer(nodes) {
+            self.contract_layer(nodes, false);
             guard += 1;
             if guard > 1_000_000 {
                 break;
@@ -401,14 +404,14 @@ impl Radial {
         }
         let first_pos = self.nodes[nodes[0]].pos;
         let distance = radial_length(first_pos.x - old[0].x, first_pos.y - old[0].y);
-        let next = self.unique_next_level(&nodes);
+        let next = self.unique_next_level(nodes);
         for &node in &next {
             self.move_node(node, distance);
         }
         let mut next_sorted = next;
         let root = self.root;
         self.sort_nodes(root, &mut next_sorted, sorter);
-        self.extend(next_sorted, sorter);
+        self.extend(&next_sorted, sorter);
     }
     fn radial_compact(&mut self, spacing: f64, sorter: &str) {
         self.spacing = spacing;
@@ -417,7 +420,7 @@ impl Radial {
         let mut nodes = self.successors(root);
         self.compact_level(&mut nodes, &mut last_radius, sorter);
     }
-    fn compact_level(&mut self, nodes: &mut Vec<usize>, last_radius: &mut f64, sorter: &str) {
+    fn compact_level(&mut self, nodes: &mut [usize], last_radius: &mut f64, sorter: &str) {
         if nodes.is_empty() {
             return;
         }

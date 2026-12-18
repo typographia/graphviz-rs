@@ -34,6 +34,11 @@
 //! All errors are typed values (IrPipelineError); the module never panics
 //! on malformed DOT, unknown engines/options or malformed artifacts.
 
+#![allow(
+    clippy::result_large_err,
+    reason = "structured DOT IR frontend/pipeline errors carry rich spans and context; the cold error path is not hot"
+)]
+
 use crate::cgraph::model::{
     AttrDef, AttrList, Bezier, Boxf, Charset, ClusterGeom, Graph, LabelAnchor, Layout, NodeGeom,
     PolyEmit, Pt, RenderChannel, Spline,
@@ -52,6 +57,7 @@ use drawing_ir::{
 };
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fmt::Write as _;
 
 /// Frontend id used by the DOT pipeline driver.
 pub const DOT_FRONTEND: &str = "dot";
@@ -919,37 +925,41 @@ fn path_data(spline: Option<&Spline>) -> String {
             continue;
         }
         if !started {
-            d.push_str(&format!("M {} {}", list[0].0, list[0].1));
+            let _ = write!(d, "M {} {}", list[0].0, list[0].1);
             started = true;
             if list.len() == 4 {
-                d.push_str(&format!(
+                let _ = write!(
+                    d,
                     " C {} {} {} {} {} {}",
                     list[1].0, list[1].1, list[2].0, list[2].1, list[3].0, list[3].1
-                ));
+                );
                 continue;
             }
             for &point in list.iter().skip(1) {
-                d.push_str(&format!(" L {} {}", point.0, point.1));
+                let _ = write!(d, " L {} {}", point.0, point.1);
             }
             continue;
         }
         for &point in list {
-            d.push_str(&format!(" L {} {}", point.0, point.1));
+            let _ = write!(d, " L {} {}", point.0, point.1);
         }
     }
     if !started {
         for (i, &p) in flatten_spline_points(spline).iter().enumerate() {
             if i == 0 {
-                d.push_str(&format!("M {} {}", p.0, p.1));
+                let _ = write!(d, "M {} {}", p.0, p.1);
             } else {
-                d.push_str(&format!(" L {} {}", p.0, p.1));
+                let _ = write!(d, " L {} {}", p.0, p.1);
             }
         }
     }
     d
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "port of reference algorithm passes geometry/state parameters together"
+)]
 fn text_op(
     id: String,
     text: &str,
@@ -1274,28 +1284,28 @@ fn enc_bool_opt(value: Option<bool>) -> Attr {
     enc_opt(&value, |v| Attr::bool(*v))
 }
 
-fn enc_point(p: &Pt) -> Attr {
+fn enc_point(p: Pt) -> Attr {
     Attr::Array(vec![Attr::float(p.0), Attr::float(p.1)])
 }
 
-fn enc_point2(p: &[f64; 2]) -> Attr {
+fn enc_point2(p: [f64; 2]) -> Attr {
     Attr::Array(vec![Attr::float(p[0]), Attr::float(p[1])])
 }
 
 fn enc_boxf(bb: &Boxf) -> Attr {
-    Attr::Array(vec![enc_point(&bb.0), enc_point(&bb.1)])
+    Attr::Array(vec![enc_point(bb.0), enc_point(bb.1)])
 }
 
 fn enc_state_bezier(b: &Bezier) -> Attr {
     Attr::Dict(BTreeMap::from([
         (
             "list".to_string(),
-            Attr::Array(b.list.iter().map(enc_point).collect()),
+            Attr::Array(b.list.iter().copied().map(enc_point).collect()),
         ),
         ("sflag".to_string(), Attr::int(i64::from(b.sflag))),
         ("eflag".to_string(), Attr::int(i64::from(b.eflag))),
-        ("sp".to_string(), enc_point(&b.sp)),
-        ("ep".to_string(), enc_point(&b.ep)),
+        ("sp".to_string(), enc_point(b.sp)),
+        ("ep".to_string(), enc_point(b.ep)),
     ]))
 }
 
@@ -1312,10 +1322,13 @@ fn enc_state_spline(s: &Spline) -> Attr {
 fn enc_cluster_geom(c: &ClusterGeom) -> Attr {
     Attr::Dict(BTreeMap::from([
         ("bb".to_string(), enc_boxf(&c.bb)),
-        ("label_pos".to_string(), enc_opt(&c.label_pos, enc_point)),
+        (
+            "label_pos".to_string(),
+            enc_opt(&c.label_pos, |p| enc_point(*p)),
+        ),
         (
             "label_dimen".to_string(),
-            enc_opt(&c.label_dimen, enc_point),
+            enc_opt(&c.label_dimen, |p| enc_point(*p)),
         ),
     ]))
 }
@@ -1333,7 +1346,7 @@ fn enc_poly(p: &PolyEmit) -> Attr {
     Attr::Dict(BTreeMap::from([
         (
             "vertices".to_string(),
-            Attr::Array(p.vertices.iter().map(enc_point).collect()),
+            Attr::Array(p.vertices.iter().copied().map(enc_point).collect()),
         ),
         ("sides".to_string(), Attr::int(p.sides as i64)),
         ("width".to_string(), Attr::float(p.width)),
@@ -1351,7 +1364,7 @@ fn enc_channel(c: &RenderChannel) -> Attr {
 fn enc_anchor(a: &LabelAnchor) -> Attr {
     Attr::Dict(BTreeMap::from([
         ("percent".to_string(), enc_f64_opt(a.percent)),
-        ("fixed".to_string(), enc_opt(&a.fixed, enc_point)),
+        ("fixed".to_string(), enc_opt(&a.fixed, |p| enc_point(*p))),
     ]))
 }
 
@@ -1367,9 +1380,12 @@ fn encode_layout_state(layout: &Layout) -> Attr {
     let mut map = BTreeMap::new();
     map.insert(
         "pos_attr".to_string(),
-        enc_opt_vec(&layout.pos_attr, &enc_point2),
+        enc_opt_vec(&layout.pos_attr, &|p: &[f64; 2]| enc_point2(*p)),
     );
-    map.insert("pos".to_string(), enc_opt_vec(&layout.pos, &enc_point));
+    map.insert(
+        "pos".to_string(),
+        enc_opt_vec(&layout.pos, &|p: &Pt| enc_point(*p)),
+    );
     map.insert("ndim".to_string(), Attr::int(layout.ndim as i64));
     map.insert(
         "nop_level".to_string(),
@@ -1389,7 +1405,7 @@ fn encode_layout_state(layout: &Layout) -> Attr {
     );
     map.insert(
         "edge_label_pos".to_string(),
-        enc_opt_vec(&layout.edge_label_pos, &enc_point),
+        enc_opt_vec(&layout.edge_label_pos, &|p: &Pt| enc_point(*p)),
     );
     map.insert(
         "edge_label_set".to_string(),
@@ -1405,19 +1421,19 @@ fn encode_layout_state(layout: &Layout) -> Attr {
     );
     map.insert(
         "head_label_pos".to_string(),
-        enc_opt_vec(&layout.head_label_pos, &enc_point),
+        enc_opt_vec(&layout.head_label_pos, &|p: &Pt| enc_point(*p)),
     );
     map.insert(
         "tail_label_pos".to_string(),
-        enc_opt_vec(&layout.tail_label_pos, &enc_point),
+        enc_opt_vec(&layout.tail_label_pos, &|p: &Pt| enc_point(*p)),
     );
     map.insert(
         "node_xlabel_pos".to_string(),
-        enc_opt_vec(&layout.node_xlabel_pos, &enc_point),
+        enc_opt_vec(&layout.node_xlabel_pos, &|p: &Pt| enc_point(*p)),
     );
     map.insert(
         "edge_xlabel_pos".to_string(),
-        enc_opt_vec(&layout.edge_xlabel_pos, &enc_point),
+        enc_opt_vec(&layout.edge_xlabel_pos, &|p: &Pt| enc_point(*p)),
     );
     map.insert("bb".to_string(), enc_boxf(&layout.bb));
     map.insert(
@@ -1426,11 +1442,11 @@ fn encode_layout_state(layout: &Layout) -> Attr {
     );
     map.insert(
         "root_label_pos".to_string(),
-        enc_opt(&layout.root_label_pos, enc_point),
+        enc_opt(&layout.root_label_pos, |p| enc_point(*p)),
     );
     map.insert(
         "root_label_dimen".to_string(),
-        enc_opt(&layout.root_label_dimen, enc_point),
+        enc_opt(&layout.root_label_dimen, |p| enc_point(*p)),
     );
     map.insert(
         "cluster_label_side".to_string(),
