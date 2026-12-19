@@ -19,7 +19,7 @@
 - [ ] T-014 diagram chunk 与 `Graph` façade：解析器直接把节点/边/子图表、属性表（`AttrList`：键值为 `SymbolId`，保留 `print`/`html` 标志与 cgraph 迭代顺序）、parse events、头部信息写入 diagram chunk；`Graph` 成为 chunk 的读取 façade，运行期的属性写入走覆盖层（读取先查覆盖层、未命中读 chunk），布局结束合并发布。
 - [ ] T-015 拷贝审计：列出并消除阶段间的整图拷贝与逐元素重建（`ir_pipeline` 往返、`layout_adapter::to_cgraph`、`d2_module_to_graph`、rich `NodeRt/EdgeRt`、plain 渲染器逐元素结构）；给非测试代码加 lint/review 清单，禁止对 IR storage 的深拷贝。
 - [~] T-016 chunk 容器格式取代 `bitcode.rs`：容器 = 目录（chunk 种类、数量、偏移、schema hash、字节序与字长标记）+ 符号表 + chunk 字节。写出 = 目录 + chunk 直出；解码 = 包装字节 + 建索引（零拷贝、纯安全，D-06）。导出时按规范化顺序写出存活记录，保证增量修订与从头构建写出相同字节。修复大 module 解码失败。当前进度：`ir::encode_container` / `ContainerView::parse` 已落地（header + 目录 + 符号表 blob + chunk 直出，读取仅包装字节建索引，schema hash fail-closed，无 `unsafe`），有单元测试与 DOT 模块往返测试；尚待：替换 `bitcode.rs` 消费者、按规范化顺序导出增量修订、以及用 corpus 大 module 实测 ≤20ms 写 / ≤10ms 读与 ≤1/3 体积（过渡适配器当前偏大，待 T-021 生成记录布局）。
-- [ ] T-017 只追加的增量修订：编辑只追加新 chunk（新记录 + 被修改记录的新版本），索引指向最新版本，已有 chunk 不改；累计追加量达到阈值后整体重生成（D-07）。
+- [~] T-017 只追加的增量修订：编辑只追加新 chunk（新记录 + 被修改记录的新版本），索引指向最新版本，已有 chunk 不改；累计追加量达到阈值后整体重生成（D-07）。当前进度：`StorageModule::append_model` 以共享 symbol table 编码新修订并只向 `ChunkDir` 追加 chunk、manifest/索引指向新修订；旧 chunk 字节不被改写（单测按指针验证）；`should_regenerate(factor)` 与 `regenerate()` 提供阈值重生成，重生成后 `to_container` 与 `from_model` 字节一致。尚待：按元素只追加新记录（现在按整修订追加）、索引的 element→latest 迁移（T-090）、阈值取值（T-094）。
 
 ## A-02 ODS 代码生成
 
