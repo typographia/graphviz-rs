@@ -26,6 +26,7 @@ pub mod gvc;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-gvmap"))]
 pub mod gvmap;
 pub mod ir_frontend;
+pub mod ir_path;
 pub mod ir_pipeline;
 #[cfg(feature = "text-mermaid")]
 pub use frontends::{MermaidFrontend, register_mermaid_frontend};

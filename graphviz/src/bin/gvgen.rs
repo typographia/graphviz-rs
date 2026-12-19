@@ -1162,6 +1162,7 @@ fn parse_args(cmd: &str, args: &[String], opts: &mut Opts) -> Option<GraphType> 
 }
 
 fn run() -> i32 {
+    graphviz::ir_path::note_tool_invocation("gvgen");
     let args: Vec<String> = env::args().collect_vec();
     let cmd = args.first().map(String::as_str).unwrap_or("gvgen");
     let mut opts = Opts {

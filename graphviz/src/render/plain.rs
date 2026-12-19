@@ -2649,6 +2649,10 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
     }
     Ok(moved)
 }
+fn track_model_copies(model: Model) -> Model {
+    crate::ir_path::note_plain_element_copies(model.nodes.len() + model.edges.len());
+    model
+}
 fn build(g: &Graph) -> io::Result<Model> {
     let latin1 = crate::common::shape::html::charset_is_latin1(g);
     let mut glabel = make_graph_label(g, latin1);
@@ -2728,7 +2732,7 @@ fn build(g: &Graph) -> io::Result<Model> {
             y: g.layout.bb.0.1,
         };
         apply_job_zoom(g, &mut model);
-        return Ok(model);
+        return Ok(track_model_copies(model));
     }
     let pos_of = |id: NodeId| -> Option<[f64; 2]> { g.layout.pos_attr.get(id).copied().flatten() };
     let failed = g
@@ -2736,7 +2740,7 @@ fn build(g: &Graph) -> io::Result<Model> {
         .any(|(id, n)| pos_of(id).is_none() && !n.name.as_bytes().starts_with(b"cluster"));
     if failed {
         model.glabel = glabel.map(|(l, _)| (Pt::default(), l.dimen));
-        return Ok(model);
+        return Ok(track_model_copies(model));
     }
     let _ = rankdir;
     for (id, _) in g.iter_nodes() {
@@ -2834,7 +2838,7 @@ fn build(g: &Graph) -> io::Result<Model> {
     }
     gv_postprocess(&mut model, g, et_present, &mut glabel)?;
     apply_job_zoom(g, &mut model);
-    Ok(model)
+    Ok(track_model_copies(model))
 }
 fn apply_job_zoom(g: &Graph, model: &mut Model) {
     let pad = crate::rich::init_job_pad(g);
@@ -3369,3 +3373,22 @@ fn attach_bb(
     }
 }
 use crate::common::iter::IteratorExt as _;
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::{EdgeGeom, NodeGeom};
+
+    #[test]
+    fn per_element_models_are_the_owned_copies_t113_will_replace() {
+        assert_eq!(
+            std::mem::size_of::<NodeGeom>(),
+            480,
+            "NodeGeom is the owned per-element copy named by T-113"
+        );
+        assert_eq!(
+            std::mem::size_of::<EdgeGeom>(),
+            544,
+            "EdgeGeom is the owned per-element copy named by T-113"
+        );
+    }
+}

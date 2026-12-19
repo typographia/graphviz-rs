@@ -17,6 +17,7 @@ pub fn agwrite(g: &Graph, w: &mut dyn io::Write) -> io::Result<()> {
     agwrite_mode(g, w, Mode::Canon)
 }
 pub fn agwrite_mode(g: &Graph, w: &mut dyn io::Write, _mode: Mode) -> io::Result<()> {
+    crate::ir_path::note_graph_store_write();
     let mut max_outputline = MAX_OUTPUTLINE;
     if let Some(s) = g
         .attr(&[], AttrCat::Graph, "linelength")
