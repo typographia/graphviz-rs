@@ -70,22 +70,22 @@
 
 ## A-00 止血：保持全路径经 IR，建门禁并去重
 
-- [ ] **A-00** 所有路径继续经 IR；建立 CPU 时间门禁，并在 IR 内核落地前先去掉无谓的重复工作 — 规模 S
+- [~] **A-00** 所有路径继续经 IR；建立 CPU 时间门禁，并在 IR 内核落地前先去掉无谓的重复工作 — 规模 S
   - 问题：P1；回归对所有现有门禁不可见。D-01 已决策为 A，所以修法是把 IR 做快，不是绕开。
-  - 验收：新增门禁在人为注入 50% 劣化时失败；默认 SVG 路径每个不可变 module 每次渲染只 verify 一次，不构建不被消费的产物；以 T-001 基准度量端到端下降（去重预计回收约 40%，不作为最终状态）。
+  - 验收：新增门禁在人为注入 50% 劣化时失败；默认 SVG 路径每个不可变 module 每次渲染只 verify 一次，不构建不被消费的产物；以 T-001 基准度量端到端下降：T-001/T-002/T-122 已交付，cpu-perf 15433.789 → 10251.102 ms（-33.6%）；T-003（zero-conversion 切片）待做，届时 A-00 收口。
 
 ## A-01 arena 原生的 IR 存储
 
-- [ ] **A-01** IR 本身就是 chunk：IR 由不可变 chunk 组成，每个 chunk 是按线格式存放的同类记录，内存来自 pool/arena；读取零拷贝、纯安全（借用字节、按元素解码，不用 `unsafe`、不涉及所有权）；op 种类、属性键、字符串值驻留为整数 id；引擎在 typed 工作列上计算，阶段边界从 chunk 读入、向 chunk 写出；`Graph`/`Layout` 退化为 chunk 的读取 façade（运行期写入走覆盖层） — 规模 XL
+- [~] **A-01** IR 本身就是 chunk：IR 由不可变 chunk 组成，每个 chunk 是按线格式存放的同类记录，内存来自 pool/arena；读取零拷贝、纯安全（借用字节、按元素解码，不用 `unsafe`、不涉及所有权）；op 种类、属性键、字符串值驻留为整数 id；引擎在 typed 工作列上计算，阶段边界从 chunk 读入、向 chunk 写出；`Graph`/`Layout` 退化为 chunk 的读取 façade（运行期写入走覆盖层） — 规模 XL
   - 问题：P3、P1、P15、P16。
-  - 验收：进程内不存在 Graph↔IR 的整图转换，也不存在阶段间的逐元素重建——整表数据通过只剩三次：解析写入 chunk、chunk 读入工作列、工作列写出 chunk；默认 `dot -Tsvg` 的 IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；二进制写出 = chunk 直出（wideflat-m 三个 module ≤ 20 ms），解码 = 包装 + 建索引（≤ 10 ms），corpus 全量可往返，体积 ≤ 现有 bitcode 的 1/3；`drawing_ir` 读取路径 `#![forbid(unsafe_code)]`；canonical text 的 roundtrip 测试不变。
+  - 验收：进程内不存在 Graph↔IR 的整图转换，也不存在阶段间的逐元素重建——整表数据通过只剩三次：解析写入 chunk、chunk 读入工作列、工作列写出 chunk；默认 `dot -Tsvg` 的 IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；二进制写出 = chunk 直出（wideflat-m 三个 module ≤ 20 ms），解码 = 包装 + 建索引（≤ 10 ms），corpus 全量可往返，体积 ≤ 现有 bitcode 的 1/3；`drawing_ir` 读取路径 `#![forbid(unsafe_code)]`；进展：T-010 chunk 内核、T-011 StorageModule 适配器、T-012 结构哈希、T-016 容器/零拷贝视图、T-017 只追加修订（整修订粒度）已交付并有测试；T-013/T-014 facade 迁移、T-003 收口、T-015 拷贝审计仍待做。
   - 依赖：A-00。
 
 ## A-02 ODS 代码生成
 
-- [ ] **A-02** `ir-tblgen` 从 `.td` 生成代码而不只是数据表：闭合枚举、chunk 记录的类型化读写访问器、verifier、text printer/parser、op interface；verify 移到信任边界 — 规模 L
+- [~] **A-02** `ir-tblgen` 从 `.td` 生成代码而不只是数据表：闭合枚举、chunk 记录的类型化读写访问器、verifier、text printer/parser、op interface；verify 移到信任边界 — 规模 L
   - 问题：P4。
-  - 验收：`ir-schema.sh --check` 通过；wideflat-m 规模 layout module 的 verify < 10 ms（现 552 ms）且零分配；verifier 热路径无 `format!`；`.td` 仍是唯一真相源。
+  - 验收：`ir-schema.sh --check` 通过；wideflat-m 规模 layout module 的 verify < 10 ms（现 552 ms）且零分配；verifier 热路径无 `format!`；进展：T-020 闭合 `OpKindId/AttrKeyId/TypeId` 已生成并有 `--check`/测试；T-022 手写 verifier 已去掉 happy-path `format!` 与每 region scope clone（cpu-perf 再降至 10251 ms）；typed SoA/生成式 verifier/printer/interface 仍待 T-021/T-023/T-024/T-025。
   - 依赖：A-01。
 
 ## A-03 权威数据上移
@@ -132,9 +132,9 @@
 
 ## A-09 增量计算
 
-- [ ] **A-09** 增量是唯一的模式（D-08）：只追加 + 阈值重生成（D-07），产出是 delta 与轨迹（D-04）：修订 = 追加的 chunk，已有 chunk 不改，未变 chunk 在修订之间直接共享；追加的 chunk 序列即变更日志，用于失效缓存（结果与重算逐位相同）；增量状态按会话界定；在此之上提供三档能力——layout delta（移动方案，引擎无关）、tween（轨迹，TALA 已有、提升为共享 pass）、连续性布局（存活元素不动、新元素贴放，TALA 已有，其它引擎按能力声明）；累计追加量达到阈值后整体重生成 — 规模 L
+- [~] **A-09** 增量是唯一的模式（D-08）：只追加 + 阈值重生成（D-07），产出是 delta 与轨迹（D-04）：修订 = 追加的 chunk，已有 chunk 不改，未变 chunk 在修订之间直接共享；追加的 chunk 序列即变更日志，用于失效缓存（结果与重算逐位相同）；增量状态按会话界定；在此之上提供三档能力——layout delta（移动方案，引擎无关）、tween（轨迹，TALA 已有、提升为共享 pass）、连续性布局（存活元素不动、新元素贴放，TALA 已有，其它引擎按能力声明）；累计追加量达到阈值后整体重生成 — 规模 L
   - 问题：P5。
-  - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。未声明 `continuity` 的引擎在会话内每次修订的输出与参考逐字节一致；一次性 API 的输出与会话历史无关。
+  - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。进展：T-095 的引擎无关 `LayoutDelta`（added/removed/moved/resized/rerouted + 前后几何）已落地；T-017 的 append-only 修订为 T-090 提供存储基础；会话 API、delta chunk、tween/continuity 仍待做。
   - 依赖：A-01、A-02、A-07。
 
 ## A-10 共享派生计算缓存

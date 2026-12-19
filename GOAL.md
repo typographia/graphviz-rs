@@ -79,7 +79,7 @@
 - **M5 已达成（d780924、8e60cfd、6344ef0）**：Penrose（10 tests）、PaperDraw（9 tests）、TextUSM（11 tests）opt-in TextFrontend + verified IR + DrawIR/SVG smoke 落地；G-T2I-07/08/09 关闭。
 - **M6 已达成**：文档/测试/性能/wasm/CI 全绿、全部 G-T2I-01..13 关闭、文档同步；最终验证记录见 PLAN.md 与最新提交 Actions run。
 - **M7 已达成（d2c960b、a53323d、3fe9a03）**：LLVM/TableGen 参考对齐与 `dendro-peg` 集成决策、机会矩阵、DOT+Mermaid 生成语法表/parser 试点与 `--check` 门禁落地（G-T2I-13 关闭）。
-- **M8+（进行中，2026-12-19 起）**：IR 架构强化，对应 `PLAN.md §0.2` 的波次 0–5（`A-00`…`A-14`），完成定义见「架构强化目标」的 SC-A1…SC-A13；波次 5（`A-13`）与"追加目标"的像素一致是同一交付。
+- **M8+（进行中，2026-12-19 起；首批波次 0 + 波次 2 切片已交付）**：IR 架构强化，对应 `PLAN.md §0.2` 的波次 0–5（`A-00`…`A-14`），已完成：T-001 cpu-perf 门禁（基线 10251.102 ms，本机）、T-002 默认路径去重、T-010 chunk 内核、T-011 StorageModule 适配器、T-012 结构哈希、T-016 容器/零拷贝视图、T-017 append-only 修订（整修订粒度）、T-020 闭合 interned id、T-022 verifier 热路径优化、T-095 LayoutDelta、T-122 热点登记（见 `TODO.md` 勾选与 commit）；默认路径 cpu-perf 已从 15433.789 降至 10251.102 ms（-33.6%）。剩余：T-003 纵向切片、T-013/T-014 facade、T-021+ 生成物、A-03…A-14，完成定义见「架构强化目标」的 SC-A1…SC-A13；波次 5（`A-13`）与"追加目标"的像素一致是同一交付。
 
 ## 完成定义（每个 G-T2I 缺口关闭）
 
