@@ -8,7 +8,6 @@ use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
 use crate::common::shape::POINTS_PER_INCH;
 use crate::layout::neato::router::RouterTables;
 use crate::layout::{LayoutFailure, SuppliedCluster, SuppliedRoutes};
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 
 type Pt = (f64, f64);
@@ -45,15 +44,6 @@ impl Rect {
     }
 }
 
-thread_local! {
-    static PORT_ENDS: RefCell<Option<Vec<(String, String)>>> = const { RefCell::new(None) };
-}
-pub(crate) fn set_port_ends(ends: Vec<(String, String)>) {
-    PORT_ENDS.with(|slot| *slot.borrow_mut() = Some(ends));
-}
-fn take_port_ends() -> Option<Vec<(String, String)>> {
-    PORT_ENDS.with(|slot| slot.borrow_mut().take())
-}
 fn fail(msg: String) -> LayoutFailure {
     LayoutFailure::Aborted {
         message: msg.into(),
@@ -3727,6 +3717,7 @@ pub(crate) fn solve(
     tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    port_ends: Option<&[(String, String)]>,
 ) -> Result<(), LayoutFailure> {
     let n = nlist.len();
     let n_all = g.iter_nodes().count();
@@ -3736,7 +3727,7 @@ pub(crate) fn solve(
             local_of[gid] = i;
         }
     }
-    let ends = take_port_ends().unwrap_or_else(|| {
+    let ends = port_ends.map(|ends| ends.to_vec()).unwrap_or_else(|| {
         (0..g.edges.len())
             .map(|ei| {
                 (

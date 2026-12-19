@@ -1,0 +1,207 @@
+# Data-parallel audit (T-141)
+
+Status: T-141 landed.  This document classifies every layout stage and IR
+render phase for the deterministic `par_map_exact` framework (T-140), and
+inventories all thread-local / global mutable state that a parallel path
+would cross.  It is the map T-142 and T-143 must follow.
+
+Constraints (GOAL.md D-05):
+
+- no data-parallel dependency; only `std::thread::scope`;
+- `datapar` is opt-in, and wasm or a build without the feature executes the
+  same serial reference loop;
+- a parallel point is allowed only when 1 / 2 / 4 threads and the serial
+  build produce identical bytes.
+
+## 1. Stage classification
+
+Legend:
+
+| Class | Meaning | Parallel rule |
+|---|---|---|
+| ① per-item independent | every item writes its own slot; no cross-item reduction | safe for `par_map_exact` once its state is per-run (see §3) |
+| ② floating-point reduction | sum / norm / matrix accumulation whose order changes bytes | serial unless an order-preserving reduction is proven |
+| ③ inherently serial | order-dependent sweeps, shared mutation, packing, routing around obstacles | serial |
+
+### 1.1 Layout stages
+
+| Stage / phase | Class | Notes |
+|---|---|---|
+| Text metrics (`common::text_metrics`, `TextMetrics`, T-100) | ① | pure per-label measurement; first T-142 target |
+| Non-orthogonal spline routing (`neato::splines`, `splineEdges`) | ① | per-edge output slots; shared `RouterTables` is read-only |
+| Orthogonal routing (`layout/support/ortho`, VPSC) | ③ | edges avoid each other; shared channel use is order-dependent |
+| Per-connected-component layout | ① only when engines are ① | component result slots are independent, but each engine keeps its own class |
+| SVG / DrawIR emission (per element) | ① after the device/render context is explicit (§3) | ids and anchor counters must be per-emission, not global |
+| IR verification | ① | one result per op/module chunk |
+| IR chunk encoding / delta computation | ① | each chunk writes its own encoded slot; blocks concatenate in order |
+| dot `acyclic` (FAS) | ③ | cycle-breaking order depends on prior choices |
+| dot `rank` (network simplex) | ③ | pivot order and tolerance are order-dependent |
+| dot `order` / mincross | ③ | layer sweeps reuse the previous layer's ordering |
+| dot `position` (priority / network simplex) | ③ | serial constraint solve |
+| dot non-ortho `route` | ① | per-edge splines |
+| dot ortho `route` | ③ | maze/VPSC avoidance |
+| neato KK / majorization / stress | ② | force and stress terms are floating-point reductions |
+| neato IPSEP / overlap removal | ③ | pairwise displacement is applied in scan order |
+| sfdp spring-electrical | ② | quadtree force accumulation and `fnorm` are reductions |
+| fdp / x-layout | ③ | greedy in-place overlap removal and allocator-shadow order; asynchronous positional updates |
+| forceatlas2 / linlog / elk force / elk stress | ② | global force/norm reductions; serial unless order-preserving |
+| maxent-stress / pivot-MDS / FM3 | ② | synchronous per iteration, but the attraction/norm terms are reductions |
+| twopi placement | ① | per-node polar placement after the root is chosen |
+| circo component ordering | ③ | ordering around the circle depends on prior placements |
+| osage / patchwork / bin packing | ③ | packing order is the algorithm |
+| dagre (acyclic, rank, order, position) | ③ | crossing minimization and Brandes-Köpf positioning |
+| elk layered (cycle breaking, layering, crossing, placement, routing) | ③ | crossing passes and placement are order-dependent |
+| tala placement / containers / tween | ③ | global constraint and continuity state |
+| sequence / sequence2 / grid / tidy-tree | ③ | lane, row and contour placement share running state |
+
+### 1.2 IR / render phases
+
+| Phase | Class | Notes |
+|---|---|---|
+| frontend parse → Text IR | ① per declaration once the parser state is per-run | not a T-142 target |
+| Text IR / LayoutIR / DrawIR / SceneIR verification | ① | T-140's first trial point |
+| stage hashing / schema checks | ① | pure functions |
+| DrawIR → SVG element fragments | ① | requires per-render ids and device settings (§3) |
+| final ordered concatenation | ③ | by definition ordered |
+
+## 2. Global mutable state inventory
+
+The audit covered `thread_local!`, `static mut`, `OnceLock` / `LazyLock` /
+`OnceCell` and other `static` mutable state under `graphviz/src`.
+
+- `static mut`: **none**.
+- `OnceLock` / `LazyLock` / `lazy_static` / `OnceCell`: 2 read-only tables,
+  both safe for concurrent readers after initialization.
+- `Atomic*`: **none**.
+- `thread_local!` declarations: **20 files** (common 6, layout 11, rich 2,
+  ir_pipeline 1).  T-141 removed the two port-endpoint files, leaving 18.
+
+`graphviz/src/common/shape/text.rs:544` (`ENTITIES`) and
+`graphviz/src/rich/color_names.rs:25` (`COLOR_TABLES`) are `LazyLock`
+tables that are never mutated after construction.  They are read-only and
+parallel-safe.
+
+### 2.1 common (6 files)
+
+| Site | Purpose | Disposition |
+|---|---|---|
+| `common/epsf.rs:18` `CONTENTS`, `NEXT_MACRO` | EPSF user-shape cache and macro counter | cache + monotonic ids affect output; needs a per-run shape registry. Deferred. |
+| `common/mod.rs:78` `FILEPATH` | CLI file path used by server-shape lookup | run-level configuration; make explicit `LayoutCtx`/render context. Deferred (T-054-scale). |
+| `common/mod.rs:106` `RENDER_ERROR` | run-level "max error" flag consumed by the CLI exit path | must become shared/atomic per-run state before parallel rendering. Deferred. |
+| `common/mod.rs:113`, `:117` `GRAPH_ONCE`, `SEEN` | warning de-duplication caches | diagnostics-only, no byte effect; per-thread copies may duplicate a warning. Quarantine as per-run diagnostic cache. |
+| `common/rng.rs:170` `DRAND48`, `GLIBC_RAND` | process RNG streams | layout already moves them through `ProcessStreams`; parallel paths need explicit streams. Deferred. |
+| `common/shape/html.rs:305`, `:307` `QUIET_PASSES`, `SIZING_RAISED` | HTML sizing warning mute counters | diagnostics-only nesting guards. Quarantine as per-run diagnostic state. |
+| `common/shape/mod.rs:122` `USER_SHAPES` | user shape registry | mutable registry tied to `FILEPATH`; needs per-run context. Deferred. |
+| `common/shape/mod.rs:154` `SERVER_WARNED` | once-per-process server warning | diagnostics-only. Quarantine. |
+| `common/spline.rs:87` `SUPPRESS_ARROW_WARNINGS` | arrow warning mute switch | diagnostics-only. Quarantine as per-run diagnostic state. |
+
+### 2.2 layout (11 files; 2 removed by T-141)
+
+| Site | Purpose | Disposition |
+|---|---|---|
+| `layout/neato/ports.rs:59` `PENDING_ENDS` | d2-ports endpoint snapshot handed from the engine wrapper into `d2_ports_solve` | **Removed in T-141.** Snapshot now travels in `LayoutCtx::port_ends` and is passed explicitly to `d2_ports_solve`. |
+| `layout/neato/elk_layered.rs:48` `PORT_ENDS` | elk-layered endpoint snapshot | **Removed in T-141.** Same explicit `LayoutCtx::port_ends` channel. |
+| `layout/mod.rs:157` `SUPPLIED_ROUTES` | opt-in engines publish splines/labels to the neato scaffold | cross-engine parameter channel. Convert to `LayoutCtx` (T-054); the producers are many deep `solve` functions. Deferred. |
+| `layout/neato/state.rs:10` `PSINPUTSCALE`, `REDUCE` | CLI/engine parameters read by neato and fdp | cross-engine run parameters. Move to `LayoutCtx` with the other T-054 parameters. Deferred. |
+| `layout/fdp/mod.rs:28` `FDP_PARMS` | `--fdpparams`/`FdpParams`, set by the CLI and read across fdp modules | cross-engine run parameter. T-054 candidate. Deferred. |
+| `layout/fdp/layout.rs:993` `REAL_TAIL`, `REAL_HEAD`, `LEVEL_EPOCH` | fdp edge endpoints and level-generation scratch | engine-local, serial fdp (③). Quarantine until fdp is restructured. |
+| `layout/fdp/xlayout.rs:153` `X_PARAMS` | fdp overlap-removal scratch | engine-local, serial fdp (③). Could become a local struct, but no parallel benefit today. Deferred. |
+| `layout/fdp/cshadow.rs:48` `SHADOW`, `NODE_CHUNKS` | simulated allocator replay | order-sensitive engine-local state (③); must stay serial. |
+| `layout/dagre/mod.rs:23` `PENDING_EDGE_LABELS` | dagre edge-label scratch consumed by the wrapper | engine-internal (not cross-engine), dagre is ③. Quarantine per run. |
+| `layout/support/nodeinit.rs:17` `SILENT_INIT` | warning mute counter around node init | diagnostics-only. Quarantine as per-run diagnostic state. |
+| `layout/support/pathplan.rs:919` `MEMO` | memo cache for `solve3` keyed by coefficient bits | pure cache of a deterministic function; safe if thread-local or context-owned, bytes unchanged. Keep; document as a pure cache. |
+
+### 2.3 rich (2 files, 7 declarations)
+
+All rich thread-locals are device/render settings or output id counters.  They
+are set at the start of `Job::render` (`graphviz/src/gvc.rs:725-760`) and are
+the blocker called out in PLAN.md §15 for parallel SVG emission.
+
+| Site | Purpose | Disposition |
+|---|---|---|
+| `rich/color.rs:21` `DEVICE_COLORS`, `DEVICE_TRUECOLOR`, `DEVICE_NO_WHITE_BG` | output device color model | must become explicit render context before SVG emission is parallelized. Deferred. |
+| `rich/mod.rs:547` `GRAD_IDS` | monotonic linear/radial gradient ids | output ids; needs per-emission context. Deferred. |
+| `rich/mod.rs:1456` `LOADIMAGE_ENGINE` | per-device image loader selection | render context. Deferred. |
+| `rich/mod.rs:4605`, `:4610`, `:4615` `DEVICE_PAD`, `DEVICE_DPI`, `DEVICE_LAYERS` | device geometry/layer settings | render context. Deferred. |
+| `rich/mod.rs:4623` `OUTPUT_LANGNAME` | current output language | render context. Deferred. |
+| `rich/mod.rs:6546` `ANCHOR_ID` | monotonic anchor ids | output ids; needs per-emission context. Deferred. |
+
+### 2.4 ir_pipeline (1 file)
+
+| Site | Purpose | Disposition |
+|---|---|---|
+| `ir_pipeline.rs:538` `DEFAULT_SVG_IR_PROJECTIONS` | per-thread diagnostic counter for tests | not on the byte path. Keep for now; a parallel test harness must aggregate counts. |
+
+## 3. What T-141 actually changed
+
+Removed the two endpoint snapshots that were unambiguously cross-engine
+parameters on the parallel-eligible routing path:
+
+1. `layout/neato/ports.rs`: `PENDING_ENDS`, `set_pending_ends`,
+   `clear_pending_ends`, `take_pending_ends` are gone.  `d2_ports_solve`
+   takes `pending_ends: Option<&[(String, String)]>`.
+2. `layout/neato/elk_layered.rs`: `PORT_ENDS`, `set_port_ends`,
+   `take_port_ends` are gone.  `solve` takes `port_ends:
+   Option<&[(String, String)]>`.
+3. `layout/mod.rs`: `LayoutCtx` gained `port_ends: Option<Vec<(String,
+   String)>>`.  `neato/engine.rs` snapshots/restores it around
+   `neato_layout_inner`, and the mode dispatch passes
+   `ctx.port_ends.as_deref()` into both solves.
+
+This is a complete conversion of those channels, not a half-change: no
+`thread_local!` remains for endpoint snapshots and the engine wrapper owns the
+state for exactly one synchronous layout call.  Bytes are unchanged because
+the same snapshot is consumed in the same call.
+
+Deferred with precise reasons:
+
+- `SUPPLIED_ROUTES`, `FDP_PARMS`, `PSINPUTSCALE`/`REDUCE`: these are the
+  remaining cross-engine parameters.  Converting them requires the full
+  T-054 `LayoutCtx` migration because they are written/read by many deep
+  engine functions that do not take a context today.
+- rich device settings and output id counters: PLAN.md §15 requires them to
+  become explicit parameters; that touches every rich emit function and is a
+  dedicated change, not a mechanical T-141 edit.
+- `RENDER_ERROR`: a run-level flag that must be shared, not per-thread.  Make
+  it part of the same explicit run context.
+- warning mute/de-dup caches (`once`, `graph_once`, `SILENT_INIT`,
+  `SUPPRESS_ARROW_WARNINGS`, `QUIET_PASSES`, `SIZING_RAISED`): diagnostics
+  only; parallel runs may duplicate warnings until they share a diagnostic
+  context.  They cannot change SVG bytes.
+- engine-local scratch (`X_PARAMS`, `REAL_TAIL`/`REAL_HEAD`/`LEVEL_EPOCH`,
+  `PENDING_EDGE_LABELS`, `SHADOW`/`NODE_CHUNKS`): only these engines are ③;
+  do not parallelize them, and do not churn their code before then.
+- `pathplan::MEMO`: a pure cache, safe per thread/context; keep.
+- `EPSF CONTENTS` and `USER_SHAPES`: per-run registries; move with the render
+  context, not with a mechanical thread-local removal.
+
+## 4. Exact cleanup order
+
+1. Freeze the serial baseline: SVG snapshots, `parallel-parity.sh`, and the
+   feature-matrix gates must be green before each step.
+2. Convert the remaining cross-engine **parameters** into `LayoutCtx`
+   (`SUPPLIED_ROUTES`, `FDP_PARMS`, `PSINPUTSCALE`, `REDUCE`), one channel at
+   a time, each with a byte-equality gate.  Extend `LayoutCtx` only when a
+   producer/consumer pair can be fully migrated in the same step.
+3. Convert the **run/device context**: rich color/truecolor/background,
+   pad/dpi/layers/language, `FILEPATH`, and the output id counters
+   (`GRAD_IDS`, `ANCHOR_ID`).  Parallel SVG emission uses one context per
+   chunk and assigns ids deterministically before or after emission.
+4. Convert the **run flags and diagnostics**: `RENDER_ERROR` to shared
+   per-run state; warning mute/de-dup caches to a per-run diagnostics object.
+5. Keep pure caches (`pathplan::MEMO`, `EPSF CONTENTS`, `USER_SHAPES`) as
+   context-owned caches; never share a mutable cache across parallel items
+   without proving the function pure.
+6. Only after steps 1-5, enable the T-142 points in this order: IR
+   verification/encoding, text metrics, non-ortho spline routing,
+   per-component layout, SVG element emission.
+7. T-143 then enforces byte equality for 1 / 2 / 4 threads.  No claim of a
+   speed-up is made by T-141.
+
+## 5. Verification for the removed state
+
+- `graphviz/tests/parallel_reentrancy.rs` (feature-gated) lays out two
+  distinct port-endpoint graphs concurrently and compares each result with
+  its serial snapshot.
+- The existing SVG snapshots, default suite and `datapar` parity gate prove
+  that the port-endpoint conversion did not change bytes.

@@ -50,27 +50,10 @@ use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
 use crate::layout::neato::router::RouterTables;
 use crate::layout::neato::talapaint;
 use crate::layout::{LayoutFailure, SuppliedRoutes};
-use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 
 type Pt = (f64, f64);
-
-thread_local! {
-    static PENDING_ENDS: RefCell<Option<Vec<(String, String)>>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn set_pending_ends(ends: Vec<(String, String)>) {
-    PENDING_ENDS.with(|slot| *slot.borrow_mut() = Some(ends));
-}
-
-pub(crate) fn clear_pending_ends() {
-    PENDING_ENDS.with(|slot| *slot.borrow_mut() = None);
-}
-
-fn take_pending_ends() -> Option<Vec<(String, String)>> {
-    PENDING_ENDS.with(|slot| slot.borrow_mut().take())
-}
 
 const SHAPE_GAP: f64 = 12.0;
 const WIRE_GAP: f64 = 12.0;
@@ -1682,6 +1665,7 @@ pub(crate) fn d2_ports_solve(
     tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    pending_ends: Option<&[(String, String)]>,
 ) -> Result<(), LayoutFailure> {
     let opts = parse_options(g)?;
     let n = nlist.len();
@@ -1962,8 +1946,9 @@ pub(crate) fn d2_ports_solve(
         }
     }
 
-    // Resolve edge endpoints and collect balance / label metadata.
-    let pending_ends = take_pending_ends();
+    // Resolve edge endpoints and collect balance / label metadata.  The
+    // endpoint snapshot travels through `LayoutCtx` so concurrent runs cannot
+    // observe each other's `tailport`/`headport` values (T-141).
     let mut edge_infos: Vec<Option<EdgeInfo>> = vec![None; g.edges.len()];
     for (ei, e) in g.edges.iter().enumerate() {
         let Some(u) = local_of.get(e.tail).copied().filter(|&v| v != usize::MAX) else {

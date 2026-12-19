@@ -343,6 +343,19 @@ pub struct LayoutCtx {
     pub verbose: i32,
     pub diagnostics: Diagnostics,
     pub concentrate: bool,
+    /// Edge endpoint attributes (`tailport`, `headport`) snapshotted before an
+    /// engine strips them from the graph.  Carried explicitly through the
+    /// per-run context instead of a `thread_local!` so parallel layout calls
+    /// cannot see each other's endpoints (T-141; the remaining cross-engine
+    /// parameters wait for the T-054 `LayoutCtx` migration).
+    #[cfg_attr(
+        not(any(feature = "layout-elk-layered", feature = "layout-d2-ports")),
+        allow(
+            dead_code,
+            reason = "only the opt-in port-aware layout engines carry endpoint snapshots"
+        )
+    )]
+    pub(crate) port_ends: Option<Vec<(String, String)>>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct NopDiagnostics {
