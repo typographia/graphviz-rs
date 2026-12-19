@@ -1188,7 +1188,73 @@ pub struct AttrTypeInfo {
     }
     out.push_str("];\n\n#[rustfmt::skip]\npub fn lookup(name: &str) -> Option<&'static OpInfo> {\n    OPS.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| &OPS[i])\n}\n");
     out.push_str("\n#[rustfmt::skip]\npub fn attr_type(kind: &str) -> Option<&'static AttrTypeInfo> {\n    ATTRS.binary_search_by(|a| a.name.cmp(kind)).ok().map(|i| &ATTRS[i])\n}\n");
+    render_interned_ids(&mut out, schema);
     out
+}
+
+/// Closed interned-id enums for op kinds, attribute keys and types (T-020).
+///
+/// The numeric value is stable for a given schema hash and is only an interning
+/// handle: output ordering/hashing must still follow the name (GOAL.md I8).
+/// `Unknown = 0` is reserved so `Option`-free wire fields can use 0 as "none".
+fn render_interned_ids(out: &mut String, schema: &Schema) {
+    let op_names: Vec<&str> = schema.ops.iter().map(|op| op.name.as_str()).collect();
+    let type_names: Vec<&str> = schema.types.iter().map(|(name, _)| name.as_str()).collect();
+    let mut key_set = BTreeSet::new();
+    for op in &schema.ops {
+        for attr in &op.attrs {
+            key_set.insert(attr.name.clone());
+        }
+    }
+    for attr in &schema.attrs {
+        for (key, _, _) in &attr.keys {
+            key_set.insert(key.clone());
+        }
+    }
+    let key_names: Vec<String> = key_set.into_iter().collect();
+    render_id_enum(out, "OpKindId", "OP_KIND", &op_names);
+    render_id_enum(out, "AttrKeyId", "ATTR_KEY", &key_names);
+    render_id_enum(out, "TypeId", "TYPE", &type_names);
+}
+
+fn render_id_enum(out: &mut String, enum_name: &str, prefix: &str, names: &[impl AsRef<str>]) {
+    let names: Vec<&str> = names.iter().map(|name| name.as_ref()).collect();
+    out.push_str("\n#[rustfmt::skip]\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]\n#[repr(u16)]\n");
+    let _ = writeln!(out, "pub enum {enum_name} {{");
+    out.push_str("    Unknown = 0,\n");
+    for (index, _) in names.iter().enumerate() {
+        let _ = writeln!(out, "    Id{index} = {},", index + 1);
+    }
+    out.push_str("}\n\n#[rustfmt::skip]\n");
+    let _ = writeln!(out, "pub static {prefix}_NAMES: &[&str] = &[");
+    out.push_str("    \"\",\n");
+    for name in &names {
+        let _ = writeln!(out, "    {},", rstr(name));
+    }
+    out.push_str("];\n\n");
+    let _ = writeln!(out, "impl {enum_name} {{");
+    out.push_str("    pub fn from_name(name: &str) -> Option<Self> {\n");
+    let _ = writeln!(
+        out,
+        "        {prefix}_NAMES[1..].binary_search(&name).ok().map(Self::from_index)"
+    );
+    out.push_str("    }\n\n    pub fn name(self) -> Option<&'static str> {\n        let index = self as usize;\n");
+    let _ = writeln!(
+        out,
+        "        {prefix}_NAMES.get(index).copied().filter(|name| !name.is_empty())"
+    );
+    out.push_str("    }\n\n    pub fn as_u16(self) -> u16 {\n        self as u16\n    }\n\n");
+    out.push_str("    fn from_index(index: usize) -> Self {\n        match index {\n");
+    for (index, _) in names.iter().enumerate() {
+        let _ = writeln!(out, "            {index} => Self::Id{index},");
+    }
+    out.push_str("            _ => Self::Unknown,\n        }\n    }\n\n");
+    out.push_str("    pub fn from_u16(value: u16) -> Self {\n        match value {\n");
+    out.push_str("            0 => Self::Unknown,\n");
+    for (index, _) in names.iter().enumerate() {
+        let _ = writeln!(out, "            {} => Self::Id{index},", index + 1);
+    }
+    out.push_str("            _ => Self::Unknown,\n        }\n    }\n}\n");
 }
 
 fn render_port(out: &mut String, p: &Port) {

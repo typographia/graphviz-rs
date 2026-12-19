@@ -217,3 +217,12 @@ module {
 4. MLIR/LLVM 生态可选互操作：保持 canonical 文本与 LLVM bitstream 风格，
    后续评估 MLIR bytecode 兼容子集或 `melior` 作为可选 bridge；
 5. 其他 text2graph 前端与 DrawingML 后端接入上述 dialect schema。
+
+## Generated interned ids (T-020, 2026-12-19)
+
+`drawing-ir-tblgen` now also emits closed `OpKindId`, `AttrKeyId` and
+`TypeId` enums plus `OP_KIND_NAMES` / `ATTR_KEY_NAMES` / `TYPE_NAMES`
+interning tables.  `Unknown = 0` is reserved; `from_name`/`name` map by the
+sorted name table and `as_u16`/`from_u16` provide the wire handle.  The
+numeric value is a handle only: deterministic output ordering and hashing must
+continue to compare names (GOAL.md I8).  `--check` covers the new output.

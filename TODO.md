@@ -23,7 +23,7 @@
 
 ## A-02 ODS 代码生成
 
-- [ ] T-020 `ir-tblgen` 生成闭合枚举 `OpKindId/AttrKeyId/TypeId` 与 interner 预留表；`--check` 字节复现。
+- [x] T-020 `ir-tblgen` 生成闭合枚举 `OpKindId/AttrKeyId/TypeId` 与 interner 预留表；`--check` 字节复现。生成物含 `Unknown=0` 预留、`*_NAMES` 表、按名字 `from_name/name` 与 `as_u16/from_u16`；`crates/drawing-ir/tests/schema_ids.rs` 验证 98 ops / 165 keys / 95 types 往返；`cargo run -p drawing-ir-tblgen -- --check` 通过，schema hash 不变（0xab63134a）。
 - [ ] T-021 生成每个 op kind 的 typed storage（SoA 列）与 accessor：数值字段内联 typed，新增稠密数组属性类型（`DenseF64/DenseU32/DenseI64/Bytes`）。
 - [~] T-022 生成 verifier：按 op kind 的函数表；能由类型系统保证的检查不再运行时执行；热路径零分配。`verify_module` 拆为边界全量校验与可选 debug 校验。当前进度（手写 verifier 的热路径先行优化）：删除 happy path 上对每个数组/字典元素 `format!` 键路径（改为先 `contains_non_finite` 无分配扫描，仅失败时重建精确路径）；`verify_block` 的每 region 整 scope `clone()` 改为块内 introduced 列表回滚，语义等价。cpu-perf 累计 TOTAL 15433.789 → 10446.429 ms（-32.3%，min-of-3，2026-12-19；wideflat-m 3415.761 → 1799.073 ms）。生成式按 op kind 函数表、零分配与边界/debug 拆分仍待 T-020/T-021 生成物。
 - [ ] T-023 生成 canonical text printer/parser（调试与交换格式）与 chunk 记录的类型化读写访问器（按 `.td` 的记录布局生成安全的按元素读/写方法）。
