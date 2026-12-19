@@ -205,6 +205,7 @@ struct Algorithm {
     summary: String,
     provider: String,
     open: bool,
+    continuity: bool,
     options: Vec<Opt>,
     requires: Vec<String>,
     provides: Vec<String>,
@@ -399,6 +400,11 @@ fn parse_algorithms(
                 .unwrap_or("")
                 .to_string(),
             open: match rec.get("openWorld") {
+                Some(Value::Bool(b)) => *b,
+                Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+                _ => false,
+            },
+            continuity: match rec.get("supportsContinuity") {
                 Some(Value::Bool(b)) => *b,
                 Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
                 _ => false,
@@ -1007,6 +1013,8 @@ pub struct AlgorithmInfo {
     pub provider: &'static str,
     /// Open algorithms accept undeclared options.
     pub open: bool,
+    /// Engine can reuse the previous revision's layout chunk (T-093/T-097).
+    pub continuity: bool,
     pub options: &'static [OptInfo],
     pub requires: &'static [&'static str],
     pub provides: &'static [&'static str],
@@ -1117,13 +1125,14 @@ pub struct AttrTypeInfo {
         };
         let _ = writeln!(
             out,
-            "    AlgorithmInfo {{ name: {}, family: {}, aliases: &[{}], summary: {}, provider: {}, open: {}, options: {}, requires: &[{}], provides: &[{}] }},",
+            "    AlgorithmInfo {{ name: {}, family: {}, aliases: &[{}], summary: {}, provider: {}, open: {}, continuity: {}, options: {}, requires: &[{}], provides: &[{}] }},",
             rstr(&a.name),
             rstr(&a.family),
             slist(&a.aliases),
             rstr(&a.summary),
             rstr(&a.provider),
             a.open,
+            a.continuity,
             options,
             slist(&a.requires),
             slist(&a.provides)

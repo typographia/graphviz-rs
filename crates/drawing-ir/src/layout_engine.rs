@@ -41,6 +41,39 @@ impl Feature {
     ];
 }
 
+/// How an engine participates in incremental layout (T-093, GOAL.md D-04).
+///
+/// `Continuity` engines consume the previous revision's layout chunk and keep
+/// surviving geometry; `Fresh` engines always lay out the current input from
+/// scratch, which is byte-identical to a one-shot layout.  The policy is
+/// declared once in `defs/algorithms.td` and read from the generated registry
+/// instead of being hard-coded per engine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IncrementalPolicy {
+    /// Recompute the whole layout from scratch on every revision.
+    #[default]
+    Fresh,
+    /// Reuse previous geometry for surviving ids and place only new elements.
+    Continuity,
+}
+
+impl IncrementalPolicy {
+    /// Policy declared by the algorithm registry, if the name is registered.
+    pub fn for_algorithm(name: &str) -> Option<IncrementalPolicy> {
+        crate::schema_gen::algorithm(name).map(|info| {
+            if info.continuity {
+                IncrementalPolicy::Continuity
+            } else {
+                IncrementalPolicy::Fresh
+            }
+        })
+    }
+
+    pub fn is_continuity(self) -> bool {
+        matches!(self, IncrementalPolicy::Continuity)
+    }
+}
+
 /// Immutable capability declaration fixed at construction time.
 #[derive(Debug, Clone)]
 pub struct Capabilities {
@@ -98,6 +131,13 @@ pub trait LayoutEngine: Sync {
         graph: &LayoutGraph,
         options: &LayoutEngineOptions,
     ) -> Result<LayoutResult, LayoutError>;
+
+    /// Incremental policy declared for this engine in the algorithm registry.
+    /// Unknown engine ids default to [`IncrementalPolicy::Fresh`] so shared
+    /// code never guesses continuity support.
+    fn incremental_policy(&self) -> IncrementalPolicy {
+        IncrementalPolicy::for_algorithm(self.id()).unwrap_or_default()
+    }
 }
 
 /// A post-pass transforms a layout result in place; any error short-circuits.
