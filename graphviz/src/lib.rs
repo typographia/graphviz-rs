@@ -9,6 +9,7 @@ pub mod cdt;
 pub mod cgraph;
 pub mod cli;
 pub mod common;
+pub use common::text_metrics::GraphvizTextMetrics;
 pub mod dot_syntax;
 #[rustfmt::skip]
 mod dot_syntax_gen;

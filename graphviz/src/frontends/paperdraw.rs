@@ -32,6 +32,8 @@
 //! a verified draw.scene (plan card, figure rect/text/connectors, table cell
 //! grid), rendered by render_paperdraw_svg via drawing_ir::render_svg.
 
+use crate::common::text_metrics::{DEFAULT_FONT_FAMILY, GraphvizTextMetrics};
+use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics, TextMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
     Type, ValueId, render_svg, verify_module,
@@ -2819,6 +2821,13 @@ pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError>
         cursor_y += fig_h + gap;
     }
 
+    let table_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
+    let table_font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
+        .expect("paperdraw table font spec is valid");
+    let table_cell_width = |cell: &str| -> f64 {
+        (table_metrics.measure(cell, &table_font).width + 24.0).clamp(80.0, 240.0)
+    };
+
     for table in &tables {
         let ncols = table
             .columns
@@ -2828,7 +2837,7 @@ pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError>
         let mut col_w = vec![120.0f64; ncols];
         for (idx, cell) in table.columns.iter().enumerate() {
             if idx < ncols {
-                let needed = (cell.chars().count() as f64 * 7.0 + 24.0).clamp(80.0, 240.0);
+                let needed = table_cell_width(cell);
                 if needed > col_w[idx] {
                     col_w[idx] = needed;
                 }
@@ -2837,7 +2846,7 @@ pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError>
         for row in &table.rows {
             for (idx, cell) in row.iter().enumerate() {
                 if idx < ncols {
-                    let needed = (cell.chars().count() as f64 * 7.0 + 24.0).clamp(80.0, 240.0);
+                    let needed = table_cell_width(cell);
                     if needed > col_w[idx] {
                         col_w[idx] = needed;
                     }

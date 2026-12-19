@@ -30,6 +30,7 @@ pub mod schema_gen;
 pub mod semantics;
 pub mod svg;
 pub mod text;
+pub mod text_metrics;
 pub mod tween;
 pub mod verify;
 
@@ -66,6 +67,7 @@ pub use semantics::{
 };
 pub use svg::{SvgRenderError, render_svg, render_svg_str};
 pub use text::{parse_generic, print_generic, semantic_hash};
+pub use text_metrics::{FontSpec, FontSpecError, MemoizedMetrics, TextMeasurement, TextMetrics};
 pub use tween::{
     ClusterFrame, Easing, EdgeFrame, MAX_RESAMPLE_SEGMENTS, NodeFrame, TweenFrame,
     interpolate_route, resample_polyline, sanitize_progress, tween_layouts,
