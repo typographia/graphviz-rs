@@ -344,6 +344,7 @@ use crate::common::rng::Lcg48;
 use crate::common::shape::POINTS_PER_INCH;
 use crate::layout::neato::router::RouterTables;
 use crate::layout::{LayoutFailure, SuppliedCluster, SuppliedRoutes};
+use drawing_ir::tween::{Easing as SharedEasing, resample_polyline as shared_resample_polyline};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap};
 
@@ -650,19 +651,15 @@ impl TweenEasing {
     }
 
     /// Eased fraction in [0, 1] for raw (already validated) progress.
+    ///
+    /// Delegates to the shared, engine-independent tween easing so TALA and
+    /// the shared pass stay numerically identical.
     pub fn fraction(self, progress: f64) -> f64 {
-        let t = progress.clamp(0.0, 1.0);
-        match self {
-            Self::Linear => t,
-            Self::EaseInOut => {
-                if t < 0.5 {
-                    4.0 * t * t * t
-                } else {
-                    let u = 1.0 - t;
-                    1.0 - 4.0 * u * u * u
-                }
-            }
-        }
+        let shared = match self {
+            Self::Linear => SharedEasing::Linear,
+            Self::EaseInOut => SharedEasing::EaseInOut,
+        };
+        shared.fraction(progress)
     }
 }
 
@@ -1303,40 +1300,18 @@ fn flatten_spline(s: &Spline) -> Vec<Pt> {
     out
 }
 
+/// Arc-length resampling delegates to the shared deterministic tween pass
+/// (`drawing_ir::tween::resample_polyline`), which owns the algorithm and the
+/// 64-segment cap.  TALA keeps `(f64, f64)` points on its side of the adapter.
 fn resample_polyline(pts: &[Pt], segments: usize) -> Vec<Pt> {
-    if pts.is_empty() {
-        return Vec::new();
-    }
-    if pts.len() == 1 || segments == 0 {
-        return vec![pts[0]];
-    }
-    let mut lengths = Vec::with_capacity(pts.len());
-    lengths.push(0.0f64);
-    for w in pts.windows(2) {
-        let d = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
-        lengths.push(lengths[lengths.len() - 1] + d);
-    }
-    let total = *lengths.last().unwrap_or(&0.0);
-    if !(total > 1e-9) || !total.is_finite() {
-        return vec![pts[0]; segments + 1];
-    }
-    let mut out = Vec::with_capacity(segments + 1);
-    let mut seg = 0usize;
-    for i in 0..=segments {
-        let target = total * i as f64 / segments as f64;
-        while seg + 1 < lengths.len() - 1 && lengths[seg + 1] < target {
-            seg += 1;
-        }
-        let lo = lengths[seg];
-        let hi = lengths[seg + 1];
-        let u = if hi > lo {
-            ((target - lo) / (hi - lo)).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        out.push(lerp_pt(pts[seg], pts[seg + 1], u));
-    }
-    out
+    let shared: Vec<drawing_ir::Point> = pts
+        .iter()
+        .map(|&(x, y)| drawing_ir::Point::new(x, y))
+        .collect();
+    shared_resample_polyline(&shared, segments)
+        .into_iter()
+        .map(|p| (p.x, p.y))
+        .collect()
 }
 
 fn spline_segment_count(s: &Spline) -> usize {
