@@ -397,7 +397,11 @@ pub trait IrModulePass {
 }
 
 /// A pass over a complete layout scope.  Layout passes do not walk IR ops.
-pub trait LayoutPass {
+///
+/// The scope type defaults to the placeholder [`LayoutScope`]; engines that
+/// carry their own layout working set instantiate `LayoutPass<S>` with that
+/// scope and register it through the same generic [`PassManager::register_layout`].
+pub trait LayoutPass<S = LayoutScope> {
     fn name(&self) -> &str;
 
     fn required_analyses(&self) -> &'static [&'static str] {
@@ -408,7 +412,7 @@ pub trait LayoutPass {
         &[]
     }
 
-    fn run(&mut self, scope: &mut LayoutScope, ctx: &mut PassContext<'_>) -> Result<(), PassError>;
+    fn run(&mut self, scope: &mut S, ctx: &mut PassContext<'_>) -> Result<(), PassError>;
 }
 
 /// Generic atomic pass used by [`PassManager`].  IR and layout levels are
@@ -450,7 +454,7 @@ impl<P: IrModulePass> AtomicPass<Module> for IrAdapter<P> {
 
 struct LayoutAdapter<P>(P);
 
-impl<P: LayoutPass> AtomicPass<LayoutScope> for LayoutAdapter<P> {
+impl<P: LayoutPass<S>, S> AtomicPass<S> for LayoutAdapter<P> {
     fn name(&self) -> &str {
         self.0.name()
     }
@@ -463,7 +467,7 @@ impl<P: LayoutPass> AtomicPass<LayoutScope> for LayoutAdapter<P> {
         self.0.preserved_analyses()
     }
 
-    fn run(&mut self, scope: &mut LayoutScope, ctx: &mut PassContext<'_>) -> Result<(), PassError> {
+    fn run(&mut self, scope: &mut S, ctx: &mut PassContext<'_>) -> Result<(), PassError> {
         self.0.run(scope, ctx)
     }
 }
@@ -570,6 +574,13 @@ impl<S> PassManager<S> {
         self.passes.contains_key(name)
     }
 
+    /// Register a layout-level pass over scope type `S` (convenience for
+    /// `register`).  The default `S = LayoutScope` keeps the existing
+    /// placeholder-scope call sites unchanged.
+    pub fn register_layout<P: LayoutPass<S> + 'static>(&mut self, pass: P) {
+        self.register(LayoutAdapter(pass));
+    }
+
     pub fn analyses(&self) -> &AnalysisManager {
         &self.analyses
     }
@@ -653,13 +664,6 @@ impl PassManager<Module> {
             crate::verify::verify_module(module)
                 .map_err(|errors| errors.into_iter().map(|error| error.to_string()).collect())
         }));
-    }
-}
-
-impl PassManager<LayoutScope> {
-    /// Register a layout-level pass (convenience for `register`).
-    pub fn register_layout<P: LayoutPass + 'static>(&mut self, pass: P) {
-        self.register(LayoutAdapter(pass));
     }
 }
 

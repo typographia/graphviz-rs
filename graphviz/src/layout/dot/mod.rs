@@ -35,4 +35,6 @@ pub mod postproc;
 pub mod rank;
 #[cfg(feature = "layout-dot")]
 pub mod sameport;
+#[cfg(feature = "layout-dot")]
+pub mod schedule;
 pub mod state;
