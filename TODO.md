@@ -95,7 +95,7 @@
 
 - [x] T-100 `TextMetrics` 服务：`measure(font, size, style, text)` + 内容寻址 memo；落地 `drawing-ir::text_metrics`（`FontSpec`/`TextMeasurement`/`TextMetrics`/`MemoizedMetrics`，内容寻址 memo + hit/miss 计数、非有限尺寸显式拒绝）与 `graphviz::common::text_metrics::GraphvizTextMetrics`（`textspan` 精确一致）；6 个 lib 测试 + drawing-ir 全绿。d2/mermaid/plantuml 后端待 T-103。
 - [x] T-101 形状几何与 record 布局 memo：`graphviz::common::shape::memo` 新增 per-run `ShapeGeometryMemo`（内容寻址、命中/未命中计数、无全局缓存），键覆盖 shape template/desc、节点与图属性全量快照、图名/节点名/charset、标签文本/HTML/字体/尺寸、width/height；record 键另含 `\L` 原文。先接入 `dot::sameport` 的 record/poly 纯调用点；HTML record 与外部 usershape 显式回退直算。12 个 memo 单测 + svg_snapshots/self_loop_snapshots 字节基线全绿。
-- [ ] T-102 样条与标签放置 memo：端点几何、端口、样式哈希未变的边直接复用。
+- [x] T-102 样条与标签放置 memo：`graphviz::layout::support::spline_memo` 新增 per-run `SplineLabelMemo`（内容寻址 `BTreeMap`、hit/miss/bypass 计数、无全局缓存）；键覆盖端点几何/节点 id 与 order/端口/控制多边形/路由种类/样式属性，以及标签放置的 pos_flag/bb/尺寸/文本/字体；浮点按 IEEE-754 bits（`-0.0` 归一），非有限键绕过缓存，空路由结果（失败诊断）不缓存。接入 `dot::dotsplines::make_simple_flat_labels` 的纯 `simple_spline_route` 调用点，并提供 4 个标签放置 adapter；13 个单测 + 全量测试 + svg/self-loop 字节基线全绿。
 - [~] T-103 所有前端的标签尺寸改走 `TextMetrics`（当前前端不调用 `common/textspan.rs`，用固定盒或字符数估算）。当前进度：PaperDraw 表格单元宽度估算已改走 `MemoizedMetrics<GraphvizTextMetrics>`（`graphviz/src/frontends/paperdraw.rs`，opt-in 前端，默认字节基线不受影响），paperdraw 测试 9/9；剩余 d2/mermaid/plantuml/penrose/textusm。
 
 ## A-11 渲染统一
