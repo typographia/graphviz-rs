@@ -83,3 +83,28 @@ Next milestones (must stay general, shared-pipeline based):
 - No per-fixture special cases, no hard-coded reference dimensions, no
   reading reference SVGs at runtime.
 - Penrose and PaperDraw are excluded from the new pixel-parity criterion.
+
+## Shared layout pipeline port (2026-12-19)
+
+Started the shared layout pipeline milestone by porting the layout-core v1
+contract onto Drawing IR:
+
+- crates/drawing-ir/src/layout_engine.rs:
+  - Feature / Capabilities / LayoutEngine / LayoutError / EngineOptions
+  - PostPass / PostPassChain (ordered, short-circuiting)
+  - required_features + check_capabilities (feature negotiation)
+  - validate_input, run_layout_pipeline (validate -> capabilities -> engine ->
+    finite validation -> post-passes -> finite validation)
+  - layout_diagram_module (verified DiagramIR -> LayoutGraph -> engine ->
+    verified layout.* Drawing IR)
+  - contract submodule: 5-property suite (finite, deterministic, bad-input
+    rejection, capability honesty, trivial cases)
+- graphviz/src/layout_adapter.rs:
+  - CgraphLayoutEngine wraps any registered gvc Engine and implements the
+    shared drawing_ir::LayoutEngine contract
+  - LayoutGraph -> cgraph Graph (clusters, labels, sizes, edges, ports),
+    gvc layout/profile dispatch, geometry readback to LayoutResult
+  - declared capabilities: SelfLoops + EdgeLabels; v1 node-container
+    features reject with UnsupportedFeature
+- graphviz/tests/shared_layout_pipeline.rs: D2, Mermaid and PlantUML modules
+  run through the shared layout pipeline and emit verified layout IR.

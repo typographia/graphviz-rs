@@ -18,6 +18,7 @@
 pub mod bitcode;
 pub mod frontend;
 pub mod layout_bridge;
+pub mod layout_engine;
 pub mod model;
 pub mod pipeline;
 pub mod schema_gen;
@@ -32,6 +33,11 @@ pub use layout_bridge::{
     EngineValue, LayoutBridgeError, LayoutCluster, LayoutEdge, LayoutEdgeLabel,
     LayoutEngineOptions, LayoutGraph, LayoutNode, LayoutPort, LayoutResult, LayoutSize,
     PlacedCluster, PlacedEdge, PlacedNode, Point, RankDir, SplineKind,
+};
+pub use layout_engine::{
+    Capabilities, EngineOptions, Feature, LayoutEngine, LayoutError, LayoutPipelineOutput,
+    PostPass, PostPassChain, check_capabilities, layout_diagram_module, required_features,
+    run_layout_pipeline, validate_input,
 };
 pub use model::{Attr, Module, Operation, Region, Span, Type, ValueId};
 pub use pipeline::{
