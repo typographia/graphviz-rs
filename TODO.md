@@ -82,7 +82,7 @@
 ## A-09 增量计算
 
 - [~] T-090 `ModuleEditor` 重写：当前进度：内部 `IdentityIndex`（name→id→address）在 `from_module` 单次遍历建立并同步计算 next_value；`find/edit/set_attr/remove_attr/upsert/remove` 经索引寻址（O(log n + depth)），remove 后重建以修正兄弟位移；10k ops 实测 lookup 1.077 µs、set_attr 6.845 µs（原约 2.3 ms）、from_module 18.44 ms，新增索引正确性/大模块测试。尚待：编辑产出并追加 chunk（依赖 T-091/T-092 与 per-element append）。
-- [ ] T-091 结构 diff：按 Symbol 对齐新旧修订，输出 added / removed / modified / moved。它就是"上次基准以来追加的 chunk 序列"；一次性调用（新会话）或从头解析得到的新修订用 chunk 内容哈希与旧修订对齐、共享未变 chunk。
+- [x] T-091 结构 diff：按 Symbol 对齐新旧修订，输出 added / removed / modified / moved。它就是"上次基准以来追加的 chunk 序列"；落地 `drawing-ir::diff`：按 `operation_identity` 对齐模型 op，输出 added/removed/modified/moved 与稳定 path/parent（嵌套 region 确定性展平）；`ChunkDiff` 以 FNV-1a 内容哈希对齐两个 `StorageModule` 的 chunk，报告共享/变更 chunk 与字节数，一次性与 append-only 到达同一内容时零变更；42 个 drawing-ir lib 测试全绿。剩余：chunk-record 级语义 diff（当前 model 级 + chunk 内容级）。
 - [ ] T-092 缓存失效（结果与重算逐位相同）：AnalysisManager 以追加的 chunk 序列为变更日志，失效 `TextMetrics` / `NodeSizes` / `LabelLayout` / `LayoutResult` 等依赖它们的缓存；无追加则 0 失效。
 - [ ] T-093 每次修订的布局按引擎能力决定：声明了 `continuity` 的引擎把布局结果作为 chunk——未变部分直接复用，追加部分只算新增元素（新节点的位置、新边的路由）；未声明的引擎对当前内容重新布局（输出逐字节等于从头计算）。两者都产出 delta；累计追加量达到阈值后整体重生成，重生成后的输出与从头计算逐位一致（D-07、D-08）。
 - [ ] T-094 增量 SLO 基准（进 T-001 门禁体系）：1k 节点图连续编辑，测量单次"编辑 + 失效判定"、重生成前的最大延迟、整体重生成耗时；据此确定阈值的度量与取值。
@@ -93,10 +93,10 @@
 
 ## A-10 共享派生计算缓存
 
-- [ ] T-100 `TextMetrics` 服务：`measure(font, size, style, text)` + 内容寻址 memo；profile 后端 graphviz（现有 `textspan` 估算器）/ d2 / mermaid / plantuml。
+- [x] T-100 `TextMetrics` 服务：`measure(font, size, style, text)` + 内容寻址 memo；落地 `drawing-ir::text_metrics`（`FontSpec`/`TextMeasurement`/`TextMetrics`/`MemoizedMetrics`，内容寻址 memo + hit/miss 计数、非有限尺寸显式拒绝）与 `graphviz::common::text_metrics::GraphvizTextMetrics`（`textspan` 精确一致）；6 个 lib 测试 + drawing-ir 全绿。d2/mermaid/plantuml 后端待 T-103。
 - [ ] T-101 形状几何与 record 布局 memo。
 - [ ] T-102 样条与标签放置 memo：端点几何、端口、样式哈希未变的边直接复用。
-- [ ] T-103 所有前端的标签尺寸改走 `TextMetrics`（当前前端不调用 `common/textspan.rs`，用固定盒或字符数估算）。
+- [~] T-103 所有前端的标签尺寸改走 `TextMetrics`（当前前端不调用 `common/textspan.rs`，用固定盒或字符数估算）。当前进度：PaperDraw 表格单元宽度估算已改走 `MemoizedMetrics<GraphvizTextMetrics>`（`graphviz/src/frontends/paperdraw.rs`，opt-in 前端，默认字节基线不受影响），paperdraw 测试 9/9；剩余 d2/mermaid/plantuml/penrose/textusm。
 
 ## A-11 渲染统一
 
