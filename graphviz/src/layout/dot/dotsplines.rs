@@ -11,6 +11,9 @@ use crate::layout::dot::state::{
     EDGETYPE_PLINE, EDGETYPE_SPLINE, EdgeIx, FLATORDER, GraphIx, IGNORED, Label, NORMAL, Pt,
     Splines, VIRTUAL, VNodeId, graph_out_edges, members_of,
 };
+use crate::layout::support::spline_memo::{
+    EndpointKey, RoutingKind, SplineLabelMemo, SplineRouteKey, StyleKey,
+};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 use std::cmp::Ordering;
 const REGULAREDGE: i32 = 1;
@@ -42,6 +45,7 @@ struct SplineInfoTbl {
     multisep: f64,
     rank_box: Vec<BoxF>,
     nodes: Vec<NodeShape>,
+    memo: SplineLabelMemo,
 }
 #[derive(Clone)]
 struct NodeShape {
@@ -2000,6 +2004,45 @@ fn update_bb(st: &mut DotState, gi: GraphIx, lp: &Label) {
 fn simple_spline_route(ctx: &mut LayoutCtx, tp: Pt, hp: Pt, poly: &[Pt], pline: bool) -> Vec<Pt> {
     crate::layout::support::routespl::simple_spline_route(ctx, tp, hp, poly, pline)
 }
+fn normal_routing_edge(st: &DotState, e: EdgeIx) -> EdgeIx {
+    let mut orig = e;
+    while st.edge[orig].to_orig.is_some() && st.edge[orig].edge_type != NORMAL {
+        orig = st.edge[orig].to_orig.expect("to_orig checked");
+    }
+    orig
+}
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors the C routing call and keeps the memo key explicit"
+)]
+fn memoized_simple_spline_route(
+    ctx: &mut LayoutCtx,
+    sp: &SplineInfoTbl,
+    st: &DotState,
+    g: &Graph,
+    e: EdgeIx,
+    tn: VNodeId,
+    hn: VNodeId,
+    tp: Pt,
+    hp: Pt,
+    poly: &[Pt],
+    pline: bool,
+) -> Vec<Pt> {
+    let style = StyleKey::from_graph_edge(g, normal_routing_edge(st, e));
+    let key = SplineRouteKey::new(
+        EndpointKey::new(tp, tn, st.node[tn].order, &st.edge[e].tail_port),
+        EndpointKey::new(hp, hn, st.node[hn].order, &st.edge[e].head_port),
+        poly.iter().copied(),
+        if pline {
+            RoutingKind::Polyline
+        } else {
+            RoutingKind::Spline
+        },
+        style,
+    );
+    sp.memo
+        .spline_route(key, || simple_spline_route(ctx, tp, hp, poly, pline))
+}
 fn new_spline(st: &mut DotState, e: EdgeIx, sz: usize) -> &mut crate::cgraph::model::Bezier {
     let mut e = e;
     while st.edge[e].to_orig.is_some() && st.edge[e].edge_type != NORMAL {
@@ -2162,7 +2205,19 @@ fn make_simple_flat_labels(
             ctry = maxy + dimen.1 / 2.0 + LBL_SPACE;
             maxy += dimen.1 + LBL_SPACE;
         }
-        let ps = simple_spline_route(ctx, tp, hp, &points[..8], et == EDGETYPE_PLINE);
+        let ps = memoized_simple_spline_route(
+            ctx,
+            sp,
+            st,
+            g,
+            e,
+            tn,
+            hn,
+            tp,
+            hp,
+            &points[..8],
+            et == EDGETYPE_PLINE,
+        );
         if ps.is_empty() {
             return Ok(());
         }
@@ -2205,7 +2260,19 @@ fn make_simple_flat_labels(
             points[7] = (tp.0, maxy + LBL_SPACE);
             maxy += LBL_SPACE;
         }
-        let ps = simple_spline_route(ctx, tp, hp, &points[..8], et == EDGETYPE_PLINE);
+        let ps = memoized_simple_spline_route(
+            ctx,
+            sp,
+            st,
+            g,
+            e,
+            tn,
+            hn,
+            tp,
+            hp,
+            &points[..8],
+            et == EDGETYPE_PLINE,
+        );
         if ps.is_empty() {
             return Ok(());
         }
