@@ -42,6 +42,13 @@ name = "drawing-ir"
 version = "0.1.0"
 
 [[package]]
+name = "drawing-ir-opt"
+version = "0.1.0"
+dependencies = [
+ "drawing-ir",
+]
+
+[[package]]
 name = "drawing-ir-tblgen"
 version = "0.1.0"
 dependencies = [
