@@ -1094,7 +1094,6 @@ pub struct NodeRt {
     pub height: f64,
     pub outline_width: f64,
     pub outline_height: f64,
-    pub dims: shape::NodeDims,
     pub shape: Shape,
     pub label: TextLabel,
     pub penwidth: f64,
@@ -1112,6 +1111,26 @@ pub struct NodeRt {
     pub tala_icon: Option<Box<TalaIcon>>,
     pub tala_table: Option<Box<TalaTable>>,
     pub label_anchor: Option<LabelAnchor>,
+}
+impl NodeRt {
+    /// Reconstruct the shape dimension view from the node fields.
+    ///
+    /// `NodeDims` used to be stored as a duplicate copy of `width`, `height`,
+    /// `outline_*`, `lw`, `rw`, `ht` and `penwidth`. Building it on demand keeps
+    /// a single source of truth and keeps `NodeRt` small (T-110).
+    fn dims(&self) -> shape::NodeDims {
+        shape::NodeDims {
+            width: self.width,
+            height: self.height,
+            outline_width: self.outline_width,
+            outline_height: self.outline_height,
+            lw: self.lw,
+            rw: self.rw,
+            ht: self.ht,
+            penwidth: self.penwidth.max(0.0),
+            flipped: false,
+        }
+    }
 }
 #[derive(Clone, Debug)]
 pub struct TalaIcon {
@@ -1302,7 +1321,6 @@ pub struct EdgeRt {
     pub head_label: Option<TextLabel>,
     pub tail_label: Option<TextLabel>,
     pub spl: Vec<spline::Bezier>,
-    pub color_raw: String,
     pub color_paints: Vec<Paint>,
     pub parallel_numc: usize,
     pub multi_segs: Option<Vec<ColorSeg>>,
@@ -1944,8 +1962,6 @@ fn setup_node(
         ),
         Shape::Epsf => (0.0, 0.0),
     };
-    let penwidth_attr =
-        text::late_double_node(graph, id, "penwidth", shape::DEFAULT_NODE_PENWIDTH, 0.0);
     let (style_words, style_error) = parse_style(graph.node_attr(id, "style").unwrap_or(""));
     let mut style = NodeStyle::from_words(&style_words);
     if shape.name() == "Mrecord" {
@@ -1991,6 +2007,11 @@ fn setup_node(
     }
     let mut gradient: Option<Gradient> = None;
     let invisible = style.invisible;
+    let fill_name = if style.filled || style.striped || style.wedged {
+        find_fill(graph, id)
+    } else {
+        String::new()
+    };
     let fill = if invisible {
         Paint::Str(DEFAULT_FILL.into())
     } else if shape.name() == "point" {
@@ -2005,8 +2026,7 @@ fn setup_node(
     } else if style.striped || style.wedged {
         page_fill.clone()
     } else if style.filled {
-        let name = find_fill(graph, id);
-        match find_stop_color(&name) {
+        match find_stop_color(&fill_name) {
             Some((c0, c1, frac)) => {
                 let fill = to_paint(color::resolve(scheme, &c0));
                 gradient = Some(Gradient {
@@ -2020,7 +2040,7 @@ fn setup_node(
                 });
                 fill
             }
-            None => to_paint(color::resolve(scheme, &name)),
+            None => to_paint(color::resolve(scheme, &fill_name)),
         }
     } else {
         Paint::Str(DEFAULT_FILL.into())
@@ -2054,17 +2074,6 @@ fn setup_node(
         height,
         outline_width,
         outline_height,
-        dims: shape::NodeDims {
-            width,
-            height,
-            outline_width,
-            outline_height,
-            lw,
-            rw,
-            ht,
-            penwidth: penwidth_attr,
-            flipped: false,
-        },
         shape,
         label,
         penwidth: attr_penwidth
@@ -2083,11 +2092,7 @@ fn setup_node(
         gradient,
         scheme: scheme.clone(),
         xlabel,
-        fill_name: if style.filled || style.striped || style.wedged {
-            find_fill(graph, id)
-        } else {
-            String::new()
-        },
+        fill_name,
         epsf: epsf_desc,
         image: if is_record
             || tala_icon.is_some()
@@ -2419,7 +2424,6 @@ fn setup_edge(
         head_label,
         tail_label,
         spl: Vec::new(),
-        color_raw: color_name,
         color_paints,
         parallel_numc: numc,
         multi_segs,
@@ -4429,6 +4433,7 @@ fn run_splines(
             }
         }
     }
+    let dims_all: Vec<shape::NodeDims> = nodes.iter().map(NodeRt::dims).collect();
     for i in 0..n_edges {
         if !edges[i].spl.is_empty() {
             continue;
@@ -4441,7 +4446,7 @@ fn run_splines(
         let head = edges[i].head;
         let tail_coord = nodes[tail].coord;
         let head_coord = nodes[head].coord;
-        let tail_shape = end_shape(&nodes[tail]);
+        let tail_shape = end_shape(&nodes[tail], &dims_all[tail]);
         let mut followers: Vec<usize> = dict_order
             .iter()
             .copied()
@@ -4507,8 +4512,8 @@ fn run_splines(
                     nodes[m_head].coord,
                     &edges[j].tail_port,
                     &edges[j].head_port,
-                    end_shape(&nodes[m_tail]),
-                    end_shape(&nodes[m_head]),
+                    end_shape(&nodes[m_tail], &dims_all[m_tail]),
+                    end_shape(&nodes[m_head], &dims_all[m_head]),
                     edges[j].sflag,
                     edges[j].eflag,
                     edges[j].arrowsize,
@@ -4545,22 +4550,23 @@ fn run_splines(
         }
     }
 }
-fn end_shape<'a>(n: &'a NodeRt) -> spline::EndShape<'a> {
+fn end_shape<'a>(n: &'a NodeRt, dims: &'a shape::NodeDims) -> spline::EndShape<'a> {
     match &n.shape {
-        Shape::Poly { info, .. } => spline::EndShape::Poly(info, &n.dims, 0),
+        Shape::Poly { info, .. } => spline::EndShape::Poly(info, dims, 0),
         Shape::Record { root, .. } => spline::EndShape::Record(root, n.penwidth, 0),
-        Shape::Epsf => spline::EndShape::Epsf(&n.dims, 0),
+        Shape::Epsf => spline::EndShape::Epsf(dims, 0),
     }
 }
 fn port_of(n: &NodeRt, port_attr: &str) -> shape::Port {
     let (portname, compass, _) = shape::chk_port(port_attr);
+    let dims = n.dims();
     match &n.shape {
         Shape::Record { root, .. } => shape::record_port(root, portname, compass, 0).0,
         Shape::Poly { name, info, .. } => {
             let half = (n.lw, n.ht / 2.0);
             let node_box = ((-half.0, -half.1), (half.0, half.1));
             let is_box = *name == "box";
-            let inside = |p: Pt| shape::poly_inside(info, &n.dims, None, p);
+            let inside = |p: Pt| shape::poly_inside(info, &dims, None, p);
             shape::poly_port(
                 node_box,
                 portname,
@@ -4572,7 +4578,7 @@ fn port_of(n: &NodeRt, port_attr: &str) -> shape::Port {
         Shape::Epsf => {
             let half = (n.lw, n.ht / 2.0);
             let node_box = ((-half.0, -half.1), (half.0, half.1));
-            let inside = |p: Pt| shape::epsf_inside_rankdir(&n.dims, p, 0);
+            let inside = |p: Pt| shape::epsf_inside_rankdir(&dims, p, 0);
             shape::poly_port(node_box, portname, Some(&inside), 0).0
         }
     }
@@ -8866,3 +8872,19 @@ mod pagination_clamp_tests {
     }
 }
 use crate::common::iter::IteratorExt as _;
+#[cfg(test)]
+mod rich_view_size_pins {
+    #[test]
+    fn node_and_edge_views_stay_small() {
+        let node = std::mem::size_of::<super::NodeRt>();
+        let edge = std::mem::size_of::<super::EdgeRt>();
+        assert_eq!(
+            node, 960,
+            "NodeRt grew; keep the T-110 borrowed-view shrink"
+        );
+        assert_eq!(
+            edge, 1160,
+            "EdgeRt grew; keep the T-110 borrowed-view shrink"
+        );
+    }
+}
