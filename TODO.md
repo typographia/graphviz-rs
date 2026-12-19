@@ -13,12 +13,12 @@
 ## A-01 arena 原生的 IR 存储
 
 - [x] T-010 `drawing_ir::ir` chunk 内核：`Chunk`（不可变字节缓冲：头部 = 记录种类、记录数、字节数；载荷 = 线格式记录）、`ChunkId`、chunk 目录与索引（符号表 `SymbolId ↔ &str`、元素 id → 最新记录所在的 chunk 与行号）、`ChunkBuilder`（写入 `Pool`，`finish()` 冻结为 chunk）、newtype id；类型化读取 = 借用字节 + 按元素安全解码；`#![forbid(unsafe_code)]`；零外部依赖；落地 `crates/drawing-ir/src/ir.rs`（Chunk/ChunkRef/ChunkBuilder/Pool/ChunkDir/SymbolTable/Index，8 个单测，crate 级 `#![forbid(unsafe_code)]`）。
-- [ ] T-011 `model::Module`（旧）↔ `ir::Module` 双向适配器，放在工具/序列化边界；canonical text roundtrip 不变。
+- [x] T-011 `model::Module`（旧）↔ `ir::Module` 双向适配器，放在工具/序列化边界；canonical text roundtrip 不变。落地 `StorageModule::{from_model,to_model}`：op/operand/result/attr/region/successor 分 chunk 结构化编码（attr 用 DFS 行 + 独立字节 chunk），symbol 驻留到 `Index`；drawing-ir 单测与 `graphviz/tests/text2ir.rs` 的 DOT 模块往返、canonical text 相等均通过。
 - [x] T-012 `semantic_hash` 改为结构哈希（无字符串打印）：`text.rs` 直接按 op/operand/result/attr/region 结构做 FNV-1a，字段集合与 canonical text 对齐；drawing-ir + dot_frontend/text2ir roundtrip 全绿。interned-id/chunk 内容版本随 T-011/T-016 的存储落地再切换。
 - [ ] T-013 layout 工作列与 layout chunk：`cgraph::model::Layout` 的 31 个并行 `Vec` 改为从 `Pool` 分配、可复用的 typed 工作列（引擎仍按下标读写）；布局结束发布为 layout chunk；稀疏通道（xlabel/anchor/channel）首次写入才分配。
 - [ ] T-014 diagram chunk 与 `Graph` façade：解析器直接把节点/边/子图表、属性表（`AttrList`：键值为 `SymbolId`，保留 `print`/`html` 标志与 cgraph 迭代顺序）、parse events、头部信息写入 diagram chunk；`Graph` 成为 chunk 的读取 façade，运行期的属性写入走覆盖层（读取先查覆盖层、未命中读 chunk），布局结束合并发布。
 - [ ] T-015 拷贝审计：列出并消除阶段间的整图拷贝与逐元素重建（`ir_pipeline` 往返、`layout_adapter::to_cgraph`、`d2_module_to_graph`、rich `NodeRt/EdgeRt`、plain 渲染器逐元素结构）；给非测试代码加 lint/review 清单，禁止对 IR storage 的深拷贝。
-- [ ] T-016 chunk 容器格式取代 `bitcode.rs`：容器 = 目录（chunk 种类、数量、偏移、schema hash、字节序与字长标记）+ 符号表 + chunk 字节。写出 = 目录 + chunk 直出；解码 = 包装字节 + 建索引（零拷贝、纯安全，D-06）。导出时按规范化顺序写出存活记录，保证增量修订与从头构建写出相同字节。修复大 module 解码失败。
+- [~] T-016 chunk 容器格式取代 `bitcode.rs`：容器 = 目录（chunk 种类、数量、偏移、schema hash、字节序与字长标记）+ 符号表 + chunk 字节。写出 = 目录 + chunk 直出；解码 = 包装字节 + 建索引（零拷贝、纯安全，D-06）。导出时按规范化顺序写出存活记录，保证增量修订与从头构建写出相同字节。修复大 module 解码失败。当前进度：`ir::encode_container` / `ContainerView::parse` 已落地（header + 目录 + 符号表 blob + chunk 直出，读取仅包装字节建索引，schema hash fail-closed，无 `unsafe`），有单元测试与 DOT 模块往返测试；尚待：替换 `bitcode.rs` 消费者、按规范化顺序导出增量修订、以及用 corpus 大 module 实测 ≤20ms 写 / ≤10ms 读与 ≤1/3 体积（过渡适配器当前偏大，待 T-021 生成记录布局）。
 - [ ] T-017 只追加的增量修订：编辑只追加新 chunk（新记录 + 被修改记录的新版本），索引指向最新版本，已有 chunk 不改；累计追加量达到阈值后整体重生成（D-07）。
 
 ## A-02 ODS 代码生成

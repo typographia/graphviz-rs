@@ -36,7 +36,8 @@ pub use frontend::{FrontendError, FrontendOptions, FrontendRegistry, TextFronten
 pub use incremental::{IncrementalError, ModuleEditor, append_region, operation_identity};
 pub use ir::{
     Cell, Chunk, ChunkBuilder, ChunkDir, ChunkError, ChunkId, ChunkKind, ChunkRef, ColumnSpec,
-    ColumnType, ElementId, Index, Pool, RecordPtr, SymbolId, SymbolTable,
+    ColumnType, ContainerView, ElementId, Index, Manifest, Pool, RecordPtr, StorageModule,
+    SymbolId, SymbolTable, encode_container,
 };
 pub use layout_bridge::{
     EngineValue, LayoutBridgeError, LayoutCluster, LayoutEdge, LayoutEdgeLabel,

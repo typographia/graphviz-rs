@@ -290,3 +290,17 @@ current owned `model::Module` until the T-011 adapters land:
 `semantic_hash` no longer prints the module: it walks the same semantic fields
 (op name, operands/types, results, sorted attributes, regions) and hashes the
 typed values directly (T-012).
+
+### Transitional adapter and container (T-011 / T-016, partial)
+
+`ir::StorageModule` encodes the owned `model::Module` structurally into
+chunks (operations, operands, operand types, results, attributes, attribute
+bytes, region tables, successors) and decodes it back without canonical text;
+`StorageModule::from_model` / `to_model` are the serialization-boundary bridge
+used by tests.  `ir::encode_container` writes header + chunk directory +
+interned symbol blob + raw chunks; `ir::ContainerView::parse` validates the
+magic, version and schema hash, then borrows the chunk slices and materializes
+only the symbol index (`StorageModule` remains the owned form).  The
+transitional record layout is fixed-width and intentionally larger than the
+final generated layout; replacing `bitcode.rs`, canonical incremental export
+and the corpus size/latency targets remain open under T-016.

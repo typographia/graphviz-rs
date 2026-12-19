@@ -192,6 +192,13 @@ pub enum ChunkError {
     },
     NonUtf8ColumnName,
     UnknownSymbol(SymbolId),
+    ContainerTooShort,
+    BadContainerMagic,
+    UnsupportedContainerVersion(u16),
+    SchemaMismatch {
+        expected: u32,
+        actual: u32,
+    },
 }
 
 impl fmt::Display for ChunkError {
@@ -216,6 +223,17 @@ impl fmt::Display for ChunkError {
             }
             ChunkError::NonUtf8ColumnName => write!(f, "column name is not valid UTF-8"),
             ChunkError::UnknownSymbol(id) => write!(f, "unknown symbol {:?}", id.0),
+            ChunkError::ContainerTooShort => write!(f, "container is shorter than its header"),
+            ChunkError::BadContainerMagic => write!(f, "container magic mismatch"),
+            ChunkError::UnsupportedContainerVersion(v) => {
+                write!(f, "unsupported container version {v}")
+            }
+            ChunkError::SchemaMismatch { expected, actual } => {
+                write!(
+                    f,
+                    "schema hash mismatch: expected {expected:#x}, got {actual:#x}"
+                )
+            }
         }
     }
 }
@@ -853,6 +871,888 @@ impl Index {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Transitional model::Module <-> ir::Module adapter (T-011)
+// ---------------------------------------------------------------------------
+//
+// Until the facade migration, the owned `model::Module` remains the working
+// representation for consumers.  This adapter encodes it structurally into
+// chunks at a serialization/tool boundary and decodes it back without going
+// through canonical text, so the round-trip is lossless and does not depend
+// on the printer.
+
+use crate::model::{Attr, Module as ModelModule, Operation, Region, Span, Type, ValueId};
+
+/// Pointers to the chunks that make up one encoded module revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Manifest {
+    pub ops: ChunkId,
+    pub operands: ChunkId,
+    pub operand_types: ChunkId,
+    pub results: ChunkId,
+    pub attrs: ChunkId,
+    pub attr_bytes: ChunkId,
+    pub regions: ChunkId,
+    pub successors: ChunkId,
+}
+
+/// Chunk-backed module revision.  `base` is the first chunk index that belongs
+/// to the current revision log (chunks before it are shared with the previous
+/// regeneration); T-017 uses it for append-only edits.
+#[derive(Clone, Debug)]
+pub struct StorageModule {
+    pub dir: ChunkDir,
+    pub index: Index,
+    pub manifest: Manifest,
+    pub base: usize,
+}
+
+const ATTR_UNIT: u8 = 1;
+const ATTR_BOOL: u8 = 2;
+const ATTR_INT: u8 = 3;
+const ATTR_FLOAT: u8 = 4;
+const ATTR_STR: u8 = 5;
+const ATTR_BYTES: u8 = 6;
+const ATTR_TYPE: u8 = 7;
+const ATTR_ARRAY: u8 = 8;
+const ATTR_DICT: u8 = 9;
+
+const OP_COLUMNS: &[ColumnSpec] = &[
+    ColumnSpec::new("name", ColumnType::Symbol),
+    ColumnSpec::new("span_file", ColumnType::Symbol),
+    ColumnSpec::new("span_line", ColumnType::U32),
+    ColumnSpec::new("span_col", ColumnType::U32),
+    ColumnSpec::new("has_span", ColumnType::Bool),
+    ColumnSpec::new("operand_start", ColumnType::U32),
+    ColumnSpec::new("operand_count", ColumnType::U32),
+    ColumnSpec::new("operand_type_start", ColumnType::U32),
+    ColumnSpec::new("operand_type_count", ColumnType::U32),
+    ColumnSpec::new("result_start", ColumnType::U32),
+    ColumnSpec::new("result_count", ColumnType::U32),
+    ColumnSpec::new("attr_start", ColumnType::U32),
+    ColumnSpec::new("attr_count", ColumnType::U32),
+    ColumnSpec::new("region_start", ColumnType::U32),
+    ColumnSpec::new("region_count", ColumnType::U32),
+    ColumnSpec::new("successor_start", ColumnType::U32),
+    ColumnSpec::new("successor_count", ColumnType::U32),
+    ColumnSpec::new("flat_count", ColumnType::U32),
+];
+
+const VALUE_COLUMNS: &[ColumnSpec] = &[ColumnSpec::new("value", ColumnType::U32)];
+const TYPE_COLUMNS: &[ColumnSpec] = &[ColumnSpec::new("type", ColumnType::Symbol)];
+const RESULT_COLUMNS: &[ColumnSpec] = &[
+    ColumnSpec::new("value", ColumnType::U32),
+    ColumnSpec::new("type", ColumnType::Symbol),
+];
+const ATTR_COLUMNS: &[ColumnSpec] = &[
+    ColumnSpec::new("kind", ColumnType::U8),
+    ColumnSpec::new("key", ColumnType::Symbol),
+    ColumnSpec::new("bits", ColumnType::U64),
+    ColumnSpec::new("child_count", ColumnType::U32),
+    ColumnSpec::new("byte_start", ColumnType::U32),
+    ColumnSpec::new("byte_len", ColumnType::U32),
+];
+const BYTE_COLUMNS: &[ColumnSpec] = &[ColumnSpec::new("byte", ColumnType::U8)];
+const REGION_COLUMNS: &[ColumnSpec] = &[
+    ColumnSpec::new("start", ColumnType::U32),
+    ColumnSpec::new("flat_count", ColumnType::U32),
+];
+const SUCCESSOR_COLUMNS: &[ColumnSpec] = &[ColumnSpec::new("value", ColumnType::U32)];
+
+#[derive(Clone, Debug, Default)]
+struct OpRec {
+    name: SymbolId,
+    span_file: SymbolId,
+    span_line: u32,
+    span_col: u32,
+    has_span: bool,
+    operand_start: u32,
+    operand_count: u32,
+    operand_type_start: u32,
+    operand_type_count: u32,
+    result_start: u32,
+    result_count: u32,
+    attr_start: u32,
+    attr_count: u32,
+    region_start: u32,
+    region_count: u32,
+    successor_start: u32,
+    successor_count: u32,
+    flat_count: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+struct AttrRec {
+    kind: u8,
+    key: SymbolId,
+    bits: u64,
+    child_count: u32,
+    byte_start: u32,
+    byte_len: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct RegionRec {
+    start: u32,
+    flat_count: u32,
+}
+
+struct Encoder {
+    symbols: SymbolTable,
+    ops: Vec<OpRec>,
+    operands: Vec<u32>,
+    operand_types: Vec<SymbolId>,
+    results: Vec<(u32, SymbolId)>,
+    attrs: Vec<AttrRec>,
+    attr_bytes: Vec<u8>,
+    regions: Vec<RegionRec>,
+    successors: Vec<u32>,
+}
+
+impl Encoder {
+    fn new() -> Encoder {
+        Encoder {
+            symbols: SymbolTable::new(),
+            ops: Vec::new(),
+            operands: Vec::new(),
+            operand_types: Vec::new(),
+            results: Vec::new(),
+            attrs: Vec::new(),
+            attr_bytes: Vec::new(),
+            regions: Vec::new(),
+            successors: Vec::new(),
+        }
+    }
+
+    fn encode_ops(&mut self, ops: &[Operation]) {
+        for op in ops {
+            self.encode_op(op);
+        }
+    }
+
+    fn encode_op(&mut self, op: &Operation) {
+        let index = self.ops.len();
+        self.ops.push(OpRec::default());
+        let name = self.symbols.intern(&op.name);
+        let (span_file, span_line, span_col, has_span) = match &op.span {
+            Some(span) => (
+                span.file
+                    .as_deref()
+                    .map(|file| self.symbols.intern(file))
+                    .unwrap_or_default(),
+                span.line,
+                span.column,
+                true,
+            ),
+            None => (SymbolId::default(), 0, 0, false),
+        };
+
+        let operand_start = self.operands.len() as u32;
+        for &operand in &op.operands {
+            self.operands.push(operand);
+        }
+        let operand_type_start = self.operand_types.len() as u32;
+        for ty in &op.operand_types {
+            let symbol = self.symbols.intern(ty.name());
+            self.operand_types.push(symbol);
+        }
+        let result_start = self.results.len() as u32;
+        for (id, ty) in &op.results {
+            let symbol = self.symbols.intern(ty.name());
+            self.results.push((*id, symbol));
+        }
+        let attr_start = self.attrs.len() as u32;
+        for (key, value) in &op.attrs {
+            let key = self.symbols.intern(key);
+            self.encode_attr(key, value);
+        }
+        let attr_count = self.attrs.len() as u32 - attr_start;
+        let successor_start = self.successors.len() as u32;
+        self.successors.extend_from_slice(&op.successors);
+        // Child regions are encoded recursively, which appends their region
+        // records first.  Buffer this op's own records so its slice in the
+        // region table stays contiguous.
+        let mut pending_regions = Vec::with_capacity(op.regions.len());
+        for region in &op.regions {
+            let start = self.ops.len() as u32;
+            self.encode_ops(&region.ops);
+            let flat_count = self.ops.len() as u32 - start;
+            pending_regions.push(RegionRec { start, flat_count });
+        }
+        let region_start = self.regions.len() as u32;
+        self.regions.extend_from_slice(&pending_regions);
+        let region_count = pending_regions.len() as u32;
+        let flat_count = 1 + pending_regions
+            .iter()
+            .map(|region| region.flat_count)
+            .sum::<u32>();
+
+        self.ops[index] = OpRec {
+            name,
+            span_file,
+            span_line,
+            span_col,
+            has_span,
+            operand_start,
+            operand_count: op.operands.len() as u32,
+            operand_type_start,
+            operand_type_count: op.operand_types.len() as u32,
+            result_start,
+            result_count: op.results.len() as u32,
+            attr_start,
+            attr_count,
+            region_start,
+            region_count,
+            successor_start,
+            successor_count: op.successors.len() as u32,
+            flat_count,
+        };
+    }
+
+    fn encode_attr(&mut self, key: SymbolId, attr: &Attr) -> usize {
+        let index = self.attrs.len();
+        self.attrs.push(AttrRec {
+            key,
+            ..AttrRec::default()
+        });
+        match attr {
+            Attr::Unit => self.attrs[index].kind = ATTR_UNIT,
+            Attr::Bool(value) => {
+                self.attrs[index].kind = ATTR_BOOL;
+                self.attrs[index].bits = u64::from(*value);
+            }
+            Attr::Int(value) => {
+                self.attrs[index].kind = ATTR_INT;
+                self.attrs[index].bits = *value as u64;
+            }
+            Attr::Float(value) => {
+                self.attrs[index].kind = ATTR_FLOAT;
+                self.attrs[index].bits = value.to_bits();
+            }
+            Attr::Str(value) => {
+                self.attrs[index].kind = ATTR_STR;
+                self.attrs[index].bits = u64::from(self.symbols.intern(value).0);
+            }
+            Attr::Bytes(bytes) => {
+                self.attrs[index].kind = ATTR_BYTES;
+                self.attrs[index].byte_start = self.attr_bytes.len() as u32;
+                self.attrs[index].byte_len = bytes.len() as u32;
+                self.attr_bytes.extend_from_slice(bytes);
+            }
+            Attr::Type(ty) => {
+                self.attrs[index].kind = ATTR_TYPE;
+                self.attrs[index].bits = u64::from(self.symbols.intern(ty.name()).0);
+            }
+            Attr::Array(items) => {
+                self.attrs[index].kind = ATTR_ARRAY;
+                self.attrs[index].child_count = items.len() as u32;
+                for item in items {
+                    self.encode_attr(SymbolId::default(), item);
+                }
+            }
+            Attr::Dict(map) => {
+                self.attrs[index].kind = ATTR_DICT;
+                self.attrs[index].child_count = map.len() as u32;
+                for (child_key, value) in map {
+                    let key = self.symbols.intern(child_key);
+                    self.encode_attr(key, value);
+                }
+            }
+        }
+        index
+    }
+
+    fn finish(self) -> Result<StorageModule, ChunkError> {
+        let mut dir = ChunkDir::new();
+        let mut build_ops = ChunkBuilder::new(ChunkKind::Element, OP_COLUMNS);
+        for op in &self.ops {
+            build_ops.begin_row()?;
+            build_ops.set_symbol("name", op.name)?;
+            build_ops.set_symbol("span_file", op.span_file)?;
+            build_ops.set_u32("span_line", op.span_line)?;
+            build_ops.set_u32("span_col", op.span_col)?;
+            build_ops.set_bool("has_span", op.has_span)?;
+            build_ops.set_u32("operand_start", op.operand_start)?;
+            build_ops.set_u32("operand_count", op.operand_count)?;
+            build_ops.set_u32("operand_type_start", op.operand_type_start)?;
+            build_ops.set_u32("operand_type_count", op.operand_type_count)?;
+            build_ops.set_u32("result_start", op.result_start)?;
+            build_ops.set_u32("result_count", op.result_count)?;
+            build_ops.set_u32("attr_start", op.attr_start)?;
+            build_ops.set_u32("attr_count", op.attr_count)?;
+            build_ops.set_u32("region_start", op.region_start)?;
+            build_ops.set_u32("region_count", op.region_count)?;
+            build_ops.set_u32("successor_start", op.successor_start)?;
+            build_ops.set_u32("successor_count", op.successor_count)?;
+            build_ops.set_u32("flat_count", op.flat_count)?;
+            build_ops.end_row()?;
+        }
+        let ops = dir.push(build_ops.finish()?);
+
+        let mut build_operands = ChunkBuilder::new(ChunkKind::Element, VALUE_COLUMNS);
+        for &value in &self.operands {
+            build_operands.begin_row()?;
+            build_operands.set_u32("value", value)?;
+            build_operands.end_row()?;
+        }
+        let operands = dir.push(build_operands.finish()?);
+
+        let mut build_types = ChunkBuilder::new(ChunkKind::Element, TYPE_COLUMNS);
+        for &ty in &self.operand_types {
+            build_types.begin_row()?;
+            build_types.set_symbol("type", ty)?;
+            build_types.end_row()?;
+        }
+        let operand_types = dir.push(build_types.finish()?);
+
+        let mut build_results = ChunkBuilder::new(ChunkKind::Element, RESULT_COLUMNS);
+        for &(value, ty) in &self.results {
+            build_results.begin_row()?;
+            build_results.set_u32("value", value)?;
+            build_results.set_symbol("type", ty)?;
+            build_results.end_row()?;
+        }
+        let results = dir.push(build_results.finish()?);
+
+        let mut build_attrs = ChunkBuilder::new(ChunkKind::Attribute, ATTR_COLUMNS);
+        for attr in &self.attrs {
+            build_attrs.begin_row()?;
+            build_attrs.set_u8("kind", attr.kind)?;
+            build_attrs.set_symbol("key", attr.key)?;
+            build_attrs.set_u64("bits", attr.bits)?;
+            build_attrs.set_u32("child_count", attr.child_count)?;
+            build_attrs.set_u32("byte_start", attr.byte_start)?;
+            build_attrs.set_u32("byte_len", attr.byte_len)?;
+            build_attrs.end_row()?;
+        }
+        let attrs = dir.push(build_attrs.finish()?);
+
+        let mut build_bytes = ChunkBuilder::new(ChunkKind::Extension, BYTE_COLUMNS);
+        for &byte in &self.attr_bytes {
+            build_bytes.begin_row()?;
+            build_bytes.set_u8("byte", byte)?;
+            build_bytes.end_row()?;
+        }
+        let attr_bytes = dir.push(build_bytes.finish()?);
+
+        let mut build_regions = ChunkBuilder::new(ChunkKind::Element, REGION_COLUMNS);
+        for region in &self.regions {
+            build_regions.begin_row()?;
+            build_regions.set_u32("start", region.start)?;
+            build_regions.set_u32("flat_count", region.flat_count)?;
+            build_regions.end_row()?;
+        }
+        let regions = dir.push(build_regions.finish()?);
+
+        let mut build_successors = ChunkBuilder::new(ChunkKind::Element, SUCCESSOR_COLUMNS);
+        for &value in &self.successors {
+            build_successors.begin_row()?;
+            build_successors.set_u32("value", value)?;
+            build_successors.end_row()?;
+        }
+        let successors = dir.push(build_successors.finish()?);
+
+        let manifest = Manifest {
+            ops,
+            operands,
+            operand_types,
+            results,
+            attrs,
+            attr_bytes,
+            regions,
+            successors,
+        };
+        let mut index = Index::new();
+        *index.symbols_mut() = self.symbols;
+        Ok(StorageModule {
+            dir,
+            index,
+            manifest,
+            base: 0,
+        })
+    }
+}
+
+impl StorageModule {
+    /// Encode an owned `model::Module` into chunks.
+    pub fn from_model(module: &ModelModule) -> Result<StorageModule, ChunkError> {
+        let mut encoder = Encoder::new();
+        encoder.encode_ops(&module.ops);
+        encoder.finish()
+    }
+
+    /// Decode the chunks back into an owned `model::Module`.
+    pub fn to_model(&self) -> Result<ModelModule, ChunkError> {
+        let ops_chunk = self
+            .dir
+            .get(self.manifest.ops)
+            .ok_or(ChunkError::TooShort)?
+            .view();
+        let operands = self
+            .dir
+            .get(self.manifest.operands)
+            .ok_or(ChunkError::TooShort)?
+            .view();
+        let operand_types = self
+            .dir
+            .get(self.manifest.operand_types)
+            .ok_or(ChunkError::TooShort)?
+            .view();
+        let results = self
+            .dir
+            .get(self.manifest.results)
+            .ok_or(ChunkError::TooShort)?
+            .view();
+        let attrs = self
+            .dir
+            .get(self.manifest.attrs)
+            .ok_or(ChunkError::TooShort)?
+            .view();
+        let attr_bytes = self
+            .dir
+            .get(self.manifest.attr_bytes)
+            .ok_or(ChunkError::TooShort)?
+            .view();
+        let regions = self
+            .dir
+            .get(self.manifest.regions)
+            .ok_or(ChunkError::TooShort)?
+            .view();
+        let successors = self
+            .dir
+            .get(self.manifest.successors)
+            .ok_or(ChunkError::TooShort)?
+            .view();
+
+        let symbols = self.index.symbols();
+        let total = ops_chunk.records();
+        let mut decoder = Decoder {
+            ops_chunk,
+            operands,
+            operand_types,
+            results,
+            attrs,
+            attr_bytes,
+            regions,
+            successors,
+            symbols,
+        };
+        let ops = decoder.build_region(0, total)?;
+        Ok(ModelModule::new(ops))
+    }
+}
+
+struct Decoder<'a> {
+    ops_chunk: ChunkRef<'a>,
+    operands: ChunkRef<'a>,
+    operand_types: ChunkRef<'a>,
+    results: ChunkRef<'a>,
+    attrs: ChunkRef<'a>,
+    attr_bytes: ChunkRef<'a>,
+    regions: ChunkRef<'a>,
+    successors: ChunkRef<'a>,
+    symbols: &'a SymbolTable,
+}
+
+impl<'a> Decoder<'a> {
+    fn symbol(&self, id: SymbolId) -> Result<String, ChunkError> {
+        self.symbols
+            .resolve(id)
+            .map(str::to_string)
+            .ok_or(ChunkError::UnknownSymbol(id))
+    }
+
+    /// Decode the direct operations of one region.  `flat_count` is the
+    /// number of rows occupied by the subtree, so descendants are skipped
+    /// while flattening direct siblings into the result.
+    fn build_region(&mut self, start: u32, flat_count: u32) -> Result<Vec<Operation>, ChunkError> {
+        let end = start + flat_count;
+        let mut cursor = start;
+        let mut out = Vec::new();
+        while cursor < end {
+            let op = self.build_op(cursor)?;
+            let size = self.ops_chunk.u32_at("flat_count", cursor)?;
+            if size == 0 {
+                return Err(ChunkError::BadColumnBlock);
+            }
+            out.push(op);
+            cursor += size;
+        }
+        if cursor != end {
+            return Err(ChunkError::BadColumnBlock);
+        }
+        Ok(out)
+    }
+
+    fn build_op(&mut self, row: u32) -> Result<Operation, ChunkError> {
+        let mut op = Operation::new(self.symbol(self.ops_chunk.symbol_at("name", row)?)?);
+        if self.ops_chunk.bool_at("has_span", row)? {
+            let file_symbol = self.ops_chunk.symbol_at("span_file", row)?;
+            let file = if file_symbol == SymbolId::default() {
+                None
+            } else {
+                Some(self.symbol(file_symbol)?)
+            };
+            op.span = Some(Span {
+                file,
+                line: self.ops_chunk.u32_at("span_line", row)?,
+                column: self.ops_chunk.u32_at("span_col", row)?,
+            });
+        }
+        let operand_start = self.ops_chunk.u32_at("operand_start", row)?;
+        let operand_count = self.ops_chunk.u32_at("operand_count", row)?;
+        for i in 0..operand_count {
+            op.operands
+                .push(self.operands.u32_at("value", operand_start + i)?);
+        }
+        let type_start = self.ops_chunk.u32_at("operand_type_start", row)?;
+        let type_count = self.ops_chunk.u32_at("operand_type_count", row)?;
+        for i in 0..type_count {
+            let symbol = self.operand_types.symbol_at("type", type_start + i)?;
+            op.operand_types.push(Type::new(self.symbol(symbol)?));
+        }
+        let result_start = self.ops_chunk.u32_at("result_start", row)?;
+        let result_count = self.ops_chunk.u32_at("result_count", row)?;
+        for i in 0..result_count {
+            let value: ValueId = self.results.u32_at("value", result_start + i)?;
+            let symbol = self.results.symbol_at("type", result_start + i)?;
+            op.results.push((value, Type::new(self.symbol(symbol)?)));
+        }
+        let attr_start = self.ops_chunk.u32_at("attr_start", row)?;
+        let attr_count = self.ops_chunk.u32_at("attr_count", row)?;
+        let mut cursor = attr_start;
+        let attr_end = attr_start + attr_count;
+        while cursor < attr_end {
+            let key = self.symbol(self.attrs.symbol_at("key", cursor)?)?;
+            let (value, next) = self.decode_attr(cursor)?;
+            op.attrs.insert(key, value);
+            cursor = next;
+        }
+        let successor_start = self.ops_chunk.u32_at("successor_start", row)?;
+        let successor_count = self.ops_chunk.u32_at("successor_count", row)?;
+        for i in 0..successor_count {
+            op.successors
+                .push(self.successors.u32_at("value", successor_start + i)?);
+        }
+        let region_start = self.ops_chunk.u32_at("region_start", row)?;
+        let region_count = self.ops_chunk.u32_at("region_count", row)?;
+        for i in 0..region_count {
+            let index = region_start + i;
+            let start = self.regions.u32_at("start", index)?;
+            let flat_count = self.regions.u32_at("flat_count", index)?;
+            op.regions.push(Region {
+                ops: self.build_region(start, flat_count)?,
+            });
+        }
+        Ok(op)
+    }
+
+    fn decode_attr(&mut self, row: u32) -> Result<(Attr, u32), ChunkError> {
+        let kind = self.attrs.u8_at("kind", row)?;
+        let child_count = self.attrs.u32_at("child_count", row)?;
+        let mut next = row + 1;
+        let attr = match kind {
+            ATTR_UNIT => Attr::Unit,
+            ATTR_BOOL => Attr::Bool(self.attrs.u64_at("bits", row)? != 0),
+            ATTR_INT => Attr::Int(self.attrs.u64_at("bits", row)? as i64),
+            ATTR_FLOAT => Attr::Float(f64::from_bits(self.attrs.u64_at("bits", row)?)),
+            ATTR_STR => {
+                let symbol = SymbolId(self.attrs.u64_at("bits", row)? as u32);
+                Attr::Str(self.symbol(symbol)?)
+            }
+            ATTR_BYTES => {
+                let start = self.attrs.u32_at("byte_start", row)?;
+                let len = self.attrs.u32_at("byte_len", row)?;
+                let mut bytes = Vec::with_capacity(len as usize);
+                for i in 0..len {
+                    bytes.push(self.attr_bytes.u8_at("byte", start + i)?);
+                }
+                Attr::Bytes(bytes)
+            }
+            ATTR_TYPE => {
+                let symbol = SymbolId(self.attrs.u64_at("bits", row)? as u32);
+                Attr::Type(Type::new(self.symbol(symbol)?))
+            }
+            ATTR_ARRAY => {
+                let mut items = Vec::with_capacity(child_count as usize);
+                for _ in 0..child_count {
+                    let (item, after) = self.decode_attr(next)?;
+                    items.push(item);
+                    next = after;
+                }
+                Attr::Array(items)
+            }
+            ATTR_DICT => {
+                let mut map = std::collections::BTreeMap::new();
+                for _ in 0..child_count {
+                    let key = self.symbol(self.attrs.symbol_at("key", next)?)?;
+                    let (value, after) = self.decode_attr(next)?;
+                    map.insert(key, value);
+                    next = after;
+                }
+                Attr::Dict(map)
+            }
+            other => return Err(ChunkError::UnknownColumnType(other)),
+        };
+        Ok((attr, next))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Chunk container format (T-016)
+// ---------------------------------------------------------------------------
+
+const CONTAINER_MAGIC: [u8; 4] = *b"DRCN";
+const CONTAINER_VERSION: u16 = 1;
+const CONTAINER_HEADER_LEN: usize = 64;
+const DIRECTORY_ENTRY_LEN: usize = 20;
+const MANIFEST_FIELDS: usize = 8;
+
+fn put_u16(out: &mut Vec<u8>, value: u16) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn get_u16(bytes: &[u8], at: usize) -> Result<u16, ChunkError> {
+    let slice = bytes.get(at..at + 2).ok_or(ChunkError::ContainerTooShort)?;
+    Ok(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn get_u32(bytes: &[u8], at: usize) -> Result<u32, ChunkError> {
+    let slice = bytes.get(at..at + 4).ok_or(ChunkError::ContainerTooShort)?;
+    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+/// Encode a chunk-backed module into the container format: header, chunk
+/// directory, interned symbol blob and the raw chunk bytes.
+///
+/// Chunks are written in directory order.  A module built by appending
+/// revisions is exported in the same order it was appended; T-017 adds the
+/// canonical re-generation step that makes an incrementally reached state
+/// byte-identical to a from-scratch build.
+pub fn encode_container(module: &StorageModule) -> Vec<u8> {
+    let chunks: Vec<&Chunk> = module.dir.iter().map(|(_, chunk)| chunk).collect();
+    let symbols: Vec<&str> = module
+        .index
+        .symbols()
+        .iter()
+        .map(|(_, value)| value)
+        .collect();
+    let blob_len: usize = symbols.iter().map(|s| s.len()).sum();
+    let strings_offset = CONTAINER_HEADER_LEN + chunks.len() * DIRECTORY_ENTRY_LEN;
+    let chunks_offset = strings_offset + symbols.len() * 4 + blob_len;
+
+    let mut offsets = Vec::with_capacity(symbols.len());
+    let mut cursor = 0usize;
+    for symbol in &symbols {
+        offsets.push(cursor as u32);
+        cursor += symbol.len();
+    }
+
+    let total_len = chunks_offset
+        + chunks
+            .iter()
+            .map(|chunk| chunk.as_bytes().len())
+            .sum::<usize>();
+    let mut out = Vec::with_capacity(total_len);
+    out.extend_from_slice(&CONTAINER_MAGIC);
+    put_u16(&mut out, CONTAINER_VERSION);
+    out.push(1); // little endian
+    out.push(8); // 64-bit word marker
+    put_u32(&mut out, crate::schema_gen::SOURCE_HASH);
+    put_u32(&mut out, chunks.len() as u32);
+    put_u32(&mut out, symbols.len() as u32);
+    put_u32(&mut out, strings_offset as u32);
+    put_u32(&mut out, chunks_offset as u32);
+    put_u32(&mut out, total_len as u32);
+    let manifest = module.manifest;
+    for id in [
+        manifest.ops,
+        manifest.operands,
+        manifest.operand_types,
+        manifest.results,
+        manifest.attrs,
+        manifest.attr_bytes,
+        manifest.regions,
+        manifest.successors,
+    ] {
+        put_u32(&mut out, id.0);
+    }
+    debug_assert_eq!(out.len(), CONTAINER_HEADER_LEN);
+
+    let mut payload_offset = chunks_offset as u32;
+    for chunk in &chunks {
+        put_u16(&mut out, chunk.kind().as_u16());
+        put_u16(&mut out, 0);
+        put_u32(&mut out, chunk.records());
+        put_u32(&mut out, payload_offset);
+        put_u32(&mut out, chunk.as_bytes().len() as u32);
+        put_u32(&mut out, 0);
+        payload_offset += chunk.as_bytes().len() as u32;
+    }
+    debug_assert_eq!(out.len(), strings_offset);
+    for offset in &offsets {
+        put_u32(&mut out, *offset);
+    }
+    for symbol in &symbols {
+        out.extend_from_slice(symbol.as_bytes());
+    }
+    debug_assert_eq!(out.len(), chunks_offset);
+    for chunk in &chunks {
+        out.extend_from_slice(chunk.as_bytes());
+    }
+    out
+}
+
+/// Borrowed container view: chunk bytes stay in the caller's buffer; only the
+/// symbol index is materialized.
+#[derive(Clone, Debug)]
+pub struct ContainerView<'a> {
+    chunks: Vec<ChunkRef<'a>>,
+    symbols: SymbolTable,
+    manifest: Manifest,
+    base: usize,
+}
+
+impl<'a> ContainerView<'a> {
+    /// Wrap container bytes after validating the header, schema hash, chunk
+    /// directory and every chunk header.  No chunk bytes are copied.
+    pub fn parse(bytes: &'a [u8]) -> Result<ContainerView<'a>, ChunkError> {
+        if bytes.len() < CONTAINER_HEADER_LEN {
+            return Err(ChunkError::ContainerTooShort);
+        }
+        if bytes[0..4] != CONTAINER_MAGIC {
+            return Err(ChunkError::BadContainerMagic);
+        }
+        let version = get_u16(bytes, 4)?;
+        if version != CONTAINER_VERSION {
+            return Err(ChunkError::UnsupportedContainerVersion(version));
+        }
+        let schema = get_u32(bytes, 8)?;
+        if schema != crate::schema_gen::SOURCE_HASH {
+            return Err(ChunkError::SchemaMismatch {
+                expected: crate::schema_gen::SOURCE_HASH,
+                actual: schema,
+            });
+        }
+        let chunk_count = get_u32(bytes, 12)? as usize;
+        let symbol_count = get_u32(bytes, 16)? as usize;
+        let strings_offset = get_u32(bytes, 20)? as usize;
+        let chunks_offset = get_u32(bytes, 24)? as usize;
+        let total_len = get_u32(bytes, 28)? as usize;
+        if total_len != bytes.len() || strings_offset < CONTAINER_HEADER_LEN {
+            return Err(ChunkError::LengthMismatch {
+                expected: total_len,
+                actual: bytes.len(),
+            });
+        }
+        let mut manifest_ids = [0u32; MANIFEST_FIELDS];
+        for (i, slot) in manifest_ids.iter_mut().enumerate() {
+            *slot = get_u32(bytes, 32 + i * 4)?;
+        }
+        let directory_end = CONTAINER_HEADER_LEN + chunk_count * DIRECTORY_ENTRY_LEN;
+        if directory_end > strings_offset {
+            return Err(ChunkError::ContainerTooShort);
+        }
+        let mut chunks = Vec::with_capacity(chunk_count);
+        for i in 0..chunk_count {
+            let entry = CONTAINER_HEADER_LEN + i * DIRECTORY_ENTRY_LEN;
+            let offset = get_u32(bytes, entry + 8)? as usize;
+            let len = get_u32(bytes, entry + 12)? as usize;
+            let end = offset
+                .checked_add(len)
+                .ok_or(ChunkError::ContainerTooShort)?;
+            let slice = bytes
+                .get(offset..end)
+                .ok_or(ChunkError::ContainerTooShort)?;
+            chunks.push(ChunkRef::parse(slice)?);
+        }
+        let offsets_end = strings_offset + symbol_count * 4;
+        let blob = bytes
+            .get(offsets_end..chunks_offset)
+            .ok_or(ChunkError::ContainerTooShort)?;
+        let mut offsets = Vec::with_capacity(symbol_count);
+        for i in 0..symbol_count {
+            offsets.push(get_u32(bytes, strings_offset + i * 4)? as usize);
+        }
+        let mut symbols = SymbolTable::new();
+        for (i, &start) in offsets.iter().enumerate() {
+            let end = offsets.get(i + 1).copied().unwrap_or(blob.len());
+            let slice = blob.get(start..end).ok_or(ChunkError::ContainerTooShort)?;
+            let value = std::str::from_utf8(slice).map_err(|_| ChunkError::NonUtf8ColumnName)?;
+            symbols.intern(value);
+        }
+        let manifest = Manifest {
+            ops: ChunkId(manifest_ids[0]),
+            operands: ChunkId(manifest_ids[1]),
+            operand_types: ChunkId(manifest_ids[2]),
+            results: ChunkId(manifest_ids[3]),
+            attrs: ChunkId(manifest_ids[4]),
+            attr_bytes: ChunkId(manifest_ids[5]),
+            regions: ChunkId(manifest_ids[6]),
+            successors: ChunkId(manifest_ids[7]),
+        };
+        Ok(ContainerView {
+            chunks,
+            symbols,
+            manifest,
+            base: 0,
+        })
+    }
+
+    pub fn chunk(&self, id: ChunkId) -> Option<&ChunkRef<'a>> {
+        self.chunks.get(id.0 as usize)
+    }
+
+    pub fn chunks(&self) -> usize {
+        self.chunks.len()
+    }
+
+    pub fn symbols(&self) -> &SymbolTable {
+        &self.symbols
+    }
+
+    pub fn manifest(&self) -> Manifest {
+        self.manifest
+    }
+
+    /// First chunk index of the current revision log (container decoding
+    /// starts a fresh revision at 0).
+    pub fn base(&self) -> usize {
+        self.base
+    }
+
+    /// Decode back to the owned model.  Mirrors [`StorageModule::to_model`].
+    pub fn to_model(&self) -> Result<ModelModule, ChunkError> {
+        let get = |id: ChunkId| -> Result<ChunkRef<'a>, ChunkError> {
+            self.chunk(id).cloned().ok_or(ChunkError::ContainerTooShort)
+        };
+        let mut decoder = Decoder {
+            ops_chunk: get(self.manifest.ops)?,
+            operands: get(self.manifest.operands)?,
+            operand_types: get(self.manifest.operand_types)?,
+            results: get(self.manifest.results)?,
+            attrs: get(self.manifest.attrs)?,
+            attr_bytes: get(self.manifest.attr_bytes)?,
+            regions: get(self.manifest.regions)?,
+            successors: get(self.manifest.successors)?,
+            symbols: &self.symbols,
+        };
+        let total = decoder.ops_chunk.records();
+        Ok(ModelModule::new(decoder.build_region(0, total)?))
+    }
+}
+
+impl StorageModule {
+    /// Serialize to the chunk container format (T-016).
+    pub fn to_container(&self) -> Vec<u8> {
+        encode_container(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1008,6 +1908,111 @@ mod tests {
         assert_eq!(dir.get(second).unwrap().records(), 3);
         assert_eq!(dir.len(), 2);
         assert!(dir.total_bytes() > 0);
+    }
+
+    fn sample_model() -> crate::model::Module {
+        use crate::model::{Attr, Operation, Region, Span, Type};
+        let mut attrs = std::collections::BTreeMap::new();
+        attrs.insert("label".to_string(), Attr::str("a -> b"));
+        attrs.insert("n".to_string(), Attr::Int(-7));
+        attrs.insert("x".to_string(), Attr::Float(1.25));
+        attrs.insert("flag".to_string(), Attr::Bool(true));
+        attrs.insert("unit".to_string(), Attr::Unit);
+        attrs.insert("ty".to_string(), Attr::Type(Type::new("diagram.node")));
+        attrs.insert("bytes".to_string(), Attr::Bytes(vec![0, 159, 146, 150]));
+        attrs.insert(
+            "arr".to_string(),
+            Attr::Array(vec![Attr::Int(1), Attr::str("two"), Attr::Bool(false)]),
+        );
+        attrs.insert(
+            "dict".to_string(),
+            Attr::Dict(
+                [
+                    ("k1".to_string(), Attr::str("v1")),
+                    (
+                        "k2".to_string(),
+                        Attr::Array(vec![Attr::Float(-0.5), Attr::Unit]),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        );
+        let inner = Operation::new("diagram.node")
+            .with_attr("id", Attr::str("inner"))
+            .with_region(vec![Operation::new("diagram.leaf")]);
+        let nested = Operation::new("diagram.cluster")
+            .with_region(vec![inner])
+            .with_result(9, Type::new("diagram.cluster"))
+            .with_operand(3, Type::new("diagram.node"));
+        let mut doc = Operation::new("diagram.document");
+        doc.attrs = attrs;
+        doc.span = Some(Span {
+            file: Some("input.dot".to_string()),
+            line: 4,
+            column: 12,
+        });
+        doc.successors = vec![1, 2];
+        doc.regions.push(Region { ops: vec![nested] });
+        crate::model::Module::new(vec![doc])
+    }
+
+    #[test]
+    fn model_module_roundtrips_through_chunks() {
+        let model = sample_model();
+        let stored = StorageModule::from_model(&model).unwrap();
+        assert!(stored.dir.len() >= 8);
+        let decoded = stored.to_model().unwrap();
+        assert_eq!(decoded, model);
+        assert_eq!(
+            crate::text::print_generic(&decoded),
+            crate::text::print_generic(&model)
+        );
+    }
+
+    #[test]
+    fn storage_module_keeps_identity_through_index() {
+        let stored = StorageModule::from_model(&sample_model()).unwrap();
+        let name = stored.index.symbols().get("diagram.document");
+        assert!(name.is_some());
+        assert_eq!(
+            stored.index.symbols().resolve(name.unwrap()),
+            Some("diagram.document")
+        );
+        assert_eq!(stored.dir.get(stored.manifest.ops).unwrap().records(), 4);
+    }
+
+    #[test]
+    fn container_roundtrips_and_borrows_chunk_bytes() {
+        let model = sample_model();
+        let stored = StorageModule::from_model(&model).unwrap();
+        let bytes = stored.to_container();
+        let view = ContainerView::parse(&bytes).expect("parse container");
+        assert_eq!(view.chunks(), stored.dir.len());
+        assert_eq!(view.base(), 0);
+        assert_eq!(view.to_model().expect("decode"), model);
+        let chunk = view.chunk(view.manifest().ops).expect("ops chunk");
+        let base = bytes.as_ptr() as usize;
+        let payload = chunk.payload().as_ptr() as usize;
+        assert!(payload >= base && payload < base + bytes.len());
+
+        let mut bad_schema = bytes.clone();
+        bad_schema[8] ^= 0xff;
+        assert!(matches!(
+            ContainerView::parse(&bad_schema).unwrap_err(),
+            ChunkError::SchemaMismatch { .. }
+        ));
+        let mut truncated = bytes.clone();
+        truncated.truncate(bytes.len() - 1);
+        assert!(matches!(
+            ContainerView::parse(&truncated).unwrap_err(),
+            ChunkError::LengthMismatch { .. }
+        ));
+        let corrupted = b"XXXX".to_vec();
+        assert!(matches!(
+            ContainerView::parse(&corrupted).unwrap_err(),
+            ChunkError::ContainerTooShort
+        ));
     }
 
     #[test]

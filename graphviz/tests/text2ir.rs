@@ -2,9 +2,9 @@
 //! frontends, DOT pipeline parity, structured errors and DrawIR backend route.
 
 use drawing_ir::{
-    Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, decode_bitcode, encode_bitcode, parse_generic, print_generic, semantic_hash,
-    verify_module,
+    Attr, ContainerView, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span,
+    StorageModule, TextFrontend, Type, decode_bitcode, encode_bitcode, parse_generic,
+    print_generic, semantic_hash, verify_module,
 };
 use graphviz::ir_pipeline::{
     DotIrOptions, SvgRenderBackend, render_dot_via_ir, render_dot_via_ir_with_options,
@@ -675,4 +675,34 @@ fn malformed_dot_reports_span_and_fenced_line_offset() {
     );
     assert_eq!(span.column, plain_span.column);
     assert_eq!(err.message, plain.message);
+}
+
+#[test]
+fn dot_module_roundtrips_through_chunk_storage() {
+    let module = parse_text("dot", MINIMAL, &Text2IrOptions::default()).expect("parse dot");
+    let stored = StorageModule::from_model(&module).expect("encode chunks");
+    let decoded = stored.to_model().expect("decode chunks");
+    assert_eq!(decoded, module);
+    assert_eq!(semantic_hash(&decoded), semantic_hash(&module));
+    assert_eq!(print_generic(&decoded), print_generic(&module));
+}
+
+#[test]
+fn dot_module_container_roundtrips_without_copying_chunks() {
+    let module = parse_text("dot", MINIMAL, &Text2IrOptions::default()).expect("parse dot");
+    let stored = StorageModule::from_model(&module).expect("encode chunks");
+    let bytes = stored.to_container();
+    let view = ContainerView::parse(&bytes).expect("parse container");
+    let decoded = view.to_model().expect("decode container");
+    assert_eq!(decoded, module);
+    let legacy = encode_bitcode(&module).expect("bitcode encode");
+    // The transitional adapter is intentionally verbose (fixed-width rows,
+    // one row per byte); the T-016 size target (<= 1/3 bitcode) is tracked
+    // after T-021 generates per-op record layouts.
+    assert!(!bytes.is_empty());
+    println!(
+        "chunk container {} bytes vs bitcode {} bytes",
+        bytes.len(),
+        legacy.len()
+    );
 }
