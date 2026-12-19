@@ -292,7 +292,7 @@ pub(crate) fn elk_layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
         g.set_edge_attr(&[], ei, "tailport", "");
         g.set_edge_attr(&[], ei, "headport", "");
     }
-    elk_layered::set_port_ends(ends.clone());
+    let saved_port_ends = ctx.port_ends.replace(ends.clone());
     let mut streams = ProcessStreams::take();
     let r = neato_layout_inner(
         g,
@@ -302,6 +302,7 @@ pub(crate) fn elk_layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
         Some("true"),
         false,
     );
+    ctx.port_ends = saved_port_ends;
     streams.store();
     for (ei, (t, h)) in ends.into_iter().enumerate() {
         g.set_edge_attr(&[], ei, "tailport", &t);
@@ -369,13 +370,15 @@ pub(crate) fn d2_ports_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), 
         })
         .collect();
     let has_any = ends.iter().any(|(t, h)| !t.is_empty() || !h.is_empty());
-    if has_any {
+    let saved_port_ends = if has_any {
         for ei in 0..g.edges.len() {
             g.set_edge_attr(&[], ei, "tailport", "");
             g.set_edge_attr(&[], ei, "headport", "");
         }
-        ports::set_pending_ends(ends);
-    }
+        ctx.port_ends.replace(ends)
+    } else {
+        ctx.port_ends.take()
+    };
     let mut streams = ProcessStreams::take();
     let r = neato_layout_inner(
         g,
@@ -385,8 +388,8 @@ pub(crate) fn d2_ports_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), 
         Some("true"),
         false,
     );
+    ctx.port_ends = saved_port_ends;
     streams.store();
-    ports::clear_pending_ends();
     r
 }
 /// Tidy tree engine (Buchheim-Juenger-Leipert): requires a tree input.
@@ -1074,11 +1077,15 @@ pub(crate) fn neato_layout_component(
         #[cfg(feature = "layout-tala")]
         MODE_TALA => tala::tala_solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-elk-layered")]
-        MODE_ELK_LAYERED => elk_layered::solve(g, tables, &nlist, &mut pos_by_id)?,
+        MODE_ELK_LAYERED => {
+            elk_layered::solve(g, tables, &nlist, &mut pos_by_id, ctx.port_ends.as_deref())?
+        }
         #[cfg(feature = "layout-dagre")]
         MODE_DAGRE => crate::layout::dagre::dagre_solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-d2-ports")]
-        MODE_D2_PORTS => ports::d2_ports_solve(g, tables, &nlist, &mut pos_by_id)?,
+        MODE_D2_PORTS => {
+            ports::d2_ports_solve(g, tables, &nlist, &mut pos_by_id, ctx.port_ends.as_deref())?
+        }
         #[cfg(feature = "layout-near")]
         MODE_NEAR => near::near_solve(g, tables, &nlist, &mut pos_by_id)?,
         MODE_ELK_BOX
