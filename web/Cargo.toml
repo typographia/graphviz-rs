@@ -32,6 +32,13 @@ layout-circo = ["graphviz-rs/layout-circo"]
 layout-osage = ["graphviz-rs/layout-osage"]
 layout-patchwork = ["graphviz-rs/layout-patchwork"]
 render-extra = ["graphviz-rs/render-extra"]
+# Opt-in text2ir frontends forwarded for wasm consumers (not in default/full).
+text-plantuml = ["graphviz-rs/text-plantuml"]
+text-mermaid = ["graphviz-rs/text-mermaid"]
+text-d2 = ["graphviz-rs/text-d2"]
+text-paperdraw = ["graphviz-rs/text-paperdraw"]
+text-penrose = ["graphviz-rs/text-penrose"]
+text-textusm = ["graphviz-rs/text-textusm"]
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = ["-O", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]

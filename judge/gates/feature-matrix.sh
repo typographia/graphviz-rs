@@ -52,6 +52,8 @@ done
 cargo check -q -p graphviz-rs --no-default-features --features core,text-plantuml,text-mermaid,text-d2,text-paperdraw,text-penrose,text-textusm
 # Web core still builds without layout engines.
 cargo check -q -p graphviz-rs-web --no-default-features --features core
+# Web crate forwards opt-in text2ir features for wasm consumers.
+cargo check -q -p graphviz-rs-web --no-default-features --features core,text-plantuml,text-mermaid,text-d2,text-paperdraw,text-penrose,text-textusm
 # Default `full` and `default` must not pull in opt-in layout engines.
 python3 - "${OPT_IN_LAYOUTS[@]}" <<'PY'
 import json, subprocess, sys

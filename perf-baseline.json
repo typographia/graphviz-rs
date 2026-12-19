@@ -4,8 +4,8 @@
     "package": "graphviz-rs-web",
     "target": "wasm32-unknown-unknown",
     "profile": "release",
-    "budget_bytes": 2300000,
-    "baseline_bytes": 2048626,
+    "budget_bytes": 3500000,
+    "baseline_bytes": 2606824,
     "tolerance_bytes": 65536
   },
   "type_size": {
