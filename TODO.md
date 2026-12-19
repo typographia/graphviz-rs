@@ -65,7 +65,7 @@
 
 ## A-07 Pass 管理器与 lowering
 
-- [ ] T-070 `PassManager` / `AnalysisManager` / `ChangeLog` 骨架：pass 分两级——IR module 级（遍历其作用域内的全部 op）与布局级（作用于完整的 `LayoutProblem` / `LayoutState`，类比 LLVM 的 MachineFunction pass）——共用调度表、分析依赖 / preserved、ChangeLog；调度表可嵌套：条目是原子 pass，或子调度表加作用域锚点（module / page / cluster / 连通分量）；对不认识的 op 原样保留（性质测试）；`IRMapping`。
+- [x] T-070 `PassManager` / `AnalysisManager` / `ChangeLog` 骨架：pass 分两级——IR module 级（遍历其作用域内的全部 op）与布局级（作用于完整的 `LayoutProblem` / `LayoutState`，类比 LLVM 的 MachineFunction pass）——共用调度表、分析依赖 / preserved、ChangeLog；调度表可嵌套：条目是原子 pass，或子调度表加作用域锚点（module / page / cluster / 连通分量）；落地 `drawing-ir::pass`：递归 `Schedule`（原子 pass / `Nested{anchor}`，Anchor=Module/Page/Cluster/Component）、泛型 `PassManager<S>` 共享 IR module 级与布局级两套实例（`IrModulePass`/`LayoutPass`，无 level 分支）、`AnalysisManager`（required/preserved + 变更哈希失效）、`ChangeLog` 溯源树（名称/选项/锚点/前后哈希）、`IRMapping` 递归重映射、仅信任边界 verify。60 个 drawing-ir lib 测试通过，含未知 op 原样保留性质测试、嵌套锚点、分析复用/失效、确定性 trace。
 - [ ] T-071 `pipeline` 方言退出 IR：调度表 = 递归的表数据（内置默认由 TableGen 或 Rust 表生成，也可从文本加载）；provenance trace 记录实际执行的整棵调度树（含布局级 phase；名称、选项、作用域、阶段前后的内容哈希）；`PipelineBuilder` 退役。
 - [ ] T-072 lowering pattern 注册：`LoweringRule` 带可执行体与 legality；每条规则可单测。
 - [ ] T-073 `ir-opt` 工具：`--pass-pipeline`、`--run-pass`（只跑指定的 pass，含布局级 phase）、`--print-ir-after-all`、`--verify-each`、`--dump-timing`；读写列式二进制；不进 wasm。
