@@ -129,17 +129,29 @@ render 后端的统一输入，与解析/布局引擎完全解耦：
     删除 metadata 不改变画面；group/`use` 展开不复制宿主语义 metadata；
   - 稳定 `id` 与确定性编号；源 `element_id` 保留供 trace/反向链接。
 
-### 2.5 统一流水线 IR 与图层管理 IR（TableGen 方言，已落地）
+### 2.5 统一流水线调度表与图层管理 IR（T-071 起调度表是数据）
 
-各前端方言（DOT/Mermaid/PlantUML/D2/Penrose/PaperDraw/SysML/OPM）**统一经
-`pipeline` 方言编排**，避免"各自都是方言描述、失去统一管线用途"：
+各前端方言（DOT/Mermaid/PlantUML/D2/Penrose/PaperDraw/SysML/OPM）统一经
+**调度表（schedule）**编排，而不是把流水线阶段写成 IR：
 
-- `pipeline.document`：声明前端与选项（deterministic、diagnostics fail-closed、provenance）；
-- `pipeline.normalize → lower → layout → layerize → materialize → render → package`：
-  钉住 `DiagramIR → LayoutIR → LayerIR → DrawIR/SceneIR → 目标产物` 的阶段边界；
-  每阶段产出 `pipeline.artifact`（承载对应 dialect 的 IR）；
-- 流水线 op 只声明阶段边界/产物类型/确定性选项，不复制具体 dialect 语义，
-  允许在同一 `Module` 上按需裁剪阶段（例如跳过 `layerize` 直达 `materialize`）。
+- 调度表是递归数据（`pass::Schedule` / `pass::Entry`）：条目是原子 pass
+  （名称 + 确定性选项）或"子调度表 + 作用域锚点"（module / page / cluster /
+  connected component），嵌套深度不限。它不是 IR op，也不进 verifier。
+- provenance trace（`pass::ChangeLog`）记录实际执行的整棵调度树：每个 pass 的
+  名称、选项、作用域、阶段前后内容哈希；它是执行后的旁路输出，不在渲染路径上
+  verify。
+- DOT rich-parity 默认路由的内置调度表由 Rust 表数据给出
+  （`pipeline::dot_default_schedule`）：
+  `normalize(dot→diagram) → lower(diagram→layout) → layout(<engine>{…}) →
+  materialize → render(<backend>, svg)`；布局条目目前是原子 pass，T-074 会把它
+  展开为布局级 phase 子调度表。调度表文本形式（ir-opt 的 pass-pipeline）可加载
+  同一数据结构。
+- `DotPipelineArtifacts` 返回 `schedule` + `trace`（以及真实 IR artifacts），不再
+  返回 `pipeline.document` 模块；默认/渲染路径不再调用
+  `verify_stage(pipeline_module)`。
+- `pipeline.*` 方言的 TableGen 定义暂时保留在 schema 中（供历史 IR 读取与覆盖
+  测试），但不再由默认路径产出，属于待删除的遗留定义。`PipelineBuilder` 已退役；
+  `pipeline.rs` 仅保留 lowering 规则注册表（T-072）与调度表/选项辅助代码。
 
 图层管理是独立的 IR 关注点（`layer` 方言），与 DrawIR 图元正交：
 
@@ -236,7 +248,7 @@ fail-closed）；参考范围与接入矩阵（含 Penrose、PaperDraw、Mermaid
 见 [docs/TEXT2IR.md](TEXT2IR.md)。
 
 
-全量覆盖论证与自动化测试见 [docs/IR-COVERAGE.md](IR-COVERAGE.md)：覆盖 Graphviz DOT、Mermaid 23 图型、PlantUML 全支持面、D2、SysML v2/KerML（SysMD）、OPM 设计器、PPT Master/DrawingML、Penrose、PaperDraw，以及统一 `pipeline` 流水线与 `layer` 图层 IR 本身。
+全量覆盖论证与自动化测试见 [docs/IR-COVERAGE.md](IR-COVERAGE.md)：覆盖 Graphviz DOT、Mermaid 23 图型、PlantUML 全支持面、D2、SysML v2/KerML（SysMD）、OPM 设计器、PPT Master/DrawingML、Penrose、PaperDraw，以及统一流水线调度表/provenance trace 与 `layer` 图层 IR 本身。
 
 ## Incremental construction (2026-12-19)
 

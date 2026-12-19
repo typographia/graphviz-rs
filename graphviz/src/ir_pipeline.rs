@@ -63,13 +63,13 @@ use crate::gvc::{self, Engine};
 use crate::ir_frontend::{graph_to_module, module_to_graph, register_dot_frontend};
 use crate::render::svg::render_svg_raw;
 use drawing_ir::pipeline::{
-    ArtifactMetadata, FidelityLevel, LayoutOptions, PipelineBuilder, PipelineError,
-    PipelineOptions, PipelineStage, StageCallback,
+    ArtifactMetadata, LayoutOptions, PipelineError, PipelineStage, StageCallback, StageHashes,
+    dot_default_schedule, trace_schedule, validate_layout_options,
 };
 use drawing_ir::schema_gen;
 use drawing_ir::{
-    Attr, FrontendError, FrontendOptions, FrontendRegistry, LayoutBridgeError, LayoutResult,
-    Module, Operation, Type, ValueId, verify_module,
+    Attr, ChangeLog, FrontendError, FrontendOptions, FrontendRegistry, LayoutBridgeError,
+    LayoutResult, Module, Operation, Schedule, Type, ValueId, semantic_hash, verify_module,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -297,11 +297,13 @@ pub struct DotPipelineArtifacts {
     pub layout_module: Module,
     /// Verified DrawIR/SceneIR module (draw.* ops).
     pub draw_module: Module,
-    /// Verified pipeline.document recording the executed stages.
-    pub pipeline_module: Module,
+    /// Executed schedule (recursive data, not IR).
+    pub schedule: Schedule,
+    /// Provenance trace of the executed schedule tree.
+    pub trace: ChangeLog,
     /// Layout-core bridge projection of the LayoutIR geometry.
     pub layout: LayoutResult,
-    /// Stage artifact metadata reported by the pipeline builder.
+    /// Stage artifact metadata reported by the pipeline driver.
     pub stages: Vec<ArtifactMetadata>,
 }
 
@@ -519,9 +521,11 @@ pub struct GraphIrProjection {
     pub layout_module: Module,
     /// Verified DrawIR/SceneIR materialization.
     pub draw_module: Module,
-    /// Verified pipeline.document recording the executed stages.
-    pub pipeline_module: Module,
-    /// Stage artifact metadata reported by the pipeline builder.
+    /// Executed schedule (recursive data, not IR).
+    pub schedule: Schedule,
+    /// Provenance trace of the executed schedule tree.
+    pub trace: ChangeLog,
+    /// Stage artifact metadata reported by the pipeline driver.
     pub stages: Vec<ArtifactMetadata>,
 }
 
@@ -569,6 +573,8 @@ pub fn project_layered_graph_through_ir(
                 .map(|alg| alg.name.to_string())
                 .unwrap_or_else(|| "dot".to_string())
         });
+    validate_layout_options(&algorithm, &options.layout_options)
+        .map_err(IrPipelineError::Pipeline)?;
 
     // Stage 1: cgraph semantic graph -> verified Drawing IR.
     let text_module = graph_to_module(graph);
@@ -583,15 +589,17 @@ pub fn project_layered_graph_through_ir(
     let draw_module = build_draw_module(graph, &text_module)?;
     verify_stage(&draw_module)?;
 
-    // Stage 4: record the executed pipeline stages.
-    let (pipeline_module, stages) = build_pipeline_document(&algorithm, options, None, false)?;
+    // Stage 4: record the executed schedule + provenance trace (data, not IR).
+    let hashes = dot_stage_hashes(None, &text_module, &layout_module, &draw_module, false);
+    let (schedule, trace, stages) = build_pipeline_trace(&algorithm, options, None, false, hashes)?;
 
     Ok(GraphIrProjection {
         engine: algorithm,
         text_module,
         layout_module,
         draw_module,
-        pipeline_module,
+        schedule,
+        trace,
         stages,
     })
 }
@@ -666,6 +674,8 @@ fn run_pipeline_impl(
     record_render: bool,
 ) -> Result<DotPipelineArtifacts, IrPipelineError> {
     let resolved = resolve_engine(&options.engine)?;
+    validate_layout_options(&resolved.algorithm, &options.layout_options)
+        .map_err(IrPipelineError::Pipeline)?;
 
     // Stage 1: Text -> verified Drawing IR via the registered DOT frontend.
     let mut registry = FrontendRegistry::new();
@@ -703,9 +713,21 @@ fn run_pipeline_impl(
     let draw_module = build_draw_module(&graph, &text_module)?;
     verify_stage(&draw_module)?;
 
-    // Stage 5: record the executable pipeline stages in the shared builder.
-    let (pipeline_module, stages) =
-        build_pipeline_document(&resolved.algorithm, options, callback, record_render)?;
+    // Stage 5: record the executable schedule and provenance trace (data).
+    let hashes = dot_stage_hashes(
+        Some(source_hash(source)),
+        &text_module,
+        &layout_module,
+        &draw_module,
+        record_render,
+    );
+    let (schedule, trace, stages) = build_pipeline_trace(
+        &resolved.algorithm,
+        options,
+        callback,
+        record_render,
+        hashes,
+    )?;
 
     Ok(DotPipelineArtifacts {
         engine: resolved.algorithm,
@@ -713,43 +735,107 @@ fn run_pipeline_impl(
         text_module,
         layout_module,
         draw_module,
-        pipeline_module,
+        schedule,
+        trace,
         layout,
         stages,
     })
 }
 
-fn build_pipeline_document(
+/// FNV-1a content hash of raw source text (the `normalize` stage input).
+fn source_hash(source: &str) -> u64 {
+    const OFFSET: u64 = 0xcbf29ce484222325;
+    const PRIME: u64 = 0x100000001b3;
+    let mut hash = OFFSET;
+    for &byte in source.as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    hash
+}
+
+/// Content hashes for the executed DOT stages.
+///
+/// `normalize` consumes raw source, `layout` is the first stage to produce a
+/// distinct IR module, and the render stage records the artifact it consumes
+/// (SVG bytes are produced later by `render_from_artifacts`).
+fn dot_stage_hashes(
+    source: Option<u64>,
+    text_module: &Module,
+    layout_module: &Module,
+    draw_module: &Module,
+    record_render: bool,
+) -> Vec<StageHashes> {
+    let text = semantic_hash(text_module);
+    let layout = semantic_hash(layout_module);
+    let draw = semantic_hash(draw_module);
+    let mut hashes = vec![
+        StageHashes {
+            stage: PipelineStage::Normalize,
+            before_hash: source.unwrap_or(0),
+            after_hash: text,
+        },
+        StageHashes {
+            stage: PipelineStage::Lower,
+            before_hash: text,
+            after_hash: text,
+        },
+        StageHashes {
+            stage: PipelineStage::Layout,
+            before_hash: text,
+            after_hash: layout,
+        },
+        StageHashes {
+            stage: PipelineStage::Materialize,
+            before_hash: layout,
+            after_hash: draw,
+        },
+    ];
+    if record_render {
+        hashes.push(StageHashes {
+            stage: PipelineStage::Render,
+            before_hash: draw,
+            after_hash: draw,
+        });
+    }
+    hashes
+}
+
+fn build_pipeline_trace(
     algorithm: &str,
     options: &DotIrOptions,
     callback: Option<Box<dyn StageCallback>>,
     record_render: bool,
-) -> Result<(Module, Vec<ArtifactMetadata>), IrPipelineError> {
-    let mut builder = PipelineBuilder::new(DOT_FRONTEND, PipelineOptions::new())?
-        .with_aliases(["graphviz", "gv"])?
-        .with_callback(match callback {
-            Some(cb) => BoxedCallback(cb),
-            None => BoxedCallback(Box::new(|_: PipelineStage, _: &ArtifactMetadata| Ok(()))),
-        });
-    builder = builder
-        .normalize("dot-to-diagram")?
-        .lower("diagram-to-layout")?
-        .layout(
-            algorithm,
-            crate::VERSION.to_string(),
-            options.layout_options.clone(),
-        )?
-        .materialize()?;
-    if record_render {
-        builder = builder.render(
-            options.render_backend.render_stage(),
-            "svg",
-            Some(FidelityLevel::NativeStable),
-        )?;
+    hashes: Vec<StageHashes>,
+) -> Result<(Schedule, ChangeLog, Vec<ArtifactMetadata>), IrPipelineError> {
+    let schedule = dot_default_schedule(
+        algorithm,
+        crate::VERSION,
+        &options.layout_options,
+        record_render,
+        options.render_backend.render_stage(),
+    );
+    let trace = trace_schedule(&schedule, &hashes);
+    let mut stages = Vec::with_capacity(hashes.len());
+    let mut callback = match callback {
+        Some(cb) => BoxedCallback(cb),
+        None => BoxedCallback(Box::new(|_: PipelineStage, _: &ArtifactMetadata| Ok(()))),
+    };
+    for (ordinal, stage_hashes) in hashes.iter().enumerate() {
+        let kind = stage_hashes.stage;
+        let dialect = match kind {
+            PipelineStage::Normalize => Some("diagram".to_string()),
+            PipelineStage::Lower | PipelineStage::Layout => Some("layout".to_string()),
+            PipelineStage::Materialize => Some("draw".to_string()),
+            PipelineStage::Render => Some("svg".to_string()),
+            _ => None,
+        };
+        let metadata =
+            ArtifactMetadata::new(kind, format!("{}-{}", kind.as_str(), ordinal + 1), dialect);
+        callback.on_stage(kind, &metadata)?;
+        stages.push(metadata);
     }
-    let build = builder.build_with_artifacts()?;
-    verify_stage(&build.module)?;
-    Ok((build.module, build.artifacts))
+    Ok((schedule, trace, stages))
 }
 
 // ---------------------------------------------------------------------------
