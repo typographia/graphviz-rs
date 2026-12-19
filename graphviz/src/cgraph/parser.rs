@@ -66,7 +66,7 @@ pub fn parse_stream_named_with_warnings_opts(
     allow_subgraph_layouts: bool,
 ) -> Result<StreamGraph, ParseError> {
     #[cfg(not(target_family = "wasm"))]
-    {
+    let result = {
         std::thread::scope(|s| {
             std::thread::Builder::new()
                 .stack_size(64 * 1024 * 1024)
@@ -82,16 +82,20 @@ pub fn parse_stream_named_with_warnings_opts(
                 .join()
                 .unwrap_or_else(|e| std::panic::resume_unwind(e))
         })
-    }
+    };
     #[cfg(target_family = "wasm")]
-    {
+    let result = {
         let mut parser = Parser::new(input, warnings, allow_subgraph_layouts);
         if let Some(name) = file_name {
             parser.lex.set_file_name(name);
         }
         let (graph, resume) = parser.parse()?;
         Ok(StreamGraph { graph, resume })
+    };
+    if result.is_ok() {
+        crate::ir_path::note_graph_store_read();
     }
+    result
 }
 #[derive(Clone, Debug)]
 struct NodeItem {

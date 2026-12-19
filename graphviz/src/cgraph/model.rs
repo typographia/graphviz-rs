@@ -178,7 +178,6 @@ pub struct ExtractedGraph {
     pub node_map: Vec<NodeId>,
     pub edge_map: Vec<usize>,
 }
-#[derive(Clone)]
 pub struct Graph {
     pub kind: GraphKind,
     pub name: String,
@@ -382,11 +381,36 @@ fn id_key(name: &str, html: bool) -> std::borrow::Cow<'_, str> {
         std::borrow::Cow::Borrowed(name)
     }
 }
+impl Clone for Graph {
+    fn clone(&self) -> Self {
+        crate::ir_path::note_graph_constructed();
+        Graph {
+            kind: self.kind,
+            name: self.name.clone(),
+            name_html: self.name_html,
+            strict: self.strict,
+            nodes: self.nodes.clone(),
+            edges: self.edges.clone(),
+            subgraphs: self.subgraphs.clone(),
+            seq: self.seq,
+            attrs: self.attrs.clone(),
+            edge_probe: self.edge_probe.clone(),
+            node_table: self.node_table.clone(),
+            anon_seq: self.anon_seq,
+            graph_seq: self.graph_seq,
+            layout: self.layout.clone(),
+            parse_events: self.parse_events.clone(),
+            cmd_graph_attrs: self.cmd_graph_attrs.clone(),
+        }
+    }
+}
+
 impl Graph {
     pub fn new(kind: GraphKind, name: &str, strict: bool) -> Self {
         Graph::new_with_html(kind, name, false, strict)
     }
     pub fn new_with_html(kind: GraphKind, name: &str, name_html: bool, strict: bool) -> Self {
+        crate::ir_path::note_graph_constructed();
         Graph {
             kind,
             name: name.to_string(),

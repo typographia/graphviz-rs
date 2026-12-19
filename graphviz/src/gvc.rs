@@ -694,6 +694,7 @@ impl Job {
         result
     }
     pub fn render(&self, g: &mut Graph, w: &mut dyn io::Write) -> io::Result<()> {
+        crate::ir_path::note_format_read(self.format.name());
         let (known, kind, truecolor, no_white_bg) = match self.format {
             Format::Svg | Format::SvgInline | Format::Svgz => (
                 Some(crate::rich::color::KnownColors::Svg),
@@ -769,12 +770,16 @@ impl Job {
                 write::Mode::Dot
             }
             Format::Svg | Format::SvgInline | Format::Svgz => {
+                let projected_before = crate::ir_pipeline::default_svg_ir_projection_count();
                 let seen = crate::render::svg::render_svg_with_engine(
                     g,
                     w,
                     self.format == Format::SvgInline,
                     self.engine.name(),
                 )?;
+                if crate::ir_pipeline::default_svg_ir_projection_count() > projected_before {
+                    crate::ir_path::note_format_ir_projection(self.format.name());
+                }
                 if seen {
                     self.diagnostics
                         .borrow_mut()

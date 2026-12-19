@@ -1,0 +1,361 @@
+//! T-113: assert every output format and shipped CLI tool goes through the
+//! single graph store, and that the default path does not build a second graph
+//! copy for rendering.  The SVG family already projects through Drawing IR /
+//! LayoutIR; the other formats still read `cgraph::Graph` directly, so their
+//! "IR-backed" assertions are marked `#[ignore]` with the T-003 blocker (the
+//! `Graph` façade has not landed yet) rather than being faked green.
+
+use graphviz::cgraph::parser::parse_dot;
+use graphviz::gvc::{self, Engine, Format, Job};
+use graphviz::ir_path;
+use std::cell::RefCell;
+
+const SRC: &str = "digraph G { a [URL=\"a.html\", tooltip=\"A\"]; b [URL=\"b.html\"]; a -> b [URL=\"e.html\"]; b -> c; a -> c; }";
+
+fn laid_out() -> graphviz::cgraph::model::Graph {
+    let mut graph = parse_dot(SRC).expect("parse fixture");
+    gvc::layout(&mut graph, Engine::Dot).expect("layout fixture");
+    graph
+}
+
+/// Every format named by T-113, gated exactly like the build features.
+fn format_cases() -> Vec<(Format, &'static str)> {
+    let mut cases = vec![
+        (Format::Canon, "canon"),
+        (Format::Dot, "dot"),
+        (Format::Plain, "plain"),
+        (Format::Json, "json"),
+        (Format::Xdot, "xdot"),
+    ];
+    #[cfg(feature = "render-extra")]
+    {
+        cases.extend([
+            (Format::Fig, "fig"),
+            (Format::Pic, "pic"),
+            (Format::Pov, "pov"),
+            (Format::Tk, "tk"),
+            (Format::Cmap, "cmap"),
+            (Format::Imap, "imap"),
+        ]);
+    }
+    #[cfg(feature = "svgz")]
+    cases.push((Format::Svgz, "svgz"));
+    cases
+}
+
+fn svg_family() -> Vec<(Format, &'static str)> {
+    let mut cases = vec![(Format::Svg, "svg")];
+    #[cfg(feature = "svgz")]
+    cases.push((Format::Svgz, "svgz"));
+    cases
+}
+
+#[test]
+fn every_format_observes_a_graph_store_read() {
+    for (format, name) in format_cases() {
+        let mut graph = laid_out();
+        ir_path::reset();
+        let job = Job {
+            engine: Engine::Dot,
+            format,
+            diagnostics: RefCell::new(Default::default()),
+            y_invert: false,
+            subgraph_layouts: false,
+        };
+        let mut out = Vec::new();
+        job.render(&mut graph, &mut out)
+            .unwrap_or_else(|err| panic!("render {name}: {err}"));
+        assert!(!out.is_empty(), "{name}: empty output");
+        let snap = ir_path::snapshot();
+        assert_eq!(
+            snap.format_reads.get(name).copied().unwrap_or(0),
+            1,
+            "{name}: render entry point did not read the graph store: {snap:?}"
+        );
+    }
+}
+
+#[test]
+fn svg_family_projects_through_ir_storage() {
+    for (format, name) in svg_family() {
+        let mut graph = laid_out();
+        ir_path::reset();
+        let job = Job {
+            engine: Engine::Dot,
+            format,
+            diagnostics: RefCell::new(Default::default()),
+            y_invert: false,
+            subgraph_layouts: false,
+        };
+        let mut out = Vec::new();
+        job.render(&mut graph, &mut out)
+            .unwrap_or_else(|err| panic!("render {name}: {err}"));
+        let snap = ir_path::snapshot();
+        assert_eq!(
+            snap.format_ir_reads.get(name).copied().unwrap_or(0),
+            1,
+            "{name}: default path did not project through Drawing IR/LayoutIR: {snap:?}"
+        );
+    }
+}
+
+#[test]
+fn non_svg_formats_render_without_a_second_graph_copy() {
+    for (format, name) in format_cases() {
+        if svg_family().iter().any(|(svg, _)| *svg == format) {
+            continue;
+        }
+        let mut graph = laid_out();
+        ir_path::reset();
+        let job = Job {
+            engine: Engine::Dot,
+            format,
+            diagnostics: RefCell::new(Default::default()),
+            y_invert: false,
+            subgraph_layouts: false,
+        };
+        let mut out = Vec::new();
+        job.render(&mut graph, &mut out)
+            .unwrap_or_else(|err| panic!("render {name}: {err}"));
+        let snap = ir_path::snapshot();
+        assert_eq!(
+            snap.graph_constructions, 0,
+            "{name}: rendering built an independent Graph copy: {snap:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "T-003: cgraph::Graph is still the working store (T-014 façade \
+            pending); canon/dot/plain/json/xdot/fig/pic/pov/tk/cmap/imap read \
+            it directly instead of projecting through IR storage"]
+fn non_svg_formats_read_ir_storage() {
+    for (format, name) in format_cases() {
+        if svg_family().iter().any(|(svg, _)| *svg == format) {
+            continue;
+        }
+        let mut graph = laid_out();
+        ir_path::reset();
+        let job = Job {
+            engine: Engine::Dot,
+            format,
+            diagnostics: RefCell::new(Default::default()),
+            y_invert: false,
+            subgraph_layouts: false,
+        };
+        let mut out = Vec::new();
+        job.render(&mut graph, &mut out)
+            .unwrap_or_else(|err| panic!("render {name}: {err}"));
+        let snap = ir_path::snapshot();
+        assert_eq!(
+            snap.format_ir_reads.get(name).copied().unwrap_or(0),
+            1,
+            "T-003 blocker: {name} still renders the working Graph directly: {snap:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "T-003: render_svg_through_ir reconstructs a Graph from verified \
+            IR artifacts; zero-copy rendering waits for the T-014 Graph façade"]
+fn svg_render_does_not_construct_a_second_graph() {
+    let mut graph = laid_out();
+    ir_path::reset();
+    let job = Job {
+        engine: Engine::Dot,
+        format: Format::Svg,
+        diagnostics: RefCell::new(Default::default()),
+        y_invert: false,
+        subgraph_layouts: false,
+    };
+    let mut out = Vec::new();
+    job.render(&mut graph, &mut out).expect("render svg");
+    let snap = ir_path::snapshot();
+    assert_eq!(
+        snap.graph_constructions, 0,
+        "T-003 blocker: SVG rendering rebuilt a Graph from IR: {snap:?}"
+    );
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+#[test]
+fn plain_output_byte_snapshot_is_unchanged() {
+    let graph = laid_out();
+    let mut out = Vec::new();
+    graphviz::render::plain::render_plain(&graph, &mut out, false, false).expect("render plain");
+    assert_eq!(out.len(), 531, "plain output length changed");
+    assert_eq!(
+        fnv1a(&out),
+        0x169b_50fa_28ec_5e30,
+        "plain output bytes changed"
+    );
+}
+
+#[test]
+#[ignore = "T-003/T-110: the plain renderer still materializes owned NodeGeom \
+            (480 B) / EdgeGeom (544 B) per element; borrowing the graph/IR \
+            columns waits for the T-014 Graph façade"]
+fn plain_render_does_not_copy_elements() {
+    let graph = laid_out();
+    ir_path::reset();
+    let mut out = Vec::new();
+    graphviz::render::plain::render_plain(&graph, &mut out, false, false).expect("render plain");
+    let snap = ir_path::snapshot();
+    assert_eq!(
+        snap.plain_element_copies, 0,
+        "T-003 blocker: plain renderer copied per-element structures: {snap:?}"
+    );
+}
+
+#[cfg(feature = "tools")]
+mod tools {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    struct Run {
+        stdout: String,
+        stderr: String,
+        code: i32,
+    }
+
+    fn run(bin: &str, tag: &str, args: &[&str], stdin: &str) -> Run {
+        let mut child = Command::new(bin)
+            .args(args)
+            .env("GRAPHVIZ_IR_PATH_TRACE", "1")
+            .env("GRAPHVIZ_IR_PATH_TAG", tag)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn tool");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(stdin.as_bytes())
+            .expect("write stdin");
+        let out = child.wait_with_output().expect("wait tool");
+        Run {
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            code: out.status.code().unwrap_or(-1),
+        }
+    }
+
+    fn assert_events(run: &Run, tag: &str, events: &[&str], tool: &str) {
+        assert_eq!(run.code, 0, "{tool}: nonzero exit; stderr={}", run.stderr);
+        for event in events {
+            let needle = format!("tag={tag} event={event}");
+            assert!(
+                run.stderr.contains(&needle),
+                "{tool}: missing `{needle}` in stderr:\n{}",
+                run.stderr
+            );
+        }
+    }
+
+    #[test]
+    fn ccomps_reads_and_writes_the_graph_store() {
+        let run = run(
+            env!("CARGO_BIN_EXE_ccomps"),
+            "ccomps",
+            &[],
+            "digraph G { a -> b; }\n",
+        );
+        assert_events(
+            &run,
+            "ccomps",
+            &["read-graph-store", "write-graph-store"],
+            "ccomps",
+        );
+        assert!(run.stdout.contains("a -> b;"));
+    }
+
+    #[test]
+    fn edgepaint_reads_and_writes_the_graph_store() {
+        let graph = "digraph {\n graph [bb=\"0,0,54,108\"];\n a [height=0.5, pos=\"27,90\", width=0.75];\n b [height=0.5, pos=\"27,18\", width=0.75];\n a -> b [pos=\"e,27,36.104 27,71.697 27,63.983 27,54.712 27,46.112\"];\n}\n";
+        let run = run(
+            env!("CARGO_BIN_EXE_edgepaint"),
+            "edgepaint",
+            &["--color_scheme=gray"],
+            graph,
+        );
+        assert_events(
+            &run,
+            "edgepaint",
+            &["read-graph-store", "write-graph-store"],
+            "edgepaint",
+        );
+    }
+
+    #[test]
+    fn gvmap_reads_and_writes_the_graph_store() {
+        let run = run(
+            env!("CARGO_BIN_EXE_gvmap"),
+            "gvmap",
+            &[],
+            "digraph G { a [pos=\"0,0\"]; b [pos=\"10,10\"]; a -> b; }\n",
+        );
+        assert_events(
+            &run,
+            "gvmap",
+            &["read-graph-store", "write-graph-store"],
+            "gvmap",
+        );
+    }
+
+    #[test]
+    fn gvgen_invocation_is_observed() {
+        let run = run(env!("CARGO_BIN_EXE_gvgen"), "gvgen", &["-k3"], "");
+        assert_events(&run, "gvgen", &["tool:gvgen"], "gvgen");
+        assert!(run.stdout.contains("graph"));
+    }
+
+    #[test]
+    #[ignore = "T-003: the CLI tools read/write cgraph::Graph directly; gvgen \
+                streams DOT text without a graph store at all.  Assert their \
+                IR projection once the T-014 Graph façade lands"]
+    fn cli_tools_read_and_write_ir_storage() {
+        // ccomps / edgepaint / gvmap own exactly one parsed Graph (the store);
+        // gvgen currently has no store to read.  The trace prefix stays the
+        // same, so enabling the façade only needs an `ir-projection` event
+        // from the shared render/parse boundary.
+        for (bin, tag, args, stdin) in [
+            (
+                env!("CARGO_BIN_EXE_ccomps"),
+                "ccomps",
+                &[][..],
+                "digraph G { a -> b; }\n",
+            ),
+            (
+                env!("CARGO_BIN_EXE_edgepaint"),
+                "edgepaint",
+                &["--color_scheme=gray"][..],
+                "digraph { a [pos=\"0,0\"]; b [pos=\"10,10\"]; a -> b [pos=\"e,0,0 10,10\"]; }\n",
+            ),
+            (
+                env!("CARGO_BIN_EXE_gvmap"),
+                "gvmap",
+                &[][..],
+                "digraph G { a [pos=\"0,0\"]; b [pos=\"10,10\"]; a -> b; }\n",
+            ),
+            (env!("CARGO_BIN_EXE_gvgen"), "gvgen", &["-k3"][..], ""),
+        ] {
+            let run = run(bin, tag, args, stdin);
+            let needle = format!("tag={tag} event=ir-projection");
+            assert!(
+                run.stderr.contains(&needle),
+                "T-003 blocker: {tag} never projected through IR; stderr:\n{}",
+                run.stderr
+            );
+        }
+    }
+}
