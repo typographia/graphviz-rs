@@ -134,7 +134,7 @@
 
 - [~] **A-09** 增量是唯一的模式（D-08）：只追加 + 阈值重生成（D-07），产出是 delta 与轨迹（D-04）：修订 = 追加的 chunk，已有 chunk 不改，未变 chunk 在修订之间直接共享；追加的 chunk 序列即变更日志，用于失效缓存（结果与重算逐位相同）；增量状态按会话界定；在此之上提供三档能力——layout delta（移动方案，引擎无关）、tween（轨迹，TALA 已有、提升为共享 pass）、连续性布局（存活元素不动、新元素贴放，TALA 已有，其它引擎按能力声明）；累计追加量达到阈值后整体重生成 — 规模 L
   - 问题：P5。
-  - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。进展：T-095 `LayoutDelta`、T-098 document-scoped `Session`（append-only 修订 + 一次性 API 历史无关）与 T-092 chunk-log 缓存失效已落地；T-090 的 `ModuleEditor` 身份索引把 10k ops 的 lookup/set_attr 降到 µs 级；T-096 的共享 `tween_layouts` 已落地并驱动 TALA 的缓动/重采样原语（tala_tween 11/11）；T-017 的 append-only 修订提供存储基础；T-093 的 continuity 框架与 layout chunk 已落地（tala 声明 continuity），具体引擎接线（T-097）与 chunk 级 tween 仍待做。
+  - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。进展：T-095 `LayoutDelta`、T-098 document-scoped `Session`（append-only 修订 + 一次性 API 历史无关）与 T-092 chunk-log 缓存失效已落地；T-090 的 `ModuleEditor` 身份索引把 10k ops 的 lookup/set_attr 降到 µs 级；T-096 的共享 `tween_layouts` 已落地并驱动 TALA 的缓动/重采样原语（tala_tween 11/11）；T-017 的 append-only 修订提供存储基础；T-093/T-094/T-095/T-097/T-098 已落地（layout chunk、Session、增量 SLO 门禁、TALA continuity 接线、delta/tween）；剩余 T-090 chunk-append 与 T-092 调度接线。
   - 依赖：A-01、A-02、A-07。
 
 ## A-10 共享派生计算缓存
