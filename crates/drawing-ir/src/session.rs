@@ -26,6 +26,7 @@
 
 use crate::diff::chunk_content_hash;
 use crate::ir::{ChunkError, StorageModule};
+use crate::layout_chunk::LayoutChunk;
 use crate::model::Module as ModelModule;
 use crate::text::semantic_hash;
 
@@ -66,6 +67,10 @@ pub struct Session {
     model: ModelModule,
     revision: u64,
     base_revision: u64,
+    /// Layout chunk retained for the next continuity revision.  It is
+    /// deliberately not part of the container; threshold regeneration drops
+    /// it so the next layout is recomputed from scratch (T-093).
+    layout: Option<LayoutChunk>,
 }
 
 impl Session {
@@ -81,6 +86,7 @@ impl Session {
             model,
             revision: 0,
             base_revision: 0,
+            layout: None,
         }
     }
 
@@ -95,6 +101,7 @@ impl Session {
             model: model.clone(),
             revision: 0,
             base_revision: 0,
+            layout: None,
         })
     }
 
@@ -122,6 +129,34 @@ impl Session {
             live_bytes: self.storage.live_bytes,
             chunks: self.storage.dir.len(),
         })
+    }
+
+    /// Append `model` and retain the supplied layout chunk for the next
+    /// continuity revision.  Passing `None` keeps whatever chunk the session
+    /// already holds; use [`Session::set_layout_chunk`] to clear it explicitly.
+    ///
+    /// The chunk is not encoded into the revision log: it is session-scoped
+    /// continuity state and is dropped by [`Session::regenerate`].
+    pub fn apply_with_layout(
+        &mut self,
+        model: &ModelModule,
+        layout: Option<&LayoutChunk>,
+    ) -> Result<RevisionInfo, ChunkError> {
+        let info = self.apply(model)?;
+        if let Some(layout) = layout {
+            self.layout = Some(layout.clone());
+        }
+        Ok(info)
+    }
+
+    /// Layout chunk retained from the previous revision, if any.
+    pub fn layout_chunk(&self) -> Option<&LayoutChunk> {
+        self.layout.as_ref()
+    }
+
+    /// Replace or clear the retained continuity layout chunk.
+    pub fn set_layout_chunk(&mut self, layout: Option<LayoutChunk>) {
+        self.layout = layout;
     }
 
     /// The current document model.
@@ -169,6 +204,9 @@ impl Session {
     pub fn regenerate(&mut self) -> Result<(), ChunkError> {
         self.storage.regenerate(&self.model)?;
         self.base_revision = self.revision;
+        // Continuity state is derived from the previous layout; regeneration
+        // must make the next layout identical to a fresh one (D-07).
+        self.layout = None;
         Ok(())
     }
 

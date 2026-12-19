@@ -379,6 +379,9 @@ def TalaAlgorithm : Algorithm<"tala", "layered", [],
     ["layered", "ortho_routing", "label_placement"],
     "layout-tala", 1> {
   let summary = "TALA (terrastruct/TALA): D2 layered layout engine with deterministic multi-seed placement, visibility-grid orthogonal routing, simple labeling, seed scoring, nested cluster hints, stateless board continuity, deterministic layout tweening and optional talapaint visibility postprocessing";
+  // T-093/T-097: TALA has board continuity; the shared driver can reuse a
+  // previous layout chunk for surviving elements.
+  let supportsContinuity = 1;
 }
 
 // ---- New algorithms implemented by graphviz-rs --------------------------

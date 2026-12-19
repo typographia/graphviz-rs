@@ -82,7 +82,8 @@ def key;
 // algorithms reject options they do not declare.
 class Algorithm<string name, string family, list<string> aliases = [],
                 list<dag> options = [], list<string> requires = [],
-                list<string> provides = [], string provider = "", bit open = 0> {
+                list<string> provides = [], string provider = "", bit open = 0,
+                bit continuity = 0> {
   string algName = name;
   string algFamily = family;
   string summary = "";
@@ -92,6 +93,9 @@ class Algorithm<string name, string family, list<string> aliases = [],
   list<string> providesCaps = provides;
   string providerFeature = provider;
   bit openWorld = open;
+  // T-093/T-097: the engine can consume the previous revision's layout chunk
+  // and reuse geometry for surviving elements (GOAL.md D-04 tier 3).
+  bit supportsContinuity = continuity;
 }
 def opt;
 
