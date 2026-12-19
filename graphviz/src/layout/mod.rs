@@ -22,6 +22,33 @@ pub(crate) mod subgraph;
 pub mod support;
 #[cfg(feature = "layout-twopi")]
 pub(crate) mod twopi;
+/// One node's solver coordinates at a sampled force-layout iteration
+/// (T-097 trace channel).  Coordinates are in points, pre-translation, matching
+/// the `pos * POINTS_PER_INCH` frame the geometry stage consumes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoordinateSample {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Sampled coordinate snapshot for one force-layout iteration.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoordinateFrame {
+    pub iteration: usize,
+    pub nodes: Vec<CoordinateSample>,
+}
+
+/// Deterministic, bounded per-iteration coordinate trace for force engines.
+///
+/// This channel is opt-in and stored outside the normal layout output: the
+/// default `gvc::layout` path never allocates it.  Frame order and node order
+/// are deterministic, so two runs of the same input produce the same trace.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CoordinateTrace {
+    pub frames: Vec<CoordinateFrame>,
+}
+
 /// Precomputed edge geometry an engine hands to the neato scaffold's
 /// `geometry_stage` so it does not route those edges itself.
 ///
@@ -356,6 +383,9 @@ pub struct LayoutCtx {
         )
     )]
     pub(crate) port_ends: Option<Vec<(String, String)>>,
+    /// Opt-in force-layout coordinate trace (T-097).  `None` on the default
+    /// path so ordinary layout allocates nothing extra.
+    pub force_trace: Option<CoordinateTrace>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct NopDiagnostics {

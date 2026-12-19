@@ -132,6 +132,23 @@ pub trait LayoutEngine: Sync {
         options: &LayoutEngineOptions,
     ) -> Result<LayoutResult, LayoutError>;
 
+    /// Native continuity hook (T-097).
+    ///
+    /// Engines whose own layout driver can consume a previous revision's
+    /// geometry return their native result here; the shared continuity driver
+    /// uses it instead of its generic surviving-geometry placement.  Returning
+    /// `None` (the default) keeps the engine on the generic path, so a
+    /// capability declaration never silently changes an engine that has not
+    /// implemented this hook.
+    fn layout_with_previous(
+        &self,
+        _graph: &LayoutGraph,
+        _options: &LayoutEngineOptions,
+        _previous: &LayoutResult,
+    ) -> Option<Result<LayoutResult, LayoutError>> {
+        None
+    }
+
     /// Incremental policy declared for this engine in the algorithm registry.
     /// Unknown engine ids default to [`IncrementalPolicy::Fresh`] so shared
     /// code never guesses continuity support.
