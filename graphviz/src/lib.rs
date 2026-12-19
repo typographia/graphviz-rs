@@ -20,14 +20,6 @@ pub mod mermaid_syntax;
 mod mermaid_syntax_gen;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-edgepaint"))]
 pub mod edgepaint;
-#[cfg(any(
-    feature = "text-plantuml",
-    feature = "text-mermaid",
-    feature = "text-d2",
-    feature = "text-paperdraw",
-    feature = "text-penrose",
-    feature = "text-textusm"
-))]
 pub mod frontends;
 mod gts;
 pub mod gvc;

@@ -75,7 +75,12 @@ use drawing_ir::{
 };
 use std::collections::BTreeMap;
 
-const FRONTEND_ID: &str = "dot";
+/// Canonical DOT frontend id.
+pub const FRONTEND_ID: &str = "dot";
+/// DOT frontend aliases (fence/spelling variants).
+pub const FRONTEND_ALIASES: &[&str] = &["graphviz", "gv"];
+/// DOT frontend IR dialect family.
+pub const FRONTEND_DIALECT: &str = "diagram";
 
 /// The DOT text2ir frontend.
 #[derive(Clone, Copy, Debug, Default)]
@@ -87,11 +92,11 @@ impl TextFrontend for DotFrontend {
     }
 
     fn aliases(&self) -> &'static [&'static str] {
-        &["graphviz", "gv"]
+        FRONTEND_ALIASES
     }
 
     fn dialect(&self) -> &'static str {
-        "diagram"
+        FRONTEND_DIALECT
     }
 
     fn parse(&self, source: &str, _options: &FrontendOptions) -> Result<Module, FrontendError> {
