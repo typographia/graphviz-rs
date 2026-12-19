@@ -39,6 +39,8 @@ use drawing_ir::{
 use std::collections::BTreeMap;
 
 pub(crate) const FRONTEND_ID: &str = "mermaid";
+pub(crate) const FRONTEND_ALIASES: &[&str] = &["mmd"];
+pub(crate) const FRONTEND_DIALECT: &str = "diagram";
 const PAGE_ID: &str = "page:0";
 const CANVAS_WIDTH: f64 = 1280.0;
 const CANVAS_HEIGHT: f64 = 720.0;
@@ -53,11 +55,11 @@ impl TextFrontend for MermaidFrontend {
     }
 
     fn aliases(&self) -> &'static [&'static str] {
-        &["mmd"]
+        FRONTEND_ALIASES
     }
 
     fn dialect(&self) -> &'static str {
-        "diagram"
+        FRONTEND_DIALECT
     }
 
     fn parse(&self, source: &str, _options: &FrontendOptions) -> Result<Module, FrontendError> {

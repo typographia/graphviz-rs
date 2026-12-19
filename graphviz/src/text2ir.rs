@@ -44,7 +44,7 @@
     reason = "structured facade errors carry frontend/message/span/code; the cold error path is not hot"
 )]
 
-use crate::ir_frontend::register_dot_frontend;
+use crate::frontends::{BuiltinRender, builtin_frontend};
 use crate::ir_pipeline::{
     DotIrOptions, IrPipelineError, SvgRenderBackend, render_dot_via_ir_with_options,
     render_drawir_module,
@@ -222,20 +222,7 @@ pub struct RenderedText {
 /// Register the built-in frontends in `registry`: `dot` plus every external
 /// frontend whose Cargo feature is compiled into this build.
 pub fn register_builtin_frontends(registry: &mut FrontendRegistry) -> Result<(), FrontendError> {
-    register_dot_frontend(registry)?;
-    #[cfg(feature = "text-d2")]
-    crate::frontends::d2::register_d2(registry)?;
-    #[cfg(feature = "text-mermaid")]
-    crate::frontends::mermaid::register_mermaid_frontend(registry)?;
-    #[cfg(feature = "text-paperdraw")]
-    crate::frontends::paperdraw::register_paperdraw(registry)?;
-    #[cfg(feature = "text-penrose")]
-    crate::frontends::penrose::register_penrose(registry)?;
-    #[cfg(feature = "text-plantuml")]
-    crate::frontends::plantuml::register_plantuml(registry)?;
-    #[cfg(feature = "text-textusm")]
-    crate::frontends::textusm::register_textusm_frontend(registry)?;
-    Ok(())
+    crate::frontends::register_builtin_frontends(registry)
 }
 
 /// Build the default registry with all built-in frontends registered.
@@ -471,36 +458,6 @@ fn map_render_frontend_error(err: FrontendError, frontend: &str, line_offset: u3
     }
 }
 
-fn render_module_svg_by_frontend(
-    frontend_id: &str,
-    module: &Module,
-    inline_svg: bool,
-) -> Option<Result<String, FrontendError>> {
-    #[cfg(any(
-        feature = "text-plantuml",
-        feature = "text-mermaid",
-        feature = "text-d2",
-        feature = "text-paperdraw",
-        feature = "text-penrose",
-        feature = "text-textusm"
-    ))]
-    {
-        crate::frontends::render_module_svg(frontend_id, module, inline_svg)
-    }
-    #[cfg(not(any(
-        feature = "text-plantuml",
-        feature = "text-mermaid",
-        feature = "text-d2",
-        feature = "text-paperdraw",
-        feature = "text-penrose",
-        feature = "text-textusm"
-    )))]
-    {
-        let _ = (frontend_id, module, inline_svg);
-        None
-    }
-}
-
 /// Parse `source` with `frontend` using the built-in registry.
 pub fn parse_text(
     frontend: &str,
@@ -555,7 +512,8 @@ pub fn render_text_with_registry(
     options: &Text2IrOptions,
 ) -> Result<RenderedText, Text2IrError> {
     let prepared = prepare_input(registry, frontend, source, options)?;
-    if prepared.canonical == DOT_FRONTEND {
+    let route = builtin_frontend(&prepared.canonical).map(|entry| entry.render);
+    if matches!(route, Some(BuiltinRender::RichParityDot)) {
         let dot_options = DotIrOptions::new(options.engine.clone())
             .with_subgraph_layouts(options.subgraph_layouts)
             .with_inline_svg(options.inline_svg)
@@ -574,14 +532,16 @@ pub fn render_text_with_registry(
             &options.frontend_options,
         )
         .map_err(|err| map_frontend_error(err, &prepared.canonical, prepared.line_offset))?;
-    let svg = match render_module_svg_by_frontend(&prepared.canonical, &module, options.inline_svg)
-    {
-        Some(result) => result.map_err(|err| {
-            map_render_frontend_error(err, &prepared.canonical, prepared.line_offset)
-        })?,
-        None => render_drawir_module(&module, options.inline_svg)
-            .map_err(|err| map_pipeline_error(err, &prepared.canonical, prepared.line_offset))?,
-    };
+    let svg =
+        match crate::frontends::render_module_svg(&prepared.canonical, &module, options.inline_svg)
+        {
+            Some(result) => result.map_err(|err| {
+                map_render_frontend_error(err, &prepared.canonical, prepared.line_offset)
+            })?,
+            None => render_drawir_module(&module, options.inline_svg).map_err(|err| {
+                map_pipeline_error(err, &prepared.canonical, prepared.line_offset)
+            })?,
+        };
     Ok(RenderedText {
         frontend: prepared.canonical,
         svg,
