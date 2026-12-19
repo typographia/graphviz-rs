@@ -1058,25 +1058,25 @@ impl LayoutGraph {
 
         let doc_id = alloc();
         let mut ops = vec![
-            Operation::new("diagram.document")
+            Operation::new(OpKind::DiagramDocument.name())
                 .with_attr("name", Attr::str("document"))
                 .with_attr("kind", Attr::str("generic"))
                 .with_attr("source_frontend", Attr::str("layout-bridge"))
                 .with_region(vec![])
-                .with_result(doc_id, Type::new("diagram.document")),
+                .with_result(doc_id, Type::new(OpKind::DiagramDocument.name())),
         ];
         let page_ssa = alloc();
         ops.push(
-            Operation::new("diagram.page")
+            Operation::new(OpKind::DiagramPage.name())
                 .with_attr("id", Attr::str("page"))
                 .with_attr("document_id", Attr::str("document"))
-                .with_result(page_ssa, Type::new("diagram.page")),
+                .with_result(page_ssa, Type::new(OpKind::DiagramPage.name())),
         );
 
         let mut node_values: BTreeMap<String, ValueId> = BTreeMap::new();
         for cluster in &self.clusters {
             let ssa = alloc();
-            let mut op = Operation::new("diagram.cluster")
+            let mut op = Operation::new(OpKind::DiagramCluster.name())
                 .with_attr("page_id", Attr::str("page"))
                 .with_attr("id", Attr::str(cluster.id.clone()));
             if let Some(parent) = &cluster.parent {
@@ -1085,12 +1085,12 @@ impl LayoutGraph {
             if let Some(label) = &cluster.label {
                 op = op.with_attr("label", Attr::str(label.clone()));
             }
-            ops.push(op.with_result(ssa, Type::new("diagram.cluster")));
+            ops.push(op.with_result(ssa, Type::new(OpKind::DiagramCluster.name())));
         }
         for node in &self.nodes {
             let ssa = alloc();
             node_values.insert(node.id.clone(), ssa);
-            let mut op = Operation::new("diagram.node")
+            let mut op = Operation::new(OpKind::DiagramNode.name())
                 .with_attr("page_id", Attr::str("page"))
                 .with_attr("id", Attr::str(node.id.clone()))
                 .with_attr("size", size_to_attr(node.width, node.height));
@@ -1106,11 +1106,11 @@ impl LayoutGraph {
             if let Some(metadata) = ports_to_metadata(&node.ports) {
                 op = op.with_attr("metadata", metadata);
             }
-            ops.push(op.with_result(ssa, Type::new("diagram.node")));
+            ops.push(op.with_result(ssa, Type::new(OpKind::DiagramNode.name())));
         }
         for edge in &self.edges {
             let ssa = alloc();
-            let mut op = Operation::new("diagram.edge")
+            let mut op = Operation::new(OpKind::DiagramEdge.name())
                 .with_attr("page_id", Attr::str("page"))
                 .with_attr("id", Attr::str(edge.id.clone()))
                 .with_attr("source_id", Attr::str(edge.source.clone()))
@@ -1122,8 +1122,8 @@ impl LayoutGraph {
                 (node_values.get(&edge.source), node_values.get(&edge.target))
             {
                 op = op
-                    .with_operand(tail, Type::new("diagram.node"))
-                    .with_operand(head, Type::new("diagram.node"));
+                    .with_operand(tail, Type::new(OpKind::DiagramNode.name()))
+                    .with_operand(head, Type::new(OpKind::DiagramNode.name()));
             }
             if let Some(name) = &edge.name {
                 op = op.with_attr("name", Attr::str(name.clone()));
@@ -1153,7 +1153,7 @@ impl LayoutGraph {
                     )]),
                 );
             }
-            ops.push(op.with_result(ssa, Type::new("diagram.edge")));
+            ops.push(op.with_result(ssa, Type::new(OpKind::DiagramEdge.name())));
         }
 
         let module = Module::new(ops);
@@ -1442,7 +1442,7 @@ impl LayoutResult {
 
         for cluster in &self.clusters {
             let ssa = alloc();
-            let mut op = Operation::new("layout.cluster")
+            let mut op = Operation::new(OpKind::LayoutCluster.name())
                 .with_attr("id", Attr::str(cluster.id.clone()))
                 .with_attr(
                     "bbox",
@@ -1457,11 +1457,11 @@ impl LayoutResult {
             if let Some(size) = cluster.label_size {
                 op = op.with_attr("label_dimen", size_to_attr(size.width, size.height));
             }
-            children.push(op.with_result(ssa, Type::new("layout.cluster")));
+            children.push(op.with_result(ssa, Type::new(OpKind::LayoutCluster.name())));
         }
         for node in &self.nodes {
             let ssa = alloc();
-            let mut op = Operation::new("layout.node")
+            let mut op = Operation::new(OpKind::LayoutNode.name())
                 .with_attr("id", Attr::str(node.id.clone()))
                 .with_attr("x", Attr::float(node.x - node.width / 2.0))
                 .with_attr("y", Attr::float(node.y - node.height / 2.0))
@@ -1473,11 +1473,12 @@ impl LayoutResult {
             if let Some(metadata) = ports_to_metadata(&node.ports) {
                 op = op.with_attr("metadata", metadata);
             }
-            children.push(op.with_result(ssa, Type::new("layout.node")));
+            children.push(op.with_result(ssa, Type::new(OpKind::LayoutNode.name())));
         }
         for edge in &self.edges {
             let ssa = alloc();
-            let mut op = Operation::new("layout.edge").with_attr("id", Attr::str(edge.id.clone()));
+            let mut op = Operation::new(OpKind::LayoutEdge.name())
+                .with_attr("id", Attr::str(edge.id.clone()));
             if !edge.points.is_empty() || edge.routing_kind.is_some() {
                 let points = Attr::Array(
                     edge.points
@@ -1514,12 +1515,12 @@ impl LayoutResult {
             if !meta.is_empty() {
                 op = op.with_attr("metadata", attr_dict(meta));
             }
-            children.push(op.with_result(ssa, Type::new("layout.edge")));
+            children.push(op.with_result(ssa, Type::new(OpKind::LayoutEdge.name())));
         }
 
         let graph_ssa = 0;
         let module = Module::new(vec![
-            Operation::new("layout.graph")
+            Operation::new(OpKind::LayoutGraph.name())
                 .with_attr("engine", Attr::str("nop1"))
                 .with_attr("engine_version", Attr::str("1"))
                 .with_attr("options", Attr::Dict(BTreeMap::new()))
@@ -1528,7 +1529,7 @@ impl LayoutResult {
                     size_to_attr(self.graph_size.x, self.graph_size.y),
                 )
                 .with_region(children)
-                .with_result(graph_ssa, Type::new("layout.graph")),
+                .with_result(graph_ssa, Type::new(OpKind::LayoutGraph.name())),
         ]);
         verify_generated(&module)?;
         Ok(module)
