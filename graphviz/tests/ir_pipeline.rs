@@ -227,7 +227,6 @@ fn pipeline_artifacts_verify_and_roundtrip() {
     assert_ir_roundtrip(&artifacts.text_module, "text");
     assert_ir_roundtrip(&artifacts.layout_module, "layout");
     assert_ir_roundtrip(&artifacts.draw_module, "draw");
-    assert_ir_roundtrip(&artifacts.pipeline_module, "pipeline");
 
     // Text module is the registered DOT frontend output.
     let doc = artifacts
@@ -238,10 +237,28 @@ fn pipeline_artifacts_verify_and_roundtrip() {
         .expect("diagram.document");
     assert_eq!(attr_str(doc, "source_frontend"), Some(DOT_FRONTEND));
 
-    // Pipeline module records normalize, lower, layout, materialize, render.
-    let pipeline_ops = ops_named(&artifacts.pipeline_module, "pipeline.layout");
-    assert_eq!(pipeline_ops.len(), 1);
-    assert_eq!(attr_str(pipeline_ops[0], "engine"), Some("dot"));
+    // The executed pipeline is a schedule + provenance trace, not IR.
+    assert_eq!(
+        artifacts
+            .trace
+            .nodes
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["normalize", "lower", "layout", "materialize", "render"]
+    );
+    let layout_pass = artifacts
+        .trace
+        .nodes
+        .iter()
+        .find(|n| n.name == "layout")
+        .expect("layout trace node");
+    assert_eq!(layout_pass.options.get("engine"), Some("dot"));
+    assert_eq!(layout_pass.kind, drawing_ir::TraceKind::Pass);
+    for node in &artifacts.trace.nodes {
+        assert!(node.before_hash != 0 || node.name == "normalize");
+        assert!(node.after_hash != 0);
+    }
     assert_eq!(
         artifacts
             .stages
@@ -463,7 +480,7 @@ fn pipeline_is_deterministic_and_callbacks_fire() {
               artifact: &drawing_ir::pipeline::ArtifactMetadata|
               -> Result<(), drawing_ir::pipeline::PipelineError> {
             sink.borrow_mut()
-                .push((stage.as_str().to_string(), artifact.ssa_id));
+                .push((stage.as_str().to_string(), artifact.id.clone()));
             Ok(())
         },
     )
@@ -628,10 +645,16 @@ fn default_render_backend_is_rich_parity_and_byte_identical() {
         .unwrap(),
         baseline
     );
-    // Rich pipeline metadata keeps the historical render stage name.
-    let ops = ops_named(&via_default.artifacts.pipeline_module, "pipeline.render");
-    assert_eq!(ops.len(), 1);
-    assert!(print_generic(&via_default.artifacts.pipeline_module).contains("graphviz-rich-svg"));
+    // Rich pipeline trace keeps the historical render stage name.
+    let render = via_default
+        .artifacts
+        .trace
+        .nodes
+        .iter()
+        .find(|node| node.name == "render")
+        .expect("render trace node");
+    assert_eq!(render.options.get("renderer"), Some("graphviz-rich-svg"));
+    assert_eq!(render.options.get("format"), Some("svg"));
 }
 
 #[test]
@@ -690,18 +713,23 @@ fn drawir_backend_renders_valid_svg_for_dot_flows() {
         );
     }
 
-    let draw_pipeline = print_generic(
-        &render_dot_via_ir_with_options(MINIMAL, &options)
-            .expect("drawir")
-            .artifacts
-            .pipeline_module,
+    let draw_pipeline = render_dot_via_ir_with_options(MINIMAL, &options)
+        .expect("drawir")
+        .artifacts
+        .trace;
+    let draw_render = draw_pipeline
+        .nodes
+        .iter()
+        .find(|node| node.name == "render")
+        .expect("render trace node");
+    assert_eq!(
+        draw_render.options.get("renderer"),
+        Some("drawing-ir-svg"),
+        "DrawIR render stage metadata"
     );
-    assert!(
-        draw_pipeline.contains("drawing-ir-svg"),
-        "DrawIR render stage metadata: {draw_pipeline}"
-    );
-    assert!(
-        !draw_pipeline.contains("graphviz-rich-svg"),
+    assert_ne!(
+        draw_render.options.get("renderer"),
+        Some("graphviz-rich-svg"),
         "DrawIR render stage must not be labeled rich parity"
     );
 
@@ -849,7 +877,15 @@ fn default_svg_render_projects_layered_graph_through_verified_ir() {
         verify_module(&projection.text_module).expect("text module verifies");
         verify_module(&projection.layout_module).expect("layout module verifies");
         verify_module(&projection.draw_module).expect("draw module verifies");
-        verify_module(&projection.pipeline_module).expect("pipeline module verifies");
+        assert_eq!(
+            projection
+                .trace
+                .nodes
+                .iter()
+                .map(|node| node.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["normalize", "lower", "layout", "materialize"]
+        );
         assert_eq!(
             projection
                 .stages

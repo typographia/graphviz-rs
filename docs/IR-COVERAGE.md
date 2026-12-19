@@ -261,13 +261,20 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 
 测试：`coverage.rs: penrose_content_is_encodable`、`coverage.rs: paperdraw_content_is_encodable`。
 
-## 11. 统一流水线与图层管理（新 IR 关注点）
+## 11. 统一流水线调度表与图层管理
 
-各前端是方言，但统一管线不是方言的堆叠：`pipeline` 方言把"前端 → 规范化 → 转写 →
-布局 → 图层 → 组装 → 渲染 → 打包"钉成显式阶段契约；`layer` 方言把图层管理从
-DrawIR 中拆出，供 render 后端与编辑器共享。
+各前端是方言，但统一管线不是方言的堆叠：自 T-071 起，**实际执行的流水线是调度表
+数据**（`pass::Schedule`，递归的原子 pass / 子调度表 + 作用域锚点），执行结果由
+provenance trace（`pass::ChangeLog`：名称、选项、作用域、前后内容哈希）记录；两者都
+不是 IR，也不进 verifier。DOT rich-parity 默认路由的内置调度表见
+`pipeline::dot_default_schedule`，`DotPipelineArtifacts` 返回 `schedule` + `trace`。
+`layer` 方言把图层管理从 DrawIR 中拆出，供 render 后端与编辑器共享。
 
-### pipeline 方言
+### pipeline 方言（遗留，默认路径不再产出）
+
+`pipeline.*` 的 TableGen 定义仍保留在 schema 中，用于读取历史 IR 与覆盖测试；默认
+渲染路径与 `PipelineBuilder` 已不再生成它，后续可整体删除。下表描述的是这些遗留 op
+的编码能力：
 
 | 流水线要素 | IR 编码 |
 |---|---|
