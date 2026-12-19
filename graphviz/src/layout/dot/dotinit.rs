@@ -8,7 +8,7 @@ use crate::layout::dot::state::{
     NodeInfo, VNodeId,
 };
 use crate::layout::{DiagLevel, Diagnostics, LayoutCtx, LayoutFailure};
-const CL_OFFSET: i32 = 8;
+pub(crate) const CL_OFFSET: i32 = 8;
 pub fn dot_init_subg(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx) {
     dot_init_subg_at(g, st, ctx, &[]);
 }
@@ -537,7 +537,7 @@ pub(crate) fn nonconstraint_edge(g: &Graph, i: EdgeIx) -> bool {
     }
     false
 }
-fn attach_phase_attrs(g: &mut Graph, st: &DotState, scope: &[usize], maxphase: i32) {
+pub(crate) fn attach_phase_attrs(g: &mut Graph, st: &DotState, scope: &[usize], maxphase: i32) {
     g.declare_attr(&[], AttrCat::Node, "rank");
     g.declare_attr(&[], AttrCat::Node, "order");
     let live: Vec<NodeId> = g.iter_local_nodes(scope).map_collect(|(id, _)| id);
@@ -552,7 +552,7 @@ fn attach_phase_attrs(g: &mut Graph, st: &DotState, scope: &[usize], maxphase: i
         }
     }
 }
-fn set_edge_type(ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, default: u16) {
+pub(crate) fn set_edge_type(ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, default: u16) {
     let et = match g.attr(&[], AttrCat::Graph, "splines") {
         None => default,
         Some(s) if s.is_empty() => EDGETYPE_NONE,
@@ -645,7 +645,7 @@ pub(crate) fn dot_layout_at(
     }
     Ok(st)
 }
-fn get_pack(g: &Graph, not_def: i32, dflt: i32) -> i32 {
+pub(crate) fn get_pack(g: &Graph, not_def: i32, dflt: i32) -> i32 {
     let mut v = not_def;
     if let Some(p) = g.attr(&[], AttrCat::Graph, "pack") {
         let parsed = crate::common::strconv::c_strtol(p).and_then(|v| {
@@ -669,7 +669,7 @@ fn get_pack(g: &Graph, not_def: i32, dflt: i32) -> i32 {
     }
     v
 }
-fn pack_mode_undef(g: &Graph) -> bool {
+pub(crate) fn pack_mode_undef(g: &Graph) -> bool {
     match g.attr(&[], AttrCat::Graph, "packmode") {
         None => true,
         Some(p) => {
@@ -957,7 +957,7 @@ pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
     attach_layout_rows(g, &st)?;
     Ok(())
 }
-fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), LayoutFailure> {
+pub(crate) fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), LayoutFailure> {
     use crate::cgraph::model::{Bezier, Spline};
     let n_nodes = st.n_real_nodes;
     let n_edges = st.n_real_edges;
@@ -1150,7 +1150,7 @@ fn remove_from_rank(st: &mut DotState, g: GraphIx, n: VNodeId) {
         panic!("remove_from_rank: node not in rank (dotinit.c:249 assert)");
     }
 }
-fn remove_fill(g: &mut Graph, st: &mut DotState) -> Result<(), LayoutFailure> {
+pub(crate) fn remove_fill(g: &mut Graph, st: &mut DotState) -> Result<(), LayoutFailure> {
     let sg = g
         .subgraphs
         .iter()
