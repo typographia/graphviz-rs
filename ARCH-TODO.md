@@ -125,9 +125,9 @@
 
 ## A-08 前端共享 lowering 层
 
-- [ ] **A-08** 唯一的 `diagram → layout → draw` lowering 实现，前端的 lowering 序列是局部调度表（D-02）；6 个前端弃用网格预览，改走共享 lowering + 真实布局；IR→Graph 三份、SSA emitter 六份、facade 手写分派收敛 — 规模 L
+- [~] **A-08** 唯一的 `diagram → layout → draw` lowering 实现，前端的 lowering 序列是局部调度表（D-02）；6 个前端弃用网格预览，改走共享 lowering + 真实布局；IR→Graph 三份、SSA emitter 六份、facade 手写分派收敛 — 规模 L
   - 问题：P10。
-  - 验收：`frontends/*` 中不再有固定盒尺寸常量与网格 materializer；新增一个文本前端只需实现 `TextFrontend`（parser → `diagram.*`）；每个前端至少一种图型经真实布局引擎产出 SVG（非 preview）；解析 conformance 保持 100%。
+  - 验收：`frontends/*` 中不再有固定盒尺寸常量与网格 materializer；新增一个文本前端只需实现 `TextFrontend`（parser → `diagram.*`）；每个前端至少一种图型经真实布局引擎产出 SVG（非 preview）；进展：T-083 facade 分派已表驱动；T-080/T-081/T-082/T-084 仍待做。
   - 依赖：A-04、A-05、A-07。
 
 ## A-09 增量计算
