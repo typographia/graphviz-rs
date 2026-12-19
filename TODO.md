@@ -68,7 +68,7 @@
 - [x] T-070 `PassManager` / `AnalysisManager` / `ChangeLog` 骨架：pass 分两级——IR module 级（遍历其作用域内的全部 op）与布局级（作用于完整的 `LayoutProblem` / `LayoutState`，类比 LLVM 的 MachineFunction pass）——共用调度表、分析依赖 / preserved、ChangeLog；调度表可嵌套：条目是原子 pass，或子调度表加作用域锚点（module / page / cluster / 连通分量）；落地 `drawing-ir::pass`：递归 `Schedule`（原子 pass / `Nested{anchor}`，Anchor=Module/Page/Cluster/Component）、泛型 `PassManager<S>` 共享 IR module 级与布局级两套实例（`IrModulePass`/`LayoutPass`，无 level 分支）、`AnalysisManager`（required/preserved + 变更哈希失效）、`ChangeLog` 溯源树（名称/选项/锚点/前后哈希）、`IRMapping` 递归重映射、仅信任边界 verify。60 个 drawing-ir lib 测试通过，含未知 op 原样保留性质测试、嵌套锚点、分析复用/失效、确定性 trace。
 - [ ] T-071 `pipeline` 方言退出 IR：调度表 = 递归的表数据（内置默认由 TableGen 或 Rust 表生成，也可从文本加载）；provenance trace 记录实际执行的整棵调度树（含布局级 phase；名称、选项、作用域、阶段前后的内容哈希）；`PipelineBuilder` 退役。
 - [ ] T-072 lowering pattern 注册：`LoweringRule` 带可执行体与 legality；每条规则可单测。
-- [ ] T-073 `ir-opt` 工具：`--pass-pipeline`、`--run-pass`（只跑指定的 pass，含布局级 phase）、`--print-ir-after-all`、`--verify-each`、`--dump-timing`；读写列式二进制；不进 wasm。
+- [x] T-073 `ir-opt` 工具：`--pass-pipeline`、`--run-pass`（只跑指定的 pass，含布局级 phase）、`--print-ir-after-all`、`--verify-each`、`--dump-timing`；读写列式二进制；不进 wasm。落地 `tools/ir-opt`（package `drawing-ir-opt`，bin `ir-opt`，零外部依赖、非 wasm 依赖）：递归调度表文本解析（module/page/cluster/component 锚点、确定性选项表）、`PassManager` 驱动 `count`/`noop`/`stats` 与布局 phase 桩、容器/规范文本双向、未知 pass 带可用列表报错、`--verify-each` 边界验证；crate 测试覆盖容器往返/嵌套锚点/验证失败/文本往返/计时 stderr，13 个测试通过，clippy 与 workspace 构建通过。
 - [ ] T-074 局部调度表落地：(a) `layout(dot)` 条目展开为布局级子调度表（去环 → rank → 交叉最小化 → 坐标 → 路由 五个 pass），同时保留"整体当一个 pass"的调用方式，行为字节不变；(b) 至少一个前端（D2）的 lowering 序列是局部调度表；(c) 一个作用域锚定的子流程，例如按连通分量 `component(layout(…), pack)`。
 
 ## A-08 前端共享 lowering 层

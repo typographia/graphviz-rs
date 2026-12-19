@@ -55,6 +55,8 @@ jobs:
             sudo apt-get install -y llvm
           fi
           bash judge/gates/ir-schema.sh
+      - name: ir-opt pass driver (host only)
+        run: cargo test -p drawing-ir-opt
       - name: datapar suite
         run: cargo test -p graphviz-rs --features datapar
       - name: parallel parity gate (1/2/4 threads)

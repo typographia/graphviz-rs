@@ -2,7 +2,10 @@
 # cross-validate/ 为非 crate 基建目录。
 [workspace]
 resolver = "2"
-members = ["graphviz", "web", "crates/drawing-ir", "tools/ir-tblgen", "tools/parser-gen"]
+members = ["graphviz", "web", "crates/drawing-ir", "tools/ir-tblgen", "tools/parser-gen", "tools/ir-opt"]
+# tools/ir-opt is a host-only pass driver over chunk containers (T-073).  It is
+# intentionally not a dependency of web/ and must never enter a wasm feature
+# list or the wasm size budget.
 
 [workspace.package]
 edition = "2024"
