@@ -30,6 +30,17 @@ use crate::layout_chunk::LayoutChunk;
 use crate::model::Module as ModelModule;
 use crate::text::semantic_hash;
 
+/// Default regeneration threshold (T-094): regenerate once the append log has
+/// grown past this multiple of the live revision size.
+///
+/// Each revision currently appends one full encoded revision, so `8` bounds
+/// the append log at roughly nine revisions (~2.6 MB for the 1k-node
+/// workload).  On that workload it amortizes a 1k-node full regeneration to
+/// under 1 ms per edit while keeping the append-only memory bounded; larger
+/// factors only grow memory, smaller factors pay more regeneration.  The
+/// measured baseline and rationale live in `incremental-slo-baseline.json`.
+pub const DEFAULT_REGENERATE_APPEND_FACTOR: f64 = 8.0;
+
 /// Result of appending one revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RevisionInfo {
@@ -190,9 +201,16 @@ impl Session {
     }
 
     /// True when the append log has grown past `factor` times the live
-    /// revision size (policy/threshold is T-094's concern).
+    /// revision size (callers may pass an explicit policy).
     pub fn should_regenerate(&self, factor: f64) -> bool {
         self.storage.should_regenerate(factor)
+    }
+
+    /// True when the append log has grown past the default threshold
+    /// ([`DEFAULT_REGENERATE_APPEND_FACTOR`], established by T-094).  This is
+    /// the policy callers should use when they do not have a custom one.
+    pub fn should_regenerate_default(&self) -> bool {
+        self.should_regenerate(DEFAULT_REGENERATE_APPEND_FACTOR)
     }
 
     /// Drop the append log and re-encode the current model from scratch.

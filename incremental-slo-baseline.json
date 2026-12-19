@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "description": "incremental SLO (T-094): deterministic 1k-node graph, 200 single-node attribute edits through ModuleEditor/Session. edit + invalidation must stay under 1 ms (SC-A6); total/max latencies are checked within a generous tolerance for CI noise.",
+  "method": "target/release/examples/incremental_slo, min of 3 rounds, taskset pinned; deterministic LCG workload (no clock/random input)",
+  "recorded_at": "2026-12-20T00:00:00Z",
+  "node_count": 1000,
+  "revisions": 200,
+  "threshold_metric": "appended_bytes / live_bytes",
+  "threshold_value": 8.0,
+  "threshold_rationale": "Each revision currently appends one full encoded revision (T-017 per-element append pending), so factor 8 bounds the append log at ~9 revisions (~2.6 MB at 288,546 live bytes) and triggers 22 full regenerations over 200 edits. That amortizes a 1k-node regeneration to 170.1 ms total (~0.85 ms/edit) while bounding memory. With chunk-log invalidation updated append-only, invalidation stays ~0.59 ms per edit independent of history length; factor 4 only doubles regeneration cost and factor 16 doubles retained memory without lowering edit latency.",
+  "slo_limit_ns": 1000000,
+  "tolerance": {
+    "total_regeneration": 2.5,
+    "revision_latency_p95": 2.5,
+    "revision_latency_max": 3.0,
+    "regeneration_max": 3.0,
+    "invalidation_p95": 3.0,
+    "apply_p95": 2.5
+  },
+  "measured": {
+    "node_count": 1000,
+    "revisions": 200,
+    "regenerate_factor": 8.0,
+    "regenerations": 22,
+    "edit_ns": {"min": 4158, "median": 6112, "p95": 9949, "max": 15550},
+    "apply_ns": {"min": 7303888, "median": 7772403, "p95": 8721808, "max": 10550475},
+    "invalidation_ns": {"min": 580958, "median": 587401, "p95": 594293, "max": 602940},
+    "revision_latency_ns": {"min": 7895406, "median": 8363932, "p95": 9314799, "max": 11146111},
+    "appended_bytes": {"min": 288546, "median": 288546, "p95": 288546, "max": 288546},
+    "total_appended_bytes": 57709200,
+    "live_bytes": 288546,
+    "regeneration_ns": {"min": 7404288, "median": 7753989, "p95": 8001306, "max": 8226061},
+    "total_regeneration_ns": 170142242,
+    "no_change_recomputations": 0,
+    "no_change_invalidations": 0,
+    "old_chunks_never_rewritten": true,
+    "regeneration_matches_one_shot": true
+  }
+}

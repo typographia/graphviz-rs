@@ -36,6 +36,7 @@ use crate::ir::{ChunkId, ChunkKind, StorageModule};
 use crate::text_metrics::{FontSpec, TextMeasurement, TextMetrics};
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -58,11 +59,23 @@ pub struct ChunkFingerprint {
 /// Immutable snapshot of a [`StorageModule`]'s appended chunk sequence.
 ///
 /// The snapshot borrows nothing: later appends to the storage do not mutate it,
-/// which is what makes [`ChunkChangeLog::since`] meaningful.
+/// which is what makes [`ChunkChangeLog::since`] meaningful.  It does retain
+/// the directory's append-lineage token so [`ChunkChangeLog::update`] can
+/// reuse an unchanged prefix without re-hashing it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChunkChangeLog {
     chunks: Vec<ChunkFingerprint>,
     revision: RevisionToken,
+    origin: Option<Arc<()>>,
+}
+
+fn fingerprint(id: ChunkId, chunk: &crate::ir::Chunk) -> ChunkFingerprint {
+    ChunkFingerprint {
+        id,
+        kind: chunk.kind(),
+        hash: chunk_content_hash(chunk.as_bytes()),
+        bytes: chunk.byte_len(),
+    }
 }
 
 impl ChunkChangeLog {
@@ -71,20 +84,49 @@ impl ChunkChangeLog {
         let mut chunks = Vec::with_capacity(storage.dir.len());
         let mut revision = FNV_OFFSET;
         for (id, chunk) in storage.dir.iter() {
-            let hash = chunk_content_hash(chunk.as_bytes());
-            let fingerprint = ChunkFingerprint {
-                id,
-                kind: chunk.kind(),
-                hash,
-                bytes: chunk.byte_len(),
-            };
-            fold_revision(&mut revision, &fingerprint);
-            chunks.push(fingerprint);
+            let chunk = fingerprint(id, chunk);
+            fold_revision(&mut revision, &chunk);
+            chunks.push(chunk);
         }
         ChunkChangeLog {
             chunks,
             revision: RevisionToken(revision),
+            origin: Some(storage.dir.origin().clone()),
         }
+    }
+
+    /// Advance this snapshot to `storage` and report what changed.
+    ///
+    /// When `storage` shares the directory lineage stored in this log, the
+    /// existing chunk prefix is appended-only by construction (chunks are
+    /// private and never rewritten), so only the newly appended chunks are
+    /// hashed.  Any other transition (regeneration, a foreign storage) falls
+    /// back to a full snapshot and the existing fail-closed prefix check.
+    pub fn update(&mut self, storage: &StorageModule) -> ChunkChanges {
+        let same_lineage = self
+            .origin
+            .as_ref()
+            .is_some_and(|origin| Arc::ptr_eq(origin, storage.dir.origin()));
+        if same_lineage && self.chunks.len() <= storage.dir.len() {
+            let start = self.chunks.len();
+            let mut revision = self.revision.0;
+            let mut appended = Vec::with_capacity(storage.dir.len() - start);
+            for (id, chunk) in storage.dir.iter().skip(start) {
+                let chunk = fingerprint(id, chunk);
+                fold_revision(&mut revision, &chunk);
+                appended.push(chunk);
+            }
+            self.chunks.extend_from_slice(&appended);
+            self.revision = RevisionToken(revision);
+            return ChunkChanges {
+                appended,
+                rewritten: false,
+            };
+        }
+        let next = ChunkChangeLog::from_storage(storage);
+        let changes = next.since(self);
+        *self = next;
+        changes
     }
 
     pub fn revision(&self) -> RevisionToken {
@@ -290,11 +332,10 @@ impl ChunkAnalysisCache {
 
     /// Advance the baseline to `storage` and invalidate affected analyses.
     pub fn sync(&mut self, storage: &StorageModule) -> InvalidationReport {
-        let next = ChunkChangeLog::from_storage(storage);
-        let changes = next.since(&self.log);
+        let changes = self.log.update(storage);
         if changes.is_empty() {
             return InvalidationReport {
-                revision: next.revision(),
+                revision: self.log.revision(),
                 ..InvalidationReport::default()
             };
         }
@@ -312,7 +353,6 @@ impl ChunkAnalysisCache {
                 self.invalidations += 1;
             }
         }
-        self.log = next;
         InvalidationReport {
             revision: self.log.revision(),
             appended_chunks: changes.appended.len(),
@@ -692,6 +732,42 @@ mod tests {
         let report_b = session_b.sync(&storage);
         assert_eq!(report_b.invalidated_len(), 1);
         assert_eq!(session_b.invalidations(), 1);
+    }
+
+    #[test]
+    fn incremental_update_matches_full_snapshot() {
+        let mut storage = StorageModule::from_model(&module(vec![node("a", "A")])).expect("encode");
+        let mut log = ChunkChangeLog::from_storage(&storage);
+        for round in 0..4 {
+            storage
+                .append_model(&module(vec![
+                    node("a", "A"),
+                    node("b", &format!("B{round}")),
+                ]))
+                .expect("append");
+            let before_len = log.len();
+            let changes = log.update(&storage);
+            assert!(!changes.rewritten);
+            assert!(!changes.is_empty());
+            let full = ChunkChangeLog::from_storage(&storage);
+            assert_eq!(log.revision(), full.revision());
+            assert_eq!(log.chunks(), full.chunks());
+            assert_eq!(changes.appended, full.chunks()[before_len..]);
+        }
+    }
+
+    #[test]
+    fn incremental_update_detects_foreign_storage() {
+        let storage_a = StorageModule::from_model(&module(vec![node("a", "A")])).expect("encode a");
+        let storage_b = StorageModule::from_model(&module(vec![node("a", "A"), node("b", "B")]))
+            .expect("encode b");
+        let mut log = ChunkChangeLog::from_storage(&storage_a);
+        let changes = log.update(&storage_b);
+        assert_eq!(
+            log.revision(),
+            ChunkChangeLog::from_storage(&storage_b).revision()
+        );
+        assert!(!changes.is_empty());
     }
 
     #[test]

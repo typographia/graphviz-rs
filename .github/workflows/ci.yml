@@ -82,6 +82,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: cpu-perf gate
         run: bash judge/gates/cpu-perf.sh
+      - name: incremental SLO gate (T-094)
+        run: bash judge/gates/incremental-slo.sh
 
   wasm:
     name: wasm32 build + size budget

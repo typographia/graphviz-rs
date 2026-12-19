@@ -730,14 +730,35 @@ impl ChunkBuilder {
 
 /// Directory of chunks belonging to one module revision.  Chunks are
 /// append-only: revisions add chunks and never edit earlier ones.
-#[derive(Clone, Debug, Default)]
+///
+/// `origin` identifies the append lineage: cloning a directory shares it,
+/// while a fresh directory (for example after regeneration) gets a new one.
+/// The field is private and only exposed to the crate so incremental caches
+/// can prove that a chunk prefix is unchanged without re-hashing it.
+#[derive(Clone, Debug)]
 pub struct ChunkDir {
     chunks: Vec<Chunk>,
+    origin: Arc<()>,
+}
+
+impl Default for ChunkDir {
+    fn default() -> ChunkDir {
+        ChunkDir::new()
+    }
 }
 
 impl ChunkDir {
     pub fn new() -> ChunkDir {
-        ChunkDir { chunks: Vec::new() }
+        ChunkDir {
+            chunks: Vec::new(),
+            origin: Arc::new(()),
+        }
+    }
+
+    /// Append lineage token.  Two directories that share it have an identical
+    /// prefix (chunks are only ever pushed, never rewritten).
+    pub(crate) fn origin(&self) -> &Arc<()> {
+        &self.origin
     }
 
     /// Append a chunk and return its stable id.
