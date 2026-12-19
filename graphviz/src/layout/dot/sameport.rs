@@ -17,6 +17,7 @@ pub fn dot_sameports(
     st: &mut DotState,
     gi: GraphIx,
 ) -> Result<(), LayoutFailure> {
+    let shape_memo = shape::memo::ShapeGeometryMemo::new();
     let samehead_declared = g.attr_def(&[], AttrCat::Edge, "samehead").is_some();
     let sametail_declared = g.attr_def(&[], AttrCat::Edge, "sametail").is_some();
     if !(samehead_declared || sametail_declared) {
@@ -59,12 +60,12 @@ pub fn dot_sameports(
         }
         for group in &samehead {
             if group.edges.len() > 1 {
-                sameport(g, st, gi, n, &group.edges)?;
+                sameport(g, st, gi, n, &group.edges, &shape_memo)?;
             }
         }
         for group in &sametail {
             if group.edges.len() > 1 {
-                sameport(g, st, gi, n, &group.edges)?;
+                sameport(g, st, gi, n, &group.edges, &shape_memo)?;
             }
         }
     }
@@ -84,6 +85,7 @@ fn node_inside_fn(
     st: &DotState,
     gi: GraphIx,
     u: VNodeId,
+    shape_memo: &shape::memo::ShapeGeometryMemo,
 ) -> Result<Option<InsideFn>, LayoutFailure> {
     let _ = gi;
     let id = u;
@@ -109,7 +111,8 @@ fn node_inside_fn(
     );
     match shape::bind_shape(&shape_name) {
         None => {
-            let (_w, _h, root, _bad) = shape::init_record(g, id, &label, &label.text);
+            let (_w, _h, root, _bad) =
+                shape::memo::init_record_memoized(shape_memo, g, id, &label, &label.text);
             Ok(Some(Box::new(move |p| {
                 shape::record_inside(&root, None, penwidth, p)
             })))
@@ -121,13 +124,17 @@ fn node_inside_fn(
             })))
         }
         Some(shape::ShapeBind::GeometryOnly("star", t, d)) => {
-            let (info, _space) = shape::poly_init_desc_quiet(g, id, &t, d, &label, width, height);
+            let (info, _space) = shape::memo::poly_init_desc_quiet_memoized(
+                shape_memo, g, id, &t, d, &label, width, height,
+            );
             Ok(Some(Box::new(move |p| {
                 shape::star_inside(&info, penwidth, 0, p)
             })))
         }
         Some(shape::ShapeBind::GeometryOnly(_name, t, d)) => {
-            let (info, _space) = shape::poly_init_desc_quiet(g, id, &t, d, &label, width, height);
+            let (info, _space) = shape::memo::poly_init_desc_quiet_memoized(
+                shape_memo, g, id, &t, d, &label, width, height,
+            );
             let dims = shape::NodeDims {
                 width: info.final_width,
                 height: info.final_height,
@@ -144,7 +151,9 @@ fn node_inside_fn(
             })))
         }
         Some(shape::ShapeBind::Matched(_, template)) => {
-            let (info, _space) = shape::poly_init_quiet(g, id, &template, &label, width, height);
+            let (info, _space) = shape::memo::poly_init_quiet_memoized(
+                shape_memo, g, id, &template, &label, width, height,
+            );
             let dims = shape::NodeDims {
                 width: info.final_width,
                 height: info.final_height,
@@ -162,7 +171,9 @@ fn node_inside_fn(
         }
         Some(shape::ShapeBind::Unknown) => {
             let template = shape::bind_box_template();
-            let (info, _space) = shape::poly_init_quiet(g, id, &template, &label, width, height);
+            let (info, _space) = shape::memo::poly_init_quiet_memoized(
+                shape_memo, g, id, &template, &label, width, height,
+            );
             let dims = shape::NodeDims {
                 width: info.final_width,
                 height: info.final_height,
@@ -202,6 +213,7 @@ fn sameport(
     gi: GraphIx,
     u: VNodeId,
     l: &[EdgeIx],
+    shape_memo: &shape::memo::ShapeGeometryMemo,
 ) -> Result<(), LayoutFailure> {
     let _ = gi;
     let mut x = 0.0f64;
@@ -233,7 +245,7 @@ fn sameport(
             ((2.0 * x2 + x1) / 3.0, (2.0 * y2 + y1) / 3.0),
             (x2, y2),
         ];
-        let inside = node_inside_fn(g, st, gi, u)?;
+        let inside = node_inside_fn(g, st, gi, u, shape_memo)?;
         shape::bezier::shape_clip(inside.as_deref(), st.node[u].coord, &mut curve);
         x1 = curve[0].0 - st.node[u].coord.0;
         y1 = curve[0].1 - st.node[u].coord.1;

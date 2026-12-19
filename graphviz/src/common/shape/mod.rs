@@ -1,6 +1,7 @@
 //! Node shapes — port of `lib/common/shapes.c` for the nop corpus: the
 pub mod bezier;
 pub mod html;
+pub mod memo;
 pub mod text;
 use self::text::{
     TextLabel, late_double_node, late_int_node, late_nnstring_node, late_string_node,
@@ -619,7 +620,7 @@ impl Shape {
 pub fn bind_box_template() -> PolyTemplate {
     poly(false, 1, 4, 0.0, 0.0, 0.0)
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PolyInfo {
     pub regular: bool,
     pub peripheries: usize,
