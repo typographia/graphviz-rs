@@ -17,6 +17,7 @@
 //!   `metadata` struct with documented `ir_*` keys.
 
 use crate::model::{Attr, Module, Operation, Type, ValueId};
+use crate::schema_gen::{OpInterfaceId, OpKind, has_interface, op_kind};
 use crate::verify::verify_module;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -889,8 +890,11 @@ impl LayoutGraph {
         let mut clusters = Vec::new();
 
         for op in &ops {
-            match op.name.as_str() {
-                "diagram.node" => {
+            if !has_interface(&op.name, OpInterfaceId::ElementOp) {
+                continue;
+            }
+            match op_kind(&op.name) {
+                Some(OpKind::DiagramNode) => {
                     let id = required_str(op, "id")?;
                     if let Some((value, _)) = op.results.first() {
                         value_ids.insert(*value, id.clone());
@@ -946,7 +950,7 @@ impl LayoutGraph {
                         ports,
                     });
                 }
-                "diagram.cluster" => {
+                Some(OpKind::DiagramCluster) => {
                     let id = required_str(op, "id")?;
                     if let Some((value, _)) = op.results.first() {
                         value_ids.insert(*value, id.clone());
@@ -963,7 +967,9 @@ impl LayoutGraph {
 
         let mut edges = Vec::new();
         for op in &ops {
-            if op.name != "diagram.edge" {
+            if !has_interface(&op.name, OpInterfaceId::ElementOp)
+                || !matches!(op_kind(&op.name), Some(OpKind::DiagramEdge))
+            {
                 continue;
             }
             let id = required_str(op, "id")?;
@@ -1275,14 +1281,17 @@ impl LayoutResult {
         let mut clusters = Vec::new();
 
         for op in &ops {
-            match op.name.as_str() {
-                "layout.graph" => {
+            if !has_interface(&op.name, OpInterfaceId::GeometricOp) {
+                continue;
+            }
+            match op_kind(&op.name) {
+                Some(OpKind::LayoutGraph) => {
                     if let Some(map) = dict_field(op, "graph_size")? {
                         let (width, height) = parse_size_map(op, "graph_size", map)?;
                         graph_size = Point::new(width, height);
                     }
                 }
-                "layout.node" => {
+                Some(OpKind::LayoutNode) => {
                     let id = required_str(op, "id")?;
                     let x = required_float(op, "x", &format!("layout.node '{id}'"))?;
                     let y = required_float(op, "y", &format!("layout.node '{id}'"))?;
@@ -1300,7 +1309,7 @@ impl LayoutResult {
                         ports,
                     });
                 }
-                "layout.edge" => {
+                Some(OpKind::LayoutEdge) => {
                     let id = required_str(op, "id")?;
                     let mut points = Vec::new();
                     let mut routing_kind = match optional_str(op, "routing_kind")? {
@@ -1338,7 +1347,7 @@ impl LayoutResult {
                         target_port,
                     });
                 }
-                "layout.cluster" => {
+                Some(OpKind::LayoutCluster) => {
                     let id = required_str(op, "id")?;
                     let path = optional_str(op, "path")?;
                     let bbox = dict_field(op, "bbox")?.ok_or_else(|| {

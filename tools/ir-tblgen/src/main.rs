@@ -167,6 +167,7 @@ struct Op {
     dialect: String,
     mnemonic: String,
     traits: Vec<String>,
+    interfaces: Vec<String>,
     operands: Vec<Port>,
     results: Vec<Port>,
     attrs: Vec<AttrPort>,
@@ -211,6 +212,7 @@ struct Algorithm {
 
 struct Schema {
     ops: Vec<Op>,
+    interfaces: Vec<(String, String)>,
     types: Vec<(String, String)>,
     attrs: Vec<AttrType>,
     algorithms: Vec<Algorithm>,
@@ -465,6 +467,21 @@ fn parse_schema(json: &str) -> Result<Schema, String> {
         types.push((tn.to_string(), summary));
     }
     types.sort();
+    let mut interfaces = Vec::new();
+    for name in names("OpInterface")? {
+        let rec = record(root, &name)?;
+        let iname = string_field(rec, "interfaceName")?;
+        let summary = rec
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if interfaces.iter().any(|(n, _)| n == &iname) {
+            return Err(format!("duplicate OpInterface '{iname}'"));
+        }
+        interfaces.push((iname, summary));
+    }
+    interfaces.sort();
     let enum_kinds = enum_attr_names(root)?;
     let algorithms = parse_algorithms(root, &enum_kinds)?;
     let mut attrs = Vec::new();
@@ -579,6 +596,7 @@ fn parse_schema(json: &str) -> Result<Schema, String> {
     ops.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Schema {
         ops,
+        interfaces,
         types,
         attrs,
         algorithms,
@@ -640,11 +658,29 @@ fn parse_op(
             );
         }
     }
+    let mut interfaces = Vec::new();
+    if let Some(list) = rec.get("opInterfaces").and_then(Value::as_array) {
+        for value in list {
+            let Some(def) = def_name(value) else {
+                continue;
+            };
+            let ir = record(root, &def)?;
+            let iname = ir
+                .get("interfaceName")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("op {name}: '{def}' is not an OpInterface"))?;
+            if !interfaces.iter().any(|i| i == iname) {
+                interfaces.push(iname.to_string());
+            }
+        }
+    }
+    interfaces.sort();
     Ok(Op {
         name,
         dialect,
         mnemonic,
         traits,
+        interfaces,
         operands,
         results,
         attrs,
@@ -1189,7 +1225,151 @@ pub struct AttrTypeInfo {
     out.push_str("];\n\n#[rustfmt::skip]\npub fn lookup(name: &str) -> Option<&'static OpInfo> {\n    OPS.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| &OPS[i])\n}\n");
     out.push_str("\n#[rustfmt::skip]\npub fn attr_type(kind: &str) -> Option<&'static AttrTypeInfo> {\n    ATTRS.binary_search_by(|a| a.name.cmp(kind)).ok().map(|i| &ATTRS[i])\n}\n");
     render_interned_ids(&mut out, schema);
+    render_op_interfaces(&mut out, schema);
     out
+}
+
+fn camel(s: &str) -> String {
+    let mut out = String::new();
+    let mut upper = true;
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if upper {
+                out.push(ch.to_ascii_uppercase());
+            } else {
+                out.push(ch);
+            }
+            upper = false;
+        } else {
+            upper = true;
+        }
+    }
+    if out.is_empty() || out.starts_with(|c: char| c.is_ascii_digit()) {
+        out.insert(0, 'O');
+    }
+    out
+}
+
+/// Op interfaces (T-024): declared membership from `.td`, emitted as marker
+/// traits, per-op impl markers, a name -> `InterfaceSet` dispatch table and a
+/// named `OpKind` enum so consumers never match op-name string prefixes.
+fn render_op_interfaces(out: &mut String, schema: &Schema) {
+    let interface_bits = |op: &Op| -> u16 {
+        let mut bits = 0u16;
+        for name in &op.interfaces {
+            if let Some(index) = schema.interfaces.iter().position(|(n, _)| n == name) {
+                bits |= 1u16 << index;
+            }
+        }
+        bits
+    };
+
+    out.push_str("\n#[rustfmt::skip]\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]\n#[repr(u8)]\n");
+    out.push_str("pub enum OpInterfaceId {\n");
+    for (index, (name, _)) in schema.interfaces.iter().enumerate() {
+        let _ = writeln!(out, "    {name} = {index},");
+    }
+    out.push_str("}\n\n#[rustfmt::skip]\n#[derive(Debug, Clone, Copy)]\npub struct InterfaceInfo {\n    pub id: OpInterfaceId,\n    pub name: &'static str,\n    pub summary: &'static str,\n}\n\n");
+    out.push_str("#[rustfmt::skip]\npub static INTERFACES: &[InterfaceInfo] = &[\n");
+    for (name, summary) in &schema.interfaces {
+        let _ = writeln!(
+            out,
+            "    InterfaceInfo {{ id: OpInterfaceId::{name}, name: {}, summary: {} }},",
+            rstr(name),
+            rstr(summary)
+        );
+    }
+    out.push_str("];\n\n#[rustfmt::skip]\nimpl OpInterfaceId {\n    pub const ALL: &'static [OpInterfaceId] = &[");
+    for (index, (name, _)) in schema.interfaces.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&format!("OpInterfaceId::{name}"));
+    }
+    out.push_str("];\n\n    pub const fn bit(self) -> u16 {\n        (1u16) << (self as u8)\n    }\n\n    pub fn name(self) -> &'static str {\n        INTERFACES[self as usize].name\n    }\n\n    pub fn from_name(name: &str) -> Option<Self> {\n        INTERFACES.iter().find(|i| i.name == name).map(|i| i.id)\n    }\n\n    pub fn info(self) -> &'static InterfaceInfo {\n        &INTERFACES[self as usize]\n    }\n}\n\n");
+
+    out.push_str("#[rustfmt::skip]\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]\npub struct InterfaceSet(u16);\n\n#[rustfmt::skip]\nimpl InterfaceSet {\n    pub const EMPTY: Self = Self(0);\n\n    pub const fn from_bits(bits: u16) -> Self {\n        Self(bits)\n    }\n\n    pub const fn bits(self) -> u16 {\n        self.0\n    }\n\n    pub const fn is_empty(self) -> bool {\n        self.0 == 0\n    }\n\n    pub const fn contains(self, interface: OpInterfaceId) -> bool {\n        self.0 & interface.bit() != 0\n    }\n\n    pub const fn insert(self, interface: OpInterfaceId) -> Self {\n        Self(self.0 | interface.bit())\n    }\n}\n\n#[rustfmt::skip]\nimpl core::ops::BitOr for InterfaceSet {\n    type Output = Self;\n\n    fn bitor(self, rhs: Self) -> Self {\n        Self(self.0 | rhs.0)\n    }\n}\n\n");
+
+    for (name, summary) in &schema.interfaces {
+        let _ = writeln!(
+            out,
+            "/// Marker interface: {summary}\npub trait {name} {{}}\n"
+        );
+    }
+
+    for op in schema.ops.iter().filter(|op| !op.interfaces.is_empty()) {
+        let marker = format!("Op{}Op", camel(&op.name));
+        let _ = writeln!(
+            out,
+            "/// Marker impl for `{}`.\n#[rustfmt::skip]\npub struct {marker};\n",
+            op.name
+        );
+        for name in &op.interfaces {
+            let _ = writeln!(out, "impl {name} for {marker} {{}}");
+        }
+        out.push('\n');
+    }
+
+    out.push_str("#[rustfmt::skip]\nstatic OP_INTERFACE_TABLE: &[(&str, u16)] = &[\n");
+    for op in &schema.ops {
+        let _ = writeln!(
+            out,
+            "    ({}, 0b{:0width$b}),",
+            rstr(&op.name),
+            interface_bits(op),
+            width = schema.interfaces.len().max(1)
+        );
+    }
+    out.push_str("];\n\n#[rustfmt::skip]\npub fn op_interfaces(name: &str) -> InterfaceSet {\n    OP_INTERFACE_TABLE\n        .binary_search_by(|(op, _)| op.cmp(&name))\n        .map(|index| InterfaceSet::from_bits(OP_INTERFACE_TABLE[index].1))\n        .unwrap_or(InterfaceSet::EMPTY)\n}\n\n#[rustfmt::skip]\npub fn has_interface(name: &str, interface: OpInterfaceId) -> bool {\n    op_interfaces(name).contains(interface)\n}\n\n");
+
+    for (name, _) in &schema.interfaces {
+        let _ = writeln!(
+            out,
+            "#[rustfmt::skip]\nstatic OPS_WITH_{}: &[&str] = &[",
+            ident(name)
+        );
+        for op in schema
+            .ops
+            .iter()
+            .filter(|op| op.interfaces.iter().any(|i| i == name))
+        {
+            let _ = writeln!(out, "    {},", rstr(&op.name));
+        }
+        out.push_str("];\n");
+    }
+    out.push_str("\n#[rustfmt::skip]\npub fn ops_with_interface(interface: OpInterfaceId) -> &'static [&'static str] {\n    match interface {\n");
+    for (name, _) in &schema.interfaces {
+        let _ = writeln!(
+            out,
+            "        OpInterfaceId::{name} => OPS_WITH_{},",
+            ident(name)
+        );
+    }
+    out.push_str("    }\n}\n\n");
+
+    out.push_str("#[rustfmt::skip]\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]\npub enum OpKind {\n");
+    for op in &schema.ops {
+        let _ = writeln!(out, "    {},", camel(&op.name));
+    }
+    out.push_str("}\n\n#[rustfmt::skip]\nimpl OpKind {\n    pub fn from_name(name: &str) -> Option<Self> {\n        match name {\n");
+    for op in &schema.ops {
+        let _ = writeln!(
+            out,
+            "            {} => Some(Self::{}),",
+            rstr(&op.name),
+            camel(&op.name)
+        );
+    }
+    out.push_str("            _ => None,\n        }\n    }\n\n    pub fn name(self) -> &'static str {\n        match self {\n");
+    for op in &schema.ops {
+        let _ = writeln!(
+            out,
+            "            Self::{} => {},",
+            camel(&op.name),
+            rstr(&op.name)
+        );
+    }
+    out.push_str("        }\n    }\n\n    pub fn info(self) -> &'static OpInfo {\n        lookup(self.name()).expect(\"generated OpKind names are registered\")\n    }\n\n    pub fn interfaces(self) -> InterfaceSet {\n        op_interfaces(self.name())\n    }\n\n    pub fn has_interface(self, interface: OpInterfaceId) -> bool {\n        self.interfaces().contains(interface)\n    }\n}\n\n#[rustfmt::skip]\npub fn op_kind(name: &str) -> Option<OpKind> {\n    OpKind::from_name(name)\n}\n");
 }
 
 /// Closed interned-id enums for op kinds, attribute keys and types (T-020).

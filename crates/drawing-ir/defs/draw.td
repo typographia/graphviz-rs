@@ -1,7 +1,7 @@
 // DrawIR / SceneIR: backend-neutral drawing primitives + scene tree.
 // Render backends consume this dialect only (SVG, DrawingML, fig/pic/pov, ...).
 
-def DrawSceneOp : Op<DrawDialect, "scene", [Scene]> {
+def DrawSceneOp : Op<DrawDialect, "scene", [Scene], [IdentifiedOp]> {
   let arguments = !con(
                        arg_id.args,
                        (ins OptionalAttr<CanvasAttr>:$canvas,
@@ -13,13 +13,13 @@ def DrawSceneOp : Op<DrawDialect, "scene", [Scene]> {
   let results = (outs DrawSceneType:$result);
 }
 
-def DrawPageOp : Op<DrawDialect, "page", [Scene]> {
+def DrawPageOp : Op<DrawDialect, "page", [Scene], [IdentifiedOp]> {
   let arguments = !con(arg_id.args, (ins OptionalAttr<CanvasAttr>:$canvas), arg_metadata.args);
   let regions = (region AnyRegion:$body);
   let results = (outs DrawPageType:$result);
 }
 
-def DrawGroupOp : Op<DrawDialect, "group", [Scene]> {
+def DrawGroupOp : Op<DrawDialect, "group", [Scene], [IdentifiedOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
                        arg_transform.args,
@@ -31,7 +31,7 @@ def DrawGroupOp : Op<DrawDialect, "group", [Scene]> {
   let results = (outs DrawGroupType:$result);
 }
 
-def DrawShapeOp : Op<DrawDialect, "shape", [Scene]> {
+def DrawShapeOp : Op<DrawDialect, "shape", [Scene], [IdentifiedOp, GeometricOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
                        (ins GeometryAttr:$geometry,
@@ -49,7 +49,7 @@ def DrawShapeOp : Op<DrawDialect, "shape", [Scene]> {
   let results = (outs DrawShapeType:$result);
 }
 
-def DrawPathOp : Op<DrawDialect, "path", [Scene]> {
+def DrawPathOp : Op<DrawDialect, "path", [Scene], [IdentifiedOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$d,
@@ -63,7 +63,7 @@ def DrawPathOp : Op<DrawDialect, "path", [Scene]> {
   let results = (outs DrawPathType:$result);
 }
 
-def DrawTextOp : Op<DrawDialect, "text", [Scene]> {
+def DrawTextOp : Op<DrawDialect, "text", [Scene], [IdentifiedOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
                        (ins TextLayoutAttr:$text_layout,
@@ -80,7 +80,7 @@ def DrawTextOp : Op<DrawDialect, "text", [Scene]> {
   let results = (outs DrawTextType:$result);
 }
 
-def DrawImageOp : Op<DrawDialect, "image", [Scene]> {
+def DrawImageOp : Op<DrawDialect, "image", [Scene], [IdentifiedOp, GeometricOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$source,
@@ -101,7 +101,7 @@ def DrawImageOp : Op<DrawDialect, "image", [Scene]> {
   let results = (outs DrawImageType:$result);
 }
 
-def DrawConnectorOp : Op<DrawDialect, "connector", [Scene]> {
+def DrawConnectorOp : Op<DrawDialect, "connector", [Scene], [IdentifiedOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
                        (ins OptionalAttr<SplineAttr>:$spline,
@@ -114,12 +114,12 @@ def DrawConnectorOp : Op<DrawDialect, "connector", [Scene]> {
   let results = (outs DrawConnectorType:$result);
 }
 
-def DrawMetadataOp : Op<DrawDialect, "metadata", [SemanticMetadata]> {
+def DrawMetadataOp : Op<DrawDialect, "metadata", [SemanticMetadata], [IdentifiedOp]> {
   let arguments = !con(arg_id.args, (ins MetadataAttr:$metadata));
   let results = (outs DrawMetadataType:$result);
 }
 
-def DrawTableOp : Op<DrawDialect, "table", [Scene]> {
+def DrawTableOp : Op<DrawDialect, "table", [Scene], [IdentifiedOp, GeometricOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
                        (ins TableAttr:$table,
@@ -134,7 +134,7 @@ def DrawTableOp : Op<DrawDialect, "table", [Scene]> {
   let results = (outs DrawTableType:$result);
 }
 
-def DrawChartOp : Op<DrawDialect, "chart", [Scene]> {
+def DrawChartOp : Op<DrawDialect, "chart", [Scene], [IdentifiedOp, GeometricOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
                        (ins ChartAttr:$chart,
@@ -150,7 +150,7 @@ def DrawChartOp : Op<DrawDialect, "chart", [Scene]> {
   let results = (outs DrawChartType:$result);
 }
 
-def DrawFormulaOp : Op<DrawDialect, "formula", [Scene]> {
+def DrawFormulaOp : Op<DrawDialect, "formula", [Scene], [IdentifiedOp, GeometricOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
                        (ins FormulaAttr:$formula,
@@ -163,7 +163,7 @@ def DrawFormulaOp : Op<DrawDialect, "formula", [Scene]> {
   let results = (outs DrawFormulaType:$result);
 }
 
-def DrawMediaOp : Op<DrawDialect, "media", [Scene]> {
+def DrawMediaOp : Op<DrawDialect, "media", [Scene], [IdentifiedOp, GeometricOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
                        (ins MediaKindAttr:$media_kind,

@@ -71,7 +71,7 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
 ```
 
 当前生成规模：**98 ops / 95 named types / 165 named attrs**，schema hash
-`0xab63134a`（改写 `.td` 后 hash 与生成物都会更新）。
+`0xc3fdc91d`（改写 `.td` 后 hash 与生成物都会更新）。
 
 ## 3. 方言与 lowering 契约
 
@@ -226,3 +226,23 @@ interning tables.  `Unknown = 0` is reserved; `from_name`/`name` map by the
 sorted name table and `as_u16`/`from_u16` provide the wire handle.  The
 numeric value is a handle only: deterministic output ordering and hashing must
 continue to compare names (GOAL.md I8).  `--check` covers the new output.
+
+## Generated op interfaces (T-024, 2026-12-19)
+
+`base.td` declares `OpInterface` records; an op opts in through the fourth
+argument of `Op<Dialect, "mnemonic", [Traits], [Interfaces]>`.  Membership is
+declared in `.td` and never inferred from an op-name prefix in Rust.
+
+`drawing-ir-tblgen` emits:
+
+- `OpInterfaceId` / `InterfaceSet` / `INTERFACES` plus `op_interfaces(name)`
+  and `has_interface(name, interface)`;
+- one marker trait per interface and per-op marker impls
+  (`impl ElementOp for OpDiagramNodeOp {}`);
+- `ops_with_interface(interface)` lists, sorted by op name;
+- a named `OpKind` enum with `from_name`/`name`/`info`/`interfaces` and
+  `op_kind(name)`, used by semantics/layout_bridge/verify as the dispatch
+  table instead of matching op-name string literals.
+
+Unknown op names return `InterfaceSet::EMPTY` / `None` rather than panicking.
+`--check` covers the generated interfaces as well.

@@ -25,6 +25,7 @@
 //! and non-shared boundaries.
 
 use crate::model::{Attr, Module, Operation};
+use crate::schema_gen::{OpInterfaceId, OpKind, has_interface, op_kind};
 use std::collections::{BTreeMap, BTreeSet};
 
 // ---------------------------------------------------------------------------
@@ -640,7 +641,8 @@ pub fn sequence_model(module: &Module) -> SequenceModel {
     collect_ops(&module.ops, &mut ops);
     let mut fragments = Vec::new();
     for op in &ops {
-        if op.name == "diagram.cluster"
+        if has_interface(&op.name, OpInterfaceId::ElementOp)
+            && matches!(op_kind(&op.name), Some(OpKind::DiagramCluster))
             && let Some(fragment) = sequence_fragment(op)
         {
             fragments.push(fragment);
@@ -650,13 +652,16 @@ pub fn sequence_model(module: &Module) -> SequenceModel {
     let mut participants = Vec::new();
     let mut messages = Vec::new();
     for op in &ops {
-        match op.name.as_str() {
-            "diagram.node" => {
+        if !has_interface(&op.name, OpInterfaceId::ElementOp) {
+            continue;
+        }
+        match op_kind(&op.name) {
+            Some(OpKind::DiagramNode) => {
                 if let Some(participant) = sequence_participant(op) {
                     participants.push(participant);
                 }
             }
-            "diagram.edge" => {
+            Some(OpKind::DiagramEdge) => {
                 if let Some(message) = sequence_message(op, &fragment_ids) {
                     messages.push(message);
                 }

@@ -3,7 +3,7 @@
 // render backends and editors can manipulate layers without duplicating scene
 // ownership rules.
 
-def LayerStackOp : Op<LayerDialect, "stack", [Scene]> {
+def LayerStackOp : Op<LayerDialect, "stack", [Scene], [IdentifiedOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
                        arg_owner_id.args,
@@ -17,7 +17,7 @@ def LayerStackOp : Op<LayerDialect, "stack", [Scene]> {
   let hasVerifier = 1;
 }
 
-def LayerGroupOp : Op<LayerDialect, "group", [Scene]> {
+def LayerGroupOp : Op<LayerDialect, "group", [Scene], [IdentifiedOp, LayeredOp]> {
   let arguments = !con(
                        arg_parent_id.args,
                        arg_id.args,
@@ -37,7 +37,7 @@ def LayerGroupOp : Op<LayerDialect, "group", [Scene]> {
   let hasVerifier = 1;
 }
 
-def LayerItemOp : Op<LayerDialect, "item", [Scene]> {
+def LayerItemOp : Op<LayerDialect, "item", [Scene], [IdentifiedOp, ElementOp, GeometricOp, LayeredOp]> {
   let arguments = !con(
                        arg_parent_id.args,
                        arg_id.args,
@@ -55,7 +55,7 @@ def LayerItemOp : Op<LayerDialect, "item", [Scene]> {
   let hasVerifier = 1;
 }
 
-def LayerRefOp : Op<LayerDialect, "ref", [Symbol]> {
+def LayerRefOp : Op<LayerDialect, "ref", [Symbol], [IdentifiedOp, LayeredOp]> {
   let arguments = !con(
                        arg_parent_id.args,
                        arg_id.args,
@@ -70,7 +70,7 @@ def LayerRefOp : Op<LayerDialect, "ref", [Symbol]> {
   let hasVerifier = 1;
 }
 
-def LayerOrderOp : Op<LayerDialect, "order", [Effectful]> {
+def LayerOrderOp : Op<LayerDialect, "order", [Effectful], [IdentifiedOp]> {
   let arguments = !con(arg_parent_id.args, arg_id.args, (ins LayerOrderAttr:$order));
   let results = (outs LayerOrderType:$result);
   let hasVerifier = 1;
