@@ -21,6 +21,7 @@ pub mod layout_bridge;
 pub mod model;
 pub mod pipeline;
 pub mod schema_gen;
+pub mod semantics;
 pub mod svg;
 pub mod text;
 pub mod verify;
@@ -37,6 +38,12 @@ pub use pipeline::{
     ArtifactMetadata, FidelityLevel, FrontendDecl, LayerStackSpec, LayoutOptions, LoweringRule,
     LoweringRuleRegistry, PipelineBuild, PipelineBuilder, PipelineError, PipelineOptions,
     PipelineStage, Provenance, StageCallback,
+};
+pub use semantics::{
+    Cardinality, CardinalityValue, ChartInfo, ChartSeries, ClassMember, ClassMemberKind,
+    EntityField, LabelFormat, PieSlice, RelationInfo, SequenceFragment, SequenceMessage,
+    SequenceMessageKind, SequenceModel, SequenceParticipant, TableColumn, TableInfo, chart_info,
+    class_members, entity_fields, label_format, relation_info, sequence_model, table_info,
 };
 pub use svg::{SvgRenderError, render_svg, render_svg_str};
 pub use text::{parse_generic, print_generic, semantic_hash};
