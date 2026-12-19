@@ -9,6 +9,8 @@ cd "$ROOT"
 cargo check -q -p graphviz-rs --no-default-features --features core
 cargo check -q -p graphviz-rs --no-default-features --features core,layout-dot
 cargo check -q -p graphviz-rs --no-default-features --features core,layout-dot,render-extra
+# Deterministic data parallelism is opt-in and serial on wasm/feature-off.
+cargo check -q -p graphviz-rs --no-default-features --features core,datapar
 cargo check -q -p graphviz-rs --no-default-features --features core,layout-dot,layout-neato,layout-fdp,layout-sfdp,layout-twopi,layout-circo,layout-osage,layout-patchwork,render-extra
 # Each opt-in layout feature must build on top of core alone (its manifest
 # dependencies pull in layout-neato / layout-dot as needed).
@@ -66,7 +68,7 @@ default = set(features.get('default', []))
 leaked = sorted((opt_in & full) | (opt_in & default))
 if leaked:
     sys.exit(f'opt-in layout features leaked into default/full: {leaked}')
-for opt_in_extra in ('text-plantuml', 'text-mermaid', 'text-d2', 'text-paperdraw', 'text-penrose', 'text-textusm'):
+for opt_in_extra in ('text-plantuml', 'text-mermaid', 'text-d2', 'text-paperdraw', 'text-penrose', 'text-textusm', 'datapar'):
     if opt_in_extra in full or opt_in_extra in default:
         sys.exit(f'opt-in feature {opt_in_extra} leaked into default/full')
 if default != {'full'}:
