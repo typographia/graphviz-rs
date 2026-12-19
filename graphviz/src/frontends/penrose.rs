@@ -86,6 +86,8 @@
 //! by tests are from `packages/examples/src/{set-theory-domain,graph-domain,`
 //! `shape-spec}`.
 
+use crate::common::text_metrics::{DEFAULT_FONT_FAMILY, GraphvizTextMetrics, measure_label_lines};
+use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
     Type, render_svg_str, verify_module,
@@ -3939,6 +3941,7 @@ fn instantiate_shape(
     pending: &mut Vec<PendingDraw>,
     next_shape: &mut usize,
     next_text: &mut usize,
+    label_metrics: &MemoizedMetrics<GraphvizTextMetrics>,
     sa: &LowerShape,
     scope: &EvalScope,
     fallback_center: Option<[f64; 2]>,
@@ -4095,8 +4098,14 @@ fn instantiate_shape(
                 .properties
                 .get("fillColor")
                 .and_then(|a| resolve_color_string(a, scope));
+            let mut baseline_y = center[1];
+            if let Ok(font) = FontSpec::new(DEFAULT_FONT_FAMILY, size, false, false) {
+                let extent =
+                    measure_label_lines(label_metrics, &font, std::slice::from_ref(&label));
+                baseline_y = center[1] - extent.height / 2.0 + extent.ascent;
+            }
             push_pending_text(
-                pending, next_text, label, center[0], center[1], size, color, sa.line,
+                pending, next_text, label, center[0], baseline_y, size, color, sa.line,
             );
             Some(ShapeOutcome::Center(center))
         }
@@ -4222,6 +4231,7 @@ fn lower_penrose_module(module: &Module) -> Result<Module, FrontendError> {
         .ok_or_else(|| FrontendError::new(FRONTEND_ID, "module has no penrose.substance op"))?;
     let style_op = style_op
         .ok_or_else(|| FrontendError::new(FRONTEND_ID, "module has no penrose.style op"))?;
+    let label_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
 
     let mut hierarchy: BTreeMap<String, Vec<String>> = BTreeMap::new();
     if let Some(prov) = op_attr_dict(domain_op, "provenance") {
@@ -4509,6 +4519,7 @@ fn lower_penrose_module(module: &Module) -> Result<Module, FrontendError> {
                         &mut pending,
                         &mut next_shape,
                         &mut next_text,
+                        &label_metrics,
                         sa,
                         &scope,
                         fallback_center,
@@ -4663,6 +4674,7 @@ fn lower_penrose_module(module: &Module) -> Result<Module, FrontendError> {
                         &mut pending,
                         &mut next_shape,
                         &mut next_text,
+                        &label_metrics,
                         sa,
                         &scope,
                         fallback_center,
@@ -4750,5 +4762,62 @@ impl OpSpanExt for Operation {
     fn with_span(mut self, span: Option<Span>) -> Self {
         self.span = span;
         self
+    }
+}
+
+#[cfg(test)]
+mod label_metrics_tests {
+    use super::*;
+
+    #[test]
+    fn preview_labels_measure_and_reuse_the_shared_memo() {
+        let metrics = MemoizedMetrics::new(GraphvizTextMetrics);
+        let font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false).expect("valid font");
+        let short = vec!["ab".to_string()];
+        let long = vec!["a much longer preview label".to_string()];
+        let short_extent = measure_label_lines(&metrics, &font, &short);
+        let long_extent = measure_label_lines(&metrics, &font, &long);
+        assert!(long_extent.width > short_extent.width);
+        let big = FontSpec::new(DEFAULT_FONT_FAMILY, 18.0, false, false).expect("valid font");
+        let big_extent = measure_label_lines(&metrics, &big, &short);
+        assert_ne!(short_extent, big_extent);
+        let bold = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, true, false).expect("valid font");
+        let bold_extent = measure_label_lines(&metrics, &bold, &short);
+        assert_ne!(short_extent, bold_extent);
+        let misses_before = metrics.misses();
+        let again = measure_label_lines(&metrics, &font, &short);
+        assert_eq!(short_extent, again);
+        assert_eq!(metrics.misses(), misses_before);
+        assert!(metrics.hits() >= 1);
+    }
+
+    fn first_text_baseline(module: &Module) -> f64 {
+        let scene = &module.ops[0];
+        for op in &scene.regions[0].ops {
+            if op.name == "draw.text"
+                && let Some(Attr::Dict(layout)) = op.attrs.get("text_layout")
+                && let Some(Attr::Float(y)) = layout.get("y")
+            {
+                return *y;
+            }
+        }
+        panic!("no draw.text");
+    }
+
+    fn penrose_with_font_size(size: &str) -> Module {
+        let src = format!(
+            "--- domain ---\ntype T\n--- substance ---\nT x\n--- style ---\ncanvas {{ width = 200 height = 200 }}\nforall T x {{\n  shape x.t = Text {{\n    string: \"Hello\"\n    fontSize: \"{size}\"\n  }}\n}}\n"
+        );
+        let module = parse_penrose_bundle_to_module(&src).expect("penrose bundle");
+        lower_penrose_to_draw(&module).expect("lower")
+    }
+
+    #[test]
+    fn label_measurement_centers_text_by_font_size() {
+        let small = penrose_with_font_size("12px");
+        let big = penrose_with_font_size("40px");
+        let small_y = first_text_baseline(&small);
+        let big_y = first_text_baseline(&big);
+        assert_ne!(small_y, big_y, "{small_y} == {big_y}");
     }
 }

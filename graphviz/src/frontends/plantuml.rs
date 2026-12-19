@@ -49,6 +49,10 @@
 //! semantic smoke/fallback materializer, not a replacement for the dedicated
 //! Graphviz/sequence layout engines.
 
+use crate::common::text_metrics::{
+    DEFAULT_FONT_FAMILY, GraphvizTextMetrics, LabelExtent, measure_label_lines,
+};
+use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
     Type, ValueId, render_svg_str, verify_module,
@@ -2459,6 +2463,24 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
 
     let node_count = nodes.len();
     let total = node_count + extras.len();
+    let label_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
+    let label_font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
+        .expect("plantuml preview label font spec is valid");
+    let edge_font = FontSpec::new(DEFAULT_FONT_FAMILY, 10.0, false, false)
+        .expect("plantuml preview edge font spec is valid");
+    let mut block_extents: Vec<LabelExtent> = Vec::with_capacity(total);
+    for (_, lines) in &nodes {
+        block_extents.push(measure_label_lines(&label_metrics, &label_font, lines));
+    }
+    for lines in &extras {
+        block_extents.push(measure_label_lines(&label_metrics, &label_font, lines));
+    }
+    let max_label_w = block_extents
+        .iter()
+        .fold(0.0f64, |acc, extent| acc.max(extent.width));
+    let max_label_h = block_extents
+        .iter()
+        .fold(0.0f64, |acc, extent| acc.max(extent.height));
     let cols = if total <= 1 {
         1
     } else if total <= 4 {
@@ -2470,8 +2492,8 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
     }
     .max(1);
     let rows = total.div_ceil(cols);
-    let box_w = 200.0f64;
-    let box_h = 76.0f64;
+    let box_w = (max_label_w + 24.0).max(200.0);
+    let box_h = (max_label_h + 16.0).max(76.0);
     let gap_x = 50.0f64;
     let gap_y = 60.0f64;
     let margin = 40.0f64;
@@ -2527,8 +2549,10 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
         if let Some(label) = &edge.label
             && !label.is_empty()
         {
+            let edge_label =
+                measure_label_lines(&label_metrics, &edge_font, std::slice::from_ref(label));
             let mx = (x1 + x2) / 2.0;
-            let my = (y1 + y2) / 2.0 - 4.0;
+            let my = (y1 + y2) / 2.0 - edge_label.height / 2.0 + edge_label.ascent;
             let mut layout = BTreeMap::new();
             layout.insert(
                 "lines".to_string(),
@@ -2581,9 +2605,9 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
         } else {
             lines.iter().map(|l| Attr::str(l.clone())).collect()
         };
-        let n = lines_attr.len() as f64;
+        let extent = block_extents[i];
         let cx = x + box_w / 2.0;
-        let cy = y + box_h / 2.0 - (n - 1.0) * 7.2 + 4.0;
+        let cy = y + (box_h - extent.height) / 2.0 + extent.ascent;
         let mut layout = BTreeMap::new();
         layout.insert("lines".to_string(), Attr::Array(lines_attr));
         layout.insert("x".to_string(), Attr::float(cx));
@@ -6108,4 +6132,61 @@ fn parse_packet_table(src: &Source, d: &mut Diagram) -> Result<(), FrontendError
         col: first_line.1,
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod label_metrics_tests {
+    use super::*;
+
+    #[test]
+    fn preview_labels_measure_and_reuse_the_shared_memo() {
+        let metrics = MemoizedMetrics::new(GraphvizTextMetrics);
+        let font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false).expect("valid font");
+        let short = vec!["ab".to_string()];
+        let long = vec!["a much longer preview label".to_string()];
+        let short_extent = measure_label_lines(&metrics, &font, &short);
+        let long_extent = measure_label_lines(&metrics, &font, &long);
+        assert!(long_extent.width > short_extent.width);
+        let big = FontSpec::new(DEFAULT_FONT_FAMILY, 18.0, false, false).expect("valid font");
+        let big_extent = measure_label_lines(&metrics, &big, &short);
+        assert_ne!(short_extent, big_extent);
+        let bold = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, true, false).expect("valid font");
+        let bold_extent = measure_label_lines(&metrics, &bold, &short);
+        assert_ne!(short_extent, bold_extent);
+        let misses_before = metrics.misses();
+        let again = measure_label_lines(&metrics, &font, &short);
+        assert_eq!(short_extent, again);
+        assert_eq!(metrics.misses(), misses_before);
+        assert!(metrics.hits() >= 1);
+    }
+
+    fn plantuml_box_width(module: &Module) -> f64 {
+        let scene = &module.ops[0];
+        for op in &scene.regions[0].ops {
+            if op.name != "draw.shape" {
+                continue;
+            }
+            if let (Some(Attr::Str(id)), Some(Attr::Dict(geom))) =
+                (op.attrs.get("id"), op.attrs.get("geometry"))
+                && id.starts_with("box-")
+                && let Some(Attr::Float(width)) = geom.get("width")
+            {
+                return *width;
+            }
+        }
+        panic!("no preview box shape");
+    }
+
+    #[test]
+    fn materializer_sizes_boxes_from_measured_labels() {
+        let short =
+            parse_plantuml_to_draw_module("@startuml\nclass A\n@enduml").expect("short puml");
+        let long_name = "W".repeat(80);
+        let long_src = format!("@startuml\nclass {long_name}\n@enduml");
+        let long = parse_plantuml_to_draw_module(&long_src).expect("long puml");
+        let short_w = plantuml_box_width(&short);
+        let long_w = plantuml_box_width(&long);
+        assert!(long_w > short_w, "{long_w} <= {short_w}");
+        assert!(long_w > 200.0, "long label box should grow: {long_w}");
+    }
 }

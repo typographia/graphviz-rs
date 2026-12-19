@@ -141,7 +141,7 @@
 
 - [ ] **A-10** 内容寻址 memo：`TextMetrics`（按 profile 的字体度量后端）、形状/record 几何、样条与标签放置 — 规模 M
   - 问题：P14。
-  - 验收：所有前端与所有引擎的标签尺寸都经 `TextMetrics`；重复 `(font, size, style, text)` 不重复度量；进展：T-100 的 `TextMetrics` trait + 内容寻址 memo 与 graphviz 后端已落地，PaperDraw 一处真实调用点已迁移；其余前端与形状/样条缓存待 T-101/T-102/T-103。
+  - 验收：所有前端与所有引擎的标签尺寸都经 `TextMetrics`；重复 `(font, size, style, text)` 不重复度量；进展：T-100 的 `TextMetrics` trait + 内容寻址 memo 与 graphviz 后端已落地；T-103 已把 d2/mermaid/plantuml/penrose/textusm 的预览标签与 PaperDraw 表格单元迁移到 per-parse/per-render 的 `MemoizedMetrics<GraphvizTextMetrics>`；形状/样条缓存见 T-101/T-102。
   - 依赖：A-08（接口可先于它落地）。
 
 ## A-11 渲染统一
