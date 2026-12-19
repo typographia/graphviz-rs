@@ -134,7 +134,7 @@
 
 - [~] **A-09** 增量是唯一的模式（D-08）：只追加 + 阈值重生成（D-07），产出是 delta 与轨迹（D-04）：修订 = 追加的 chunk，已有 chunk 不改，未变 chunk 在修订之间直接共享；追加的 chunk 序列即变更日志，用于失效缓存（结果与重算逐位相同）；增量状态按会话界定；在此之上提供三档能力——layout delta（移动方案，引擎无关）、tween（轨迹，TALA 已有、提升为共享 pass）、连续性布局（存活元素不动、新元素贴放，TALA 已有，其它引擎按能力声明）；累计追加量达到阈值后整体重生成 — 规模 L
   - 问题：P5。
-  - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。进展：T-095 `LayoutDelta`、T-098 document-scoped `Session`（append-only 修订 + 一次性 API 历史无关）与 T-092 chunk-log 缓存失效已落地；T-090 的 `ModuleEditor` 身份索引把 10k ops 的 lookup/set_attr 降到 µs 级；T-096 的共享 `tween_layouts` 已落地并驱动 TALA 的缓动/重采样原语（tala_tween 11/11）；T-017 的 append-only 修订提供存储基础；delta chunk、T-093 per-engine continuity、chunk 级 tween 仍待做。
+  - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。进展：T-095 `LayoutDelta`、T-098 document-scoped `Session`（append-only 修订 + 一次性 API 历史无关）与 T-092 chunk-log 缓存失效已落地；T-090 的 `ModuleEditor` 身份索引把 10k ops 的 lookup/set_attr 降到 µs 级；T-096 的共享 `tween_layouts` 已落地并驱动 TALA 的缓动/重采样原语（tala_tween 11/11）；T-017 的 append-only 修订提供存储基础；T-093 的 continuity 框架与 layout chunk 已落地（tala 声明 continuity），具体引擎接线（T-097）与 chunk 级 tween 仍待做。
   - 依赖：A-01、A-02、A-07。
 
 ## A-10 共享派生计算缓存
@@ -148,7 +148,7 @@
 
 - [ ] **A-11** 所有渲染后端与 CLI 工具经 IR storage（随 A-01 的 façade 迁移自然成立）；rich 清理重复解析；DrawIR 渲染器与 rich 共用发射层，parity profile 下两后端字节一致 — 规模 L
   - 问题：P7（`rich::NodeRt/EdgeRt` 是第五套表示）、P16、P1。
-  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B；真实 IR storage 读取仍被 T-003/T-014 façade 阻塞（4 项 ignore 断言）。T-110/T-111/T-112 待做。
+  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B；T-110 已缩小 NodeRt/EdgeRt 并去掉重复解析（完整借用仍被 T-003/T-014 façade 阻塞，4 项 ignore 断言）；T-111/T-112 待做。
   - 依赖：A-03。
 
 ## A-12 门禁与预算
