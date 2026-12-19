@@ -81,13 +81,13 @@
 
 ## A-09 增量计算
 
-- [ ] T-090 `ModuleEditor` 重写：编辑 = 向模块追加 chunk，不再就地改 `Operation`；寻址走索引（SymbolId → 最新记录），O(1)；`from_module` 不再全树扫描。
+- [~] T-090 `ModuleEditor` 重写：当前进度：内部 `IdentityIndex`（name→id→address）在 `from_module` 单次遍历建立并同步计算 next_value；`find/edit/set_attr/remove_attr/upsert/remove` 经索引寻址（O(log n + depth)），remove 后重建以修正兄弟位移；10k ops 实测 lookup 1.077 µs、set_attr 6.845 µs（原约 2.3 ms）、from_module 18.44 ms，新增索引正确性/大模块测试。尚待：编辑产出并追加 chunk（依赖 T-091/T-092 与 per-element append）。
 - [ ] T-091 结构 diff：按 Symbol 对齐新旧修订，输出 added / removed / modified / moved。它就是"上次基准以来追加的 chunk 序列"；一次性调用（新会话）或从头解析得到的新修订用 chunk 内容哈希与旧修订对齐、共享未变 chunk。
 - [ ] T-092 缓存失效（结果与重算逐位相同）：AnalysisManager 以追加的 chunk 序列为变更日志，失效 `TextMetrics` / `NodeSizes` / `LabelLayout` / `LayoutResult` 等依赖它们的缓存；无追加则 0 失效。
 - [ ] T-093 每次修订的布局按引擎能力决定：声明了 `continuity` 的引擎把布局结果作为 chunk——未变部分直接复用，追加部分只算新增元素（新节点的位置、新边的路由）；未声明的引擎对当前内容重新布局（输出逐字节等于从头计算）。两者都产出 delta；累计追加量达到阈值后整体重生成，重生成后的输出与从头计算逐位一致（D-07、D-08）。
 - [ ] T-094 增量 SLO 基准（进 T-001 门禁体系）：1k 节点图连续编辑，测量单次"编辑 + 失效判定"、重生成前的最大延迟、整体重生成耗时；据此确定阈值的度量与取值。
 - [~] T-095 layout delta：对齐新旧修订的 layout chunk（按 Symbol；先比 chunk 内容哈希，共享的 chunk 直接跳过），产出 `layout.delta` chunk——每个元素的 `moved / resized / rerouted / added / removed` 与前后几何；引擎无关。当前进度：`drawing-ir::delta::LayoutDelta::compute(before,after)` 已按 Symbol(id) 对齐 node/edge/cluster，输出 `added/removed/moved/resized/rerouted` 与前后几何，确定性排序（kind,id），含单测；尚待：从 layout chunk 直接产出 `layout.delta` chunk 并接入会话 API（依赖 T-093/T-098）。
-- [ ] T-096 tween 提升为共享 pass：把 TALA 的 `tween_geometry`（节点名/边身份/簇路径对齐、控制点插值、弧长重采样、enter/exit 记录）抽到共享层，输入两个 layout chunk + 进度 + 缓动；TALA 改为调用它，`tala_tween.rs` 的测试作为等价性 gate。
+- [~] T-096 tween 提升为共享 pass：把 TALA 的 `tween_geometry`（节点名/边身份/簇路径对齐、控制点插值、弧长重采样、enter/exit 记录）抽到共享层，输入两个 layout chunk + 进度 + 缓动；TALA 改为调用它，当前进度：新增 `drawing-ir::tween`（`tween_layouts`：按 id 对齐 nodes/edges/clusters，节点中心/尺寸、标签锚点、簇盒与 graph size 插值；点数不同时确定性弧长重采样 ≤64 段；enter/exit 记录；progress clamp/NaN/非有限几何防护；Easing Linear/EaseInOut；30 个 lib 测试）。TALA 的 `TweenEasing::fraction` 与 `resample_polyline` 已委托共享实现，`tala_tween` 11/11 通过且测试文件未改。剩余：TALA 的完整 Layout（render channels/anchors/bezier/record 多边形/引擎专属 resize 策略）无法用 LayoutResult 无损表示，因此只共享可移植原语；layout-chunk 级替换待 T-097/存储集成。
 - [ ] T-097 连续性布局能力：引擎在 `algorithms.td` 声明 `continuity`；TALA 已有（`tala-continuity` / `tala-export-previous`，改为读取上一修订的 layout chunk 而不是字符串属性）；力导向族加"以上次坐标为初值 + pin 存活节点"；分层族先实验"固定存活节点的 rank 与层内序、只插入新节点"，不成立则降级为 T-095 + T-096。力导向引擎另提供抽样逐迭代坐标的轨迹通道。
 - [ ] T-098 会话 API：`Session` 持有文档级增量状态（基准、chunk 目录、缓存），`Session::apply(edit)` 追加修订；一次性 API（CLI、`render(source)`、wasm `convert`）每次新建会话，输出与调用历史无关；跨会话只允许结果与重算逐位相同的内容寻址缓存。测试：同一内容经一次性 API 与经若干次编辑到达，未声明 `continuity` 的引擎输出逐字节相同，声明了的引擎在整体重生成后逐字节相同。
 
