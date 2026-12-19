@@ -4206,6 +4206,7 @@ pub static OP_KIND_NAMES: &[&str] = &[
     "sysml.view",
 ];
 
+#[rustfmt::skip]
 impl OpKindId {
     pub fn from_name(name: &str) -> Option<Self> {
         OP_KIND_NAMES[1..].binary_search(&name).ok().map(Self::from_index)
@@ -5288,6 +5289,7 @@ pub static ATTR_KEY_NAMES: &[&str] = &[
     "zoom",
 ];
 
+#[rustfmt::skip]
 impl AttrKeyId {
     pub fn from_name(name: &str) -> Option<Self> {
         ATTR_KEY_NAMES[1..].binary_search(&name).ok().map(Self::from_index)
@@ -6364,6 +6366,7 @@ pub static TYPE_NAMES: &[&str] = &[
     "token",
 ];
 
+#[rustfmt::skip]
 impl TypeId {
     pub fn from_name(name: &str) -> Option<Self> {
         TYPE_NAMES[1..].binary_search(&name).ok().map(Self::from_index)

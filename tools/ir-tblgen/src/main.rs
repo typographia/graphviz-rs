@@ -1231,7 +1231,7 @@ fn render_id_enum(out: &mut String, enum_name: &str, prefix: &str, names: &[impl
     for name in &names {
         let _ = writeln!(out, "    {},", rstr(name));
     }
-    out.push_str("];\n\n");
+    out.push_str("];\n\n#[rustfmt::skip]\n");
     let _ = writeln!(out, "impl {enum_name} {{");
     out.push_str("    pub fn from_name(name: &str) -> Option<Self> {\n");
     let _ = writeln!(

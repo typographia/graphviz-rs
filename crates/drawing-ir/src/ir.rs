@@ -896,6 +896,23 @@ pub struct Manifest {
     pub successors: ChunkId,
 }
 
+fn manifest_bytes(dir: &ChunkDir, manifest: &Manifest) -> usize {
+    let ids = [
+        manifest.ops,
+        manifest.operands,
+        manifest.operand_types,
+        manifest.results,
+        manifest.attrs,
+        manifest.attr_bytes,
+        manifest.regions,
+        manifest.successors,
+    ];
+    ids.iter()
+        .filter_map(|id| dir.get(*id))
+        .map(Chunk::byte_len)
+        .sum()
+}
+
 /// Chunk-backed module revision.  `base` is the first chunk index that belongs
 /// to the current revision log (chunks before it are shared with the previous
 /// regeneration); T-017 uses it for append-only edits.
@@ -905,6 +922,10 @@ pub struct StorageModule {
     pub index: Index,
     pub manifest: Manifest,
     pub base: usize,
+    /// Bytes appended after the last full regeneration (D-07 revision log).
+    pub appended_bytes: usize,
+    /// Bytes of the chunks referenced by the current manifest.
+    pub live_bytes: usize,
 }
 
 const ATTR_UNIT: u8 = 1;
@@ -1010,9 +1031,9 @@ struct Encoder {
 }
 
 impl Encoder {
-    fn new() -> Encoder {
+    fn with_symbols(symbols: SymbolTable) -> Encoder {
         Encoder {
-            symbols: SymbolTable::new(),
+            symbols,
             ops: Vec::new(),
             operands: Vec::new(),
             operand_types: Vec::new(),
@@ -1162,7 +1183,7 @@ impl Encoder {
         index
     }
 
-    fn finish(self) -> Result<StorageModule, ChunkError> {
+    fn finish(self) -> Result<(ChunkDir, Manifest, SymbolTable), ChunkError> {
         let mut dir = ChunkDir::new();
         let mut build_ops = ChunkBuilder::new(ChunkKind::Element, OP_COLUMNS);
         for op in &self.ops {
@@ -1262,23 +1283,79 @@ impl Encoder {
             regions,
             successors,
         };
-        let mut index = Index::new();
-        *index.symbols_mut() = self.symbols;
-        Ok(StorageModule {
-            dir,
-            index,
-            manifest,
-            base: 0,
-        })
+        Ok((dir, manifest, self.symbols))
     }
 }
 
 impl StorageModule {
     /// Encode an owned `model::Module` into chunks.
     pub fn from_model(module: &ModelModule) -> Result<StorageModule, ChunkError> {
-        let mut encoder = Encoder::new();
+        let (dir, manifest, symbols) = Self::encode(module, SymbolTable::new())?;
+        let mut index = Index::new();
+        *index.symbols_mut() = symbols;
+        let live_bytes = manifest_bytes(&dir, &manifest);
+        Ok(StorageModule {
+            dir,
+            index,
+            manifest,
+            base: 0,
+            appended_bytes: 0,
+            live_bytes,
+        })
+    }
+
+    fn encode(
+        module: &ModelModule,
+        symbols: SymbolTable,
+    ) -> Result<(ChunkDir, Manifest, SymbolTable), ChunkError> {
+        let mut encoder = Encoder::with_symbols(symbols);
         encoder.encode_ops(&module.ops);
         encoder.finish()
+    }
+
+    /// Append a new revision of `model` without rewriting existing chunks
+    /// (T-017, GOAL.md D-07).
+    ///
+    /// The new revision is encoded against the module's symbol table, so its
+    /// records refer to the same `SymbolId`s as earlier chunks.  Chunks are
+    /// appended to the directory; `manifest` and the symbol index move to the
+    /// new revision.  Earlier chunks remain readable and unchanged.
+    pub fn append_model(&mut self, model: &ModelModule) -> Result<(), ChunkError> {
+        let (new_dir, new_manifest, symbols) = Self::encode(model, self.index.symbols.clone())?;
+        let offset = self.dir.len() as u32;
+        let mut appended = 0usize;
+        for (_, chunk) in new_dir.iter() {
+            appended += chunk.byte_len();
+            self.dir.push(chunk.clone());
+        }
+        self.manifest = Manifest {
+            ops: ChunkId(new_manifest.ops.0 + offset),
+            operands: ChunkId(new_manifest.operands.0 + offset),
+            operand_types: ChunkId(new_manifest.operand_types.0 + offset),
+            results: ChunkId(new_manifest.results.0 + offset),
+            attrs: ChunkId(new_manifest.attrs.0 + offset),
+            attr_bytes: ChunkId(new_manifest.attr_bytes.0 + offset),
+            regions: ChunkId(new_manifest.regions.0 + offset),
+            successors: ChunkId(new_manifest.successors.0 + offset),
+        };
+        *self.index.symbols_mut() = symbols;
+        self.appended_bytes += appended;
+        self.live_bytes = manifest_bytes(&self.dir, &self.manifest);
+        Ok(())
+    }
+
+    /// True when the append-only log has grown past `factor` times the live
+    /// revision size and should be regenerated as a fresh module.  The exact
+    /// policy/threshold is established by T-094; callers pass the factor.
+    pub fn should_regenerate(&self, factor: f64) -> bool {
+        self.live_bytes > 0 && (self.appended_bytes as f64) > self.live_bytes as f64 * factor
+    }
+
+    /// Drop the revision log and re-encode `model` from scratch.  The result
+    /// is byte-identical to [`StorageModule::from_model`].
+    pub fn regenerate(&mut self, model: &ModelModule) -> Result<(), ChunkError> {
+        *self = StorageModule::from_model(model)?;
+        Ok(())
     }
 
     /// Decode the chunks back into an owned `model::Module`.
@@ -1980,6 +2057,38 @@ mod tests {
             Some("diagram.document")
         );
         assert_eq!(stored.dir.get(stored.manifest.ops).unwrap().records(), 4);
+    }
+
+    #[test]
+    fn append_only_revision_keeps_old_chunks_and_regenerates() {
+        let first = sample_model();
+        let mut second = first.clone();
+        second.ops.push(
+            crate::model::Operation::new("diagram.document").with_attr("id", Attr::str("second")),
+        );
+        let mut stored = StorageModule::from_model(&first).unwrap();
+        let original_chunks = stored.dir.len();
+        let first_ptr = stored.dir.get(ChunkId(0)).unwrap().as_bytes().as_ptr();
+        stored.append_model(&second).unwrap();
+        assert_eq!(stored.dir.len(), original_chunks * 2);
+        assert_eq!(
+            stored.dir.get(ChunkId(0)).unwrap().as_bytes().as_ptr(),
+            first_ptr,
+            "existing chunk bytes must not be rewritten"
+        );
+        assert_eq!(stored.to_model().unwrap(), second);
+        assert!(stored.appended_bytes > 0);
+        assert!(stored.should_regenerate(0.01));
+        let live = stored.live_bytes;
+        stored.regenerate(&second).unwrap();
+        assert_eq!(stored.dir.len(), original_chunks);
+        assert_eq!(stored.appended_bytes, 0);
+        assert_eq!(stored.live_bytes, live);
+        assert_eq!(stored.to_model().unwrap(), second);
+        assert_eq!(
+            stored.to_container(),
+            StorageModule::from_model(&second).unwrap().to_container()
+        );
     }
 
     #[test]
