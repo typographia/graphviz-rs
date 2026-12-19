@@ -16,6 +16,7 @@ pub mod sort;
 pub mod spline;
 pub mod strconv;
 pub mod taper;
+pub mod text_metrics;
 pub mod textspan;
 pub mod textspan_lut;
 pub mod usershape;
