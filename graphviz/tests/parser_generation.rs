@@ -267,7 +267,7 @@ fn generated_mermaid_header_tables_parse_tree_and_spans() {
     };
 
     let keywords = header_keywords();
-    assert_eq!(keywords.len(), 31);
+    assert_eq!(keywords.len(), 35);
     let mut sorted = keywords.to_vec();
     sorted.sort_unstable();
     assert_eq!(

@@ -1,5 +1,8 @@
 # 统一 Text → IR → SVG 计划（PLAN v2）
 
+> 2026-12-19 追加目标（覆盖旧“不要求像素级一致”非目标）：PlantUML / Mermaid / D2 必须 **解析 100%**、**输出像素级一致**、**禁止 adhoc**（Penrose/PaperDraw 除外）。现状与验收命令见 docs/CONFORMANCE.md；当前解析已 100%，像素级一致仍待渲染/layout/theme 对齐。
+
+
 > 本文件覆盖上一版布局算法对齐 PLAN；上一版 P0-P6/TALA/ELK/dagre/d2 布局交付已作为基线保留。
 > 本轮目标见 `GOAL.md`：graphviz-rs 作为绘图界 LLVM 式共享后端，**包括 Graphviz DOT 本身**在内的所有输入都走 Text → Drawing IR → Layout IR → DrawIR/SceneIR → SVG；多前端共享布局与渲染。
 

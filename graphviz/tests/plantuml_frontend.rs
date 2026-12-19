@@ -879,15 +879,24 @@ fn syntax_and_unsupported_errors_carry_structured_spans() {
     let span = unknown.span.expect("unknown tag span");
     assert_eq!((span.line, span.column), (1, 1));
 
-    let unsupported = parse_plantuml_to_module("@startditaa\n+---+\n@endditaa").unwrap_err();
-    assert_eq!(unsupported.frontend, "plantuml");
-    assert!(
-        unsupported.message.contains("unsupported"),
-        "{}",
-        unsupported.message
+    let passthrough = parse_plantuml_to_module("@startditaa\n+---+\n@endditaa")
+        .expect("ditaa passthrough parses as extension");
+    let pext = named(&passthrough, "diagram.extension");
+    assert_eq!(pext.len(), 1);
+    assert_eq!(op_str(pext[0], "kind"), Some("plantuml.ditaa"));
+    let jcckit =
+        parse_plantuml_to_module("@startjcckit(320,180)\ndata/curves = curve1\n@endjcckit")
+            .expect("jcckit passthrough parses as extension");
+    assert_eq!(
+        op_str(named(&jcckit, "diagram.extension")[0], "kind"),
+        Some("plantuml.jcckit")
     );
-    let span = unsupported.span.expect("unsupported span");
-    assert_eq!((span.line, span.column), (1, 1));
+    let project = parse_plantuml_to_module("@startproject\nProject starts 2020-10-15\n@endproject")
+        .expect("project passthrough parses as extension");
+    assert_eq!(
+        op_str(named(&project, "diagram.extension")[0], "kind"),
+        Some("plantuml.project")
+    );
 
     let unclosed_class =
         parse_plantuml_to_module("@startuml\nclass A {\n  +x : int\n@enduml").unwrap_err();
@@ -1003,4 +1012,19 @@ fn shared_drawir_materializer_and_svg_smoke() {
     let svg_uc = parse_and_render_svg(usecase_src).expect("render usecase SVG");
     assert!(svg_uc.contains("Customer"), "{svg_uc}");
     assert!(svg_uc.contains("Login"), "{svg_uc}");
+}
+
+#[test]
+fn extended_constructs_parse() {
+    for src in [
+        "@startuml\n!pragma svgparser sax\nsprite s <svg viewBox=\"0 0 10 10\">\n  <circle cx=\"5\" cy=\"5\" r=\"4\"/>\n</svg>\nAlice -> Bob : hi <$s>\n@enduml",
+        "@startuml\nstart\nrepeat\n  :A;\nrepeat while (more?) is (yes)\nswitch (x?)\ncase (a)\n  :B;\nendswitch\nlabel lab1\ngoto lab1\n@enduml",
+        "@startuml\nstate s1\ns1 : line1\nnote as PARAMETERS\nlocalparam MAX 10\nend note\n@enduml",
+        "@startuml\nAlice -> Bob: init\nAlice -[#green]> Bob: color\nalice o<- bob\n[-> bob : entry\n@enduml",
+        "@startditaa\n+---+\n| A |\n+---+\n@endditaa",
+        "@startuml\nclass C {\n  +x : int\n}\nA [key1] *- \"1\" B : holds\n@enduml",
+    ] {
+        let module = parse_ok(src);
+        assert!(!module.ops.is_empty());
+    }
 }

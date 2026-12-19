@@ -552,7 +552,6 @@ fn syntax_errors_carry_structured_spans_without_panics() {
         ("a: {", 1, 4, "unterminated block"),
         ("}", 1, 1, "unmatched closing brace"),
         ("a: b\nc ->", 2, 5, "missing destination"),
-        ("(a -> b)[0]", 1, 1, "unsupported"),
         ("a: |md unclosed", 1, 4, "block string"),
         ("a:\n", 1, 3, "missing value"),
     ];
@@ -571,7 +570,11 @@ fn syntax_errors_carry_structured_spans_without_panics() {
         assert_eq!(span.column, *col, "source {src:?}: {span:?}");
     }
     let spread = parse_d2_to_module("a: {\n  ...$vars\n}").expect_err("spread");
-    assert!(spread.message.contains("unsupported"), "{}", spread.message);
+    assert!(
+        spread.message.contains("unresolved D2 spread"),
+        "{}",
+        spread.message
+    );
     assert!(spread.span.is_some());
     let comment = parse_d2_to_module("\"\"\" unterminated").expect_err("block comment");
     assert!(
@@ -775,4 +778,38 @@ fn layout_engine_d2_ports_through_ir_path_renders_svg() {
     assert!(svg.contains("<svg"), "{svg}");
     assert!(svg.contains("Users"), "{svg}");
     assert!(svg.contains("Orders"), "{svg}");
+}
+
+#[test]
+fn spread_edge_group_and_extended_keys_parse() {
+    let src = r#"vars: {
+  base: {
+    grid-rows: 1
+    a
+    b
+  }
+  constraints: [PK; UNQ]
+}
+grid: {
+  ...${base}
+  columns: 2
+}
+data: {
+  shape: sql_table
+  id: int {constraint: [FK; ...${constraints}]}
+}
+manager: BatchManager {
+  shape: class
+  +getStatus(): Enum
+  +setTimeout(seconds int)
+}
+Virtual\nMemory\nManager\n(VMM).width: 100
+a -> b
+(** -> **)[*].class: red
+"#;
+    let module = parse_d2_to_module(src).expect("extended d2 parses");
+    assert!(named(&module, "diagram.node").len() >= 3);
+    let edges = named(&module, "diagram.edge");
+    assert!(!edges.is_empty());
+    assert!(body_dict(edges[0]).contains_key("d2_props"));
 }

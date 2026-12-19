@@ -20,6 +20,8 @@ pub(crate) static KEYWORDS: &[&str] = &[
     "gantt",
     "gitgraph",
     "graph",
+    "info",
+    "ishikawa",
     "journey",
     "kanban",
     "mindmap",
@@ -34,6 +36,8 @@ pub(crate) static KEYWORDS: &[&str] = &[
     "statediagram",
     "timeline",
     "treemap",
+    "venn",
+    "wardley",
     "xychart",
     "zenuml",
 ];
@@ -54,6 +58,8 @@ pub(crate) static LITERALS: &[&str] = &[
     "gantt",
     "gitgraph",
     "graph",
+    "info",
+    "ishikawa",
     "journey",
     "kanban",
     "mindmap",
@@ -68,6 +74,8 @@ pub(crate) static LITERALS: &[&str] = &[
     "statediagram",
     "timeline",
     "treemap",
+    "venn",
+    "wardley",
     "xychart",
     "zenuml",
 ];
@@ -98,7 +106,7 @@ pub(crate) struct RuleSpec {
 
 pub(crate) static EXPRS: &[Expr] = &[
     Expr::Rule(1),
-    Expr::Rule(25),
+    Expr::Rule(29),
     Expr::Optional(1),
     Expr::Terminal(Terminal::EndOfInput),
     Expr::Sequence(0, 3),
@@ -125,16 +133,20 @@ pub(crate) static EXPRS: &[Expr] = &[
     Expr::Rule(22),
     Expr::Rule(23),
     Expr::Rule(24),
-    Expr::Choice(3, 23),
-    Expr::Literal(22),
-    Expr::Literal(20),
+    Expr::Rule(25),
+    Expr::Rule(26),
+    Expr::Rule(27),
+    Expr::Rule(28),
+    Expr::Choice(3, 27),
     Expr::Literal(24),
+    Expr::Literal(22),
     Expr::Literal(26),
-    Expr::Literal(25),
-    Expr::Choice(26, 2),
+    Expr::Literal(28),
+    Expr::Literal(27),
+    Expr::Choice(30, 2),
     Expr::Literal(9),
     Expr::Literal(8),
-    Expr::Choice(28, 2),
+    Expr::Choice(32, 2),
     Expr::Literal(10),
     Expr::Literal(5),
     Expr::Literal(4),
@@ -142,61 +154,69 @@ pub(crate) static EXPRS: &[Expr] = &[
     Expr::Literal(7),
     Expr::Literal(6),
     Expr::Literal(2),
-    Expr::Choice(30, 6),
+    Expr::Choice(34, 6),
     Expr::Literal(0),
-    Expr::Literal(29),
-    Expr::Literal(28),
+    Expr::Literal(33),
+    Expr::Literal(30),
     Expr::Literal(11),
     Expr::Literal(14),
-    Expr::Choice(36, 2),
+    Expr::Choice(40, 2),
     Expr::Literal(13),
-    Expr::Literal(23),
+    Expr::Literal(25),
+    Expr::Literal(19),
+    Expr::Literal(29),
     Expr::Literal(17),
-    Expr::Literal(27),
-    Expr::Literal(15),
-    Expr::Literal(30),
+    Expr::Literal(34),
+    Expr::Literal(20),
     Expr::Literal(18),
-    Expr::Literal(16),
-    Expr::Literal(21),
+    Expr::Literal(23),
     Expr::Literal(12),
     Expr::Literal(1),
-    Expr::Literal(19),
+    Expr::Literal(21),
+    Expr::Literal(31),
+    Expr::Literal(16),
+    Expr::Literal(32),
+    Expr::Literal(15),
     Expr::Terminal(Terminal::TailText),
 ];
 
 pub(crate) static CHILDREN: &[u16] = &[
     0, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
-    18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 32, 33, 35, 36, 39, 40,
-    41, 42, 43, 44, 49, 50,
+    18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 36, 37,
+    39, 40, 43, 44, 45, 46, 47, 48, 53, 54,
 ];
 
 pub(crate) static RULES: &[RuleSpec] = &[
     RuleSpec { name: "Document", root: 4 },
-    RuleSpec { name: "Header", root: 28 },
-    RuleSpec { name: "Requirement", root: 29 },
-    RuleSpec { name: "Quadrant", root: 30 },
-    RuleSpec { name: "Sequence", root: 31 },
-    RuleSpec { name: "State", root: 34 },
-    RuleSpec { name: "Class", root: 37 },
-    RuleSpec { name: "Er", root: 38 },
-    RuleSpec { name: "C4", root: 45 },
-    RuleSpec { name: "Architecture", root: 46 },
-    RuleSpec { name: "XYChart", root: 47 },
-    RuleSpec { name: "Treemap", root: 48 },
-    RuleSpec { name: "Flowchart", root: 51 },
-    RuleSpec { name: "GitGraph", root: 52 },
-    RuleSpec { name: "Sankey", root: 53 },
-    RuleSpec { name: "Mindmap", root: 54 },
-    RuleSpec { name: "Timeline", root: 55 },
-    RuleSpec { name: "Journey", root: 56 },
-    RuleSpec { name: "ZenUml", root: 57 },
-    RuleSpec { name: "Packet", root: 58 },
-    RuleSpec { name: "Kanban", root: 59 },
-    RuleSpec { name: "Radar", root: 60 },
-    RuleSpec { name: "Gantt", root: 61 },
-    RuleSpec { name: "Block", root: 62 },
-    RuleSpec { name: "Pie", root: 63 },
-    RuleSpec { name: "Tail", root: 64 },
+    RuleSpec { name: "Header", root: 32 },
+    RuleSpec { name: "Requirement", root: 33 },
+    RuleSpec { name: "Quadrant", root: 34 },
+    RuleSpec { name: "Sequence", root: 35 },
+    RuleSpec { name: "State", root: 38 },
+    RuleSpec { name: "Class", root: 41 },
+    RuleSpec { name: "Er", root: 42 },
+    RuleSpec { name: "C4", root: 49 },
+    RuleSpec { name: "Architecture", root: 50 },
+    RuleSpec { name: "XYChart", root: 51 },
+    RuleSpec { name: "Treemap", root: 52 },
+    RuleSpec { name: "Flowchart", root: 55 },
+    RuleSpec { name: "GitGraph", root: 56 },
+    RuleSpec { name: "Sankey", root: 57 },
+    RuleSpec { name: "Mindmap", root: 58 },
+    RuleSpec { name: "Timeline", root: 59 },
+    RuleSpec { name: "Journey", root: 60 },
+    RuleSpec { name: "ZenUml", root: 61 },
+    RuleSpec { name: "Packet", root: 62 },
+    RuleSpec { name: "Kanban", root: 63 },
+    RuleSpec { name: "Radar", root: 64 },
+    RuleSpec { name: "Gantt", root: 65 },
+    RuleSpec { name: "Block", root: 66 },
+    RuleSpec { name: "Pie", root: 67 },
+    RuleSpec { name: "Venn", root: 68 },
+    RuleSpec { name: "Ishikawa", root: 69 },
+    RuleSpec { name: "Wardley", root: 70 },
+    RuleSpec { name: "Info", root: 71 },
+    RuleSpec { name: "Tail", root: 72 },
 ];
 
 pub(crate) const DOCUMENT_RULE: u16 = 0;
@@ -223,22 +243,26 @@ pub(crate) fn match_literal(
         12 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[12]), // "gantt"
         13 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[13]), // "gitgraph"
         14 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[14]), // "graph"
-        15 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[15]), // "journey"
-        16 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[16]), // "kanban"
-        17 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[17]), // "mindmap"
-        18 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[18]), // "packet"
-        19 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[19]), // "pie"
-        20 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[20]), // "quadrantchart"
-        21 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[21]), // "radar"
-        22 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[22]), // "requirementdiagram"
-        23 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[23]), // "sankey"
-        24 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[24]), // "sequencediagram"
-        25 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[25]), // "state"
-        26 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[26]), // "statediagram"
-        27 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[27]), // "timeline"
-        28 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[28]), // "treemap"
-        29 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[29]), // "xychart"
-        30 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[30]), // "zenuml"
+        15 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[15]), // "info"
+        16 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[16]), // "ishikawa"
+        17 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[17]), // "journey"
+        18 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[18]), // "kanban"
+        19 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[19]), // "mindmap"
+        20 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[20]), // "packet"
+        21 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[21]), // "pie"
+        22 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[22]), // "quadrantchart"
+        23 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[23]), // "radar"
+        24 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[24]), // "requirementdiagram"
+        25 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[25]), // "sankey"
+        26 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[26]), // "sequencediagram"
+        27 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[27]), // "state"
+        28 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[28]), // "statediagram"
+        29 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[29]), // "timeline"
+        30 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[30]), // "treemap"
+        31 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[31]), // "venn"
+        32 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[32]), // "wardley"
+        33 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[33]), // "xychart"
+        34 => kind == MermaidTokenKind::Word && text.eq_ignore_ascii_case(LITERALS[34]), // "zenuml"
         _ => false,
     }
 }

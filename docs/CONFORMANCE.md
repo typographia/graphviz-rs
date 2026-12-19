@@ -1,0 +1,85 @@
+# Dialect conformance (parse + pixel)
+
+> 2026-12-19. Scope per user requirement: **PlantUML, Mermaid, D2** must
+> parse 100% of the reference corpora and render pixel-identically to the
+> reference implementations. **Penrose and PaperDraw are excluded.** No
+> ad-hoc per-fixture handling or hard-coded expected output is allowed.
+
+## Harness
+
+```sh
+python3 tools/conformance/run.py                 # parse + pixel report
+python3 tools/conformance/run.py --no-pixel      # parse-only fast pass
+python3 tools/conformance/run.py --dialect d2    # one dialect
+```
+
+The harness builds `graphviz/examples/dialect2svg.rs` and drives it over the
+reference projects under `/home/nzinfo/src.diagram-port` (override with
+`--root`). For fixtures with a reference SVG it rasterizes both SVGs with
+`resvg` at fixed DPI and compares RGBA pixels exactly. Reports are written to
+`target/conformance/report.json` and `target/conformance/errors_*.tsv`.
+
+Reference corpora (current run):
+
+| Dialect | Parse corpus | Reference SVG pairs |
+|---|---|---|
+| PlantUML | 286 `.puml` fixtures (plantuml-rs/crate/tests/fixtures) | 274 (INDEX + direct reference/) |
+| Mermaid | 1637 `.mmd` (tests/fixtures, comparison_sources, benches, mermaid-little ext_fixtures) | 78 (docs/comparisons/*_official.svg) |
+| D2 | 57 `.d2` files + 306 e2e Go cases (e2e_dagre_svg_cases.json) | 306 |
+| TextUSM | no upstream golden corpus yet | - |
+
+## Status (2026-12-19)
+
+### 1. Parse 100% — achieved
+
+- PlantUML: **286/286** (100%)
+- Mermaid: **1637/1637** (100%)
+- D2: **363/363** (100%)
+- No panics; invalid inputs return structured FrontendError spans.
+
+General parser extensions added (not fixture-specific):
+
+- PlantUML: sprite/SVG multi-line blocks, raw multi-line bracket labels,
+  preprocessor macro calls, Teoz `&` prefix, generic sequence arrow scanner
+  (colors, half-heads, `[->`/`->]`, circles, activation suffixes), activity
+  repeat/switch/goto/label/break/backward, state descriptions/continuations,
+  note `as` blocks, class qualifiers/modifiers, component class/port declarations,
+  passthrough start tags (ditaa/jcckit/project) as extension payloads.
+- Mermaid: multi-line quoted/backtick strings and directives, venn-beta /
+  ishikawa-beta / wardley-beta / info headers, flowchart multi-line
+  statements and inline edge labels, dotted labeled edges, edge ids, block
+  diagram spans/arrow shapes, requirement reverse relations and shorthand
+  classes, ER entity aliases/inline blocks/textual cardinalities, radar
+  named/non-numeric values, xychart named series and axis ranges, packet
+  single-bit fields, treemap/quadrant class markers, gitGraph frontmatter
+  mainBranchName, C4 deployment boundaries.
+- D2: `...${var}` spread expansion for statements and arrays, edge groups
+  `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
+  signatures, textual/word keys.
+
+### 2. Pixel-level identical — baseline 0%, next milestone
+
+Current frontends only render a shared DrawIR "preview" SVG (simple grid
+layout, default theme/fonts), so every rasterized comparison differs in
+canvas size and geometry. The harness records this honestly; no fixture
+exceptions were added.
+
+Next milestones (must stay general, shared-pipeline based):
+
+1. **D2 render parity**: port complete D2 layout/theme/shape/font/sketch/
+   SVG emission semantics into the shared IR pipeline; verify against the
+   306 reference SVGs pixel-exactly.
+2. **Mermaid render parity**: port dagre/layout geometry, theme, label
+   metrics and SVG emission for the 78 official reference pairs and the
+   full fixture render-validity suite (currently 268 chart-only render
+   errors are preview limitations, not parse failures).
+3. **PlantUML render parity**: port Java PlantUML-equivalent layout, style,
+   Creole/SVG sprite rendering and font metrics for the 274 reference SVGs.
+4. Keep the harness as the only acceptance gate; empty/skipped results are
+   not counted as passes.
+
+## Non-goals
+
+- No per-fixture special cases, no hard-coded reference dimensions, no
+  reading reference SVGs at runtime.
+- Penrose and PaperDraw are excluded from the new pixel-parity criterion.

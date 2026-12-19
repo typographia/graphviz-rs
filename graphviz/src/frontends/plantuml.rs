@@ -25,8 +25,9 @@
 //! Every other recognized PlantUML diagram kind (the complete 29-kind matrix)
 //! is still accepted and encoded as a verified \`diagram.extension\` carrying
 //! the canonical kind name, title/direction metadata and raw body.  The three
-//! upstream passthrough/unsupported start tags (\`ditaa\`, \`jcckit\`,
-//! \`project\`) and unknown start tags return a structured \`FrontendError\`
+//! passthrough start tags (ditaa, jcckit, project) are preserved as
+//! verified diagram extension payloads; unknown start tags return a structured
+//! FrontendError.
 //! with line/column span.
 //!
 //! # IR convention
@@ -95,10 +96,6 @@ pub const PLANTUML_KINDS: &[&str] = &[
     "archimate",
     "packet",
 ];
-
-/// PlantUML start tags that upstream treats as passthrough/unsupported and
-/// which this frontend rejects with a structured unsupported error.
-pub const UNSUPPORTED_PLANTUML_TAGS: &[&str] = &["@startditaa", "@startjcckit", "@startproject"];
 
 /// PlantUML text -> Drawing IR frontend.
 #[derive(Debug, Default, Clone, Copy)]
@@ -264,6 +261,9 @@ enum Kind {
     Latex,
     Git,
     Files,
+    Ditaa,
+    Jcckit,
+    Project,
 }
 
 impl Kind {
@@ -304,6 +304,9 @@ impl Kind {
             Kind::Latex => "latex",
             Kind::Git => "git",
             Kind::Files => "files",
+            Kind::Ditaa => "ditaa",
+            Kind::Jcckit => "jcckit",
+            Kind::Project => "project",
         }
     }
 }
@@ -390,6 +393,9 @@ fn classify_start_tag(tag: &str) -> Option<Option<Kind>> {
         "@startlatex" => Some(Kind::Latex),
         "@startgit" => Some(Kind::Git),
         "@startfiles" => Some(Kind::Files),
+        "@startditaa" => Some(Kind::Ditaa),
+        "@startjcckit" => Some(Kind::Jcckit),
+        "@startproject" => Some(Kind::Project),
         _ => return None,
     };
     Some(kind)
@@ -450,16 +456,12 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
                 start_name = Some(unquote(rest));
             }
             let lower_tag = tag.to_ascii_lowercase();
-            if UNSUPPORTED_PLANTUML_TAGS.contains(&lower_tag.as_str()) {
-                return Err(pos_err(
-                    start_line,
-                    line_col(text),
-                    format!(
-                        "unsupported PlantUML start tag '{tag}' (passthrough/unsupported upstream diagram kind)"
-                    ),
-                ));
-            }
-            let Some(classified) = classify_start_tag(&tag) else {
+            let base_tag = lower_tag
+                .split('(')
+                .next()
+                .unwrap_or(&lower_tag)
+                .to_string();
+            let Some(classified) = classify_start_tag(&base_tag) else {
                 return Err(pos_err(
                     start_line,
                     line_col(text),
@@ -499,7 +501,18 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
     let mut in_style = false;
     let mut skip_until: Option<String> = None;
     while i < body_end {
-        let raw = &raw_lines[i];
+        let raw_stripped: Option<String> = {
+            let t0 = raw_lines[i].trim_start();
+            if t0.starts_with('&') {
+                let amp = raw_lines[i].find('&').unwrap_or(0);
+                let mut tmp = raw_lines[i].clone();
+                tmp.remove(amp);
+                Some(tmp)
+            } else {
+                None
+            }
+        };
+        let raw = raw_stripped.as_ref().unwrap_or(&raw_lines[i]);
         let no = (i + 1) as u32;
         let trim_all = raw.trim();
         let lower = trim_all.to_ascii_lowercase();
@@ -547,6 +560,11 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             i += 1;
             continue;
         }
+        if lower.starts_with("@startboard") {
+            kind = Some(Kind::Board);
+            i += 1;
+            continue;
+        }
         if lower.starts_with("@start") || lower.starts_with("@end") {
             i += 1;
             continue;
@@ -569,6 +587,15 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             i += 1;
             continue;
         }
+        if lower.starts_with("sprite ") {
+            if lower.contains("<svg") && !lower.contains("</svg>") {
+                skip_until = Some("</svg>".to_string());
+            } else if trim_all.contains('{') && !trim_all.contains('}') {
+                skip_until = Some("}".to_string());
+            }
+            i += 1;
+            continue;
+        }
         if lower == "hide"
             || lower.starts_with("hide ")
             || lower == "show"
@@ -578,10 +605,33 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             || lower == "allowmixing"
             || lower.starts_with("set separator")
             || lower.starts_with("pragma ")
-            || lower.starts_with("sprite ")
+            || lower.starts_with("skin ")
             || lower.starts_with("printscale ")
         {
             i += 1;
+            continue;
+        }
+        if trim_all.starts_with('$') {
+            let mut balance = 0i32;
+            let mut j = i;
+            let mut opened = false;
+            while j < body_end {
+                let lt = raw_lines[j].trim();
+                for ch in lt.chars() {
+                    if ch == '(' {
+                        balance += 1;
+                        opened = true;
+                    } else if ch == ')' {
+                        balance -= 1;
+                    }
+                }
+                let cont = lt.ends_with('\\');
+                if !opened || (balance <= 0 && !cont) {
+                    break;
+                }
+                j += 1;
+            }
+            i = j + 1;
             continue;
         }
         if lower == "left to right direction" {
@@ -657,11 +707,35 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             i += 1;
             continue;
         }
-        lines.push(Line {
-            no,
-            text: raw.clone(),
-        });
-        i += 1;
+        if let Some(open) = trim_all.find('(') {
+            let head = trim_all.get(..open).unwrap_or("").trim();
+            if !head.is_empty()
+                && head.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+                && head.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && trim_all.trim_end().ends_with(')')
+                || (trim_all.trim_end().ends_with('{')
+                    && !head.is_empty()
+                    && head.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+                    && head.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            {
+                if trim_all.trim_end().ends_with('{') && !trim_all.trim_end().ends_with('}') {
+                    skip_until = Some("}".to_string());
+                }
+                i += 1;
+                continue;
+            }
+        }
+        let mut combined = raw.clone();
+        let mut balance = bracket_balance(trim_all);
+        let mut j = i + 1;
+        while balance > 0 && j < body_end {
+            combined.push('\n');
+            combined.push_str(&raw_lines[j]);
+            balance += bracket_balance(raw_lines[j].trim());
+            j += 1;
+        }
+        lines.push(Line { no, text: combined });
+        i = if balance > 0 { j } else { j };
     }
 
     let final_kind = match kind {
@@ -677,6 +751,33 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
         kind: final_kind,
         start_line,
     })
+}
+
+fn bracket_balance(text: &str) -> i32 {
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escape = false;
+    for ch in text.chars() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == '\\' {
+                escape = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth
 }
 
 fn line_col(text: &str) -> u32 {
@@ -782,7 +883,10 @@ fn infer_uml_kind(lines: &[Line]) -> Kind {
         if lower.starts_with("state ") || t.contains("[*]") {
             has_state = true;
         }
-        if lower.starts_with("object ") || lower.starts_with("map ") || lower.starts_with("map\"") {
+        if lower.starts_with("object ")
+            || (lower.starts_with("map ") && !contains_relation_arrow(t))
+            || lower.starts_with("map\"")
+        {
             has_object = true;
         }
         let first = lower.split_whitespace().next().unwrap_or("");
@@ -846,6 +950,12 @@ fn infer_uml_kind(lines: &[Line]) -> Kind {
             || lower.starts_with("par ")
             || lower.starts_with("break ")
             || lower.starts_with("critical ")
+            || lower == "critical"
+            || lower == "opt"
+            || lower == "par"
+            || lower == "loop"
+            || lower == "break"
+            || lower == "group"
             || lower.starts_with("group ")
             || lower.starts_with("ref over")
             || lower.starts_with("note over")
@@ -1046,6 +1156,7 @@ fn split_label_quoted(line: &str) -> (String, Option<String>) {
     let scan = &line[offset..];
     let mut in_quote = false;
     let mut escaped = false;
+    let mut bracket_depth = 0usize;
     for (i, ch) in scan.char_indices() {
         if in_quote {
             if escaped {
@@ -1059,7 +1170,9 @@ fn split_label_quoted(line: &str) -> (String, Option<String>) {
         }
         match ch {
             '"' => in_quote = true,
-            ':' => {
+            '[' => bracket_depth += 1,
+            ']' => bracket_depth = bracket_depth.saturating_sub(1),
+            ':' if bracket_depth == 0 => {
                 let abs = offset + i;
                 let head = line[..abs].trim().to_string();
                 let rest = line[abs + 1..].trim();
@@ -1155,7 +1268,7 @@ struct BlockSplit {
 
 fn strip_keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
     let t = s.trim_start();
-    if t.len() < kw.len() {
+    if t.len() < kw.len() || !t.is_char_boundary(kw.len()) {
         return None;
     }
     let (head, rest) = t.split_at(kw.len());
@@ -1325,6 +1438,23 @@ fn split_relation(line: &str) -> Option<RelationSplit> {
     })
 }
 
+fn strip_endpoint_qualifier(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    loop {
+        if let Some(close) = s.rfind(']') {
+            if let Some(open) = s.get(..close).and_then(|p| p.rfind('[')) {
+                let candidate = s.get(..open).unwrap_or("").trim().to_string();
+                if !candidate.is_empty() {
+                    s = candidate;
+                    continue;
+                }
+            }
+        }
+        break;
+    }
+    s
+}
+
 fn split_endpoint_mult(side: &str, is_left: bool) -> (String, Option<String>) {
     let tokens = tokenize_quoted(side);
     if tokens.len() >= 2 {
@@ -1333,23 +1463,52 @@ fn split_endpoint_mult(side: &str, is_left: bool) -> (String, Option<String>) {
                 && is_quoted_token(last)
             {
                 let mult = unquote(last);
-                let ep = tokens[..tokens.len() - 1].join(" ");
+                let ep = strip_endpoint_qualifier(&tokens[..tokens.len() - 1].join(" "));
                 return (ep, Some(mult));
             }
         } else if let Some(first) = tokens.first()
             && is_quoted_token(first)
         {
             let mult = unquote(first);
-            let ep = tokens[1..].join(" ");
+            let ep = strip_endpoint_qualifier(&tokens[1..].join(" "));
             return (ep, Some(mult));
         }
     }
-    (side.trim().to_string(), None)
+    (strip_endpoint_qualifier(side), None)
 }
 
 fn is_quoted_token(s: &str) -> bool {
     let t = s.trim();
     t.len() >= 2 && t.starts_with('"') && t.ends_with('"')
+}
+
+fn find_top_level_char(s: &str, target: char) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut escape = false;
+    for (i, ch) in s.char_indices() {
+        let b = bytes[i];
+        if escape {
+            escape = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if b == 92 {
+                escape = true;
+            } else if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(b);
+            continue;
+        }
+        if ch == target {
+            return Some(i);
+        }
+    }
+    None
 }
 
 fn find_arrow_span(s: &str) -> Option<(usize, usize)> {
@@ -1409,7 +1568,21 @@ fn match_arrow_at(bytes: &[u8], start: usize) -> Option<usize> {
             if let Some(end) = match_dash_start(bytes, start) {
                 return Some(end);
             }
-            consume_arrow_body(bytes, start)
+            if let Some(end) = consume_arrow_body(bytes, start) {
+                return Some(end);
+            }
+            let prev_ws = start > 0
+                && bytes
+                    .get(start - 1)
+                    .is_some_and(|b| b.is_ascii_whitespace());
+            let next_ws = bytes
+                .get(start + 1)
+                .is_some_and(|b| b.is_ascii_whitespace());
+            if prev_ws && next_ws {
+                Some(start + 1)
+            } else {
+                None
+            }
         }
         b'.' => consume_arrow_body(bytes, start),
         b'<' => {
@@ -1424,7 +1597,15 @@ fn match_arrow_at(bytes: &[u8], start: usize) -> Option<usize> {
         }
         b'*' | b'o' | b'|' => {
             let j = start + 1;
-            consume_arrow_body(bytes, j)
+            consume_arrow_body(bytes, j).or_else(|| {
+                if matches!(bytes.get(j), Some(b'-' | b'.'))
+                    && !matches!(bytes.get(j + 1), Some(b'-' | b'.' | b'>' | b'<' | b'*'))
+                {
+                    Some(j + 1)
+                } else {
+                    None
+                }
+            })
         }
         _ => None,
     }
@@ -2501,6 +2682,13 @@ fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote
     let mut alias: Option<String> = None;
     let mut standalone_label: Option<String> = None;
     let mut idx = 0usize;
+    let mut force_block = false;
+    if idx < tokens.len() && tokens[idx].eq_ignore_ascii_case("as") && tokens.len() > idx + 1 {
+        alias = Some(unquote(&tokens[idx + 1]));
+        position = Some("floating".to_string());
+        force_block = true;
+        idx = tokens.len();
+    }
     if idx < tokens.len() {
         let low = tokens[idx].to_ascii_lowercase();
         if matches!(low.as_str(), "left" | "right" | "over" | "top" | "bottom") {
@@ -2559,7 +2747,7 @@ fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote
             floating,
         }));
     }
-    if position.is_some() || floating {
+    if position.is_some() || floating || force_block {
         let mut buf = Vec::new();
         let mut j = *i + 1;
         while j < lines.len() {
@@ -2790,9 +2978,22 @@ fn current_class_group(stack: &[ClassFrame]) -> Option<String> {
 }
 
 fn class_keyword_rest(header: &str) -> Option<(&'static str, &str)> {
-    if let Some(rest) = strip_keyword(header, "abstract class") {
+    let mut h = header.trim();
+    if let Some(rest) = h.strip_prefix(['-', '+', '#', '~']) {
+        h = rest.trim_start();
+    }
+    if let Some(rest) = strip_keyword(h, "static class") {
         return Some(("class", rest));
     }
+    if let Some(rest) = strip_keyword(h, "static") {
+        if let Some(inner) = strip_keyword(rest, "class") {
+            return Some(("class", inner));
+        }
+    }
+    if let Some(rest) = strip_keyword(h, "abstract class") {
+        return Some(("class", rest));
+    }
+    let header = h;
     if let Some(rest) = strip_keyword(header, "abstract") {
         if let Some(inner) = strip_keyword(rest, "class") {
             return Some(("class", inner));
@@ -2974,37 +3175,84 @@ struct SeqFrame {
 }
 
 fn find_sequence_arrow(line: &str) -> Option<(usize, usize, String)> {
-    const PATTERNS: &[&str] = &[
-        "-->>", "->>", "<<--", "<--", "-->", "--x", "->o", "o->", "x->", "->x", "<->", "->", "<-",
-        "-x", "-o", "--", "..",
-    ];
-    let mut in_quote = false;
-    let mut escaped = false;
-    for (i, ch) in line.char_indices() {
-        if in_quote {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_quote = false;
+    let bytes = line.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == 92 {
+                i += 2;
+                continue;
             }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
             continue;
         }
-        if ch == '"' {
-            in_quote = true;
+        if b == b'"' || b == b'\'' {
+            quote = Some(b);
+            i += 1;
             continue;
         }
-        for pat in PATTERNS {
-            if line[i..].starts_with(pat) {
-                let end = i + pat.len();
-                let left = line[..i].trim();
-                let right = line[end..].trim();
-                if !left.is_empty() && !right.is_empty() {
-                    return Some((i, end, (*pat).to_string()));
+        let candidate = matches!(b, b'-' | b'<' | b'>' | b'/' | 92 | b'[' | b'o' | b'x');
+        if !candidate {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut j = i;
+        let mut in_bracket = false;
+        let mut has_dash = false;
+        while j < bytes.len() {
+            let c = bytes[j];
+            if in_bracket {
+                if c == b']' {
+                    in_bracket = false;
+                }
+                j += 1;
+                continue;
+            }
+            if c == b'[' {
+                in_bracket = true;
+                j += 1;
+                continue;
+            }
+            if c == b']' {
+                j += 1;
+                continue;
+            }
+            if matches!(c, b'-' | b'<' | b'>' | b'/' | 92 | b'|') {
+                if c == b'-' {
+                    has_dash = true;
+                }
+                j += 1;
+                continue;
+            }
+            if (c == b'o' || c == b'x') && j > start {
+                let prev = bytes[j - 1];
+                let next = bytes.get(j + 1).copied();
+                if matches!(prev, b'-' | b'<' | b'>' | b'/' | 92 | b'|' | b'o' | b'x')
+                    || matches!(next, Some(b'-' | b'<' | b'>' | b'/' | b'\\'))
+                {
+                    j += 1;
+                    continue;
                 }
             }
+            break;
         }
+        let token = line.get(start..j).unwrap_or("");
+        let left = line.get(..start).unwrap_or("").trim();
+        let right = line.get(j..).unwrap_or("").trim();
+        if has_dash
+            && token.len() >= 2
+            && (token.starts_with('[') || !left.is_empty())
+            && (!right.is_empty() || token.ends_with(']'))
+        {
+            return Some((start, j, token.to_string()));
+        }
+        i += 1;
     }
     None
 }
@@ -3371,9 +3619,17 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                 activation_suffix = Some("deactivate");
                 right_raw.truncate(right_raw.len() - 2);
             }
-            let mut from_raw = normalize_endpoint(left_raw);
-            let mut to_raw = normalize_endpoint(&right_raw);
-            let reversed = arrow.starts_with('<') && !arrow.ends_with('>');
+            let mut from_raw = if left_raw.is_empty() {
+                "__outside__".to_string()
+            } else {
+                normalize_endpoint(left_raw)
+            };
+            let mut to_raw = if right_raw.is_empty() {
+                "__outside__".to_string()
+            } else {
+                normalize_endpoint(&right_raw)
+            };
+            let reversed = arrow.contains('<') && !arrow.contains('>');
             if reversed {
                 std::mem::swap(&mut from_raw, &mut to_raw);
             }
@@ -3453,6 +3709,19 @@ enum ActFrame {
         fork_key: String,
         tails: Vec<String>,
         is_split: bool,
+        open_line: u32,
+        open_col: u32,
+    },
+    Repeat {
+        loop_key: String,
+        open_line: u32,
+        open_col: u32,
+    },
+    Switch {
+        decision_idx: usize,
+        decision_key: String,
+        guards: Vec<String>,
+        tails: Vec<String>,
         open_line: u32,
         open_col: u32,
     },
@@ -3785,6 +4054,178 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             i += 1;
             continue;
         }
+        if lower.starts_with("repeat while") {
+            let rest = t["repeat while".len()..].trim();
+            let (cond, _) = parse_activity_if_header(rest);
+            let Some(ActFrame::Repeat { loop_key, .. }) = frames.pop() else {
+                return Err(line_err(line, "repeat while without matching repeat"));
+            };
+            if let Some(&idx) = d.node_index.get(&loop_key) {
+                let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
+                act.insert("condition".to_string(), Attr::str(cond.clone()));
+            }
+            if let Some(tail) = current.take()
+                && tail != loop_key
+            {
+                add_activity_edge(d, &tail, &loop_key, Some(&cond), line);
+            }
+            current = Some(loop_key);
+            pending = None;
+            i += 1;
+            continue;
+        }
+        if lower == "repeat" || lower.starts_with("repeat ") {
+            let label = t.get("repeat".len()..).unwrap_or("").trim();
+            let key = format!("__loop_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            let label = if label.is_empty() { "repeat" } else { label };
+            add_activity_node(d, &key, label, "loop", line, parent.as_deref());
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            frames.push(ActFrame::Repeat {
+                loop_key: key,
+                open_line: line.no,
+                open_col: line.col(),
+            });
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = strip_keyword(t, "backward") {
+            let label = rest.trim().trim_start_matches(':').trim();
+            let key = format!("__action_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            let label = if label.is_empty() { "backward" } else { label };
+            add_activity_node(d, &key, label, "action", line, parent.as_deref());
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = strip_keyword(t, "label") {
+            let name = unquote(rest.trim());
+            let key = format!("__label_{name}");
+            if !d.node_index.contains_key(&key) {
+                let parent = current_activity_parent(d, &frames, &swimlane);
+                add_activity_node(d, &key, &name, "action", line, parent.as_deref());
+            }
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            current = Some(key);
+            pending = None;
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = strip_keyword(t, "goto") {
+            let name = unquote(rest.trim());
+            let key = format!("__label_{name}");
+            if !d.node_index.contains_key(&key) {
+                let parent = current_activity_parent(d, &frames, &swimlane);
+                add_activity_node(d, &key, &name, "action", line, parent.as_deref());
+            }
+            if let Some(from) = current.clone() {
+                add_activity_edge(d, &from, &key, None, line);
+            }
+            current = Some(key);
+            pending = None;
+            i += 1;
+            continue;
+        }
+        if lower == "break" || lower.starts_with("break ") {
+            let key = format!("__break_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            add_activity_node(d, &key, "break", "stop", line, parent.as_deref());
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            current = Some(key);
+            pending = None;
+            i += 1;
+            continue;
+        }
+        if lower == "switch" || lower.starts_with("switch ") || lower.starts_with("switch(") {
+            let rest = t["switch".len()..].trim();
+            let (cond, _) = parse_activity_if_header(rest);
+            let key = format!("__decision_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            let idx = add_activity_node(d, &key, &cond, "decision", line, parent.as_deref());
+            activity_connect(d, &mut current, &mut pending, &key, line);
+            {
+                let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
+                act.insert("condition".to_string(), Attr::str(cond));
+                act.insert("branches".to_string(), Attr::Array(Vec::new()));
+            }
+            frames.push(ActFrame::Switch {
+                decision_idx: idx,
+                decision_key: key,
+                guards: Vec::new(),
+                tails: Vec::new(),
+                open_line: line.no,
+                open_col: line.col(),
+            });
+            i += 1;
+            continue;
+        }
+        if lower == "case" || lower.starts_with("case ") || lower.starts_with("case(") {
+            let rest = t["case".len()..].trim();
+            let (guard, _) = parse_activity_if_header(rest);
+            let Some(ActFrame::Switch {
+                decision_idx,
+                decision_key,
+                guards,
+                tails,
+                ..
+            }) = frames.last_mut()
+            else {
+                return Err(line_err(line, "unmatched 'case' in activity diagram"));
+            };
+            if let Some(tail) = current.take()
+                && tail != *decision_key
+            {
+                tails.push(tail);
+            }
+            guards.push(guard.clone());
+            let decision_idx = *decision_idx;
+            let decision_key = decision_key.clone();
+            let guards_clone = guards.clone();
+            let act = ensure_dict_attr(&mut d.nodes[decision_idx].semantic, "activity");
+            act.insert(
+                "branches".to_string(),
+                Attr::Array(guards_clone.iter().map(|s| Attr::str(s.clone())).collect()),
+            );
+            current = Some(decision_key);
+            pending = Some(guard);
+            i += 1;
+            continue;
+        }
+        if lower == "endswitch" || lower.starts_with("endswitch ") {
+            let Some(ActFrame::Switch {
+                decision_idx,
+                decision_key,
+                guards,
+                mut tails,
+                ..
+            }) = frames.pop()
+            else {
+                return Err(line_err(line, "unmatched 'endswitch' in activity diagram"));
+            };
+            if let Some(tail) = current.take()
+                && tail != decision_key
+            {
+                tails.push(tail);
+            }
+            {
+                let act = ensure_dict_attr(&mut d.nodes[decision_idx].semantic, "activity");
+                act.insert(
+                    "branches".to_string(),
+                    Attr::Array(guards.iter().map(|s| Attr::str(s.clone())).collect()),
+                );
+            }
+            let merge_key = format!("__merge_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            add_activity_node(d, &merge_key, "merge", "merge", line, parent.as_deref());
+            for tail in &tails {
+                add_activity_edge(d, tail, &merge_key, None, line);
+            }
+            current = Some(merge_key);
+            pending = None;
+            i += 1;
+            continue;
+        }
         if lower == "while" || lower.starts_with("while ") || lower.starts_with("while(") {
             let rest = t["while".len()..].trim();
             let (cond, _) = parse_activity_if_header(rest);
@@ -3824,10 +4265,12 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             i += 1;
             continue;
         }
-        if lower == "fork"
+        if (lower == "fork"
             || lower.starts_with("fork ")
             || lower == "split"
-            || lower.starts_with("split ")
+            || lower.starts_with("split "))
+            && lower != "fork again"
+            && lower != "split again"
         {
             let is_split = lower.starts_with("split");
             let key = format!("__fork_{}", d.nodes.len());
@@ -4060,6 +4503,16 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                 *open_col,
                 if *is_split { "split" } else { "fork" },
             ),
+            ActFrame::Repeat {
+                open_line,
+                open_col,
+                ..
+            } => (*open_line, *open_col, "repeat"),
+            ActFrame::Switch {
+                open_line,
+                open_col,
+                ..
+            } => (*open_line, *open_col, "switch"),
         };
         return Err(pos_err(
             open_line,
@@ -4263,6 +4716,41 @@ fn parse_state(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             i += 1;
             continue;
         }
+        if let Some(colon) = find_top_level_char(t, ':') {
+            let left = t.get(..colon).unwrap_or("").trim();
+            let right = t.get(colon + 1..).unwrap_or("").trim();
+            if !left.is_empty() && !right.is_empty() {
+                let name = normalize_endpoint(left);
+                let key = d.endpoint_node(&name, "state", line);
+                let mut description = right.to_string();
+                let mut j = i + 1;
+                let mut prev = line.text.trim_end().to_string();
+                while prev.ends_with('\\') && j < src.lines.len() {
+                    let next = src.lines[j].trimmed().to_string();
+                    description.push('\n');
+                    description.push_str(&next);
+                    prev = next;
+                    j += 1;
+                }
+                if let Some(&idx) = d.node_index.get(&key) {
+                    let existing = d.nodes[idx].body.get("description").and_then(|a| match a {
+                        Attr::Str(s) => Some(s.clone()),
+                        _ => None,
+                    });
+                    let combined = match existing {
+                        Some(old) if !old.is_empty() => format!("{}\n{}", old, description),
+                        _ => description.clone(),
+                    };
+                    d.nodes[idx]
+                        .body
+                        .insert("description".to_string(), Attr::str(combined.clone()));
+                    let st = ensure_dict_attr(&mut d.nodes[idx].semantic, "state");
+                    st.insert("description".to_string(), Attr::str(combined));
+                }
+                i = j;
+                continue;
+            }
+        }
         return Err(line_err(
             line,
             format!("unexpected line in state diagram: {t}"),
@@ -4377,6 +4865,9 @@ fn parse_component(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                 "port",
                 "collections",
                 "interface",
+                "class",
+                "package",
+                "namespace",
             ] {
                 if let Some(rest) = strip_keyword(header, kw) {
                     declaration_handled = true;
@@ -4441,6 +4932,25 @@ fn parse_component(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             }
         }
         if declaration_handled {
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = strip_keyword(t, "portout").or_else(|| strip_keyword(t, "portin")) {
+            let name = unquote(rest.trim());
+            if !name.is_empty() {
+                let key = d.endpoint_node(&name, "port", line);
+                if let Some(&idx) = d.node_index.get(&key) {
+                    d.nodes[idx].body.insert(
+                        "port_kind".to_string(),
+                        Attr::str(if t.to_ascii_lowercase().starts_with("portout") {
+                            "portout"
+                        } else {
+                            "portin"
+                        }),
+                    );
+                    d.node_parent(idx, parent_cluster.as_deref());
+                }
+            }
             i += 1;
             continue;
         }

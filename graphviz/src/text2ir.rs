@@ -762,7 +762,7 @@ class A
             ",
                 "    string : x.label
             ",
-                "    fontSize : "20px"
+                "    fontSize : \"20px\"
             ",
                 "  }
             ",

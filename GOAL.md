@@ -22,7 +22,7 @@
 ## 非目标（当前不做）
 
 - 不重写闭源/商业实现；不搬运不兼容许可证代码；不引入运行时外部服务/网络依赖。
-- 不要求各外部前端与参考实现像素级逐字节一致（除 Graphviz 16.1.3 兼容 profile 外）；差异需以 golden/known-gaps/容差明确记录。
+- ~~不要求各外部前端与参考实现像素级逐字节一致~~（已被 2026-12-19 追加目标覆盖：PlantUML / Mermaid / D2 必须解析 100% 通过且输出与对应参考实现像素级一致，Penrose 与 PaperDraw 除外；禁止 adhoc fixture 特判）。
 - 不做交互式 GUI 动画编辑器；只提供确定性 SVG/IR/wasm 入口（PPTX/DrawingML 保留扩展边界，不作为本轮主验收）。
 - 不破坏默认 Graphviz 输出、不把 opt-in 布局/前端能力泄漏进默认 `full` 特性列表。
 - 不做与绘图语义无关的业务逻辑。
@@ -79,3 +79,14 @@
 - 新增或扩展针对性测试 + 夹具/快照/差分验证；既有测试与门禁全绿。
 - `PLAN.md` 中该 G-T2I 项标注关闭（附 commit、测试名、指标/基线数据）；`docs/*` 与 schema hash 同步。
 - clippy（默认与 all-feature）、fmt、drawing-ir、graphviz 全量（默认与全部 opt-in）、ir-schema、layout-oracle、perf-baseline、feature-matrix 通过；最新提交 CI 可见并确认结果。
+
+
+## 追加目标（2026-12-19）
+
+用户指定的一致性验收（Penrose、PaperDraw 除外）：
+
+1. **解析 100% 通过**：PlantUML / Mermaid / D2 对上游参考仓库夹具语料零失败、零 panic。
+2. **输出图片像素级一致**：同一输入经各自渲染路径输出 PNG 与参考实现逐像素相同（统一 resvg 光栅化口径）。
+3. **禁止 adhoc**：禁止逐夹具特判、禁止硬编码期望输出/尺寸/路径；语法覆盖必须是通用文法/构造支持，验证必须走可复现的 conformance harness。
+
+当前状态（见 docs/CONFORMANCE.md）：第 1 项目前达成（PlantUML 286/286、Mermaid 1637/1637、D2 363/363）；第 2 项已建立像素级基线门禁，当前 0% 匹配，渲染/layout/theme 对齐为下一里程碑。

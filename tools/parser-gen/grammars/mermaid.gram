@@ -17,7 +17,7 @@
 
 Document <- Header Tail? EndOfInput
 
-Header <- Requirement / Quadrant / Sequence / State / Class / Er / C4 / Architecture / XYChart / Treemap / Flowchart / GitGraph / Sankey / Mindmap / Timeline / Journey / ZenUml / Packet / Kanban / Radar / Gantt / Block / Pie
+Header <- Requirement / Quadrant / Sequence / State / Class / Er / C4 / Architecture / XYChart / Treemap / Flowchart / GitGraph / Sankey / Mindmap / Timeline / Journey / ZenUml / Packet / Kanban / Radar / Gantt / Block / Pie / Venn / Ishikawa / Wardley / Info
 
 Requirement <- 'requirementdiagram'
 Quadrant <- 'quadrantchart'
@@ -42,5 +42,9 @@ Radar <- 'radar'
 Gantt <- 'gantt'
 Block <- 'block'
 Pie <- 'pie'
+Venn <- 'venn'
+Ishikawa <- 'ishikawa'
+Wardley <- 'wardley'
+Info <- 'info'
 
 Tail <- TailText

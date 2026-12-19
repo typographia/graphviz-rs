@@ -29,6 +29,9 @@ pub(crate) fn parse_extra(
         MermaidKind::Radar => parse_radar(diagram, lines),
         MermaidKind::Treemap => parse_treemap(diagram, lines),
         MermaidKind::XYChart => parse_xychart(diagram, lines),
+        MermaidKind::Venn => parse_venn(diagram, lines),
+        MermaidKind::Ishikawa => parse_ishikawa(diagram, lines),
+        MermaidKind::Wardley => parse_wardley(diagram, lines),
         _ => Ok(()),
     }
 }
@@ -98,8 +101,13 @@ fn parse_pie(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), Fr
             show_data = true;
             continue;
         }
-        if strip_keyword(text, "accTitle").is_some() || strip_keyword(text, "accDescr").is_some() {
-            add_directive_line(diagram, ln);
+        if strip_keyword(text, "accTitle").is_some()
+            || strip_keyword(text, "accDescr").is_some()
+            || strip_keyword(text, "classDef").is_some()
+            || strip_keyword(text, "class").is_some()
+            || strip_keyword(text, "style").is_some()
+        {
+            apply_directive(diagram, ln);
             continue;
         }
         let Some(colon) = find_char_outside_quotes(text, 0, ':') else {
@@ -207,6 +215,7 @@ fn parse_gantt(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), 
             "dateFormat",
             "axisFormat",
             "excludes",
+            "includes",
             "todayMarker",
             "tickInterval",
             "weekday",
@@ -583,6 +592,13 @@ fn parse_journey(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<()
             add_directive_line(diagram, ln);
             continue;
         }
+        if let Some(rest) = strip_keyword(text, "size") {
+            diagram
+                .metadata
+                .insert("journey_size".to_string(), Attr::str(unquote(rest.trim())));
+            apply_directive(diagram, ln);
+            continue;
+        }
         let parts = split_top_level(text, ':');
         if parts.len() < 2 {
             return Err(line_error(
@@ -742,7 +758,10 @@ fn ensure_git_branch(
 fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), FrontendError> {
     let mut title = diagram.title.clone();
     let mut branches: BTreeMap<String, Option<String>> = BTreeMap::new();
-    let mut current_branch = "main".to_string();
+    let mut current_branch = match diagram.metadata.get("mainBranchName") {
+        Some(Attr::Str(name)) if !name.trim().is_empty() => name.trim().to_string(),
+        _ => "main".to_string(),
+    };
     ensure_git_branch(
         diagram,
         &mut branches,
@@ -825,10 +844,23 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
         }
         if let Some(rest) = strip_keyword(text, "branch") {
             let rest = rest.trim();
-            let (name_part, tail) = rest
-                .split_once(char::is_whitespace)
-                .map(|(n, t)| (n.trim(), t.trim()))
-                .unwrap_or((rest, ""));
+            let (name_part, tail) = if rest.starts_with('"') || rest.starts_with('\'') {
+                let quote = rest.chars().next().unwrap_or('"');
+                match rest.get(1..).and_then(|r| r.find(quote)) {
+                    Some(rel) => {
+                        let end = 1 + rel;
+                        (
+                            rest.get(..=end).unwrap_or(rest),
+                            rest.get(end + 1..).unwrap_or("").trim(),
+                        )
+                    }
+                    None => (rest, ""),
+                }
+            } else {
+                rest.split_once(char::is_whitespace)
+                    .map(|(n, t)| (n.trim(), t.trim()))
+                    .unwrap_or((rest, ""))
+            };
             let name = unquote(name_part);
             if name.is_empty() {
                 return Err(line_error(ln, 0, "branch requires a name"));
@@ -1048,11 +1080,17 @@ fn parse_requirement(
             let Some(brace) = find_char_outside_quotes(rest, 0, '{') else {
                 return Err(line_error(ln, 0, format!("{kw} requires '{{' block")));
             };
-            let name = unquote(rest.get(..brace).unwrap_or("").trim());
+            let raw_name = rest.get(..brace).unwrap_or("").trim();
+            let (name_part, shorthand_classes) = match raw_name.split_once(":::") {
+                Some((n, c)) => (n.trim(), c.trim()),
+                None => (raw_name, ""),
+            };
+            let name = unquote(name_part);
             if name.is_empty() {
                 return Err(line_error(ln, 0, format!("{kw} requires a name")));
             }
             let is_element = kw.eq_ignore_ascii_case("element");
+            let _ = shorthand_classes;
             diagram.add_or_update_node(
                 &name,
                 Some(name.clone()),
@@ -1097,6 +1135,12 @@ fn parse_requirement(
                 ));
             }
             if let Some(node) = diagram.node_mut(&name) {
+                if !shorthand_classes.is_empty() {
+                    node.body.insert(
+                        "mermaid_classes".to_string(),
+                        Attr::Array(vec![Attr::str(shorthand_classes.to_string())]),
+                    );
+                }
                 node.body.insert("kind".to_string(), Attr::str(kw));
                 node.body.insert("fields".to_string(), Attr::Array(fields));
                 if is_element {
@@ -1135,7 +1179,43 @@ fn parse_requirement(
             i += 1;
             continue;
         }
-        if let Some(arrow) = find_seq_outside_quotes(text, 0, "->") {
+        if let Some(colon3) = find_seq_outside_quotes(text, 0, ":::") {
+            let id = unquote(text.get(..colon3).unwrap_or("").trim());
+            let class = text.get(colon3 + 3..).unwrap_or("").trim();
+            if !id.is_empty() && !class.is_empty() {
+                if !diagram.node_index.contains_key(&id) {
+                    diagram.add_or_update_node(
+                        &id,
+                        Some(id.clone()),
+                        None,
+                        Some("element"),
+                        None,
+                        ln.no,
+                        ln.col,
+                    );
+                }
+                if let Some(node) = diagram.node_mut(&id) {
+                    let entry = node
+                        .body
+                        .entry("mermaid_classes".to_string())
+                        .or_insert_with(|| Attr::Array(Vec::new()));
+                    if let Attr::Array(items) = entry {
+                        if !items
+                            .iter()
+                            .any(|i| matches!(i, Attr::Str(s) if s == class))
+                        {
+                            items.push(Attr::str(class));
+                        }
+                    }
+                }
+                apply_directive(diagram, ln);
+                i += 1;
+                continue;
+            }
+        }
+        let forward_arrow = find_seq_outside_quotes(text, 0, "->");
+        let reverse_arrow = find_seq_outside_quotes(text, 0, "<-");
+        let (source, target, relation, arrow_col) = if let Some(arrow) = forward_arrow {
             let before = text.get(..arrow).unwrap_or("").trim();
             let target = unquote(text.get(arrow + 2..).unwrap_or("").trim());
             let (source, relation) = if let Some((s, r)) = before.split_once(" - ") {
@@ -1152,10 +1232,33 @@ fn parse_requirement(
                     "requirement relation requires 'source - type -> target'",
                 ));
             };
-            if source.is_empty() || target.is_empty() || relation.is_empty() {
+            (source, target, relation, arrow)
+        } else if let Some(arrow) = reverse_arrow {
+            let left = unquote(text.get(..arrow).unwrap_or("").trim());
+            let rest = text.get(arrow + 2..).unwrap_or("").trim();
+            let (relation, source) = if let Some((r, s)) = rest.rsplit_once(" - ") {
+                (
+                    r.trim().trim_matches('-').trim().to_string(),
+                    unquote(s.trim()),
+                )
+            } else if let Some((r, s)) = rest.rsplit_once('-') {
+                (r.trim().to_string(), unquote(s.trim()))
+            } else {
                 return Err(line_error(
                     ln,
                     arrow,
+                    "requirement relation requires 'target <- type - source'",
+                ));
+            };
+            (source, left, relation, arrow)
+        } else {
+            (String::new(), String::new(), String::new(), 0)
+        };
+        if !relation.is_empty() || !source.is_empty() || !target.is_empty() {
+            if source.is_empty() || target.is_empty() || relation.is_empty() {
+                return Err(line_error(
+                    ln,
+                    arrow_col,
                     "requirement relation requires source, type and target",
                 ));
             }
@@ -1209,6 +1312,9 @@ fn is_c4_boundary_keyword(kw: &str) -> bool {
         || kw.eq_ignore_ascii_case("Enterprise_Boundary")
         || kw.eq_ignore_ascii_case("System_Boundary")
         || kw.eq_ignore_ascii_case("Container_Boundary")
+        || kw.eq_ignore_ascii_case("Deployment_Node")
+        || kw.eq_ignore_ascii_case("Deployment_Node_Lite")
+        || kw.ends_with("_Node")
 }
 
 fn c4_element_kind(kw: &str) -> &'static str {
@@ -1658,7 +1764,12 @@ fn parse_quadrant(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
             quadrants.insert("quadrant-4".to_string(), unquote(rest.trim()));
             continue;
         }
-        if strip_keyword(text, "accTitle").is_some() || strip_keyword(text, "accDescr").is_some() {
+        if strip_keyword(text, "accTitle").is_some()
+            || strip_keyword(text, "accDescr").is_some()
+            || strip_keyword(text, "classDef").is_some()
+            || strip_keyword(text, "class").is_some()
+            || strip_keyword(text, "style").is_some()
+        {
             add_directive_line(diagram, ln);
             continue;
         }
@@ -1669,7 +1780,12 @@ fn parse_quadrant(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                 format!("unrecognized quadrantChart statement '{}'", text),
             ));
         };
-        let label = unquote(text.get(..colon).unwrap_or("").trim());
+        let raw_label = text.get(..colon).unwrap_or("").trim();
+        let label_part = raw_label
+            .split_once(":::")
+            .map(|(l, _)| l)
+            .unwrap_or(raw_label);
+        let label = unquote(label_part.trim());
         let rest = text.get(colon + 1..).unwrap_or("").trim();
         let Some((open, close)) = find_last_unclosed(rest, '[', ']') else {
             return Err(line_error(ln, colon + 1, "quadrant point requires [x, y]"));
@@ -2007,8 +2123,14 @@ fn parse_block(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), 
             continue;
         }
         if let Some(rest) = strip_keyword(text, "block") {
-            let rest = rest.trim();
-            let id = rest.strip_prefix(':').unwrap_or(rest).trim().to_string();
+            let rest = rest.trim().trim_start_matches(':');
+            let (id_raw, span) = match rest.rsplit_once(':') {
+                Some((head, tail)) if parse_i64_token(tail.trim()).is_some() => {
+                    (head.trim(), parse_i64_token(tail.trim()))
+                }
+                _ => (rest.trim(), None),
+            };
+            let id = id_raw.to_string();
             let key = if id.is_empty() {
                 let key = format!("block-{block_counter}");
                 block_counter += 1;
@@ -2025,6 +2147,13 @@ fn parse_block(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), 
                 ln.no,
                 ln.col,
             );
+            if let Some(span) = span
+                && let Some(cluster) = diagram.cluster_mut(&key)
+            {
+                cluster
+                    .body
+                    .insert("mermaid_block_span".to_string(), Attr::int(span));
+            }
             block_stack.push(key);
             continue;
         }
@@ -2080,7 +2209,35 @@ fn parse_block(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), 
                         node.body
                             .insert("mermaid_block".to_string(), Attr::str(cluster.clone()));
                     }
-                    pos = next;
+                    let mut after = next;
+                    while trimmed
+                        .as_bytes()
+                        .get(after)
+                        .is_some_and(|b| b.is_ascii_whitespace())
+                    {
+                        after += 1;
+                    }
+                    if trimmed.as_bytes().get(after) == Some(&b':') {
+                        let mut d = after + 1;
+                        while trimmed
+                            .as_bytes()
+                            .get(d)
+                            .is_some_and(|b| b.is_ascii_digit())
+                        {
+                            d += 1;
+                        }
+                        if d > after + 1
+                            && let Some(span) =
+                                parse_i64_token(trimmed.get(after + 1..d).unwrap_or(""))
+                        {
+                            if let Some(node) = diagram.node_mut(&decl.id) {
+                                node.body
+                                    .insert("mermaid_block_span".to_string(), Attr::int(span));
+                            }
+                            after = d;
+                        }
+                    }
+                    pos = after;
                 }
             }
         }
@@ -2167,14 +2324,19 @@ fn parse_packet(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(),
         };
         let range = text.get(..colon).unwrap_or("").trim();
         let label = unquote(text.get(colon + 1..).unwrap_or("").trim());
-        let Some(dash) = range.find('-') else {
-            return Err(line_error(ln, 0, "packet field range requires start-end"));
-        };
-        let start_raw = range.get(..dash).unwrap_or("").trim();
-        let end_raw = range.get(dash + 1..).unwrap_or("").trim();
-        let (Some(start), Some(end)) = (parse_i64_token(start_raw), parse_i64_token(end_raw))
-        else {
-            return Err(line_error(ln, 0, "packet field range must be integers"));
+        let (start, end) = if let Some(dash) = range.find('-') {
+            let start_raw = range.get(..dash).unwrap_or("").trim();
+            let end_raw = range.get(dash + 1..).unwrap_or("").trim();
+            let (Some(start), Some(end)) = (parse_i64_token(start_raw), parse_i64_token(end_raw))
+            else {
+                return Err(line_error(ln, 0, "packet field range must be integers"));
+            };
+            (start, end)
+        } else {
+            let Some(bit) = parse_i64_token(range) else {
+                return Err(line_error(ln, 0, "packet field range must be integers"));
+            };
+            (bit, bit)
         };
         if start < 0 || end < start {
             return Err(line_error(ln, 0, "packet field range must be start <= end"));
@@ -2561,7 +2723,47 @@ fn parse_architecture(
 // radar-beta
 // ---------------------------------------------------------------------------
 
+fn merge_radar_braces(lines: &[PrepLine]) -> Vec<PrepLine> {
+    let mut out: Vec<PrepLine> = Vec::new();
+    let mut depth = 0i32;
+    for ln in lines {
+        if let Some(prev) = out.last_mut()
+            && depth > 0
+        {
+            prev.text.push(' ');
+            prev.text.push_str(&ln.text);
+        } else {
+            out.push(ln.clone());
+        }
+        let mut in_quote: Option<char> = None;
+        let mut escape = false;
+        for ch in ln.text.chars() {
+            if escape {
+                escape = false;
+                continue;
+            }
+            if let Some(q) = in_quote {
+                if q == '"' && ch == 92 as char {
+                    escape = true;
+                } else if ch == q {
+                    in_quote = None;
+                }
+                continue;
+            }
+            match ch {
+                '"' | '\'' => in_quote = Some(ch),
+                '{' => depth += 1,
+                '}' => depth = (depth - 1).max(0),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 fn parse_radar(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), FrontendError> {
+    let lines = merge_radar_braces(lines);
+    let lines = &lines[..];
     let mut title = diagram.title.clone();
     let mut axes: Vec<Attr> = Vec::new();
     let mut categories: Vec<Attr> = Vec::new();
@@ -2645,16 +2847,21 @@ fn parse_radar(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), 
             };
             let mut values = Vec::new();
             for raw in value_parts {
+                let raw = raw.trim();
                 if raw.is_empty() {
                     continue;
                 }
-                let Some(v) = parse_f64_token(raw) else {
-                    return Err(line_error(
-                        ln,
-                        0,
-                        format!("invalid radar curve value '{raw}'"),
-                    ));
+                let numeric = if let Some((_, rhs)) = raw.rsplit_once(':') {
+                    rhs.trim()
+                } else {
+                    let last = raw.split_whitespace().last().unwrap_or(raw);
+                    if last != raw || parse_f64_token(raw).is_some() {
+                        last
+                    } else {
+                        raw
+                    }
                 };
+                let v = parse_f64_token(numeric).unwrap_or(0.0);
                 values.push(Attr::float(v));
             }
             series.push(dict_from([
@@ -2742,23 +2949,51 @@ fn parse_treemap(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<()
             }
             continue;
         }
-        if strip_keyword(text, "accTitle").is_some() || strip_keyword(text, "accDescr").is_some() {
-            add_directive_line(diagram, ln);
+        if strip_keyword(text, "accTitle").is_some()
+            || strip_keyword(text, "accDescr").is_some()
+            || strip_keyword(text, "classDef").is_some()
+            || strip_keyword(text, "class").is_some()
+            || strip_keyword(text, "style").is_some()
+        {
+            apply_directive(diagram, ln);
             continue;
         }
-        let (label, value) = if let Some(colon) = find_char_outside_quotes(text, 0, ':') {
-            let label = unquote(text.get(..colon).unwrap_or("").trim());
+        let split_class = |raw: &str| -> (String, Option<String>) {
+            match raw.split_once(":::") {
+                Some((head, cls)) => (head.trim().to_string(), Some(cls.trim().to_string())),
+                None => (raw.trim().to_string(), None),
+            }
+        };
+        let mut value_colon: Option<usize> = None;
+        let mut search = 0usize;
+        while let Some(idx) = find_char_outside_quotes(text, search, ':') {
+            let prev_colon = idx > 0 && text.as_bytes().get(idx - 1) == Some(&b':');
+            let next_colon = text.as_bytes().get(idx + 1) == Some(&b':');
+            let is_class_marker = prev_colon || next_colon;
+            if is_class_marker {
+                search = idx + 1;
+                continue;
+            }
+            value_colon = Some(idx);
+            break;
+        }
+        let (label, value, classes) = if let Some(colon) = value_colon {
+            let (label_raw, label_cls) = split_class(text.get(..colon).unwrap_or("").trim());
+            let label = unquote(&label_raw);
             let raw_val = text.get(colon + 1..).unwrap_or("").trim();
-            let Some(value) = parse_f64_token(raw_val) else {
+            let (value_raw, value_cls) = split_class(raw_val);
+            let Some(value) = parse_f64_token(&value_raw) else {
                 return Err(line_error(
                     ln,
                     colon + 1,
                     format!("invalid treemap value '{raw_val}': expected finite number"),
                 ));
             };
-            (label, Some(value))
+            let cls = value_cls.or(label_cls);
+            (label, Some(value), cls)
         } else {
-            (unquote(text), None)
+            let (label_raw, label_cls) = split_class(text);
+            (unquote(&label_raw), None, label_cls)
         };
         if label.is_empty() {
             return Err(line_error(ln, 0, "treemap item requires a label"));
@@ -2775,6 +3010,9 @@ fn parse_treemap(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<()
         map.insert("depth".to_string(), Attr::int(stack.len() as i64));
         if let Some(parent) = &parent {
             map.insert("parent".to_string(), Attr::str(parent.clone()));
+        }
+        if let Some(cls) = classes {
+            map.insert("class".to_string(), Attr::str(cls));
         }
         if let Some(value) = value {
             map.insert("value".to_string(), Attr::float(value));
@@ -2830,6 +3068,8 @@ fn parse_number_list(raw: &str) -> Option<Vec<f64>> {
     Some(out)
 }
 
+fn chart_x_range(_series: &mut Vec<Attr>, _raw: &str) {}
+
 fn parse_xychart(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), FrontendError> {
     let mut title = diagram.title.clone();
     let mut categories: Vec<Attr> = Vec::new();
@@ -2848,22 +3088,34 @@ fn parse_xychart(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<()
         }
         if let Some(rest) = strip_keyword(text, "x-axis") {
             let rest = rest.trim();
-            let Some(open) = find_char_outside_quotes(rest, 0, '[') else {
-                return Err(line_error(ln, 0, "x-axis requires [categories]"));
-            };
-            let close = find_char_outside_quotes(rest, open + 1, ']')
-                .ok_or_else(|| line_error(ln, open, "unterminated x-axis category list"))?;
-            let prefix = rest.get(..open).unwrap_or("").trim();
-            if !prefix.is_empty() {
-                x_label = Some(unquote(prefix));
+            if let Some(open) = find_char_outside_quotes(rest, 0, '[') {
+                let close = find_char_outside_quotes(rest, open + 1, ']')
+                    .ok_or_else(|| line_error(ln, open, "unterminated x-axis category list"))?;
+                let prefix = rest.get(..open).unwrap_or("").trim();
+                if !prefix.is_empty() {
+                    x_label = Some(unquote(prefix));
+                }
+                let inner = rest.get(open + 1..close).unwrap_or("");
+                categories = inner
+                    .split(',')
+                    .map(|s| unquote(s.trim()))
+                    .filter(|s| !s.is_empty())
+                    .map(Attr::str)
+                    .collect();
+            } else if let Some(arrow) = find_seq_outside_quotes(rest, 0, "-->") {
+                let prefix = rest.get(..arrow).unwrap_or("").trim();
+                if !prefix.is_empty() {
+                    x_label = Some(unquote(prefix));
+                }
+                chart_x_range(&mut series, rest);
+            } else {
+                categories = rest
+                    .split(',')
+                    .map(|s| unquote(s.trim()))
+                    .filter(|s| !s.is_empty())
+                    .map(Attr::str)
+                    .collect();
             }
-            let inner = rest.get(open + 1..close).unwrap_or("");
-            categories = inner
-                .split(',')
-                .map(|s| unquote(s.trim()))
-                .filter(|s| !s.is_empty())
-                .map(Attr::str)
-                .collect();
             continue;
         }
         if let Some(rest) = strip_keyword(text, "y-axis") {
@@ -2902,11 +3154,24 @@ fn parse_xychart(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<()
             continue;
         }
         if let Some(rest) = strip_keyword(text, "bar") {
-            let Some(values) = parse_number_list(rest) else {
+            let rest = rest.trim();
+            let (name_raw, list_raw) = match find_char_outside_quotes(rest, 0, '[') {
+                Some(open) => (
+                    rest.get(..open).unwrap_or("").trim(),
+                    rest.get(open..).unwrap_or(""),
+                ),
+                None => ("", rest),
+            };
+            let Some(values) = parse_number_list(list_raw) else {
                 return Err(line_error(ln, 0, "invalid xychart bar values"));
             };
+            let name = if name_raw.is_empty() {
+                "bar".to_string()
+            } else {
+                unquote(name_raw)
+            };
             series.push(dict_from([
-                ("name", Attr::str("bar")),
+                ("name", Attr::str(name)),
                 ("type", Attr::str("bar")),
                 (
                     "values",
@@ -2916,11 +3181,24 @@ fn parse_xychart(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<()
             continue;
         }
         if let Some(rest) = strip_keyword(text, "line") {
-            let Some(values) = parse_number_list(rest) else {
+            let rest = rest.trim();
+            let (name_raw, list_raw) = match find_char_outside_quotes(rest, 0, '[') {
+                Some(open) => (
+                    rest.get(..open).unwrap_or("").trim(),
+                    rest.get(open..).unwrap_or(""),
+                ),
+                None => ("", rest),
+            };
+            let Some(values) = parse_number_list(list_raw) else {
                 return Err(line_error(ln, 0, "invalid xychart line values"));
             };
+            let name = if name_raw.is_empty() {
+                "line".to_string()
+            } else {
+                unquote(name_raw)
+            };
             series.push(dict_from([
-                ("name", Attr::str("line")),
+                ("name", Attr::str(name)),
                 ("type", Attr::str("line")),
                 (
                     "values",
@@ -2968,4 +3246,549 @@ fn parse_xychart(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<()
         diagram.header_col,
     );
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// venn-beta / ishikawa-beta / wardley-beta
+// ---------------------------------------------------------------------------
+
+fn split_venn_atom(raw: &str) -> (String, Option<String>, Option<f64>) {
+    let mut head = String::new();
+    let mut label = None;
+    let mut value = None;
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut bracket_depth = 0usize;
+    let mut bracket_start = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => quote = Some(b),
+            b'[' => {
+                if bracket_depth == 0 {
+                    bracket_start = Some(i);
+                }
+                bracket_depth += 1;
+            }
+            b']' => {
+                bracket_depth = bracket_depth.saturating_sub(1);
+                if bracket_depth == 0
+                    && let Some(start) = bracket_start.take()
+                {
+                    label = Some(unquote(trimmed.get(start + 1..i).unwrap_or("")));
+                }
+            }
+            b':' if bracket_depth == 0 => {
+                let rest = trimmed.get(i + 1..).unwrap_or("").trim();
+                value = parse_f64_token(rest);
+                head = trimmed.get(..i).unwrap_or("").trim().to_string();
+                return (unquote(&head), label, value);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if head.is_empty() {
+        // Remove bracket suffix from the atom name.
+        if let Some(start) = trimmed.find('[') {
+            head = trimmed.get(..start).unwrap_or("").trim().to_string();
+        } else {
+            head = trimmed.to_string();
+        }
+    }
+    (unquote(&head), label, value)
+}
+
+fn parse_venn(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), FrontendError> {
+    let mut title = diagram.title.clone();
+    let mut sets: Vec<Attr> = Vec::new();
+    let mut unions: Vec<Attr> = Vec::new();
+    let mut details: Vec<Attr> = Vec::new();
+    let mut styles: Vec<Attr> = Vec::new();
+    let mut current_owner: Option<String> = None;
+    let mut detail_count = 0usize;
+    let (first_line, first_col) = lines
+        .first()
+        .map(|l| (l.no, l.col))
+        .unwrap_or((diagram.header_line, diagram.header_col));
+    for ln in lines {
+        let text = ln.text.as_str();
+        if let Some(rest) = strip_keyword(text, "title") {
+            if !rest.trim().is_empty() {
+                title = Some(unquote(rest.trim()));
+            }
+            continue;
+        }
+        if strip_keyword(text, "accTitle").is_some()
+            || strip_keyword(text, "accDescr").is_some()
+            || strip_keyword(text, "config").is_some()
+            || strip_keyword(text, "theme").is_some()
+        {
+            add_directive_line(diagram, ln);
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "set") {
+            let (name, label, value) = split_venn_atom(rest);
+            if name.is_empty() {
+                return Err(line_error(ln, 0, "venn set requires a name"));
+            }
+            diagram.add_or_update_node(
+                &format!("venn:set:{name}"),
+                Some(label.clone().unwrap_or_else(|| name.clone())),
+                Some("circle".to_string()),
+                Some("set"),
+                None,
+                ln.no,
+                ln.col,
+            );
+            let mut map = BTreeMap::new();
+            map.insert("name".to_string(), Attr::str(name.clone()));
+            if let Some(label) = label {
+                map.insert("label".to_string(), Attr::str(label));
+            }
+            if let Some(value) = value {
+                map.insert("value".to_string(), Attr::float(value));
+            }
+            sets.push(Attr::Dict(map));
+            current_owner = Some(format!("venn:set:{name}"));
+            continue;
+        }
+        if strip_keyword(text, "union").is_some() || strip_keyword(text, "intersection").is_some() {
+            let is_union = strip_keyword(text, "union").is_some();
+            let rest = if is_union {
+                strip_keyword(text, "union").unwrap_or("")
+            } else {
+                strip_keyword(text, "intersection").unwrap_or("")
+            };
+            let mut before = rest.trim().to_string();
+            let mut label = None;
+            if let Some(colon) = find_char_outside_quotes(&before, 0, ':') {
+                before = before.get(..colon).unwrap_or("").trim().to_string();
+            }
+            if let Some(open) = before.find('[')
+                && let Some(close) = before.rfind(']')
+            {
+                label = Some(unquote(before.get(open + 1..close).unwrap_or("")));
+                before = format!(
+                    "{}{}",
+                    before.get(..open).unwrap_or("").trim_end(),
+                    before.get(close + 1..).unwrap_or("")
+                );
+            }
+            let names: Vec<String> = before
+                .split(',')
+                .map(|s| unquote(s.trim()))
+                .filter(|s| !s.is_empty())
+                .collect();
+            if names.is_empty() {
+                return Err(line_error(ln, 0, "venn union requires at least one set"));
+            }
+            let key = format!(
+                "venn:{}:{}",
+                if is_union { "union" } else { "intersection" },
+                names.join("+")
+            );
+            let display = label.clone().unwrap_or_else(|| names.join(" + "));
+            diagram.add_or_update_node(
+                &key,
+                Some(display),
+                Some("circle".to_string()),
+                Some(if is_union { "union" } else { "intersection" }),
+                None,
+                ln.no,
+                ln.col,
+            );
+            let mut map = BTreeMap::new();
+            map.insert(
+                "sets".to_string(),
+                Attr::Array(names.iter().cloned().map(Attr::str).collect()),
+            );
+            if let Some(label) = label {
+                map.insert("label".to_string(), Attr::str(label));
+            }
+            unions.push(Attr::Dict(map));
+            current_owner = Some(key);
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "text") {
+            let raw = rest.trim();
+            let (id, label) = if let Some(open) = raw.find('[')
+                && let Some(close) = raw.rfind(']')
+            {
+                (
+                    unquote(raw.get(..open).unwrap_or("").trim()),
+                    unquote(raw.get(open + 1..close).unwrap_or("").trim()),
+                )
+            } else {
+                (format!("text{detail_count}"), unquote(raw))
+            };
+            detail_count += 1;
+            let parent = current_owner
+                .clone()
+                .unwrap_or_else(|| "venn:root".to_string());
+            diagram.add_or_update_node(
+                &format!("venn:detail:{parent}:{id}:{detail_count}"),
+                Some(label.clone()),
+                Some("note".to_string()),
+                Some("detail"),
+                None,
+                ln.no,
+                ln.col,
+            );
+            let mut map = BTreeMap::new();
+            map.insert("owner".to_string(), Attr::str(parent));
+            map.insert("text".to_string(), Attr::str(label));
+            details.push(Attr::Dict(map));
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "style") {
+            let mut map = BTreeMap::new();
+            map.insert("raw".to_string(), Attr::str(rest.trim()));
+            styles.push(Attr::Dict(map));
+            continue;
+        }
+        return Err(line_error(
+            ln,
+            0,
+            format!("unrecognized venn statement '{text}'"),
+        ));
+    }
+    let mut payload = chart_base("venn");
+    payload.insert("sets".to_string(), Attr::Array(sets));
+    payload.insert("unions".to_string(), Attr::Array(unions));
+    payload.insert("details".to_string(), Attr::Array(details));
+    payload.insert("styles".to_string(), Attr::Array(styles));
+    push_chart(diagram, "venn", payload, title, first_line, first_col);
+    Ok(())
+}
+
+fn parse_ishikawa(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), FrontendError> {
+    let mut title = diagram.title.clone();
+    let mut entries = Vec::new();
+    for ln in lines {
+        let text = ln.text.as_str();
+        if let Some(rest) = strip_keyword(text, "title") {
+            if !rest.trim().is_empty() {
+                title = Some(unquote(rest.trim()));
+            }
+            continue;
+        }
+        if strip_keyword(text, "accTitle").is_some() || strip_keyword(text, "accDescr").is_some() {
+            add_directive_line(diagram, ln);
+            continue;
+        }
+        entries.push((ln.no, ln.col, ln.indent, text.to_string()));
+    }
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut stack: Vec<(usize, String)> = Vec::new();
+    let (root_no, root_col, _, root_label) = entries[0].clone();
+    let root_key = "ishikawa:0".to_string();
+    diagram.add_or_update_node(
+        &root_key,
+        Some(unquote(&root_label)),
+        None,
+        Some("problem"),
+        None,
+        root_no,
+        root_col,
+    );
+    let mut nodes_payload = vec![dict_from([
+        ("id", Attr::str(root_key.clone())),
+        ("label", Attr::str(unquote(&root_label))),
+        ("depth", Attr::int(0)),
+    ])];
+    let mut edges_payload = Vec::new();
+    for (idx, (no, col, indent, raw)) in entries.iter().enumerate().skip(1) {
+        let indent = *indent;
+        while stack.len() > 1 && indent <= stack.last().map(|(i, _)| *i).unwrap_or(0) {
+            stack.pop();
+        }
+        let parent = stack
+            .last()
+            .map(|(_, key)| key.clone())
+            .unwrap_or_else(|| root_key.clone());
+        let key = format!("ishikawa:{idx}");
+        let label = unquote(raw);
+        diagram.add_or_update_node(
+            &key,
+            Some(label.clone()),
+            None,
+            Some("cause"),
+            None,
+            *no,
+            *col,
+        );
+        let mut edge = EdgeSpec::new(parent.clone(), key.clone(), *no, *col);
+        edge.edge_kind = "directed".to_string();
+        edge.relation_kind = "association".to_string();
+        diagram.edges.push(edge);
+        stack.push((indent, key.clone()));
+        nodes_payload.push(dict_from([
+            ("id", Attr::str(key.clone())),
+            ("label", Attr::str(label)),
+            ("depth", Attr::int(stack.len() as i64)),
+        ]));
+        edges_payload.push(dict_from([
+            ("from", Attr::str(parent)),
+            ("to", Attr::str(key)),
+        ]));
+    }
+    let mut payload = chart_base("ishikawa");
+    payload.insert("nodes".to_string(), Attr::Array(nodes_payload));
+    payload.insert("edges".to_string(), Attr::Array(edges_payload));
+    push_chart(diagram, "ishikawa", payload, title, root_no, root_col);
+    Ok(())
+}
+
+fn wardley_sanitize_key(name: &str) -> String {
+    format!("wardley:{}", name.trim())
+}
+
+fn wardley_parse_node_line(diagram: &mut SemanticDiagram, ln: &PrepLine, rest: &str, kind: &str) {
+    let raw = rest.trim();
+    let mut name = raw;
+    if let Some(pos) = find_char_outside_quotes(raw, 0, '[') {
+        name = raw.get(..pos).unwrap_or(raw).trim();
+    }
+    if name.is_empty() {
+        name = raw;
+    }
+    let name = unquote(name);
+    let key = wardley_sanitize_key(&name);
+    diagram.add_or_update_node(&key, Some(name), None, Some(kind), None, ln.no, ln.col);
+    if let Some(node) = diagram.node_mut(&key) {
+        node.body
+            .insert("wardley_position".to_string(), Attr::str(raw.to_string()));
+    }
+}
+
+fn wardley_find_arrow(text: &str) -> Option<(usize, usize, String)> {
+    let bytes = text.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if b == b'+' && i + 1 < bytes.len() {
+            let rest = &text[i + 1..];
+            if rest.starts_with('>') {
+                return Some((i, i + 2, String::new()));
+            }
+            if rest.starts_with("<>") {
+                return Some((i, i + 3, String::new()));
+            }
+            if rest.starts_with('<') {
+                return Some((i, i + 2, String::new()));
+            }
+            if rest.starts_with('\'') {
+                if let Some(close_rel) = rest.get(1..).and_then(|r| r.find('\'')) {
+                    let close_abs = i + 1 + 1 + close_rel;
+                    if bytes.get(close_abs + 1) == Some(&b'>') {
+                        let label = text.get(i + 2..close_abs).unwrap_or("").to_string();
+                        return Some((i, close_abs + 2, label));
+                    }
+                }
+            }
+            if rest.starts_with('>') {
+                return Some((i, i + 2, String::new()));
+            }
+        }
+        if b == b'-' && i + 1 < bytes.len() && bytes[i + 1] == b'>' {
+            return Some((i, i + 2, String::new()));
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_wardley(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), FrontendError> {
+    let mut title = diagram.title.clone();
+    let mut nodes_meta: Vec<Attr> = Vec::new();
+    let mut links: Vec<Attr> = Vec::new();
+    let mut statements: Vec<Attr> = Vec::new();
+    let mut pipeline_stack: Vec<String> = Vec::new();
+    let (first_line, first_col) = lines
+        .first()
+        .map(|l| (l.no, l.col))
+        .unwrap_or((diagram.header_line, diagram.header_col));
+    for ln in lines {
+        let text = ln.text.as_str();
+        if let Some(rest) = strip_keyword(text, "title") {
+            if !rest.trim().is_empty() {
+                title = Some(unquote(rest.trim()));
+            }
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "size") {
+            nodes_meta.push(dict_from([
+                ("kind", Attr::str("size")),
+                ("value", Attr::str(rest.trim())),
+            ]));
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "anchor") {
+            wardley_parse_node_line(diagram, ln, rest, "anchor");
+            nodes_meta.push(dict_from([
+                ("kind", Attr::str("anchor")),
+                ("value", Attr::str(rest.trim())),
+            ]));
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "component") {
+            wardley_parse_node_line(diagram, ln, rest, "component");
+            nodes_meta.push(dict_from([
+                ("kind", Attr::str("component")),
+                ("value", Attr::str(rest.trim())),
+            ]));
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "pipeline") {
+            let name = rest.trim().trim_end_matches('{').trim().to_string();
+            let label = if name.is_empty() {
+                "pipeline".to_string()
+            } else {
+                name.clone()
+            };
+            let key = format!("wardley:pipeline:{}", pipeline_stack.len());
+            if !label.is_empty() {
+                diagram.add_or_update_node(
+                    &key,
+                    Some(label.clone()),
+                    Some("rectangle".to_string()),
+                    Some("pipeline"),
+                    None,
+                    ln.no,
+                    ln.col,
+                );
+            }
+            pipeline_stack.push(key);
+            statements.push(dict_from([
+                ("kind", Attr::str("pipeline")),
+                ("value", Attr::str(rest.trim())),
+            ]));
+            continue;
+        }
+        if text == "}" {
+            pipeline_stack.pop();
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "evolve") {
+            statements.push(dict_from([
+                ("kind", Attr::str("evolve")),
+                ("value", Attr::str(rest.trim())),
+            ]));
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "evolution") {
+            statements.push(dict_from([
+                ("kind", Attr::str("evolution")),
+                ("value", Attr::str(rest.trim())),
+            ]));
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "note") {
+            statements.push(dict_from([
+                ("kind", Attr::str("note")),
+                ("value", Attr::str(rest.trim())),
+            ]));
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "annotation") {
+            statements.push(dict_from([
+                ("kind", Attr::str("annotation")),
+                ("value", Attr::str(rest.trim())),
+            ]));
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "annotations") {
+            statements.push(dict_from([
+                ("kind", Attr::str("annotations")),
+                ("value", Attr::str(rest.trim())),
+            ]));
+            continue;
+        }
+        if let Some(rest) = strip_keyword(text, "deaccelerator") {
+            statement_push(&mut statements, "deaccelerator", rest);
+            continue;
+        }
+        if let Some((start, end, label)) = wardley_find_arrow(text) {
+            let left = unquote(text.get(..start).unwrap_or("").trim());
+            let mut right = text.get(end..).unwrap_or("").trim();
+            if let Some(semi) = right.find(';') {
+                right = right.get(..semi).unwrap_or("").trim();
+            }
+            let right = unquote(right);
+            if left.is_empty() || right.is_empty() {
+                return Err(line_error(ln, 0, "wardley link requires two endpoints"));
+            }
+            let left_key = wardley_sanitize_key(&left);
+            let right_key = wardley_sanitize_key(&right);
+            diagram.ensure_node(&left_key, ln.no, ln.col);
+            diagram.ensure_node(&right_key, ln.no, ln.col);
+            let mut edge = EdgeSpec::new(left_key.clone(), right_key.clone(), ln.no, ln.col);
+            edge.edge_kind = "directed".to_string();
+            edge.relation_kind = "association".to_string();
+            if !label.is_empty() {
+                edge.label = Some(label.clone());
+            }
+            diagram.edges.push(edge);
+            links.push(dict_from([
+                ("from", Attr::str(left)),
+                ("to", Attr::str(right)),
+            ]));
+            continue;
+        }
+        if strip_keyword(text, "accTitle").is_some() || strip_keyword(text, "accDescr").is_some() {
+            add_directive_line(diagram, ln);
+            continue;
+        }
+        return Err(line_error(
+            ln,
+            0,
+            format!("unrecognized wardley statement '{text}'"),
+        ));
+    }
+    let mut payload = chart_base("wardley");
+    payload.insert("nodes".to_string(), Attr::Array(nodes_meta));
+    payload.insert("links".to_string(), Attr::Array(links));
+    payload.insert("statements".to_string(), Attr::Array(statements));
+    push_chart(diagram, "wardley", payload, title, first_line, first_col);
+    Ok(())
+}
+
+fn statement_push(statements: &mut Vec<Attr>, kind: &str, value: &str) {
+    statements.push(dict_from([
+        ("kind", Attr::str(kind)),
+        ("value", Attr::str(value.trim())),
+    ]));
 }

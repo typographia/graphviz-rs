@@ -1004,7 +1004,7 @@ fn extended_kinds_semantic_details() {
 fn generated_header_parser_drives_classification_and_preserves_rest() {
     use graphviz::mermaid_syntax::{header_keywords, parse_header};
 
-    assert_eq!(header_keywords().len(), 31);
+    assert_eq!(header_keywords().len(), 35);
     let module = parse("  FLOWCHART LR\n  A --> B\n");
     let ops = all_ops(&module);
     let payload = extension_payload(&ops);
@@ -1030,4 +1030,27 @@ fn generated_header_parser_drives_classification_and_preserves_rest() {
     let err = parse_header("flowchartX TD").expect_err("mutated header fails generated parser");
     assert_eq!(err.column, 1);
     assert!(!err.expected.is_empty());
+}
+
+#[test]
+fn extended_headers_multiline_quotes_and_diagrams_parse() {
+    for src in [
+        "venn-beta\n  title Skills\n  set Frontend[\"Frontend\"]\n    text \"React\"\n  set Backend\n  union Frontend, Backend[\"Fullstack\"]\n  style Frontend fill:#ff6b6b\n",
+        "ishikawa-beta\n  Problem\n    Cause\n      Subcause\n",
+        "wardley-beta\ntitle Map\ncomponent Cup of Tea [0.79, 0.61] label [19, -4]\nCup of Tea -> Cup\nevolve Cup 0.6\nnote \"note\" [0.2, 0.3]\n",
+        "classDiagram\n  note \"line one\nline two\"\n  class `Du\nck` {\n    +String beak\n  }\n",
+        "flowchart LR\n  a[\"multi\nline\"] -.retry lane.-> b\n",
+        "block-beta\n  columns 2\n  A[\"One\"]:2 B[\"Two\"]\n  C<[\"Arrow\"]>(right)\n",
+        "erDiagram\n  CUSTOMER ||--o{ 1 : places\n  c[CUSTOMER]\n  EMPLOYEE { bool officer }\n",
+        "radar-beta\n  axis A, B\n  curve C1 {A 1, B: 2, zz}\n",
+        "xychart-beta\n  x-axis 0 --> 2\n  bar \"S\" [1, 0, 1]\n",
+        "treemap-beta\n  \"Root\"\n    \"A\": 30:::red\n",
+    ] {
+        let module =
+            parse_mermaid_to_module(src).unwrap_or_else(|e| panic!("parse failed for {src}: {e}"));
+        assert!(matches!(
+            module.ops.first().map(|o| o.name.as_str()),
+            Some("diagram.document")
+        ));
+    }
 }

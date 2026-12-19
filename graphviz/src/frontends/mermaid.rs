@@ -73,6 +73,11 @@ impl TextFrontend for MermaidFrontend {
             ));
         };
         let mut diagram = SemanticDiagram::new(kind, header.no, header.col, rest.clone());
+        if let Some(name) = frontmatter_value(&raw_body, "mainBranchName") {
+            diagram
+                .metadata
+                .insert("mainBranchName".to_string(), Attr::str(name));
+        }
         if kind == MermaidKind::Flowchart {
             let first = rest.split_whitespace().next().unwrap_or("");
             if matches!(
@@ -106,7 +111,11 @@ impl TextFrontend for MermaidFrontend {
             | MermaidKind::Architecture
             | MermaidKind::Radar
             | MermaidKind::Treemap
-            | MermaidKind::XYChart => extra_kinds::parse_extra(&mut diagram, body)?,
+            | MermaidKind::XYChart
+            | MermaidKind::Venn
+            | MermaidKind::Ishikawa
+            | MermaidKind::Wardley
+            | MermaidKind::Info => extra_kinds::parse_extra(&mut diagram, body)?,
         }
         let module = encode_diagram(&diagram, &raw_body)?;
         verify_module(&module).map_err(|errors| {
@@ -163,6 +172,10 @@ pub(crate) enum MermaidKind {
     Radar,
     Treemap,
     XYChart,
+    Venn,
+    Ishikawa,
+    Wardley,
+    Info,
 }
 
 impl MermaidKind {
@@ -191,6 +204,10 @@ impl MermaidKind {
             MermaidKind::Radar => "radar-beta",
             MermaidKind::Treemap => "treemap-beta",
             MermaidKind::XYChart => "xychart-beta",
+            MermaidKind::Venn => "venn-beta",
+            MermaidKind::Ishikawa => "ishikawa-beta",
+            MermaidKind::Wardley => "wardley-beta",
+            MermaidKind::Info => "info",
         }
     }
 
@@ -219,6 +236,10 @@ impl MermaidKind {
             MermaidKind::Radar => "radar",
             MermaidKind::Treemap => "treemap",
             MermaidKind::XYChart => "xychart",
+            MermaidKind::Venn => "venn",
+            MermaidKind::Ishikawa => "ishikawa",
+            MermaidKind::Wardley => "wardley",
+            MermaidKind::Info => "info",
         }
     }
 
@@ -519,7 +540,7 @@ pub(crate) fn sub_error(
 
 pub(crate) fn starts_quote(bytes: &[u8], i: usize) -> Option<u8> {
     let b = bytes.get(i).copied()?;
-    if b == b'"' {
+    if b == b'"' || b == b'`' {
         return Some(b);
     }
     if b == b'\'' && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
@@ -675,9 +696,20 @@ fn prepare_lines(source: &str) -> Result<(Vec<PrepLine>, String), FrontendError>
     let mut lines = Vec::new();
     let mut in_frontmatter = false;
     let mut frontmatter_start: Option<(u32, u32)> = None;
+    let mut in_directive = false;
     let mut seen_code = false;
     for (no, raw) in &body_lines {
         let trimmed_raw = raw.trim();
+        if in_directive {
+            if trimmed_raw.contains("}%%") {
+                in_directive = false;
+            }
+            continue;
+        }
+        if trimmed_raw.starts_with("%%{") && !trimmed_raw.contains("}%%") {
+            in_directive = true;
+            continue;
+        }
         if in_frontmatter {
             if trimmed_raw == "---" {
                 in_frontmatter = false;
@@ -709,7 +741,82 @@ fn prepare_lines(source: &str) -> Result<(Vec<PrepLine>, String), FrontendError>
         let (no, col) = frontmatter_start.unwrap_or((1, 1));
         return Err(parse_error(no, col, "unterminated YAML frontmatter"));
     }
-    Ok((lines, raw_body))
+    if in_directive {
+        return Err(parse_error(1, 1, "unterminated Mermaid directive block"));
+    }
+    // Join physical lines while a double-quoted or backtick-quoted string is
+    // still open; Mermaid labels and class names may span multiple lines.
+    let mut merged: Vec<PrepLine> = Vec::new();
+    let mut open_quote: Option<char> = None;
+    for ln in lines {
+        if let Some(prev) = merged.last_mut()
+            && open_quote.is_some()
+        {
+            prev.text.push('\n');
+            prev.text.push_str(&ln.text);
+            open_quote = scan_open_quote(&ln.text, open_quote);
+            continue;
+        }
+        open_quote = scan_open_quote(&ln.text, None);
+        merged.push(ln);
+    }
+    if let Some(quote) = open_quote {
+        let line = merged.last().map(|l| l.no).unwrap_or(1);
+        return Err(parse_error(
+            line,
+            1,
+            format!("unterminated quoted string (expected closing {quote})"),
+        ));
+    }
+    Ok((merged, raw_body))
+}
+
+fn frontmatter_value(raw_body: &str, key: &str) -> Option<String> {
+    let mut in_frontmatter = false;
+    let mut seen_start = false;
+    for line in raw_body.lines() {
+        let trimmed = line.trim();
+        if trimmed == "---" {
+            if !seen_start {
+                in_frontmatter = true;
+                seen_start = true;
+                continue;
+            }
+            if in_frontmatter {
+                break;
+            }
+        }
+        if !in_frontmatter {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once(':')
+            && k.trim() == key
+        {
+            let value = v.trim();
+            if !value.is_empty() {
+                return Some(value.trim_matches('"').trim_matches('\'').to_string());
+            }
+        }
+    }
+    None
+}
+
+fn scan_open_quote(text: &str, mut open: Option<char>) -> Option<char> {
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if let Some(q) = open {
+            if q == '"' && ch == '\\' {
+                let _ = chars.next();
+                continue;
+            }
+            if ch == q {
+                open = None;
+            }
+        } else if ch == '"' || ch == '`' {
+            open = Some(ch);
+        }
+    }
+    open
 }
 
 fn kind_from_header_rule(rule: &str) -> Option<MermaidKind> {
@@ -737,6 +844,10 @@ fn kind_from_header_rule(rule: &str) -> Option<MermaidKind> {
         "Gantt" => Some(MermaidKind::Gantt),
         "Block" => Some(MermaidKind::Block),
         "Pie" => Some(MermaidKind::Pie),
+        "Venn" => Some(MermaidKind::Venn),
+        "Ishikawa" => Some(MermaidKind::Ishikawa),
+        "Wardley" => Some(MermaidKind::Wardley),
+        "Info" => Some(MermaidKind::Info),
         _ => None,
     }
 }
@@ -752,7 +863,7 @@ fn classify_header(text: &str) -> Option<(MermaidKind, String)> {
 
 pub(crate) fn strip_keyword<'a>(text: &'a str, kw: &str) -> Option<&'a str> {
     let t = text.trim_start();
-    if t.len() < kw.len() {
+    if t.len() < kw.len() || !t.is_char_boundary(kw.len()) {
         return None;
     }
     let (head, rest) = t.split_at(kw.len());

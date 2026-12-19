@@ -160,6 +160,22 @@ struct LabelValue {
 }
 
 #[derive(Clone, Debug)]
+struct AstSpread {
+    target: String,
+    line: u32,
+    col: u32,
+}
+
+#[derive(Clone, Debug)]
+struct AstEdgeGroup {
+    segments: Vec<AstEdgeSegment>,
+    edge_index: Option<String>,
+    edge_key: Option<PathKey>,
+    label: Option<LabelValue>,
+    block: Option<AstBlock>,
+}
+
+#[derive(Clone, Debug)]
 struct PathKey {
     segments: Vec<String>,
     quoted: bool,
@@ -200,6 +216,8 @@ struct AstEdge {
 enum Stmt {
     Entry(AstEntry),
     Edge(AstEdge),
+    EdgeGroup(AstEdgeGroup),
+    Spread(AstSpread),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -211,7 +229,7 @@ impl AstBlock {
     fn entries(&self) -> impl Iterator<Item = &AstEntry> {
         self.stmts.iter().filter_map(|stmt| match stmt {
             Stmt::Entry(entry) => Some(entry),
-            Stmt::Edge(_) => None,
+            Stmt::Edge(_) | Stmt::EdgeGroup(_) | Stmt::Spread(_) => None,
         })
     }
 
@@ -225,7 +243,7 @@ impl AstBlock {
                 }
                 !is_property_entry(entry)
             }
-            Stmt::Edge(_) => true,
+            Stmt::Edge(_) | Stmt::EdgeGroup(_) | Stmt::Spread(_) => true,
         })
     }
 }
@@ -236,6 +254,7 @@ struct Parser<'a> {
     line: u32,
     col: u32,
     depth: usize,
+    in_edge_group: bool,
 }
 
 const MAX_NESTING: usize = 64;
@@ -248,6 +267,7 @@ impl<'a> Parser<'a> {
             line: 1,
             col: 1,
             depth: 0,
+            in_edge_group: false,
         }
     }
 
@@ -396,14 +416,12 @@ impl<'a> Parser<'a> {
                     return Err(self.err_here("unexpected unmatched closing brace"));
                 }
                 '(' => {
-                    return Err(
-                        self.err_here("unsupported D2 edge group syntax starting with parenthesis")
-                    );
+                    let stmt = self.parse_edge_group_statement()?;
+                    block.stmts.push(stmt);
                 }
                 '.' if self.starts_with("...") => {
-                    return Err(
-                        self.err_here("unsupported D2 spread syntax starting with three dots")
-                    );
+                    let stmt = self.parse_spread_statement()?;
+                    block.stmts.push(stmt);
                 }
                 _ => {
                     let stmt = self.parse_statement()?;
@@ -417,7 +435,10 @@ impl<'a> Parser<'a> {
     fn parse_statement(&mut self) -> Result<Stmt, FrontendError> {
         let (line, col) = self.loc();
         if self.peek() == Some('(') {
-            return Err(self.err_here("unsupported D2 edge group syntax starting with parenthesis"));
+            return self.parse_edge_group_statement();
+        }
+        if self.starts_with("...") {
+            return self.parse_spread_statement();
         }
         let key = self.parse_path_key()?;
         self.skip_hspace();
@@ -459,6 +480,153 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn parse_spread_statement(&mut self) -> Result<Stmt, FrontendError> {
+        let (line, col) = self.loc();
+        self.bump();
+        self.bump();
+        self.bump();
+        self.skip_hspace();
+        let target = if self.starts_with("${") {
+            self.bump();
+            self.bump();
+            let mut name = String::new();
+            let mut closed = false;
+            while let Some(ch) = self.peek() {
+                if ch == '}' {
+                    self.bump();
+                    closed = true;
+                    break;
+                }
+                if ch == '\n' || ch == '\r' {
+                    break;
+                }
+                name.push(ch);
+                self.bump();
+            }
+            if !closed {
+                return Err(self.err_here("unterminated D2 spread substitution"));
+            }
+            let mut formatted = String::from("$");
+            formatted.push('{');
+            formatted.push_str(name.trim());
+            formatted.push('}');
+            formatted
+        } else if self.peek() == Some('@') {
+            self.bump();
+            let mut path = String::new();
+            while let Some(ch) = self.peek() {
+                if ch == '\n' || ch == '\r' || ch == ';' || ch == '}' || ch == '#' {
+                    break;
+                }
+                path.push(ch);
+                self.bump();
+            }
+            format!("@{}", path.trim())
+        } else {
+            let key = self.parse_path_key()?;
+            key.raw()
+        };
+        Ok(Stmt::Spread(AstSpread { target, line, col }))
+    }
+
+    fn parse_edge_group_statement(&mut self) -> Result<Stmt, FrontendError> {
+        if self.peek() != Some('(') {
+            return Err(self.err_here("expected '(' to start D2 edge group"));
+        }
+        self.bump();
+        let old = self.in_edge_group;
+        self.in_edge_group = true;
+        let result = (|| -> Result<AstEdgeGroup, FrontendError> {
+            self.skip_hspace();
+            let mut segments = Vec::new();
+            let mut src_key = self.parse_path_key()?;
+            self.skip_hspace();
+            let mut arrow = self
+                .try_parse_arrow()
+                .ok_or_else(|| self.err_here("expected arrow in D2 edge group"))?;
+            loop {
+                self.skip_hspace();
+                if self.peek() == Some(')') || self.at_eof() {
+                    break;
+                }
+                let dst_key = self.parse_path_key()?;
+                segments.push(AstEdgeSegment {
+                    from: src_key.clone(),
+                    to: dst_key.clone(),
+                    arrow: arrow.clone(),
+                });
+                src_key = dst_key;
+                self.skip_hspace();
+                if self.peek() == Some(')') {
+                    break;
+                }
+                if let Some(next) = self.try_parse_arrow() {
+                    arrow = next;
+                    continue;
+                }
+                break;
+            }
+            if segments.is_empty() {
+                return Err(self.err_here("D2 edge group requires at least one edge"));
+            }
+            self.skip_hspace();
+            if self.peek() != Some(')') {
+                return Err(self.err_here("expected ')' to close D2 edge group"));
+            }
+            self.bump();
+            self.skip_hspace();
+            let edge_index = if self.peek() == Some('[') {
+                self.bump();
+                let mut raw = String::new();
+                let mut closed = false;
+                while let Some(ch) = self.peek() {
+                    if ch == ']' {
+                        self.bump();
+                        closed = true;
+                        break;
+                    }
+                    if ch == '\n' || ch == '\r' {
+                        break;
+                    }
+                    raw.push(ch);
+                    self.bump();
+                }
+                if !closed {
+                    return Err(self.err_here("unterminated D2 edge group index"));
+                }
+                Some(raw.trim().to_string())
+            } else {
+                None
+            };
+            self.skip_hspace();
+            let edge_key = if self.peek() == Some('.') {
+                self.bump();
+                Some(self.parse_path_key()?)
+            } else {
+                None
+            };
+            self.skip_hspace();
+            let (label, block) = match self.peek() {
+                Some(':') => {
+                    self.bump();
+                    let (label, block) = self.parse_colon_value()?;
+                    (label, block)
+                }
+                Some('{') => (None, Some(self.parse_braced_block()?)),
+                _ => (None, None),
+            };
+            Ok(AstEdgeGroup {
+                segments,
+                edge_index,
+                edge_key,
+                label,
+                block,
+            })
+        })();
+        self.in_edge_group = old;
+        result.map(Stmt::EdgeGroup)
+    }
+
     fn parse_path_key(&mut self) -> Result<PathKey, FrontendError> {
         let mut segments = Vec::new();
         let mut quoted = false;
@@ -480,26 +648,22 @@ impl<'a> Parser<'a> {
                 Some(_) => {
                     let mut raw = String::new();
                     while let Some(ch) = self.peek() {
+                        if self.in_edge_group && ch == ')' {
+                            break;
+                        }
                         if matches!(
                             ch,
-                            '\n' | '\r'
-                                | ';'
-                                | '#'
-                                | '{'
-                                | '}'
-                                | '['
-                                | ']'
-                                | ':'
-                                | '.'
-                                | '<'
-                                | '>'
-                                | '('
-                                | ')'
-                                | '='
-                                | '"'
-                                | '\''
+                            '\n' | '\r' | ';' | '#' | '{' | '}' | '[' | ']' | ':' | '.' | '<' | '>'
                         ) {
                             break;
+                        }
+                        if ch == '\\' {
+                            self.bump();
+                            if let Some(next) = self.peek() {
+                                raw.push(decode_escape(next));
+                                self.bump();
+                            }
+                            continue;
                         }
                         if ch == '-' {
                             let rest = &self.src[self.pos..];
@@ -641,9 +805,6 @@ impl<'a> Parser<'a> {
         if self.peek() == Some('{') {
             let block = self.parse_braced_block()?;
             return Ok((None, Some(block)));
-        }
-        if self.peek() == Some('(') {
-            return Err(self.err_here("unsupported D2 edge group reference"));
         }
         let value = self.parse_scalar_value()?;
         self.skip_hspace();
@@ -1123,6 +1284,9 @@ struct EdgeRec {
     to_id: String,
     from_node: Option<usize>,
     to_node: Option<usize>,
+    from_name: String,
+    to_name: String,
+    scope: Vec<String>,
     label: Option<String>,
     arrow: String,
     props: BTreeMap<String, String>,
@@ -1132,6 +1296,14 @@ struct EdgeRec {
     seq_group: Option<usize>,
     line: u32,
     col: u32,
+}
+
+#[derive(Clone, Debug)]
+struct PendingEdgeGroup {
+    segments: Vec<AstEdgeSegment>,
+    edge_index: Option<String>,
+    props: BTreeMap<String, String>,
+    scope: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1189,6 +1361,7 @@ struct Lowerer<'a> {
     seq_groups: Vec<SeqGroup>,
     objects: BTreeMap<Vec<String>, ObjBinding>,
     pending_edges: Vec<PendingEdge>,
+    pending_edge_groups: Vec<PendingEdgeGroup>,
     options: &'a FrontendOptions,
 }
 
@@ -1209,6 +1382,7 @@ impl<'a> Lowerer<'a> {
             seq_groups: Vec::new(),
             objects: BTreeMap::new(),
             pending_edges: Vec::new(),
+            pending_edge_groups: Vec::new(),
             options,
         };
         let _ = lowerer.options;
@@ -1560,9 +1734,50 @@ impl<'a> Lowerer<'a> {
                 Stmt::Edge(edge) => {
                     self.handle_edge(edge, scope, seq_group);
                 }
+                Stmt::EdgeGroup(group) => {
+                    self.handle_edge_group(group, scope);
+                }
+                Stmt::Spread(spread) => {
+                    return Err(FrontendError::at(
+                        FRONTEND_ID,
+                        format!("unresolved D2 spread '{}'", spread.target),
+                        Span {
+                            file: None,
+                            line: spread.line,
+                            column: spread.col,
+                        },
+                    ));
+                }
             }
         }
         Ok(())
+    }
+
+    fn handle_edge_group(&mut self, group: &AstEdgeGroup, scope: &[String]) {
+        let mut props = BTreeMap::new();
+        let prefix = group
+            .edge_key
+            .as_ref()
+            .map(|k| {
+                k.segments
+                    .iter()
+                    .map(|s| self.substitute(s))
+                    .collect::<Vec<_>>()
+                    .join(".")
+            })
+            .unwrap_or_default();
+        if let Some(label) = &group.label {
+            props.insert(prefix.clone(), self.substitute(&label.text));
+        }
+        if let Some(block) = &group.block {
+            flatten_into(block, &prefix, &mut props, &|s| self.substitute(s));
+        }
+        self.pending_edge_groups.push(PendingEdgeGroup {
+            segments: group.segments.clone(),
+            edge_index: group.edge_index.clone(),
+            props,
+            scope: scope.to_vec(),
+        });
     }
 
     fn try_apply_property_reference(&mut self, entry: &AstEntry, scope: &[String]) -> bool {
@@ -2030,7 +2245,6 @@ impl<'a> Lowerer<'a> {
                 ObjBinding::Node(idx) => (self.nodes[idx].id.clone(), Some(idx)),
                 ObjBinding::Cluster(idx) => (self.clusters[idx].id.clone(), None),
             };
-            let _ = (from_name, to_name);
             let arrow = edge.arrow.clone();
             let (edge_kind, relation_kind) = classify_arrow(&arrow);
             let mut sequence_number = None;
@@ -2048,6 +2262,9 @@ impl<'a> Lowerer<'a> {
                 to_id,
                 from_node,
                 to_node,
+                from_name,
+                to_name,
+                scope: edge.scope.clone(),
                 label: edge.label,
                 arrow,
                 props: edge.props,
@@ -2066,6 +2283,43 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    fn apply_edge_groups(&mut self) {
+        let groups = std::mem::take(&mut self.pending_edge_groups);
+        for group in groups {
+            for segment in &group.segments {
+                let from_pattern = segment.from.raw();
+                let to_pattern = segment.to.raw();
+                let matching: Vec<usize> = self
+                    .edges
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| {
+                        e.scope.starts_with(&group.scope)
+                            && d2_glob_matches(&from_pattern, &e.from_name)
+                            && d2_glob_matches(&to_pattern, &e.to_name)
+                    })
+                    .map(|(idx, _)| idx)
+                    .collect();
+                let selected: Vec<usize> = match group.edge_index.as_deref() {
+                    None => matching,
+                    Some("*") => matching,
+                    Some(raw) => raw
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|idx| matching.get(idx).copied())
+                        .into_iter()
+                        .collect(),
+                };
+                for idx in selected {
+                    for (k, v) in &group.props {
+                        self.edges[idx].props.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+    }
+
     fn lower_root(&mut self, ast: &AstBlock) -> Result<(), FrontendError> {
         let root_seq = if self.root_sequence {
             Some(self.start_sequence_group(None, Some("root".to_string()), 1, 1))
@@ -2074,6 +2328,7 @@ impl<'a> Lowerer<'a> {
         };
         self.walk_block(ast, &[], None, root_seq)?;
         self.resolve_pending_edges();
+        self.apply_edge_groups();
         Ok(())
     }
 }
@@ -2668,9 +2923,214 @@ fn layout_options_from_props(props: &BTreeMap<String, String>) -> Option<Attr> {
     }
 }
 
+fn collect_var_entries(ast: &AstBlock) -> BTreeMap<String, AstEntry> {
+    let mut vars = BTreeMap::new();
+    for entry in ast.entries() {
+        if entry.key.quoted || entry.key.raw() != "vars" {
+            continue;
+        }
+        if let Some(block) = &entry.block {
+            for var_entry in block.entries() {
+                vars.insert(var_entry.key.raw(), var_entry.clone());
+            }
+        }
+    }
+    vars
+}
+
+fn expand_spread_target(target: &str) -> Option<&str> {
+    let inner = target.strip_prefix("${")?.strip_suffix('}')?;
+    let trimmed = inner.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+fn expand_array_label(label: &mut LabelValue, vars: &BTreeMap<String, AstEntry>, depth: usize) {
+    if depth > 16 || label.kind != ValueKind::Array {
+        return;
+    }
+    let mut out = String::new();
+    let chars: Vec<char> = label.text.chars().collect();
+    let mut i = 0usize;
+    let mut in_quote: Option<char> = None;
+    while i < chars.len() {
+        let ch = chars[i];
+        if let Some(q) = in_quote {
+            out.push(ch);
+            if ch == '\\' && i + 1 < chars.len() {
+                out.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            if ch == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            in_quote = Some(ch);
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '.'
+            && i + 3 < chars.len()
+            && chars[i + 1] == '.'
+            && chars[i + 2] == '.'
+            && chars[i + 3] == '$'
+            && i + 4 < chars.len()
+            && chars[i + 4] == '{'
+        {
+            let mut j = i + 5;
+            let mut name = String::new();
+            while j < chars.len() && chars[j] != '}' {
+                name.push(chars[j]);
+                j += 1;
+            }
+            if j < chars.len() && chars[j] == '}' {
+                let key = name.trim();
+                if let Some(var_entry) = vars.get(key)
+                    && let Some(label_value) = &var_entry.label
+                {
+                    let mut replacement = label_value.text.clone();
+                    if label_value.kind == ValueKind::Array {
+                        let t = replacement.trim();
+                        if let Some(inner) = t.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                            replacement = inner.trim().to_string();
+                        }
+                    }
+                    if replacement.trim().is_empty() {
+                        // Drop any trailing separator before the spread.
+                        let trimmed = out.trim_end();
+                        out = trimmed.strip_suffix(';').unwrap_or(trimmed).to_string();
+                    } else {
+                        let trimmed = out.trim_end();
+                        if !trimmed.is_empty() && !trimmed.ends_with([';', ',']) {
+                            out.push(';');
+                        }
+                        out.push_str(&replacement);
+                    }
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(ch);
+        i += 1;
+    }
+    label.text = out.trim().to_string();
+}
+
+fn expand_block(
+    block: &AstBlock,
+    vars: &BTreeMap<String, AstEntry>,
+    depth: usize,
+) -> Result<AstBlock, FrontendError> {
+    let mut out = AstBlock::default();
+    for stmt in &block.stmts {
+        match stmt {
+            Stmt::Entry(entry) => {
+                let mut entry = entry.clone();
+                if let Some(label) = entry.label.as_mut() {
+                    expand_array_label(label, vars, depth);
+                }
+                if let Some(nested) = &entry.block {
+                    entry.block = Some(expand_block(nested, vars, depth)?);
+                }
+                out.stmts.push(Stmt::Entry(entry));
+            }
+            Stmt::Edge(edge) => {
+                let mut edge = edge.clone();
+                if let Some(label) = edge.label.as_mut() {
+                    expand_array_label(label, vars, depth);
+                }
+                if let Some(nested) = &edge.block {
+                    edge.block = Some(expand_block(nested, vars, depth)?);
+                }
+                out.stmts.push(Stmt::Edge(edge));
+            }
+            Stmt::EdgeGroup(group) => {
+                let mut group = group.clone();
+                if let Some(label) = group.label.as_mut() {
+                    expand_array_label(label, vars, depth);
+                }
+                if let Some(nested) = &group.block {
+                    group.block = Some(expand_block(nested, vars, depth)?);
+                }
+                out.stmts.push(Stmt::EdgeGroup(group));
+            }
+            Stmt::Spread(spread) => {
+                if depth >= 16 {
+                    return Err(FrontendError::new(
+                        FRONTEND_ID,
+                        "D2 spread recursion depth exceeded",
+                    ));
+                }
+                let Some(name) = expand_spread_target(&spread.target) else {
+                    out.stmts.push(Stmt::Spread(spread.clone()));
+                    continue;
+                };
+                let Some(var_entry) = vars.get(name) else {
+                    out.stmts.push(Stmt::Spread(spread.clone()));
+                    continue;
+                };
+                if let Some(var_block) = &var_entry.block {
+                    let expanded = expand_block(var_block, vars, depth + 1)?;
+                    out.stmts.extend(expanded.stmts);
+                } else if let Some(label) = &var_entry.label {
+                    out.stmts.push(Stmt::Entry(AstEntry {
+                        key: var_entry.key.clone(),
+                        label: Some(label.clone()),
+                        block: None,
+                        line: var_entry.line,
+                        col: var_entry.col,
+                    }));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn d2_glob_segment(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let mut dp = vec![vec![false; t.len() + 1]; p.len() + 1];
+    dp[0][0] = true;
+    for i in 0..=p.len() {
+        for j in 0..=t.len() {
+            if !dp[i][j] {
+                continue;
+            }
+            if i < p.len() && p[i] == '*' {
+                dp[i + 1][j] = true;
+                if j < t.len() {
+                    dp[i][j + 1] = true;
+                }
+            } else if i < p.len() && j < t.len() && p[i] == t[j] {
+                dp[i + 1][j + 1] = true;
+            }
+        }
+    }
+    dp[p.len()][t.len()]
+}
+
+fn d2_glob_matches(pattern: &str, name: &str) -> bool {
+    let p = pattern.trim();
+    if p == "**" || p == "*" {
+        return true;
+    }
+    if p.contains("**") {
+        return true;
+    }
+    d2_glob_segment(p, name)
+}
+
 fn parse_source(source: &str, options: &FrontendOptions) -> Result<Module, FrontendError> {
     let mut parser = Parser::new(source);
     let ast = parser.parse_file()?;
+    let vars = collect_var_entries(&ast);
+    let ast = expand_block(&ast, &vars, 0)?;
     let mut lowerer = Lowerer::new(&ast, options)?;
     lowerer.lower_root(&ast)?;
     let module = build_module(&lowerer);
