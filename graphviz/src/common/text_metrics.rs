@@ -16,6 +16,53 @@ use drawing_ir::text_metrics::{FontSpec, TextMeasurement, TextMetrics};
 /// Graphviz's default family, used when a caller hands over an empty name.
 pub const DEFAULT_FONT_FAMILY: &str = "Times-Roman";
 
+/// Measured extent of a multi-line label block.
+///
+/// Frontend previews share this shape so a grid cell or table can be sized from
+/// real text metrics instead of a fixed box.  `height` is the sum of the
+/// measured line boxes (the renderer's default line advance for the same font
+/// is `font.size * LINESPACING`), and `ascent` is the first line's ascent.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LabelExtent {
+    pub width: f64,
+    pub height: f64,
+    pub ascent: f64,
+    pub line_count: usize,
+}
+
+impl LabelExtent {
+    pub fn is_finite(&self) -> bool {
+        self.width.is_finite() && self.height.is_finite() && self.ascent.is_finite()
+    }
+}
+
+/// Measure every line of a label block through one memoized backend.
+///
+/// An empty block still produces one line-box so callers can center a blank
+/// placeholder deterministically.
+pub fn measure_label_lines<M: TextMetrics>(
+    metrics: &M,
+    font: &FontSpec,
+    lines: &[String],
+) -> LabelExtent {
+    let mut extent = LabelExtent::default();
+    for line in lines {
+        let measured = metrics.measure(line, font);
+        extent.width = extent.width.max(measured.width);
+        if extent.line_count == 0 {
+            extent.ascent = measured.ascent;
+        }
+        extent.height += measured.height;
+        extent.line_count += 1;
+    }
+    if extent.line_count == 0 {
+        let measured = metrics.measure("", font);
+        extent.height = measured.height;
+        extent.ascent = measured.ascent;
+    }
+    extent
+}
+
 /// `textspan`-based backend for the Graphviz profile.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GraphvizTextMetrics;
@@ -154,5 +201,50 @@ mod tests {
         memo.measure("Hello", &spec("Times-Roman", 12.0, false, false));
         assert_eq!(memo.hits(), 1);
         assert_eq!(memo.misses(), 3);
+    }
+}
+
+#[cfg(test)]
+mod label_extent_tests {
+    use super::*;
+    use drawing_ir::text_metrics::MemoizedMetrics;
+
+    #[test]
+    fn multi_line_block_sums_line_boxes_and_keeps_widest_line() {
+        let metrics = MemoizedMetrics::new(GraphvizTextMetrics);
+        let font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false).expect("valid font");
+        let one = measure_label_lines(&metrics, &font, &["ab".to_string()]);
+        let two = measure_label_lines(
+            &metrics,
+            &font,
+            &["ab".to_string(), "a much wider line".to_string()],
+        );
+        assert!(two.width > one.width);
+        assert!((two.height - one.height * 2.0).abs() < 1e-9);
+        assert_eq!(two.line_count, 2);
+        assert_eq!(two.ascent, one.ascent);
+        assert!(two.is_finite());
+    }
+
+    #[test]
+    fn empty_block_still_gets_one_line_box() {
+        let metrics = MemoizedMetrics::new(GraphvizTextMetrics);
+        let font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false).expect("valid font");
+        let empty = measure_label_lines(&metrics, &font, &[]);
+        assert_eq!(empty.width, 0.0);
+        assert_eq!(empty.line_count, 0);
+        assert_eq!(empty.height, 12.0 * crate::common::textspan::LINESPACING);
+        assert_eq!(empty.ascent, 12.0);
+    }
+
+    #[test]
+    fn repeated_lines_hit_the_same_memo_entry() {
+        let metrics = MemoizedMetrics::new(GraphvizTextMetrics);
+        let font = FontSpec::new(DEFAULT_FONT_FAMILY, 14.0, false, false).expect("valid font");
+        let lines = vec!["same".to_string(), "same".to_string(), "same".to_string()];
+        let extent = measure_label_lines(&metrics, &font, &lines);
+        assert_eq!(extent.line_count, 3);
+        assert_eq!(metrics.misses(), 1);
+        assert_eq!(metrics.hits(), 2);
     }
 }

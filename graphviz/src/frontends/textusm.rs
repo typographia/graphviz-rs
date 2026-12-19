@@ -37,6 +37,10 @@
 //! colors, lanes, sequence fragments and exact coordinates are semantic IR
 //! and metadata here; preview positions are deterministic grid smoke geometry).
 
+use crate::common::text_metrics::{
+    DEFAULT_FONT_FAMILY, GraphvizTextMetrics, LabelExtent, measure_label_lines,
+};
+use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
     Type, ValueId, render_svg_str, verify_module,
@@ -2416,6 +2420,9 @@ fn build_scene_module(module: &Module) -> Result<Module, FrontendError> {
     let mut edges = Vec::new();
     let mut tables = Vec::new();
     collect_preview_ops(&module.ops, &mut nodes, &mut edges, &mut tables);
+    let label_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
+    let label_font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
+        .expect("textusm preview label font spec is valid");
     let mut children = Vec::new();
     let mut next: ValueId = 0;
     let (width, height) = if !nodes.is_empty() {
@@ -2427,8 +2434,22 @@ fn build_scene_module(module: &Module) -> Result<Module, FrontendError> {
         };
         let rows = n.div_ceil(cols.max(1));
         let margin = 24.0;
-        let node_w = 140.0;
-        let node_h = 48.0;
+        let node_lines: Vec<Vec<String>> = nodes
+            .iter()
+            .map(|node| node.label.lines().map(str::to_string).collect())
+            .collect();
+        let extents: Vec<LabelExtent> = node_lines
+            .iter()
+            .map(|lines| measure_label_lines(&label_metrics, &label_font, lines))
+            .collect();
+        let max_label_w = extents
+            .iter()
+            .fold(0.0f64, |acc, extent| acc.max(extent.width));
+        let max_label_h = extents
+            .iter()
+            .fold(0.0f64, |acc, extent| acc.max(extent.height));
+        let node_w = (max_label_w + 24.0).max(140.0);
+        let node_h = (max_label_h + 16.0).max(48.0);
         let gap_x = 50.0;
         let gap_y = 50.0;
         let width = (margin * 2.0 + cols as f64 * node_w + cols.saturating_sub(1) as f64 * gap_x)
@@ -2447,10 +2468,11 @@ fn build_scene_module(module: &Module) -> Result<Module, FrontendError> {
         for (index, (node, (x, y))) in nodes.iter().zip(positions.iter()).enumerate() {
             let shape = preview_geom(&format!("preview-shape-{index}"), *x, *y, node_w, node_h);
             push_draw(&mut children, &mut next, shape, "draw.shape");
+            let extent = extents[index];
             let text = preview_text(
                 &format!("preview-text-{index}"),
                 *x + node_w / 2.0,
-                *y + node_h / 2.0 + 4.0,
+                *y + (node_h - extent.height) / 2.0 + extent.ascent,
                 &node.label,
             );
             push_draw(&mut children, &mut next, text, "draw.text");
@@ -2499,18 +2521,34 @@ fn build_scene_module(module: &Module) -> Result<Module, FrontendError> {
             .unwrap_or(1)
             .max(1);
         let margin = 24.0;
-        let cell_w = 140.0;
-        let cell_h = 40.0;
-        let width = (margin * 2.0 + num_cols as f64 * cell_w).max(640.0);
-        let height = (margin * 2.0 + total_rows as f64 * cell_h).max(480.0);
-        for row_index in 0..total_rows {
-            let cells: &[String] = if columns.is_empty() {
+        let cells_for = |row_index: usize| -> &[String] {
+            if columns.is_empty() {
                 rows.get(row_index).map(Vec::as_slice).unwrap_or(&[])
             } else if row_index == 0 {
                 &columns
             } else {
                 rows.get(row_index - 1).map(Vec::as_slice).unwrap_or(&[])
-            };
+            }
+        };
+        let mut extents: Vec<LabelExtent> = Vec::with_capacity(total_rows * num_cols);
+        let mut max_cell_w = 0.0f64;
+        let mut max_cell_h = 0.0f64;
+        for row_index in 0..total_rows {
+            let cells = cells_for(row_index);
+            for col_index in 0..num_cols {
+                let label = cells.get(col_index).map(String::as_str).unwrap_or("");
+                let extent = measure_label_lines(&label_metrics, &label_font, &[label.to_string()]);
+                max_cell_w = max_cell_w.max(extent.width);
+                max_cell_h = max_cell_h.max(extent.height);
+                extents.push(extent);
+            }
+        }
+        let cell_w = (max_cell_w + 24.0).max(140.0);
+        let cell_h = (max_cell_h + 16.0).max(40.0);
+        let width = (margin * 2.0 + num_cols as f64 * cell_w).max(640.0);
+        let height = (margin * 2.0 + total_rows as f64 * cell_h).max(480.0);
+        for row_index in 0..total_rows {
+            let cells = cells_for(row_index);
             for col_index in 0..num_cols {
                 let x = margin + col_index as f64 * cell_w;
                 let y = margin + row_index as f64 * cell_h;
@@ -2524,10 +2562,11 @@ fn build_scene_module(module: &Module) -> Result<Module, FrontendError> {
                 push_draw(&mut children, &mut next, shape, "draw.shape");
                 let label = cells.get(col_index).map(String::as_str).unwrap_or("");
                 if !label.is_empty() {
+                    let extent = extents[row_index * num_cols + col_index];
                     let text = preview_text(
                         &format!("preview-cell-text-{row_index}-{col_index}"),
                         x + cell_w / 2.0,
-                        y + cell_h / 2.0 + 4.0,
+                        y + (cell_h - extent.height) / 2.0 + extent.ascent,
                         label,
                     );
                     push_draw(&mut children, &mut next, text, "draw.text");
@@ -2588,4 +2627,62 @@ pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
 /// Alias for render_preview_svg matching the shared diagram module helper.
 pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendError> {
     render_preview_svg(module)
+}
+
+#[cfg(test)]
+mod label_metrics_tests {
+    use super::*;
+
+    #[test]
+    fn preview_labels_measure_and_reuse_the_shared_memo() {
+        let metrics = MemoizedMetrics::new(GraphvizTextMetrics);
+        let font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false).expect("valid font");
+        let short = vec!["ab".to_string()];
+        let long = vec!["a much longer preview label".to_string()];
+        let short_extent = measure_label_lines(&metrics, &font, &short);
+        let long_extent = measure_label_lines(&metrics, &font, &long);
+        assert!(long_extent.width > short_extent.width);
+        let big = FontSpec::new(DEFAULT_FONT_FAMILY, 18.0, false, false).expect("valid font");
+        let big_extent = measure_label_lines(&metrics, &big, &short);
+        assert_ne!(short_extent, big_extent);
+        let bold = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, true, false).expect("valid font");
+        let bold_extent = measure_label_lines(&metrics, &bold, &short);
+        assert_ne!(short_extent, bold_extent);
+        let misses_before = metrics.misses();
+        let again = measure_label_lines(&metrics, &font, &short);
+        assert_eq!(short_extent, again);
+        assert_eq!(metrics.misses(), misses_before);
+        assert!(metrics.hits() >= 1);
+    }
+
+    fn textusm_box_width(module: &Module) -> f64 {
+        let scene = &module.ops[0];
+        for op in &scene.regions[0].ops {
+            if op.name != "draw.shape" {
+                continue;
+            }
+            if let (Some(Attr::Str(id)), Some(Attr::Dict(geom))) =
+                (op.attrs.get("id"), op.attrs.get("geometry"))
+                && id.starts_with("preview-shape-")
+                && let Some(Attr::Float(width)) = geom.get("width")
+            {
+                return *width;
+            }
+        }
+        panic!("no preview box shape");
+    }
+
+    #[test]
+    fn materializer_sizes_boxes_from_measured_labels() {
+        let short_src = "Short";
+        let long_src = "W".repeat(80);
+        let short = build_scene_module(&parse_textusm_to_module(short_src).expect("short"))
+            .expect("short scene");
+        let long = build_scene_module(&parse_textusm_to_module(&long_src).expect("long"))
+            .expect("long scene");
+        let short_w = textusm_box_width(&short);
+        let long_w = textusm_box_width(&long);
+        assert!(long_w > short_w, "{long_w} <= {short_w}");
+        assert!(long_w > 140.0, "long label box should grow: {long_w}");
+    }
 }

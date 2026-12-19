@@ -32,6 +32,10 @@
 mod core_kinds;
 mod extra_kinds;
 
+use crate::common::text_metrics::{
+    DEFAULT_FONT_FAMILY, GraphvizTextMetrics, LabelExtent, measure_label_lines,
+};
+use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
     Type, ValueId, render_svg_str, verify_module,
@@ -1458,6 +1462,23 @@ pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
         ));
     }
     let n = nodes.len();
+    let label_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
+    let label_font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
+        .expect("mermaid preview label font spec is valid");
+    let label_lines: Vec<Vec<String>> = nodes
+        .iter()
+        .map(|(_, label)| label.lines().map(str::to_string).collect())
+        .collect();
+    let extents: Vec<LabelExtent> = label_lines
+        .iter()
+        .map(|lines| measure_label_lines(&label_metrics, &label_font, lines))
+        .collect();
+    let max_label_w = extents
+        .iter()
+        .fold(0.0f64, |acc, extent| acc.max(extent.width));
+    let max_label_h = extents
+        .iter()
+        .fold(0.0f64, |acc, extent| acc.max(extent.height));
     let cols = if n <= 4 {
         n
     } else {
@@ -1465,8 +1486,8 @@ pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
     };
     let rows = n.div_ceil(cols.max(1));
     let margin = 24.0;
-    let node_w = 140.0;
-    let node_h = 48.0;
+    let node_w = (max_label_w + 24.0).max(140.0);
+    let node_h = (max_label_h + 16.0).max(48.0);
     let gap_x = 50.0;
     let gap_y = 50.0;
     let width =
@@ -1490,10 +1511,11 @@ pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
         shape.results.push((next, Type::new("draw.shape")));
         next += 1;
         children.push(shape);
+        let extent = extents[index];
         let text = preview_text(
             &format!("preview-text-{index}"),
             x + node_w / 2.0,
-            y + node_h / 2.0 + 4.0,
+            y + (node_h - extent.height) / 2.0 + extent.ascent,
             label,
         );
         let mut text = text;
@@ -1536,4 +1558,52 @@ pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
     let scene_module = Module::new(vec![scene]);
     render_svg_str(&scene_module)
         .map_err(|e| FrontendError::new(FRONTEND_ID, format!("shared SVG preview failed: {e}")))
+}
+
+#[cfg(test)]
+mod label_metrics_tests {
+    use super::*;
+
+    #[test]
+    fn preview_labels_measure_and_reuse_the_shared_memo() {
+        let metrics = MemoizedMetrics::new(GraphvizTextMetrics);
+        let font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false).expect("valid font");
+        let short = vec!["ab".to_string()];
+        let long = vec!["a much longer preview label".to_string()];
+        let short_extent = measure_label_lines(&metrics, &font, &short);
+        let long_extent = measure_label_lines(&metrics, &font, &long);
+        assert!(long_extent.width > short_extent.width);
+        let big = FontSpec::new(DEFAULT_FONT_FAMILY, 18.0, false, false).expect("valid font");
+        let big_extent = measure_label_lines(&metrics, &big, &short);
+        assert_ne!(short_extent, big_extent);
+        let bold = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, true, false).expect("valid font");
+        let bold_extent = measure_label_lines(&metrics, &bold, &short);
+        assert_ne!(short_extent, bold_extent);
+        let misses_before = metrics.misses();
+        let again = measure_label_lines(&metrics, &font, &short);
+        assert_eq!(short_extent, again);
+        assert_eq!(metrics.misses(), misses_before);
+        assert!(metrics.hits() >= 1);
+    }
+
+    fn first_rect_width(svg: &str) -> f64 {
+        let rect = svg.find("<rect").expect("rect element");
+        let rest = &svg[rect..];
+        let width_at = rest.find("width=\"").expect("rect width") + "width=\"".len();
+        let tail = &rest[width_at..];
+        let end = tail.find('"').expect("width end");
+        tail[..end].parse().expect("numeric width")
+    }
+
+    #[test]
+    fn preview_sizes_nodes_from_measured_labels() {
+        let short = parse_mermaid_to_module("flowchart TD\n  A[Short]\n").expect("short");
+        let long_label = "W".repeat(80);
+        let long_src = format!("flowchart TD\n  A[{long_label}]\n");
+        let long = parse_mermaid_to_module(&long_src).expect("long");
+        let short_w = first_rect_width(&render_preview_svg(&short).expect("short svg"));
+        let long_w = first_rect_width(&render_preview_svg(&long).expect("long svg"));
+        assert!(long_w > short_w, "{long_w} <= {short_w}");
+        assert!(long_w > 140.0, "long label node should grow: {long_w}");
+    }
 }
