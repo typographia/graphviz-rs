@@ -43,6 +43,11 @@ fn verify_block(
     defined: &mut BTreeMap<ValueId, Type>,
     errors: &mut Vec<VerifyError>,
 ) {
+    // Definitions made by this block are rolled back when it returns, which
+    // gives the same "siblings cannot see each other, children see the
+    // enclosing block" semantics as cloning the scope per region — without
+    // cloning the whole scope for every nested region.
+    let mut introduced: Vec<ValueId> = Vec::new();
     for op in ops {
         if let Err(mut errs) = verify_op(op, scope) {
             for e in &mut errs {
@@ -71,13 +76,16 @@ fn verify_block(
                 });
             }
             scope.insert(*id, (ty.clone(), own_id.clone()));
+            introduced.push(*id);
         }
         for region in &op.regions {
             // Nested regions see enclosing definitions; definitions made
             // inside a region do not leak out.
-            let mut inner = scope.clone();
-            verify_block(&region.ops, &mut inner, defined, errors);
+            verify_block(&region.ops, scope, defined, errors);
         }
+    }
+    for id in introduced {
+        scope.remove(&id);
     }
 }
 
@@ -491,18 +499,36 @@ fn verify_edge_endpoints(op: &Operation, scope: &Scope, errors: &mut Vec<VerifyE
 /// arrays and dictionaries (a NaN inside a bbox is still not serializable
 /// canonically).
 fn check_finite(key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
+    // Happy path: no key formatting.  Only a value that actually contains a
+    // non-finite float walks again to produce the precise path and message.
+    if !contains_non_finite(value) {
+        return;
+    }
+    report_non_finite(key, value, errors);
+}
+
+fn contains_non_finite(value: &Attr) -> bool {
+    match value {
+        Attr::Float(v) => !v.is_finite(),
+        Attr::Array(items) => items.iter().any(contains_non_finite),
+        Attr::Dict(map) => map.values().any(contains_non_finite),
+        _ => false,
+    }
+}
+
+fn report_non_finite(key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
     match value {
         Attr::Float(v) if !v.is_finite() => {
             errors.push(err(&format!("attribute '{key}' has non-finite float")));
         }
         Attr::Array(items) => {
             for (i, item) in items.iter().enumerate() {
-                check_finite(&format!("{key}[{i}]"), item, errors);
+                report_non_finite(&format!("{key}[{i}]"), item, errors);
             }
         }
         Attr::Dict(map) => {
             for (k, v) in map {
-                check_finite(&format!("{key}.{k}"), v, errors);
+                report_non_finite(&format!("{key}.{k}"), v, errors);
             }
         }
         _ => {}
