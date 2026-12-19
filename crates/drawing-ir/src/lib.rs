@@ -26,6 +26,7 @@ pub mod ir;
 pub mod layout_bridge;
 pub mod layout_engine;
 pub mod model;
+pub mod pass;
 pub mod pipeline;
 pub mod schema_gen;
 pub mod semantics;
@@ -58,6 +59,12 @@ pub use layout_engine::{
     run_layout_pipeline, validate_input,
 };
 pub use model::{Attr, Module, Operation, Region, Span, Type, ValueId};
+pub use pass::{
+    AnalysisManager, Anchor, AnchorKind, AtomicPass, ChangeLog, Entry, ExecutionScope, IRMapping,
+    IrModulePass, IrPassManager, LayoutPass, LayoutPassManager, LayoutProblem, LayoutScope,
+    LayoutState, Pass, PassContext, PassError, PassManager, PassOptions, Schedule, TraceKind,
+    TraceNode, layout_scope_hash,
+};
 pub use pipeline::{
     ArtifactMetadata, FidelityLevel, FrontendDecl, LayerStackSpec, LayoutOptions, LoweringRule,
     LoweringRuleRegistry, PipelineBuild, PipelineBuilder, PipelineError, PipelineOptions,
