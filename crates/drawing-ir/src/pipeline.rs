@@ -20,9 +20,11 @@
 //! [`ChangeLog`]: crate::pass::ChangeLog
 
 use crate::layout_bridge::LayoutEngineOptions;
-use crate::model::Attr;
+use crate::model::{Attr, Module, Operation};
 use crate::pass::{Anchor, ChangeLog, Entry, Pass, PassOptions, Schedule, TraceKind, TraceNode};
 use crate::schema_gen;
+use crate::text::semantic_hash;
+use crate::verify::{VerifyError, verify_module};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
@@ -99,15 +101,56 @@ impl FromStr for PipelineStage {
 /// Structured pipeline/lowering/layout-bridge failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PipelineError {
-    UnknownStage { stage: String },
-    UnknownRule { name: String },
-    DuplicateRule { name: String },
-    InvalidRule { rule: String, message: String },
-    UnknownEngine { engine: String },
-    UnknownEngineOption { engine: String, option: String },
-    InvalidArtifact { message: String },
-    InvalidFrontend { message: String },
-    InvalidOption { option: String, message: String },
+    UnknownStage {
+        stage: String,
+    },
+    UnknownRule {
+        name: String,
+    },
+    DuplicateRule {
+        name: String,
+    },
+    InvalidRule {
+        rule: String,
+        message: String,
+    },
+    UnknownEngine {
+        engine: String,
+    },
+    UnknownEngineOption {
+        engine: String,
+        option: String,
+    },
+    InvalidArtifact {
+        message: String,
+    },
+    InvalidFrontend {
+        message: String,
+    },
+    InvalidOption {
+        option: String,
+        message: String,
+    },
+    /// A rule's legality predicate rejected the current module.
+    ///
+    /// `dialect` is the rule's source dialect and `op` names the offending
+    /// operation, so callers can attribute the failure without parsing text.
+    LoweringIllegal {
+        rule: String,
+        dialect: String,
+        op: String,
+        message: String,
+    },
+    /// A rule's executable body failed to rewrite the module.
+    LoweringRewrite {
+        rule: String,
+        message: String,
+    },
+    /// A rule produced a module that failed the trust-boundary verifier.
+    LoweringVerification {
+        rule: String,
+        errors: Vec<VerifyError>,
+    },
     Verification(Vec<crate::verify::VerifyError>),
 }
 
@@ -137,6 +180,28 @@ impl fmt::Display for PipelineError {
             PipelineError::InvalidOption { option, message } => {
                 write!(f, "invalid option '{option}': {message}")
             }
+            PipelineError::LoweringIllegal {
+                rule,
+                dialect,
+                op,
+                message,
+            } => write!(
+                f,
+                "lowering rule '{rule}' rejected {dialect} op '{op}': {message}"
+            ),
+            PipelineError::LoweringRewrite { rule, message } => {
+                write!(f, "lowering rule '{rule}' failed to rewrite: {message}")
+            }
+            PipelineError::LoweringVerification { rule, errors } => {
+                write!(f, "lowering rule '{rule}' produced invalid Drawing IR: ")?;
+                for (i, err) in errors.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, "; ")?;
+                    }
+                    write!(f, "{err}")?;
+                }
+                Ok(())
+            }
             PipelineError::Verification(errors) => {
                 write!(f, "pipeline emitted invalid Drawing IR: ")?;
                 for (i, err) in errors.iter().enumerate() {
@@ -153,25 +218,137 @@ impl fmt::Display for PipelineError {
 
 impl std::error::Error for PipelineError {}
 
-/// Named lowering pass between dialects.
+/// Dialect-lowering context handed to a rule's legality predicate and body.
+///
+/// The context is derived from the registered rule, so every error a rule
+/// returns can carry the stable rule name plus its source/target dialects
+/// without the rule body having to duplicate them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LoweringRule {
-    pub name: String,
+pub struct LoweringContext {
+    pub rule: String,
     pub source: String,
     pub target: String,
 }
 
+impl LoweringContext {
+    pub fn new(
+        rule: impl Into<String>,
+        source: impl Into<String>,
+        target: impl Into<String>,
+    ) -> Self {
+        LoweringContext {
+            rule: rule.into(),
+            source: source.into(),
+            target: target.into(),
+        }
+    }
+}
+
+/// Declarative outcome of a legality predicate: the op names the rule accepts
+/// and the op names it requires to be present.
+///
+/// An empty `accepted_ops` means "no per-op restriction"; an empty
+/// `required_ops` means "no required op".  `LoweringRule::new` produces this
+/// empty report, which is what makes a dialect-tag rule a pure no-op.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LegalityReport {
+    pub accepted_ops: Vec<String>,
+    pub required_ops: Vec<String>,
+}
+
+/// Legality predicate over the current module.
+///
+/// Pure and deterministic: it may only inspect the module and return either a
+/// [`LegalityReport`] or a typed [`PipelineError`].  It must fail closed —
+/// an input it cannot prove legal is rejected, never silently accepted.
+pub type LoweringLegalityFn =
+    fn(&LoweringContext, &Module) -> Result<LegalityReport, PipelineError>;
+
+/// Executable body of a lowering rule.
+///
+/// Pure and deterministic: given the current module it returns a brand-new
+/// module.  It must preserve ops it does not recognise (I11); the driver
+/// verifies the result at the trust boundary before returning it.
+pub type LoweringBodyFn = fn(&LoweringContext, &Module) -> Result<Module, PipelineError>;
+
+/// Named lowering pass between dialects, with legality and an executable body.
+///
+/// `name`, `source` and `target` are the stable identity used by schedules and
+/// provenance traces.  The two function pointers are the behaviour: a rule is
+/// legal exactly when its predicate accepts the module, and applying it runs
+/// its body.  [`LoweringRule::new`] installs an accept-all predicate and an
+/// identity body, so the legacy dialect-tag entries remain valid no-op rules.
+#[derive(Clone, Debug)]
+pub struct LoweringRule {
+    pub name: String,
+    pub source: String,
+    pub target: String,
+    legality_fn: LoweringLegalityFn,
+    body_fn: LoweringBodyFn,
+}
+
+// Comparison is over the stable identity, never over function addresses
+// (which are not meaningful to compare).  This keeps registries comparable
+// and deterministic without making the behaviour part of equality.
+impl PartialEq for LoweringRule {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.source == other.source && self.target == other.target
+    }
+}
+
+impl Eq for LoweringRule {}
+
 impl LoweringRule {
+    /// Dialect-tag rule: accepts any module and returns it unchanged.
     pub fn new(
         name: impl Into<String>,
         source: impl Into<String>,
         target: impl Into<String>,
     ) -> Self {
+        Self::with_body(name, source, target, accept_all_legality, identity_body)
+    }
+
+    /// Executable rule with an explicit legality predicate and body.
+    pub fn with_body(
+        name: impl Into<String>,
+        source: impl Into<String>,
+        target: impl Into<String>,
+        legality_fn: LoweringLegalityFn,
+        body_fn: LoweringBodyFn,
+    ) -> Self {
         LoweringRule {
             name: name.into(),
             source: source.into(),
             target: target.into(),
+            legality_fn,
+            body_fn,
         }
+    }
+
+    pub fn context(&self) -> LoweringContext {
+        LoweringContext::new(self.name.clone(), self.source.clone(), self.target.clone())
+    }
+
+    /// Run the legality predicate against `module`.
+    pub fn check_legality(&self, module: &Module) -> Result<LegalityReport, PipelineError> {
+        (self.legality_fn)(&self.context(), module)
+    }
+
+    /// Run the executable body against `module` without verifying the result.
+    ///
+    /// Callers should normally go through [`LoweringRuleRegistry::apply`],
+    /// which checks legality and verifies at the trust boundary.
+    pub fn run_body(&self, module: &Module) -> Result<Module, PipelineError> {
+        (self.body_fn)(&self.context(), module)
+    }
+
+    /// Schedule entry for this rule, used by local lowering sub-schedules
+    /// (T-074).  Options are deterministic and record the dialect pair.
+    pub fn to_pass(&self) -> Pass {
+        Pass::new("lower")
+            .with_option("rule", self.name.clone())
+            .with_option("source", self.source.clone())
+            .with_option("target", self.target.clone())
     }
 
     pub fn validate(&self) -> Result<(), PipelineError> {
@@ -197,6 +374,133 @@ impl LoweringRule {
         map.insert("target".to_string(), Attr::str(self.target.clone()));
         Attr::Dict(map)
     }
+}
+
+fn accept_all_legality(
+    _context: &LoweringContext,
+    _module: &Module,
+) -> Result<LegalityReport, PipelineError> {
+    Ok(LegalityReport::default())
+}
+
+fn identity_body(_context: &LoweringContext, module: &Module) -> Result<Module, PipelineError> {
+    Ok(module.clone())
+}
+
+fn lowering_illegal(
+    context: &LoweringContext,
+    op: impl Into<String>,
+    message: impl Into<String>,
+) -> PipelineError {
+    PipelineError::LoweringIllegal {
+        rule: context.rule.clone(),
+        dialect: context.source.clone(),
+        op: op.into(),
+        message: message.into(),
+    }
+}
+
+/// Canonicalise alias spellings of `diagram.extension` kinds.
+///
+/// Unknown kinds deliberately return `None`: the vocabulary is open, so the
+/// rule leaves them untouched rather than inventing a mapping.
+fn canonical_extension_kind(kind: &str) -> Option<&'static str> {
+    match kind.trim() {
+        "d2.sql-table" | "d2.sqlTable" | "d2.sqltable" | "sql_table" | "sql-table" => {
+            Some("d2.sql_table")
+        }
+        _ => None,
+    }
+}
+
+fn extension_kind_alias_legality(
+    context: &LoweringContext,
+    module: &Module,
+) -> Result<LegalityReport, PipelineError> {
+    let mut offending: Option<(String, &'static str)> = None;
+    module.visit(|op| {
+        if offending.is_some() || op.name != "diagram.extension" {
+            return;
+        }
+        match op.attrs.get("kind") {
+            Some(Attr::Str(_)) => {}
+            Some(_) => offending = Some((op.name.clone(), "attribute 'kind' must be a string")),
+            None => offending = Some((op.name.clone(), "missing required attribute 'kind'")),
+        }
+    });
+    if let Some((op, message)) = offending {
+        return Err(lowering_illegal(context, op, message));
+    }
+    Ok(LegalityReport {
+        accepted_ops: vec!["diagram.extension".to_string()],
+        required_ops: Vec::new(),
+    })
+}
+
+fn rewrite_extension_kinds(ops: &[Operation]) -> Vec<Operation> {
+    ops.iter()
+        .map(|op| {
+            let mut rewritten = op.clone();
+            if rewritten.name == "diagram.extension"
+                && let Some(Attr::Str(kind)) = rewritten.attrs.get("kind").cloned()
+                && let Some(canonical) = canonical_extension_kind(&kind)
+            {
+                rewritten
+                    .attrs
+                    .insert("kind".to_string(), Attr::str(canonical));
+            }
+            for region in &mut rewritten.regions {
+                region.ops = rewrite_extension_kinds(&region.ops);
+            }
+            rewritten
+        })
+        .collect()
+}
+
+fn extension_kind_alias_body(
+    _context: &LoweringContext,
+    module: &Module,
+) -> Result<Module, PipelineError> {
+    Ok(Module::new(rewrite_extension_kinds(&module.ops)))
+}
+
+fn reject_retired_pipeline_legality(
+    context: &LoweringContext,
+    module: &Module,
+) -> Result<LegalityReport, PipelineError> {
+    let mut offending: Option<String> = None;
+    module.visit(|op| {
+        if offending.is_none() && op.name.starts_with("pipeline.") {
+            offending = Some(op.name.clone());
+        }
+    });
+    if let Some(op) = offending {
+        return Err(lowering_illegal(
+            context,
+            op,
+            "pipeline.* was retired by T-071; lower it before entering this rule",
+        ));
+    }
+    Ok(LegalityReport::default())
+}
+
+/// One applied rule in a [`LoweringResult`], with its legality report and the
+/// content hashes around the step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoweringStep {
+    pub rule: String,
+    pub source: String,
+    pub target: String,
+    pub legality: LegalityReport,
+    pub before_hash: u64,
+    pub after_hash: u64,
+}
+
+/// Result of applying one rule or a sequence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoweringResult {
+    pub module: Module,
+    pub steps: Vec<LoweringStep>,
 }
 
 fn normalize_rule_name(name: &str) -> String {
@@ -237,8 +541,105 @@ impl LoweringRuleRegistry {
         registry
     }
 
-    /// Register a rule atomically.  Duplicate names (case-insensitive,
-    /// trimmed) and invalid rules are rejected.
+    /// Registry preloaded with the built-in rules plus the executable lowering
+    /// patterns that exercise the T-072 mechanism.
+    ///
+    /// * `diagram-extension-kind-alias` — rewrites alias spellings of
+    ///   `diagram.extension.kind` to the canonical `d2.*` vocabulary.
+    /// * `reject-retired-pipeline-dialect` — a guard whose legality rejects
+    ///   any `pipeline.*` op (retired by T-071); its body is an identity.
+    ///
+    /// These patterns are test/diagnostic rules; the production default paths
+    /// never construct this registry, so no default bytes change.
+    pub fn with_builtin_patterns() -> Self {
+        let mut registry = Self::with_defaults();
+        registry
+            .register(LoweringRule::with_body(
+                "diagram-extension-kind-alias",
+                "diagram",
+                "diagram",
+                extension_kind_alias_legality,
+                extension_kind_alias_body,
+            ))
+            .expect("built-in lowering pattern is valid and unique");
+        registry
+            .register(LoweringRule::with_body(
+                "reject-retired-pipeline-dialect",
+                "pipeline",
+                "diagram",
+                reject_retired_pipeline_legality,
+                identity_body,
+            ))
+            .expect("built-in lowering guard is valid and unique");
+        registry
+    }
+
+    /// Apply one rule: resolve, check legality, run the body, then verify the
+    /// produced module at the trust boundary.
+    ///
+    /// The rule is pure and deterministic, and every failure carries the rule
+    /// name (plus the offending op/dialect for legality errors).
+    pub fn apply(&self, name: &str, module: &Module) -> Result<LoweringResult, PipelineError> {
+        let rule = self.resolve(name)?;
+        let before_hash = semantic_hash(module);
+        let legality = rule.check_legality(module)?;
+        let lowered = rule.run_body(module)?;
+        verify_module(&lowered).map_err(|errors| PipelineError::LoweringVerification {
+            rule: rule.name.clone(),
+            errors,
+        })?;
+        let after_hash = semantic_hash(&lowered);
+        Ok(LoweringResult {
+            module: lowered,
+            steps: vec![LoweringStep {
+                rule: rule.name.clone(),
+                source: rule.source.clone(),
+                target: rule.target.clone(),
+                legality,
+                before_hash,
+                after_hash,
+            }],
+        })
+    }
+
+    /// Apply rules left-to-right, verifying after each step.
+    ///
+    /// The returned `steps` are in execution order, so callers can assert
+    /// ordering and provenance without re-deriving it.
+    pub fn apply_sequence<'a, I>(
+        &self,
+        names: I,
+        module: &Module,
+    ) -> Result<LoweringResult, PipelineError>
+    where
+        I: IntoIterator<Item = &'a str>,
+    {
+        let mut current = module.clone();
+        let mut steps = Vec::new();
+        for name in names {
+            let result = self.apply(name, &current)?;
+            steps.extend(result.steps);
+            current = result.module;
+        }
+        Ok(LoweringResult {
+            module: current,
+            steps,
+        })
+    }
+
+    /// Build a local lowering sub-schedule (T-074) from rule names.
+    ///
+    /// Each entry is the canonical `lower` pass with deterministic `rule`,
+    /// `source` and `target` options; resolution happens eagerly so an unknown
+    /// rule fails before the schedule is executed.
+    pub fn lowering_schedule(&self, names: &[&str]) -> Result<Schedule, PipelineError> {
+        let mut entries = Vec::with_capacity(names.len());
+        for name in names {
+            entries.push(Entry::Pass(self.resolve(name)?.to_pass()));
+        }
+        Ok(Schedule { entries })
+    }
+
     pub fn register(&mut self, rule: LoweringRule) -> Result<(), PipelineError> {
         rule.validate()?;
         let key = normalize_rule_name(&rule.name);

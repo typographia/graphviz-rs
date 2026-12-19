@@ -66,9 +66,10 @@ pub use pass::{
     TraceNode, layout_scope_hash,
 };
 pub use pipeline::{
-    ArtifactMetadata, FidelityLevel, LayoutOptions, LoweringRule, LoweringRuleRegistry,
-    PipelineError, PipelineStage, StageCallback, StageHashes, dot_default_schedule, trace_schedule,
-    validate_layout_options,
+    ArtifactMetadata, FidelityLevel, LayoutOptions, LegalityReport, LoweringBodyFn,
+    LoweringContext, LoweringLegalityFn, LoweringResult, LoweringRule, LoweringRuleRegistry,
+    LoweringStep, PipelineError, PipelineStage, StageCallback, StageHashes, dot_default_schedule,
+    trace_schedule, validate_layout_options,
 };
 pub use semantics::{
     Cardinality, CardinalityValue, ChartInfo, ChartSeries, ClassMember, ClassMemberKind,
