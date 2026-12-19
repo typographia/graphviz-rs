@@ -895,9 +895,11 @@ fn cluster_id_for_path(path: &[usize]) -> String {
 fn diagram_node_ids(text_module: &Module) -> BTreeMap<i64, String> {
     let mut out = BTreeMap::new();
     text_module.visit(|op| {
-        if op.name == "diagram.node"
-            && let (Some(Attr::Str(id)), Some(Attr::Dict(body))) =
-                (op.attrs.get("id"), op.attrs.get("body"))
+        if matches!(
+            schema_gen::op_kind(&op.name),
+            Some(schema_gen::OpKind::DiagramNode)
+        ) && let (Some(Attr::Str(id)), Some(Attr::Dict(body))) =
+            (op.attrs.get("id"), op.attrs.get("body"))
             && let Some(Attr::Int(index)) = body.get("dot_index")
         {
             out.insert(*index, id.clone());
@@ -913,9 +915,11 @@ fn diagram_edge_id(scope: &str, order: usize) -> String {
 fn diagram_cluster_labels(text_module: &Module) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     text_module.visit(|op| {
-        if op.name == "diagram.cluster"
-            && let (Some(Attr::Str(id)), Some(Attr::Str(label))) =
-                (op.attrs.get("id"), op.attrs.get("label"))
+        if matches!(
+            schema_gen::op_kind(&op.name),
+            Some(schema_gen::OpKind::DiagramCluster)
+        ) && let (Some(Attr::Str(id)), Some(Attr::Str(label))) =
+            (op.attrs.get("id"), op.attrs.get("label"))
         {
             out.insert(id.clone(), label.clone());
         }
@@ -1022,12 +1026,12 @@ fn build_layout_module(
     page_meta.insert(META_ATTRS_STATE.to_string(), encode_attrs_state(graph));
     page_meta.insert(META_ENGINE.to_string(), Attr::str(algorithm));
     page_meta.insert(META_ENGINE_VERSION.to_string(), Attr::str(crate::VERSION));
-    let page = Operation::new("layout.page")
+    let page = Operation::new(schema_gen::OpKind::LayoutPage.name())
         .with_attr("id", Attr::str("page"))
         .with_attr("canvas", canvas_attr(graph.layout.bb))
         .with_attr("bbox", box_attr(graph.layout.bb))
         .with_attr("metadata", Attr::Dict(page_meta))
-        .with_result(alloc(), Type::new("layout.page"));
+        .with_result(alloc(), Type::new(schema_gen::OpKind::LayoutPage.name()));
     children.push(page);
 
     // Clusters.
@@ -1044,7 +1048,7 @@ fn build_layout_module(
             .map(|p| p.to_string())
             .collect::<Vec<_>>()
             .join(".");
-        let mut op = Operation::new("layout.cluster")
+        let mut op = Operation::new(schema_gen::OpKind::LayoutCluster.name())
             .with_attr("id", Attr::str(id))
             .with_attr("path", Attr::str(path_str))
             .with_attr("bbox", box_attr(cluster.bb));
@@ -1054,7 +1058,7 @@ fn build_layout_module(
         if let Some(dimen) = cluster.label_dimen {
             op = op.with_attr("label_dimen", size_attr(dimen.0, dimen.1));
         }
-        children.push(op.with_result(alloc(), Type::new("layout.cluster")));
+        children.push(op.with_result(alloc(), Type::new(schema_gen::OpKind::LayoutCluster.name())));
     }
 
     // Nodes.
@@ -1148,7 +1152,7 @@ fn build_layout_module(
             metadata.insert("URL".to_string(), Attr::str(url));
         }
         metadata.insert("ir_index".to_string(), Attr::int(id as i64));
-        let mut op = Operation::new("layout.node")
+        let mut op = Operation::new(schema_gen::OpKind::LayoutNode.name())
             .with_attr("id", Attr::str(diagram_id))
             .with_attr("x", ir_float(x))
             .with_attr("y", ir_float(y))
@@ -1161,14 +1165,14 @@ fn build_layout_module(
         if let Some(pos) = graph.layout.node_xlabel_pos.get(id).copied().flatten() {
             op = op.with_attr("xlabel_pos", point_attr(pos));
         }
-        children.push(op.with_result(alloc(), Type::new("layout.node")));
+        children.push(op.with_result(alloc(), Type::new(schema_gen::OpKind::LayoutNode.name())));
     }
 
     // Edges: layout.splines is indexed by root graph edge order.
     for (index, edge) in graph.edges.iter().enumerate() {
         let id = diagram_edge_id("graph:root", index);
         let routing = routing_kind_for(graph, index);
-        let mut op = Operation::new("layout.edge")
+        let mut op = Operation::new(schema_gen::OpKind::LayoutEdge.name())
             .with_attr("id", Attr::str(id))
             .with_attr("metadata", edge_metadata_attr(edge, index));
         if let Some(spline) = graph.layout.splines.get(index).and_then(|s| s.as_ref()) {
@@ -1189,10 +1193,10 @@ fn build_layout_module(
         if let Some(pos) = graph.layout.edge_xlabel_pos.get(index).copied().flatten() {
             op = op.with_attr("xlabel_pos", point_attr(pos));
         }
-        children.push(op.with_result(alloc(), Type::new("layout.edge")));
+        children.push(op.with_result(alloc(), Type::new(schema_gen::OpKind::LayoutEdge.name())));
     }
 
-    let graph_op = Operation::new("layout.graph")
+    let graph_op = Operation::new(schema_gen::OpKind::LayoutGraph.name())
         .with_attr("engine", Attr::str(algorithm))
         .with_attr("engine_version", Attr::str(crate::VERSION))
         .with_attr("options", layout_options.to_attr())
@@ -1205,7 +1209,7 @@ fn build_layout_module(
         )
         .with_attr("canvas", canvas_attr(graph.layout.bb))
         .with_region(children)
-        .with_result(0, Type::new("layout.graph"));
+        .with_result(0, Type::new(schema_gen::OpKind::LayoutGraph.name()));
     let module = Module::new(vec![graph_op]);
     verify_stage(&module)?;
     Ok(module)
@@ -1329,7 +1333,7 @@ fn text_op(
     layout.insert("y".to_string(), ir_float(y));
     layout.insert("width".to_string(), ir_float(width));
     layout.insert("height".to_string(), ir_float(height));
-    let mut op = Operation::new("draw.text")
+    let mut op = Operation::new(schema_gen::OpKind::DrawText.name())
         .with_attr("id", Attr::str(id))
         .with_attr("text_layout", Attr::Dict(layout))
         .with_attr("metadata", Attr::Dict(metadata));
@@ -1386,13 +1390,13 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
             ("height", ir_float(height)),
             ("shape", Attr::str("box")),
         ]);
-        let op = Operation::new("draw.shape")
+        let op = Operation::new(schema_gen::OpKind::DrawShape.name())
             .with_attr("id", Attr::str(format!("cluster-shape:{cid}")))
             .with_attr("geometry", geometry)
             .with_attr("fill", style_fill(None, "#ffffff"))
             .with_attr("stroke", style_stroke(Some("#000000"), None, "#000000"))
             .with_attr("metadata", Attr::Dict(shape_meta))
-            .with_result(alloc(), Type::new("draw.shape"));
+            .with_result(alloc(), Type::new(schema_gen::OpKind::DrawShape.name()));
         primitives.push(op);
 
         if let Some(label) = cluster_labels.get(&cid).filter(|l| !l.is_empty()) {
@@ -1411,7 +1415,7 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
                 Some(("Times-Roman", None)),
                 meta,
             )
-            .with_result(alloc(), Type::new("draw.text"));
+            .with_result(alloc(), Type::new(schema_gen::OpKind::DrawText.name()));
             primitives.push(op);
         }
     }
@@ -1443,7 +1447,7 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
         if let Some(label) = edge.attrs.get("label") {
             meta.insert("label".to_string(), Attr::str(label));
         }
-        let op = Operation::new("draw.path")
+        let op = Operation::new(schema_gen::OpKind::DrawPath.name())
             .with_attr("id", Attr::str(format!("edge-path:{id}")))
             .with_attr("d", Attr::str(d))
             .with_attr(
@@ -1451,7 +1455,7 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
                 style_stroke(stroke_color, stroke_width, "#000000"),
             )
             .with_attr("metadata", Attr::Dict(meta))
-            .with_result(alloc(), Type::new("draw.path"));
+            .with_result(alloc(), Type::new(schema_gen::OpKind::DrawPath.name()));
         primitives.push(op);
 
         for (key, pos_list) in [
@@ -1482,7 +1486,7 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
                     .map(|f| (f, edge.attrs.get("fontsize"))),
                 lm,
             )
-            .with_result(alloc(), Type::new("draw.text"));
+            .with_result(alloc(), Type::new(schema_gen::OpKind::DrawText.name()));
             primitives.push(op);
         }
     }
@@ -1536,7 +1540,7 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
             } else {
                 "#ffffff"
             };
-            let op = Operation::new("draw.shape")
+            let op = Operation::new(schema_gen::OpKind::DrawShape.name())
                 .with_attr("id", Attr::str(format!("node-shape:{diagram_id}")))
                 .with_attr("geometry", Attr::Dict(geometry))
                 .with_attr("fill", style_fill(fillcolor, default_fill))
@@ -1545,7 +1549,7 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
                     style_stroke(node.attrs.get("color"), None, "#000000"),
                 )
                 .with_attr("metadata", Attr::Dict(meta))
-                .with_result(alloc(), Type::new("draw.shape"));
+                .with_result(alloc(), Type::new(schema_gen::OpKind::DrawShape.name()));
             primitives.push(op);
         }
 
@@ -1567,7 +1571,7 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
                 )),
                 lm,
             )
-            .with_result(alloc(), Type::new("draw.text"));
+            .with_result(alloc(), Type::new(schema_gen::OpKind::DrawText.name()));
             primitives.push(op);
         }
     }
@@ -1598,19 +1602,19 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
             )),
             lm,
         )
-        .with_result(alloc(), Type::new("draw.text"));
+        .with_result(alloc(), Type::new(schema_gen::OpKind::DrawText.name()));
         primitives.push(op);
     }
 
     let mut scene_meta = BTreeMap::new();
     scene_meta.insert("source_frontend".to_string(), Attr::str(DOT_FRONTEND));
     scene_meta.insert("style".to_string(), Attr::str("graphviz"));
-    let page_op = Operation::new("draw.page")
+    let page_op = Operation::new(schema_gen::OpKind::DrawPage.name())
         .with_attr("id", Attr::str("page"))
         .with_attr("canvas", canvas.clone())
         .with_region(primitives)
-        .with_result(1, Type::new("draw.page"));
-    let scene_op = Operation::new("draw.scene")
+        .with_result(1, Type::new(schema_gen::OpKind::DrawPage.name()));
+    let scene_op = Operation::new(schema_gen::OpKind::DrawScene.name())
         .with_attr("id", Attr::str("dot-scene"))
         .with_attr("canvas", canvas)
         .with_attr("page_index", Attr::int(0))
@@ -1618,7 +1622,7 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
         .with_attr("page_role", Attr::str("diagram"))
         .with_attr("metadata", Attr::Dict(scene_meta))
         .with_region(vec![page_op])
-        .with_result(0, Type::new("draw.scene"));
+        .with_result(0, Type::new(schema_gen::OpKind::DrawScene.name()));
     let module = Module::new(vec![scene_op]);
     verify_stage(&module)?;
     Ok(module)
@@ -2364,7 +2368,12 @@ fn dec_layout_state(value: &Attr) -> Result<Layout, IrPipelineError> {
 fn extract_layout_state(layout_module: &Module) -> Result<Layout, IrPipelineError> {
     let mut found: Option<Attr> = None;
     layout_module.visit(|op| {
-        if found.is_some() || op.name != "layout.page" {
+        if found.is_some()
+            || !matches!(
+                schema_gen::op_kind(&op.name),
+                Some(schema_gen::OpKind::LayoutPage)
+            )
+        {
             return;
         }
         if let Some(Attr::Dict(meta)) = op.attrs.get("metadata")
@@ -2523,7 +2532,12 @@ fn apply_attrs_state(graph: &mut Graph, value: &Attr) -> Result<(), IrPipelineEr
 fn extract_attrs_state(layout_module: &Module) -> Result<Attr, IrPipelineError> {
     let mut found: Option<Attr> = None;
     layout_module.visit(|op| {
-        if found.is_some() || op.name != "layout.page" {
+        if found.is_some()
+            || !matches!(
+                schema_gen::op_kind(&op.name),
+                Some(schema_gen::OpKind::LayoutPage)
+            )
+        {
             return;
         }
         if let Some(Attr::Dict(meta)) = op.attrs.get("metadata")

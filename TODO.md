@@ -28,7 +28,7 @@
 - [~] T-022 生成 verifier：按 op kind 的函数表；能由类型系统保证的检查不再运行时执行；热路径零分配。`verify_module` 拆为边界全量校验与可选 debug 校验。当前进度（手写 verifier 的热路径先行优化）：删除 happy path 上对每个数组/字典元素 `format!` 键路径（改为先 `contains_non_finite` 无分配扫描，仅失败时重建精确路径）；`verify_block` 的每 region 整 scope `clone()` 改为块内 introduced 列表回滚，语义等价。cpu-perf 累计 TOTAL 15433.789 → 10251.102 ms（-33.6%，min-of-5，2026-12-19；wideflat-m 3415.761 → 1788.749 ms）；基线已按优化后状态重录，门禁继续守护）。生成式按 op kind 函数表、零分配与边界/debug 拆分仍待 T-020/T-021 生成物。
 - [ ] T-023 生成 canonical text printer/parser（调试与交换格式）与 chunk 记录的类型化读写访问器（按 `.td` 的记录布局生成安全的按元素读/写方法）。
 - [x] T-024 生成 op interface trait 与 dispatch 表（`IdentifiedOp`、`ElementOp`、`GeometricOp`、`LayeredOp`），取代按 op 名字符串 match。`.td` 通过 `OpInterface` 声明成员（非名字前缀推断）；生成 marker trait、per-op impl、`op_interfaces`/`has_interface`/`ops_with_interface` 与命名 `OpKind` dispatch 表；已迁移 `semantics.rs`、`layout_bridge.rs`、`verify.rs`；schema hash `0xc3fdc91d`。
-- [ ] T-025 消费者迁移到生成物：`verify.rs`、`text.rs`、`bitcode.rs`、`svg.rs`、`semantics.rs`、`incremental.rs`、`pipeline.rs`、`layout_bridge.rs`、各前端 emitter。
+- [~] T-025 消费者迁移到生成物：`verify.rs`、`text.rs`、`bitcode.rs`、`svg.rs`、`semantics.rs`、`incremental.rs`、`pipeline.rs`、`layout_bridge.rs`、各前端 emitter。当前进度：`svg.rs` 的 root/render dispatch、`layout_bridge.rs` 的读路径与 `diagram.*`/`layout.*` 构造、`drawing-ir/src/pipeline.rs` 与 `graphviz/src/ir_pipeline.rs` 的 extension/node/cluster/layout/draw 识别与构造已改用 `op_kind`/`OpKind`，`tests/dispatch_consistency.rs` 固定名字表、接口与未知名行为；`text.rs`/`bitcode.rs` 保持按名字写 canonical 文本/bitcode 字节。尚余各前端 emitter 按方言名构造 op/extension kind（`d2.*`、`mermaid.*`、`penrose.*`、`paperdraw.*` 等，部分为开放 kind，见 T-033/T-034），原因记录于 `docs/DRAWING-IR-TABLEGEN.md` §Consumer migration。
 
 ## A-03 权威数据上移
 

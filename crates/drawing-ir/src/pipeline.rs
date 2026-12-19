@@ -23,6 +23,7 @@ use crate::layout_bridge::LayoutEngineOptions;
 use crate::model::{Attr, Module, Operation};
 use crate::pass::{Anchor, ChangeLog, Entry, Pass, PassOptions, Schedule, TraceKind, TraceNode};
 use crate::schema_gen;
+use crate::schema_gen::{OpKind, op_kind};
 use crate::text::semantic_hash;
 use crate::verify::{VerifyError, verify_module};
 use std::collections::BTreeMap;
@@ -419,7 +420,7 @@ fn extension_kind_alias_legality(
 ) -> Result<LegalityReport, PipelineError> {
     let mut offending: Option<(String, &'static str)> = None;
     module.visit(|op| {
-        if offending.is_some() || op.name != "diagram.extension" {
+        if offending.is_some() || !matches!(op_kind(&op.name), Some(OpKind::DiagramExtension)) {
             return;
         }
         match op.attrs.get("kind") {
@@ -441,7 +442,7 @@ fn rewrite_extension_kinds(ops: &[Operation]) -> Vec<Operation> {
     ops.iter()
         .map(|op| {
             let mut rewritten = op.clone();
-            if rewritten.name == "diagram.extension"
+            if matches!(op_kind(&rewritten.name), Some(OpKind::DiagramExtension))
                 && let Some(Attr::Str(kind)) = rewritten.attrs.get("kind").cloned()
                 && let Some(canonical) = canonical_extension_kind(&kind)
             {

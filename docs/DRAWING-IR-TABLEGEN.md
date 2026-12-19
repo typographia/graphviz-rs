@@ -246,3 +246,37 @@ declared in `.td` and never inferred from an op-name prefix in Rust.
 
 Unknown op names return `InterfaceSet::EMPTY` / `None` rather than panicking.
 `--check` covers the generated interfaces as well.
+
+## Consumer migration (T-025, 2026-12-20)
+
+Consumers now dispatch on the generated products instead of matching op-name
+string literals:
+
+- `svg.rs` classifies roots and dispatches `draw.*` rendering through
+  `op_kind` / `OpKind` (`DrawScene`/`DrawPage`/`DrawGroup`/`DrawShape`/...);
+  unknown `draw.*` names still take the existing loose/unsupported paths.
+- `layout_bridge.rs` reads via `op_kind` and emits `diagram.*` / `layout.*`
+  ops using `OpKind::*.name()`; the names are byte-identical to the previous
+  literals.
+- `pipeline.rs` (drawing-ir) and `graphviz/src/ir_pipeline.rs` recognize and
+  construct `diagram.extension`, `diagram.node`, `diagram.cluster`,
+  `layout.*` and `draw.*` through `op_kind` / `OpKind::*.name()`.
+- `verify.rs` and `semantics.rs` already used the schema tables/interfaces
+  from T-024.
+- `tests/dispatch_consistency.rs` pins name-table/enum/`OPS` agreement,
+  interface agreement, representative consumer handling and defensive
+  unknown-name behavior (deterministic property sweep, no panic).
+
+Intentionally remaining op-name literals:
+
+- `graphviz/src/frontends/{d2,mermaid,plantuml,textusm,penrose,paperdraw}.rs`
+  are producers (and local recognizers) of dialect operations. They construct
+  dialect ops and open extension kinds by name (`d2.*`, `mermaid.*`,
+  `penrose.*`, `paperdraw.*`, `plantuml.*`, `textusm-*`), many of which are not
+  closed schema kinds (open `diagram.extension.kind` values per T-033/T-034).
+  Their names are the dialect contract they emit, and the modules they build
+  are verified afterwards; replacing only the generic literals would make the
+  emitters half-generated without changing bytes or safety.
+- `text.rs` and `bitcode.rs` still write `op.name` / `ty.name()` verbatim:
+  the canonical text and bitcode wire formats are name-based and must not
+  change bytes, so there is no name-free dispatch to generate here.

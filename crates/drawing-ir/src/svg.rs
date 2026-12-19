@@ -25,6 +25,7 @@
 //! implicit scene with the default 640x480 canvas.
 
 use crate::model::{Attr, Module, Operation};
+use crate::schema_gen::{OpKind, op_kind};
 use crate::verify::{VerifyError, verify_module};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -109,6 +110,10 @@ impl std::error::Error for SvgRenderError {}
 const DEFAULT_WIDTH: f64 = 640.0;
 const DEFAULT_HEIGHT: f64 = 480.0;
 
+fn is_draw_canvas(name: &str) -> bool {
+    matches!(op_kind(name), Some(OpKind::DrawScene | OpKind::DrawPage))
+}
+
 /// Render a verified DrawIR module to deterministic SVG bytes.
 pub fn render_svg(module: &Module) -> Result<Vec<u8>, SvgRenderError> {
     Ok(render_svg_str(module)?.into_bytes())
@@ -121,10 +126,10 @@ pub fn render_svg_str(module: &Module) -> Result<String, SvgRenderError> {
     let mut roots: Vec<&Operation> = Vec::new();
     let mut loose: Vec<&Operation> = Vec::new();
     for op in &module.ops {
-        match op.name.as_str() {
-            "draw.metadata" => {}
-            "draw.scene" | "draw.page" | "draw.group" => roots.push(op),
-            name if name.starts_with("draw.") => loose.push(op),
+        match op_kind(&op.name) {
+            Some(OpKind::DrawMetadata) => {}
+            Some(OpKind::DrawScene | OpKind::DrawPage | OpKind::DrawGroup) => roots.push(op),
+            _ if op.name.starts_with("draw.") => loose.push(op),
             _ => {
                 return Err(SvgRenderError::UnsupportedOp {
                     op: op.name.clone(),
@@ -154,21 +159,21 @@ pub fn render_svg_str(module: &Module) -> Result<String, SvgRenderError> {
     }
     let root = roots.first().copied();
     let canvas = match root {
-        Some(r) if r.name == "draw.scene" || r.name == "draw.page" => resolve_root_canvas(r)?,
+        Some(r) if is_draw_canvas(&r.name) => resolve_root_canvas(r)?,
         _ => default_canvas(),
     };
 
     let mut svg_attrs: Vec<(String, String)> =
         vec![("xmlns".into(), "http://www.w3.org/2000/svg".into())];
     if let Some(root) = root
-        && (root.name == "draw.scene" || root.name == "draw.page")
+        && is_draw_canvas(&root.name)
     {
         let raw_id = op_id(root)?;
         let elem_id = renderer.ids.fresh(raw_id);
         svg_attrs.push(("id".into(), elem_id));
         svg_attrs.push((
             "class".into(),
-            if root.name == "draw.scene" {
+            if matches!(op_kind(&root.name), Some(OpKind::DrawScene)) {
                 "draw-scene".into()
             } else {
                 "draw-page".into()
@@ -181,8 +186,8 @@ pub fn render_svg_str(module: &Module) -> Result<String, SvgRenderError> {
 
     let mut body = String::new();
     if let Some(root) = root {
-        match root.name.as_str() {
-            "draw.scene" | "draw.page" => {
+        match op_kind(&root.name) {
+            Some(OpKind::DrawScene | OpKind::DrawPage) => {
                 let children = root
                     .regions
                     .first()
@@ -190,7 +195,7 @@ pub fn render_svg_str(module: &Module) -> Result<String, SvgRenderError> {
                     .unwrap_or(&[]);
                 renderer.render_ops(children, 1, &mut body)?;
             }
-            "draw.group" => renderer.render_group(root, 1, &mut body)?,
+            Some(OpKind::DrawGroup) => renderer.render_group(root, 1, &mut body)?,
             _ => {}
         }
     } else {
@@ -560,7 +565,7 @@ fn parse_viewbox(s: &str, op: &Operation, id: &str) -> Result<String, SvgRenderE
 
 fn find_first_canvas_op(ops: &[Operation]) -> Option<&Operation> {
     for op in ops {
-        if op.name == "draw.page" && op.attrs.contains_key("canvas") {
+        if matches!(op_kind(&op.name), Some(OpKind::DrawPage)) && op.attrs.contains_key("canvas") {
             return Some(op);
         }
         for region in &op.regions {
@@ -1483,17 +1488,17 @@ impl Renderer {
         indent: usize,
         out: &mut String,
     ) -> Result<(), SvgRenderError> {
-        match op.name.as_str() {
-            "draw.scene" => self.render_scene_nested(op, indent, out),
-            "draw.page" => self.render_page(op, indent, out),
-            "draw.group" => self.render_group(op, indent, out),
-            "draw.shape" => self.render_shape(op, indent, out),
-            "draw.path" => self.render_path(op, indent, out),
-            "draw.text" => self.render_text(op, indent, out),
-            "draw.image" => self.render_image(op, indent, out),
-            "draw.connector" => self.render_connector(op, indent, out),
+        match op_kind(&op.name) {
+            Some(OpKind::DrawScene) => self.render_scene_nested(op, indent, out),
+            Some(OpKind::DrawPage) => self.render_page(op, indent, out),
+            Some(OpKind::DrawGroup) => self.render_group(op, indent, out),
+            Some(OpKind::DrawShape) => self.render_shape(op, indent, out),
+            Some(OpKind::DrawPath) => self.render_path(op, indent, out),
+            Some(OpKind::DrawText) => self.render_text(op, indent, out),
+            Some(OpKind::DrawImage) => self.render_image(op, indent, out),
+            Some(OpKind::DrawConnector) => self.render_connector(op, indent, out),
             // Semantic metadata never affects visuals.
-            "draw.metadata" => Ok(()),
+            Some(OpKind::DrawMetadata) => Ok(()),
             _ => Err(SvgRenderError::UnsupportedOp {
                 op: op.name.clone(),
                 id: op_id_raw(op),
