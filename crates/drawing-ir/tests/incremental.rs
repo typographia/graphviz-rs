@@ -195,3 +195,131 @@ fn incremental_errors_are_structured() {
         })
     );
 }
+
+#[test]
+fn incremental_index_stays_correct_after_remove_and_identity_edit() {
+    let mut doc = document_op(0);
+    doc.regions[0].ops = (0..6)
+        .map(|i| node_op(&format!("n{i}"), &format!("N{i}")))
+        .collect();
+    let mut editor = ModuleEditor::from_module(drawing_ir::Module::new(vec![doc]));
+
+    // Removing a middle sibling shifts later child indices: the index must
+    // still resolve every surviving op to its new path.
+    let removed = editor.remove("diagram.node", "n2").expect("remove n2");
+    assert_eq!(removed.attrs.get("id"), Some(&Attr::str("n2")));
+    assert!(editor.find("diagram.node", "n2").is_none());
+    for i in [0, 1, 3, 4, 5] {
+        let op = editor
+            .find("diagram.node", &format!("n{i}"))
+            .unwrap_or_else(|| panic!("n{i} must remain addressable"));
+        assert_eq!(op.attrs.get("label"), Some(&Attr::str(format!("N{i}"))));
+    }
+    let doc = editor.find("diagram.document", "root").unwrap();
+    assert_eq!(doc.regions[0].ops.len(), 5);
+    assert_eq!(
+        doc.regions[0].ops[2].attrs.get("id"),
+        Some(&Attr::str("n3"))
+    );
+
+    // Editing identity through the generic closure path re-derives the index.
+    editor
+        .edit("diagram.node", "n3", |op| {
+            op.attrs.insert("id".into(), Attr::str("n3-renamed"));
+        })
+        .expect("rename n3");
+    assert!(editor.find("diagram.node", "n3").is_none());
+    assert!(editor.find("diagram.node", "n3-renamed").is_some());
+
+    // Nested regions still index and address correctly after all of the above.
+    editor
+        .set_attr("diagram.node", "n5", "shape", Attr::str("circle"))
+        .expect("set attr on shifted op");
+    assert_eq!(
+        editor
+            .find("diagram.node", "n5")
+            .unwrap()
+            .attrs
+            .get("shape"),
+        Some(&Attr::str("circle"))
+    );
+}
+
+#[test]
+fn incremental_editor_large_module_lookups_and_edits_are_fast() {
+    const N: usize = 10_000;
+    let nodes: Vec<Operation> = (0..N)
+        .map(|i| node_op(&format!("n{i}"), &format!("N{i}")))
+        .collect();
+    let mut doc = document_op(0);
+    doc.regions[0].ops = nodes;
+
+    let build_started = std::time::Instant::now();
+    let mut editor = ModuleEditor::from_module(drawing_ir::Module::new(vec![doc]));
+    let build_elapsed = build_started.elapsed();
+
+    // Correctness: every op is reachable through the index with the right label.
+    for i in [0, 1, N / 2, N - 2, N - 1] {
+        let op = editor
+            .find("diagram.node", &format!("n{i}"))
+            .unwrap_or_else(|| panic!("n{i} must be addressable"));
+        assert_eq!(op.attrs.get("label"), Some(&Attr::str(format!("N{i}"))));
+    }
+
+    let lookups = 50_000usize;
+    let lookup_started = std::time::Instant::now();
+    let mut found = 0usize;
+    for k in 0..lookups {
+        if editor
+            .find("diagram.node", &format!("n{}", k % N))
+            .is_some()
+        {
+            found += 1;
+        }
+    }
+    let lookup_elapsed = lookup_started.elapsed();
+    assert_eq!(found, lookups);
+
+    let edits = 10_000usize;
+    let edit_started = std::time::Instant::now();
+    for k in 0..edits {
+        editor
+            .set_attr(
+                "diagram.node",
+                &format!("n{}", k % N),
+                "shape",
+                Attr::str("circle"),
+            )
+            .expect("set_attr on indexed op");
+    }
+    let edit_elapsed = edit_started.elapsed();
+
+    // Spot-check the edits actually landed.
+    assert_eq!(
+        editor
+            .find("diagram.node", &format!("n{}", (edits - 1) % N))
+            .unwrap()
+            .attrs
+            .get("shape"),
+        Some(&Attr::str("circle"))
+    );
+
+    let lookup_per = lookup_elapsed.as_nanos() as f64 / lookups as f64;
+    let edit_per = edit_elapsed.as_nanos() as f64 / edits as f64;
+    eprintln!(
+        "T-090 perf: from_module({N})={build_elapsed:?}, \
+         lookup avg={lookup_per:.0} ns ({lookups} lookups), \
+         set_attr avg={edit_per:.0} ns ({edits} edits)"
+    );
+
+    // Generous anti-regression bound: indexed edits must not degrade to a
+    // full-tree scan (which is milliseconds per edit at this size).
+    assert!(
+        edit_per < 1_000_000.0,
+        "set_attr average {edit_per:.0} ns exceeds 1 ms per edit"
+    );
+    assert!(
+        lookup_per < 1_000_000.0,
+        "lookup average {lookup_per:.0} ns exceeds 1 ms per lookup"
+    );
+}
