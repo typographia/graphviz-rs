@@ -4,21 +4,21 @@
   "method": "target/perf/dot -Tsvg -o /dev/null, min of rounds, taskset pinned",
   "rounds": 5,
   "taskset_cores": "2,3",
-  "recorded_at": "2026-12-19T05:57:01Z",
+  "recorded_at": "2026-12-19T09:36:37Z",
   "files": {
-    "perf-clusters-l": 2391.724,
-    "perf-clusters-m": 726.224,
-    "perf-clusters-xs": 80.525,
-    "perf-crossings-l": 996.086,
-    "perf-crossings-m": 681.093,
-    "perf-crossings-xs": 31.514,
-    "perf-htmltables-m": 1145.97,
-    "perf-layered-l": 2098.574,
-    "perf-layered-m": 1603.109,
-    "perf-layered-s": 972.899,
-    "perf-layered-xs": 182.901,
-    "perf-mixed-m": 1107.409,
-    "perf-wideflat-m": 3415.761
+    "perf-clusters-l": 1908.686,
+    "perf-clusters-m": 541.721,
+    "perf-clusters-xs": 52.248,
+    "perf-crossings-l": 643.81,
+    "perf-crossings-m": 419.88,
+    "perf-crossings-xs": 19.794,
+    "perf-htmltables-m": 780.156,
+    "perf-layered-l": 1409.548,
+    "perf-layered-m": 1123.725,
+    "perf-layered-s": 631.136,
+    "perf-layered-xs": 107.652,
+    "perf-mixed-m": 823.997,
+    "perf-wideflat-m": 1788.749
   },
-  "total_ms": 15433.789
+  "total_ms": 10251.102
 }

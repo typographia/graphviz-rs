@@ -7,7 +7,7 @@
 ## A-00 止血：保持全路径经 IR，建门禁并去重
 
 - [x] T-001 新增 `judge/gates/cpu-perf.sh`：复用 `cross-validate/corpus-perf` 语料与 `--profile perf` 构建，min-of-N（5），基线 `cpu-perf-baseline.json`（本机 TOTAL 15433.789 ms，2026-12-19）；门禁口径沿用 corpus-perf（TOTAL 劣化 > 10% 失败，单文件只报告）；接入 `ci.yml` push-only job。已验证基线门禁通过、人为调低基线（1000 ms）时 FAIL。
-- [x] T-002 过渡期去重（A-01 落地前先做）：`reconstruct_graph` 不再重复 verify 已验证的不可变 module；`registry.parse` 与 `verify_stage` 二选一；`RichParity` 后端下不构建、不验证不被消费的 `draw_module` 与 pipeline 记录 module。以 T-001 基准度量：TOTAL 15433.789 → 12351.007 ms（-20.0%，本机 min-of-5，2026-12-19；预期回收的 40% 需 A-01 存储落地）。
+- [x] T-002 过渡期去重（A-01 落地前先做）：`reconstruct_graph` 不再重复 verify 已验证的不可变 module；`registry.parse` 与 `verify_stage` 二选一；`RichParity` 后端下不构建、不验证不被消费的 `draw_module` 与 pipeline 记录 module。以 T-001 基准度量：TOTAL 15433.789 → 12351.007 ms（-20.0%，本机 min-of-5，2026-12-19；T-022 热路径优化后累计 10251.102 ms，-33.6%；预期回收的 40% 需 A-01 存储落地）。
 - [ ] T-003 纵向切片 1 —— 默认 `dot -Tsvg` 零整图转换经 IR：解析器直接产出 diagram chunk，`Graph` 成为 chunk 的读取 façade（T-014）；布局在 typed 工作列上进行并发布为 layout chunk（T-013）；删除 `ir_pipeline` 的投影/重建与 blob（T-030/T-031）；verify 只在解析后做一次；`render_svg_through_ir` 退役。验收：IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；全部字节 gate 不变。
 
 ## A-01 arena 原生的 IR 存储
@@ -25,7 +25,7 @@
 
 - [x] T-020 `ir-tblgen` 生成闭合枚举 `OpKindId/AttrKeyId/TypeId` 与 interner 预留表；`--check` 字节复现。生成物含 `Unknown=0` 预留、`*_NAMES` 表、按名字 `from_name/name` 与 `as_u16/from_u16`；`crates/drawing-ir/tests/schema_ids.rs` 验证 98 ops / 165 keys / 95 types 往返；`cargo run -p drawing-ir-tblgen -- --check` 通过，schema hash 不变（0xab63134a）。
 - [ ] T-021 生成每个 op kind 的 typed storage（SoA 列）与 accessor：数值字段内联 typed，新增稠密数组属性类型（`DenseF64/DenseU32/DenseI64/Bytes`）。
-- [~] T-022 生成 verifier：按 op kind 的函数表；能由类型系统保证的检查不再运行时执行；热路径零分配。`verify_module` 拆为边界全量校验与可选 debug 校验。当前进度（手写 verifier 的热路径先行优化）：删除 happy path 上对每个数组/字典元素 `format!` 键路径（改为先 `contains_non_finite` 无分配扫描，仅失败时重建精确路径）；`verify_block` 的每 region 整 scope `clone()` 改为块内 introduced 列表回滚，语义等价。cpu-perf 累计 TOTAL 15433.789 → 10446.429 ms（-32.3%，min-of-3，2026-12-19；wideflat-m 3415.761 → 1799.073 ms）。生成式按 op kind 函数表、零分配与边界/debug 拆分仍待 T-020/T-021 生成物。
+- [~] T-022 生成 verifier：按 op kind 的函数表；能由类型系统保证的检查不再运行时执行；热路径零分配。`verify_module` 拆为边界全量校验与可选 debug 校验。当前进度（手写 verifier 的热路径先行优化）：删除 happy path 上对每个数组/字典元素 `format!` 键路径（改为先 `contains_non_finite` 无分配扫描，仅失败时重建精确路径）；`verify_block` 的每 region 整 scope `clone()` 改为块内 introduced 列表回滚，语义等价。cpu-perf 累计 TOTAL 15433.789 → 10251.102 ms（-33.6%，min-of-5，2026-12-19；wideflat-m 3415.761 → 1788.749 ms）；基线已按优化后状态重录，门禁继续守护）。生成式按 op kind 函数表、零分配与边界/debug 拆分仍待 T-020/T-021 生成物。
 - [ ] T-023 生成 canonical text printer/parser（调试与交换格式）与 chunk 记录的类型化读写访问器（按 `.td` 的记录布局生成安全的按元素读/写方法）。
 - [ ] T-024 生成 op interface trait 与 dispatch 表（`IdentifiedOp`、`ElementOp`、`GeometricOp`、`LayeredOp`），取代按 op 名字符串 match。
 - [ ] T-025 消费者迁移到生成物：`verify.rs`、`text.rs`、`bitcode.rs`、`svg.rs`、`semantics.rs`、`incremental.rs`、`pipeline.rs`、`layout_bridge.rs`、各前端 emitter。
