@@ -1,7 +1,7 @@
 // LayoutIR: geometry-only result produced by layout engines.
 // Engines are dialect plugins; they consume DiagramIR and emit only geometry.
 
-def LayoutGraphOp : Op<LayoutDialect, "graph", [Geometry]> {
+def LayoutGraphOp : Op<LayoutDialect, "graph", [Geometry], [GeometricOp]> {
   let arguments = (ins Optional<DiagramPageType>:$source,
                        AlgorithmAttr:$engine,
                        StrAttr:$engine_version,
@@ -12,7 +12,7 @@ def LayoutGraphOp : Op<LayoutDialect, "graph", [Geometry]> {
   let results = (outs LayoutGraphType:$result);
 }
 
-def LayoutNodeOp : Op<LayoutDialect, "node", [Geometry]> {
+def LayoutNodeOp : Op<LayoutDialect, "node", [Geometry], [IdentifiedOp, ElementOp, GeometricOp]> {
   let arguments = !con(
                        (ins Optional<DiagramNodeType>:$source),
                        arg_id.args,
@@ -28,7 +28,7 @@ def LayoutNodeOp : Op<LayoutDialect, "node", [Geometry]> {
   let results = (outs LayoutNodeType:$result);
 }
 
-def LayoutEdgeOp : Op<LayoutDialect, "edge", [Geometry]> {
+def LayoutEdgeOp : Op<LayoutDialect, "edge", [Geometry], [IdentifiedOp, ElementOp, GeometricOp]> {
   let arguments = !con(
                        (ins Optional<DiagramEdgeType>:$source,
                             Optional<LayoutNodeType>:$tail,
@@ -44,7 +44,7 @@ def LayoutEdgeOp : Op<LayoutDialect, "edge", [Geometry]> {
   let results = (outs LayoutEdgeType:$result);
 }
 
-def LayoutClusterOp : Op<LayoutDialect, "cluster", [Geometry]> {
+def LayoutClusterOp : Op<LayoutDialect, "cluster", [Geometry], [IdentifiedOp, ElementOp, GeometricOp]> {
   let arguments = !con(
                        (ins Optional<DiagramClusterType>:$source),
                        arg_id.args,
@@ -55,7 +55,7 @@ def LayoutClusterOp : Op<LayoutDialect, "cluster", [Geometry]> {
   let results = (outs LayoutClusterType:$result);
 }
 
-def LayoutPageOp : Op<LayoutDialect, "page", [Geometry]> {
+def LayoutPageOp : Op<LayoutDialect, "page", [Geometry], [IdentifiedOp, GeometricOp]> {
   let arguments = !con(
                        (ins Optional<DiagramPageType>:$source),
                        arg_id.args,
@@ -80,7 +80,7 @@ def LayoutItemKindAttr : EnumAttr<"layout.item.kind", ["node", "edge", "cluster"
   let summary = "layout item kind (open)";
 }
 
-def LayoutItemOp : Op<LayoutDialect, "item", [Geometry]> {
+def LayoutItemOp : Op<LayoutDialect, "item", [Geometry], [IdentifiedOp, ElementOp, GeometricOp]> {
   let arguments = !con(
                        (ins AnyOf<DiagramElementTypes.types>:$source),
                        arg_id.args,

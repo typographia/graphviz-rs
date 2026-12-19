@@ -114,14 +114,38 @@ def SemanticMetadata : Trait<"SemanticMetadata">;
 def Planning : Trait<"Planning">;
 def Lowerable : Trait<"Lowerable">;
 
+// Op interfaces are declared membership sets, not inferred from the op name.
+// Ops list interfaces explicitly via the `interfaces` argument of `Op`; the
+// generator emits marker traits, per-op impl markers and a name -> set dispatch
+// table into schema_gen.rs (T-024).
+class OpInterface<string name> {
+  string interfaceName = name;
+  string summary = "";
+}
+
+def IdentifiedOp : OpInterface<"IdentifiedOp"> {
+  let summary = "op carries a stable element/identity key (`id`)";
+}
+def ElementOp : OpInterface<"ElementOp"> {
+  let summary = "op denotes a graph element (node, edge or cluster)";
+}
+def GeometricOp : OpInterface<"GeometricOp"> {
+  let summary = "op carries or produces geometric data (box, spline, size)";
+}
+def LayeredOp : OpInterface<"LayeredOp"> {
+  let summary = "op participates in layer ordering/compositing";
+}
+
 // Marker operands used in dag fields (same spelling as MLIR ODS).
 def AnyRegion;
 def AnySuccessor;
 
-class Op<Dialect d, string mnemonic, list<Trait> traits = []> {
+class Op<Dialect d, string mnemonic, list<Trait> traits = [],
+         list<OpInterface> interfaces = []> {
   Dialect dialect = d;
   string opName = mnemonic;
   list<Trait> opTraits = traits;
+  list<OpInterface> opInterfaces = interfaces;
   dag arguments = (ins);
   dag results = (outs);
   dag regions = (region);

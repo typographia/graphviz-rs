@@ -16,7 +16,7 @@ def DiagramDocumentOp : Op<DiagramDialect, "document", [Symbol]> {
   let results = (outs DiagramDocumentType:$result);
 }
 
-def DiagramPageOp : Op<DiagramDialect, "page", [Geometry]> {
+def DiagramPageOp : Op<DiagramDialect, "page", [Geometry], [IdentifiedOp, GeometricOp]> {
   let arguments = !con(
                        arg_document_id.args,
                        arg_id.args,
@@ -27,7 +27,7 @@ def DiagramPageOp : Op<DiagramDialect, "page", [Geometry]> {
   let hasVerifier = 1;
 }
 
-def DiagramClusterOp : Op<DiagramDialect, "cluster", [Geometry]> {
+def DiagramClusterOp : Op<DiagramDialect, "cluster", [Geometry], [IdentifiedOp, ElementOp, GeometricOp]> {
   let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
@@ -46,7 +46,7 @@ def DiagramClusterOp : Op<DiagramDialect, "cluster", [Geometry]> {
   let hasVerifier = 1;
 }
 
-def DiagramNodeOp : Op<DiagramDialect, "node", [Geometry]> {
+def DiagramNodeOp : Op<DiagramDialect, "node", [Geometry], [IdentifiedOp, ElementOp, GeometricOp]> {
   let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
@@ -86,7 +86,7 @@ def DiagramNodeOp : Op<DiagramDialect, "node", [Geometry]> {
   let hasVerifier = 1;
 }
 
-def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry]> {
+def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry], [IdentifiedOp, ElementOp, GeometricOp]> {
   let arguments = !con(
                        arg_page_id.args,
                        (ins Optional<AnyOf<DiagramElementTypes.types>>:$tail,
@@ -125,7 +125,7 @@ def DiagramExtensionOp : Op<DiagramDialect, "extension", [Geometry]> {
 }
 
 // Non-graph content families used by Mermaid/PlantUML/D2/DrawingML import.
-def DiagramTextOp : Op<DiagramDialect, "text", [Geometry]> {
+def DiagramTextOp : Op<DiagramDialect, "text", [Geometry], [IdentifiedOp]> {
   let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
@@ -143,7 +143,7 @@ def ChartKindAttr : EnumAttr<"diagram.chart.chart_kind", ["pie", "xy", "quadrant
   let summary = "chart kind (open)";
 }
 
-def DiagramChartOp : Op<DiagramDialect, "chart", [Geometry]> {
+def DiagramChartOp : Op<DiagramDialect, "chart", [Geometry], [IdentifiedOp]> {
   let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
@@ -157,7 +157,7 @@ def DiagramChartOp : Op<DiagramDialect, "chart", [Geometry]> {
   let hasVerifier = 1;
 }
 
-def DiagramTableOp : Op<DiagramDialect, "table", [Geometry]> {
+def DiagramTableOp : Op<DiagramDialect, "table", [Geometry], [IdentifiedOp]> {
   let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
@@ -170,7 +170,7 @@ def DiagramTableOp : Op<DiagramDialect, "table", [Geometry]> {
   let hasVerifier = 1;
 }
 
-def DiagramFormulaOp : Op<DiagramDialect, "formula", [Geometry]> {
+def DiagramFormulaOp : Op<DiagramDialect, "formula", [Geometry], [IdentifiedOp]> {
   let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
@@ -182,7 +182,7 @@ def DiagramFormulaOp : Op<DiagramDialect, "formula", [Geometry]> {
   let hasVerifier = 1;
 }
 
-def DiagramBoardOp : Op<DiagramDialect, "board", [Geometry]> {
+def DiagramBoardOp : Op<DiagramDialect, "board", [Geometry], [IdentifiedOp]> {
   let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
@@ -194,7 +194,7 @@ def DiagramBoardOp : Op<DiagramDialect, "board", [Geometry]> {
   let hasVerifier = 1;
 }
 
-def DiagramUiOp : Op<DiagramDialect, "ui", [Geometry]> {
+def DiagramUiOp : Op<DiagramDialect, "ui", [Geometry], [IdentifiedOp]> {
   let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,

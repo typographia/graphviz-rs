@@ -1,7 +1,9 @@
 //! Structural + TableGen-schema verifier for Drawing IR.
 
 use crate::model::{Attr, Module, Operation, Type, ValueId};
-use crate::schema_gen::{self, AttrInfo, AttrTypeInfo, KeyInfo, OpInfo, PortInfo, Shape};
+use crate::schema_gen::{
+    self, AttrInfo, AttrTypeInfo, KeyInfo, OpInfo, OpKind, PortInfo, Shape, op_kind,
+};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -468,7 +470,7 @@ fn verify_op_hooks(op: &Operation, info: &OpInfo, scope: &Scope, errors: &mut Ve
             }
         }
     }
-    if op.name == "diagram.edge" {
+    if matches!(op_kind(&op.name), Some(OpKind::DiagramEdge)) {
         verify_edge_endpoints(op, scope, errors);
     }
 }
