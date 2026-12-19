@@ -120,7 +120,7 @@
 
 - [~] **A-07** Pass 管理器与调度表，取代 `pipeline` 方言（D-02）：pass 分两级——IR module 级与布局级（类比 LLVM 的 MachineFunction pass，寄存器分配即此类）——共用同一个 PassManager；调度表是数据，且是深度不限的树——顶层流程与局部 pipeline（布局算法内部的 phase 序列、前端 lowering 序列、按 page / cluster / 连通分量重复执行的子流程）用同一种调度表表示；每个 pass 拿到其作用域内的完整 IR 并遍历全部 op；`LoweringRule` 带可执行体（pattern set + legality）；provenance trace 记录实际执行的整棵调度树；`ir-opt` 驱动 — 规模 L
   - 问题：P6。
-  - 验收：`pipeline.*` 不再作为待 verify 的 IR module 出现在任何路径；调度表可以从文本加载（如 `module(lower(…), layout(dot), lower(…), render(…))`，以及嵌套的 `component(layout(…), pack)`）且与内置默认等价；每条 lowering 规则可单测；任一 pass 对它不认识的 op 保持原样（有性质测试）；provenance trace 含嵌套层级；`ir-opt --pass-pipeline/--print-ir-after-all` 可用；进展：T-070 PassManager/AnalysisManager/ChangeLog/IRMapping 骨架与 T-073 ir-opt 驱动（schedule 文本、--run-pass/--verify-each/--print-ir-after-all/--dump-timing、chunk 容器 I/O）已落地；T-071 pipeline 方言退役、T-072 可执行 lowering、T-074 局部调度表仍待做。
+  - 验收：`pipeline.*` 不再作为待 verify 的 IR module 出现在任何路径；调度表可以从文本加载（如 `module(lower(…), layout(dot), lower(…), render(…))`，以及嵌套的 `component(layout(…), pack)`）且与内置默认等价；每条 lowering 规则可单测；任一 pass 对它不认识的 op 保持原样（有性质测试）；provenance trace 含嵌套层级；`ir-opt --pass-pipeline/--print-ir-after-all` 可用；进展：T-070 PassManager/AnalysisManager/ChangeLog/IRMapping、T-071 pipeline 方言退出默认路径（schedule+trace）、T-073 ir-opt 驱动（schedule 文本、--run-pass/--verify-each/--print-ir-after-all/--dump-timing、chunk 容器 I/O）已落地；T-072 可执行 lowering、T-074 局部调度表、pipeline.* TableGen 定义彻底删除仍待做。
   - 依赖：A-01、A-02。
 
 ## A-08 前端共享 lowering 层
@@ -148,7 +148,7 @@
 
 - [ ] **A-11** 所有渲染后端与 CLI 工具经 IR storage（随 A-01 的 façade 迁移自然成立）；rich 清理重复解析；DrawIR 渲染器与 rich 共用发射层，parity profile 下两后端字节一致 — 规模 L
   - 问题：P7（`rich::NodeRt/EdgeRt` 是第五套表示）、P16、P1。
-  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；两个 SVG 后端在 parity profile 下输出字节相同。
+  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B；真实 IR storage 读取仍被 T-003/T-014 façade 阻塞（4 项 ignore 断言）。T-110/T-111/T-112 待做。
   - 依赖：A-03。
 
 ## A-12 门禁与预算

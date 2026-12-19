@@ -66,7 +66,7 @@
 ## A-07 Pass 管理器与 lowering
 
 - [x] T-070 `PassManager` / `AnalysisManager` / `ChangeLog` 骨架：pass 分两级——IR module 级（遍历其作用域内的全部 op）与布局级（作用于完整的 `LayoutProblem` / `LayoutState`，类比 LLVM 的 MachineFunction pass）——共用调度表、分析依赖 / preserved、ChangeLog；调度表可嵌套：条目是原子 pass，或子调度表加作用域锚点（module / page / cluster / 连通分量）；落地 `drawing-ir::pass`：递归 `Schedule`（原子 pass / `Nested{anchor}`，Anchor=Module/Page/Cluster/Component）、泛型 `PassManager<S>` 共享 IR module 级与布局级两套实例（`IrModulePass`/`LayoutPass`，无 level 分支）、`AnalysisManager`（required/preserved + 变更哈希失效）、`ChangeLog` 溯源树（名称/选项/锚点/前后哈希）、`IRMapping` 递归重映射、仅信任边界 verify。60 个 drawing-ir lib 测试通过，含未知 op 原样保留性质测试、嵌套锚点、分析复用/失效、确定性 trace。
-- [ ] T-071 `pipeline` 方言退出 IR：调度表 = 递归的表数据（内置默认由 TableGen 或 Rust 表生成，也可从文本加载）；provenance trace 记录实际执行的整棵调度树（含布局级 phase；名称、选项、作用域、阶段前后的内容哈希）；`PipelineBuilder` 退役。
+- [x] T-071 `pipeline` 方言退出 IR：调度表 = 递归的表数据（内置默认由 TableGen 或 Rust 表生成，也可从文本加载）；provenance trace 记录实际执行的整棵调度树（含布局级 phase；名称、选项、作用域、阶段前后的内容哈希）；落地：默认路径不再产出/校验 `pipeline.*` module；`DotPipelineArtifacts`/`GraphIrProjection` 改携带 `pass::Schedule` + `pass::ChangeLog` trace（pass 名/确定性选项/anchor/前后内容哈希，含 layout 阶段），内置 `pipeline::dot_default_schedule` Rust 表；`PipelineBuilder` 退役，`pipeline.rs` 缩为 lowering registry + options/schedule helpers；`tests/pipeline.rs`/`test ir_pipeline` 改断言 trace，schema hash 不变（.td 未动，legacy pipeline ops 仍留在 schema 但默认路径不产出）。
 - [ ] T-072 lowering pattern 注册：`LoweringRule` 带可执行体与 legality；每条规则可单测。
 - [x] T-073 `ir-opt` 工具：`--pass-pipeline`、`--run-pass`（只跑指定的 pass，含布局级 phase）、`--print-ir-after-all`、`--verify-each`、`--dump-timing`；读写列式二进制；不进 wasm。落地 `tools/ir-opt`（package `drawing-ir-opt`，bin `ir-opt`，零外部依赖、非 wasm 依赖）：递归调度表文本解析（module/page/cluster/component 锚点、确定性选项表）、`PassManager` 驱动 `count`/`noop`/`stats` 与布局 phase 桩、容器/规范文本双向、未知 pass 带可用列表报错、`--verify-each` 边界验证；crate 测试覆盖容器往返/嵌套锚点/验证失败/文本往返/计时 stderr，13 个测试通过，clippy 与 workspace 构建通过。
 - [ ] T-074 局部调度表落地：(a) `layout(dot)` 条目展开为布局级子调度表（去环 → rank → 交叉最小化 → 坐标 → 路由 五个 pass），同时保留"整体当一个 pass"的调用方式，行为字节不变；(b) 至少一个前端（D2）的 lowering 序列是局部调度表；(c) 一个作用域锚定的子流程，例如按连通分量 `component(layout(…), pack)`。
@@ -103,7 +103,7 @@
 - [ ] T-110 rich SVG 清理重复解析：`NodeRt/EdgeRt`（1128/1184 字节）瘦身为对 IR storage 的借用视图。
 - [ ] T-111 DrawIR 渲染器与 rich 共用发射层（数值打印、转义、渐变 defs、text-anchor）；parity profile 下两后端字节一致。
 - [ ] T-112 渲染分配优化：`render_open_tag` 的 `Vec<(String, String)>` 改为直接写输出缓冲。
-- [ ] T-113 全路径经 IR 的验证：为每个输出格式（canon/dot/plain/json/xdot/fig/pic/pov/tk/cmap/imap/svgz）与每个 CLI 工具（ccomps/edgepaint/gvmap/gvgen）加"读写 IR storage"的断言测试；plain 渲染器的逐元素结构（480/544 字节）改为借用视图。
+- [~] T-113 全路径经 IR 的验证：为每个输出格式（canon/dot/plain/json/xdot/fig/pic/pov/tk/cmap/imap/svgz）与每个 CLI 工具（ccomps/edgepaint/gvmap/gvgen）加"读写 IR storage"的断言测试；落地 `graphviz::ir_path` 观察器 + `tests/ir_path.rs`：canon/dot/plain/json/xdot/fig/pic/pov/tk/cmap/imap/svgz 与 ccomps/edgepaint/gvmap/gvgen 均有断言（svg 另验 IR projection）；plain `NodeGeom/EdgeGeom` 的 480/544 B 尺寸 pin 与字节不变。当前非 SVG 格式仍直接读 cgraph::Graph、SVG 仍重建第二份 Graph、plain 仍物化逐元素副本、CLI 直接读写 Graph（4 项 `#[ignore]` 断言明确标记 T-003/T-014 façade 为阻塞）；因此借用视图未完成。
 
 ## A-12 门禁与预算
 
