@@ -237,3 +237,30 @@ fail-closed）；参考范围与接入矩阵（含 Penrose、PaperDraw、Mermaid
 
 
 全量覆盖论证与自动化测试见 [docs/IR-COVERAGE.md](IR-COVERAGE.md)：覆盖 Graphviz DOT、Mermaid 23 图型、PlantUML 全支持面、D2、SysML v2/KerML（SysMD）、OPM 设计器、PPT Master/DrawingML、Penrose、PaperDraw，以及统一 `pipeline` 流水线与 `layer` 图层 IR 本身。
+
+## Incremental construction (2026-12-19)
+
+Drawing IR must support incremental producers (live editors, continuity /
+incremental layout, frontends streaming entities as they parse) in addition
+to whole-module rebuilds.  The incremental contract is implemented by
+crates/drawing-ir/src/incremental.rs (ModuleEditor):
+
+- Stable identity: operations are addressed by (op name, id/name string
+  attribute), never by positional index or freshly allocated SSA id.
+- Stable SSA: new operations allocate monotonic ValueIds above the current
+  maximum (from_module seeds the allocator from all nested results/operands);
+  replacing an operation in place inherits its old result SSA ids when the
+  replacement declares none; removing an operation does not renumber siblings
+  or reuse its SSA id.
+- Order preservation: upsert replaces at the existing slot; insert appends at
+  the deterministic end of the target region; remove keeps sibling order.
+- Region addressing: upsert_root for module root ops, upsert_in_region for a
+  named parent region (for example diagram.document + region 0), edit /
+  set_attr / remove_attr / remove for nested operations.
+- Determinism and verification: incremental edits consume/produce owned
+  Modules, preserve canonical-text/bitcode round-trip equality (after span
+  normalization), and callers verify with verify_module before layout/render.
+- Continuity-enabling property: because element identities and SSA values stay
+  stable across edits, LayoutIR / DrawIR consumers can cache and reuse
+  geometry/style by id and apply incremental layout patches instead of
+  rebuilding the scene.
