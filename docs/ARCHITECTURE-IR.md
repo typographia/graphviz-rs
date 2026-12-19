@@ -304,3 +304,13 @@ only the symbol index (`StorageModule` remains the owned form).  The
 transitional record layout is fixed-width and intentionally larger than the
 final generated layout; replacing `bitcode.rs`, canonical incremental export
 and the corpus size/latency targets remain open under T-016.
+
+### Layout delta (T-095, first cut)
+
+`drawing-ir::delta` computes an engine-independent `LayoutDelta` from two
+`layout_bridge::LayoutResult`s: elements are aligned by id, and each record
+reports added/removed/moved/resized/rerouted plus before/after geometry for
+nodes, edges (rerouted when spline points change; moved when label anchors
+move) and clusters. Output order is deterministic (cluster, edge, node, then
+id).  Producing the delta as an append-only `layout.delta` chunk and wiring it
+into the session API is still open.

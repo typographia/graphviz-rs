@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bitcode;
+pub mod delta;
 pub mod frontend;
 pub mod incremental;
 pub mod ir;
@@ -32,6 +33,7 @@ pub mod text;
 pub mod verify;
 
 pub use bitcode::{decode as decode_bitcode, encode as encode_bitcode};
+pub use delta::{ElementDelta, ElementGeometry, ElementKind, LayoutDelta};
 pub use frontend::{FrontendError, FrontendOptions, FrontendRegistry, TextFrontend, text_to_ir};
 pub use incremental::{IncrementalError, ModuleEditor, append_region, operation_identity};
 pub use ir::{
