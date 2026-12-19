@@ -38,6 +38,10 @@ alloc-probe = { path = "../tools/rust-perf-lint/crates/alloc-probe", optional = 
 
 [features]
 default = ["full"]
+# Deterministic data parallelism (T-140): `std::thread::scope` only, no
+# data-parallel dependency.  Opt-in and never in default/full; wasm and
+# feature-off builds compile the same serial code path (GOAL.md D-05).
+datapar = []
 # From-scratch feature split.  `core` is the always-available parser/model/gvc
 # + nop + base render surface (deliberately no layout engine, not even dot yet;
 # dot can be merged into core later if it becomes the mandatory default).
@@ -136,6 +140,13 @@ name = "graphviz"
 [[bin]]
 name = "dot"
 path = "src/bin/dot.rs"
+
+# T-143 parity workload: emits a stable hash for a fixed input under
+# DATAPAR_THREADS=1/2/4; judge/gates/parallel-parity.sh compares the bytes.
+[[example]]
+name = "datapar_parity"
+path = "examples/datapar_parity.rs"
+required-features = ["datapar"]
 
 [[bin]]
 name = "gvgen"

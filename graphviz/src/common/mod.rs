@@ -1,5 +1,6 @@
 //! Engine-reachable shared code.  M0 held only the textspan estimator; the
 pub mod cluster;
+pub mod datapar;
 pub mod ellipse;
 pub mod epsf;
 pub mod fxhash;

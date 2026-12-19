@@ -120,7 +120,7 @@
 
 ## A-14 数据并行
 
-- [ ] T-140 确定性数据并行框架：`par_map_exact`——固定分块、每一项写自己的结果槽位、没有跨项归约；`std::thread::scope` 实现；feature `datapar` 门控，wasm 与未开 feature 时退化为顺序执行；不引入 `rayon` 等依赖（D-05）。
+- [x] T-140 确定性数据并行框架：`par_map_exact`——固定分块、每一项写自己的结果槽位、没有跨项归约；`std::thread::scope` 实现；feature `datapar` 门控，wasm 与未开 feature 时退化为顺序执行；不引入 `rayon` 等依赖（D-05）。落地 `graphviz::common::datapar::{par_map_exact,par_map_exact_with_threads}`：固定 64 个工作块（仅由元素数决定）、每项写本地槽位、按块序拼接，`std::thread::scope`，feature `datapar`（不在 default/full），wasm/关 feature 编译同一串行路径；5 个单测覆盖 0/1/2/奇数/偶数/块边界/重复运行/线程数无关性（feat/t140-datapar）。
 - [ ] T-141 可并行性分类与状态审计：给每个阶段 / phase 标注类别——① 逐项独立（可并行，结果逐位不变）② 带浮点归约（并行会改变求和顺序，parity 引擎禁止）③ 固有串行；审计并清除并行路径上的 `thread_local!` 与全局可变状态（20 个文件：common 6、layout 10、rich 2、ir_pipeline 1）。
 - [ ] T-142 首批并行点：标签度量（`TextMetrics`）、非 ortho 的样条路由、按连通分量布局、SVG 发射（按元素产出片段、按序拼接）、IR 校验与 chunk 编码。
-- [ ] T-143 并行正确性 gate：同一输入在 1 / 2 / 4 线程下输出逐字节相同；进 `judge/gates/` 与 CI。
+- [x] T-143 并行正确性 gate：同一输入在 1 / 2 / 4 线程下输出逐字节相同；进 `judge/gates/` 与 CI。落地 `judge/gates/parallel-parity.sh` + `graphviz/examples/datapar_parity.rs`（FNV-1a 稳定哈希，`DATAPAR_THREADS` 1/2/4 全等；单核或缺 feature 时干净跳过），CI 增加 `cargo test --features datapar` 与 gate step（feat/t140-datapar）。
