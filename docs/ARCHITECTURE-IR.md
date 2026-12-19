@@ -264,3 +264,29 @@ crates/drawing-ir/src/incremental.rs (ModuleEditor):
   stable across edits, LayoutIR / DrawIR consumers can cache and reuse
   geometry/style by id and apply incremental layout patches instead of
   rebuilding the scene.
+
+## Chunk kernel (2026-12-19, T-010)
+
+`crates/drawing-ir/src/ir.rs` is the arena-native storage kernel that the
+Graph↔IR round-trip removal (A-01) builds on.  It is independent of the
+current owned `model::Module` until the T-011 adapters land:
+
+- `Pool` is an append-only byte arena; builders reserve zeroed rows and patch
+  cells by range, then `freeze()` copies one contiguous region into a chunk.
+- `Chunk` / `ChunkRef<'a>` carry a self-describing header (magic `DICH`,
+  version, `ChunkKind`, record count, row length, column descriptors follow
+  the header) and fixed-stride, little-endian records.  `ChunkRef` borrows an
+  arbitrary byte slice and decodes cells with `from_le_bytes`; reading never
+  reinterprets bytes, transfers ownership, or uses `unsafe` (the crate has
+  `#![forbid(unsafe_code)]`).
+- `ChunkDir` is the append-only directory of one module revision; `ChunkId`
+  is stable within that revision.
+- `SymbolTable` interns `&str <-> SymbolId`; ids are first-insertion order and
+  must not affect output ordering or hashing.
+- `Index` maps `ElementId -> RecordPtr { chunk, row }`.  An edit appends a new
+  chunk and moves the index entry; earlier chunks keep the previous record,
+  which is the D-07 revision log with no rewriting.
+
+`semantic_hash` no longer prints the module: it walks the same semantic fields
+(op name, operands/types, results, sorted attributes, regions) and hashes the
+typed values directly (T-012).

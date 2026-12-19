@@ -1,0 +1,173 @@
+# ARCH-TODO（架构级任务清单）
+
+> 用法：本文件只放**架构级**单条任务（`A-xx`），markdown todo 格式。分解出的可执行任务在 `TODO.md`（`T-xxx`，按本文件分节）；每个任务的执行计划、注意事项、验证命令见 `PLAN.md`；长期目标与不变量见 `GOAL.md`。
+> 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成（行尾追加 commit）。
+> 创建：2026-12-19，基于对当前实现的 IR 架构评审；同日按用户决策 D-01（所有路径均不绕过 IR）调整。规模列是相对量级（S < M < L < XL），不是工期承诺。
+
+## 0. 评审结论速览（证据）
+
+一句话：Drawing IR 已有 MLIR 的"形"（TableGen 定义、generic form、verifier、bitcode、方言列表），但没有 MLIR 的"实"——**IR 不是工作表示**。数据始终活在 `cgraph::Graph` / `Layout` / `rich::*` 里，IR 在每个阶段边界被现场"投影—校验—重建"。
+
+### 0.1 默认 `dot -Tsvg` 的 IR 往返开销（2026-12-19 实测）
+
+仓库外 scratch 构建（opt-level 3、无 LTO、min-of-3、`taskset -c 2,3`），只看相对量级。`corpus-perf` 语料，单位 ms。"IR 往返" = `project_layered_graph_through_ir` + `reconstruct_graph`。
+
+| 图（节点/边） | parse | layout | rich SVG | IR 往返 | 往返占 SVG 阶段 | 端到端倍率 |
+|---|---|---|---|---|---|---|
+| layered-s（2000/3061） | 7 | 396 | 39 | 658 | 94% | 2.5x |
+| crossings-l（240/4063） | 6 | 418 | 30 | 615 | 92% | 2.4x |
+| clusters-l（2500/3025） | 10 | 1566 | 46 | 808 | 94% | 1.5x |
+| htmltables-m（2800/2799） | 17 | 359 | 135 | 712 | 83% | 2.4x |
+| wideflat-m（10000/17909） | 46 | 359 | 198 | 3419 | 93% | 6.8x |
+
+- wideflat-m 一次渲染的堆分配：`Graph` 克隆 16 万次 / 12.5 MiB；IR 投影 **1700 万次 / 959 MiB**；重建 905 万次 / 438 MiB；真正的 SVG 渲染 147 万次 / 217 MiB。
+- 同一批不可变 module 每次 SVG 渲染被 verify 6 次（投影 4 次 + 重建 2 次）；wideflat-m 单轮 `verify_layout` 552 ms，比 dot 布局本身（359 ms）还慢。
+- 来源提交：`e9fd6e8`（默认 SVG 路径改走 IR）与 `7dbb185`（wasm 同路径、预算放宽到 3.5 MB）。`corpus-perf/BASELINE.md` 最近一次运行是 2026-12-16，早于两者；`judge/gates/` 里没有 CPU 时间门禁，所以这个回归对所有门禁不可见。
+- **处置方向（D-01 已决策：所有路径均不绕过 IR）**：开销不靠绕开 IR 消除，而是把 IR 做成 arena 原生、线格式就绪的存储（`A-01`），让"经过 IR"等于零整图转换；内核落地前只做去重（`A-00`）。
+
+### 0.2 现有文本 / 二进制编码基线（2026-12-19 实测）
+
+同一环境，单次运行。属性单元 = IR 树里的叶节点数（字典键值、数组元素）。`bitcode::encode` 内含一次 `verify_module`。
+
+| module | ops | 属性单元 | canonical 文本 | bitcode 编码 | bitcode 解码 | `semantic_hash` |
+|---|---|---|---|---|---|---|
+| layered-s text | 5,084 | 127,825 | 47 ms / 2.42 MiB | 88 ms / 2.44 MiB / 38.9 万次分配 | 69 ms / 26.4 万次分配 | 70 ms |
+| layered-s layout | 5,063 | 484,090 | 171 ms / 7.19 MiB | 224 ms / 4.02 MiB / 108 万次分配 | 92 ms / 36.6 万次分配 | 187 ms |
+| layered-s draw | 7,063 | 99,691 | 52 ms / 3.06 MiB | 112 ms / 3.56 MiB / 37.7 万次分配 | 65 ms / 22.8 万次分配 | 64 ms |
+| wideflat-m text | 27,913 | 682,443 | 245 ms / 13.13 MiB | 452 ms / 13.26 MiB / 209 万次分配 | 337 ms / 143 万次分配 | 275 ms |
+| wideflat-m layout | 27,911 | 2,506,021 | 852 ms / 34.82 MiB | 956 ms / 20.27 MiB / 563 万次分配 | **解码失败** | — |
+| wideflat-m draw | 37,911 | 527,019 | 267 ms / 15.20 MiB | 503 ms / 17.21 MiB / 200 万次分配 | 347 ms / 121 万次分配 | 310 ms |
+
+- **"二进制"并不比文本小**（13.26 vs 13.13 MiB）：`bitcode.rs` 是无缩写的记录流，没有字符串表（op 名、类型名、属性键逐字重复），每个数字走逐位 VBR，每条属性临时构造一个 `Vec<u32>`。
+- **大 module 编码后无法解码**：wideflat-m 的 layout module 编码成功，但解码端在 `bitcode.rs:345` 的 100 万操作数上限处拒绝（`encode_attr` 把整个嵌套属性压成一条记录）。
+- bitcode 目前只有测试在用，没有生产消费者，可以直接重新设计。
+- layout module 的属性单元是 text module 的 3.7 倍：同一份几何在 `layout.*` op 里和 `graphviz_layout_state` blob 里各存一份。
+- `semantic_hash` = 打印全文再 FNV（`text.rs:27-35`）。
+
+### 0.3 问题 → 架构任务映射
+
+| # | 问题 | 证据（`文件:行号`） | 任务 |
+|---|---|---|---|
+| P1 | IR 是仪式性旁路：布局引擎与 rich 渲染器的输入输出都是 `Graph`，默认路径 `Graph → 3 个 IR module → Graph`，`draw_module` 在默认后端不被消费 | `graphviz/src/render/svg.rs:22-35`、`graphviz/src/ir_pipeline.rs:554-622` | A-00、A-01 |
+| P2 | 权威数据在 opaque payload 里，typed 层是派生镜像：整份 `Layout` 结构经 41 对手写 `enc_*/dec_*` 塞进 `metadata.graphviz_layout_state`；DOT 每条属性展开成 4 键字典，`label/shape/size` 是其重复副本 | `ir_pipeline.rs:82,87,1628-2243`、`ir_frontend.rs:187-200,552-606` | A-03 |
+| P3 | 存储模型：`String` 命名 + `BTreeMap<String, Attr>` + 嵌套 Dict + owned 树；每个点是一个 2 键 `BTreeMap`；pass 只能"消费 owned Module → 产出 owned Module" | `crates/drawing-ir/src/model.rs:17-47,74-84` | A-01 |
+| P4 | TableGen 只生成 `&'static str` 信息表，不生成代码；verifier 是热路径上带分配的字符串解释器（每个数组元素 `format!`、每个 op 克隆 `Vec<Type>`、每个 region 克隆整个 scope、属性查找 O(k²) 字符串比较） | `schema_gen.rs`、`verify.rs:78,115,124-127,363,498-506` | A-02 |
+| P5 | "增量"只有稳定身份：`find_op` 全树线性扫描、`from_module` 全树求 max id、无脏标记/变更集/失效传播；verifier 不检查 `id` 唯一性，身份可能歧义 | `incremental.rs:81-107,146-163`、`verify.rs`（无 id 唯一性检查） | A-09、A-04 |
+| P6 | `pipeline` 方言是日志不是程序：`LoweringRule` 只有三个字符串，阶段 op 不持有产物（`payload: None`） | `pipeline.rs:395-437,1046-1075` | A-07 |
+| P7 | 并行表示至少五套：`Graph`+`Layout`、`layout_bridge::{LayoutGraph,LayoutResult}`、IR ops、`rich::NodeRt/EdgeRt`（1128/1184 字节）、`layout_adapter` 的再转换；两个同名 `LayoutEngine` trait | `layout_bridge.rs:380,434`、`gvc.rs:1123+`、`layout_engine.rs:92`、`layout_adapter.rs:37` | A-05 |
+| P8 | 方言泄漏与 god-op：`diagram.node` 上挂了 18 个按前端图型追加的专属属性列（gitgraph/journey/timeline/packet/ebnf/regex/note/category/screen/timing/requirement/…），大半只服务于 Mermaid；`PayloadAttr` 开放且内含 `payload` 键；`draw.path.d` 是 SVG path 字符串；共享 `MetadataAttr` 里是 `data-pptx-*`；`diagram.edge` 端点双重表示；`layout.item` 与 `layout.node/edge/cluster` 词表重叠 | `defs/diagram.td:49-87`、`attrs.td:9,23,79`、`draw.td:55`、`layout.td:15-97` | A-04 |
+| P9 | 字符串协议：方言私有 key 约 93 个（`dot_*` 23、`d2_*` 15、`mermaid_*` 35、`textusm-*` 15、`plantuml_*` 5；grep 去重估计），`.td` 里一个都没有声明，下游按字面量读取 | `semantics.rs:258,394,523`、`frontends/d2.rs:3178,3191`、`layout/conventions.rs:183,250`、`neato/sequence.rs:228` | A-03 |
+| P10 | 前端之间没有共享层：除 DOT（及仅测试使用的 D2 桥）外，5 个前端全部是固定网格预览（d2/plantuml 200×76、mermaid/textusm 140×48），不经过任何布局引擎；IR→Graph 转换 3 份、SSA emitter 6 份 | `frontends/mod.rs:87-108`、`d2.rs:3338,3702`、`plantuml.rs:2473`、`mermaid.rs:1466,1034`、`textusm.rs:2430,216`、`paperdraw.rs:2603`、`ir_frontend.rs:432,897`、`layout_adapter.rs:37` | A-08 |
+| P11 | 布局引擎各自从 `Graph` 重建输入结构（`DotState`/`NeatoState`/`DagGraph`/…约 15 套），跨引擎经 thread_local 旁路传参的使用点如 `neato/engine.rs:295,321,377`；`thread_local!` 定义分布在 layout 目录 11 个文件 | `dot/state.rs:308`、`neato/state.rs:516`、`dagre/graph.rs:122` | A-05 |
+| P12 | 同类算法多份实现：去环 4 份、rank 4 份、交叉最小化 4 份、坐标 3 份；neato 路由器 3 份拷贝（同名同职责）；组件打包胶水 4 份；dot/neato postproc 2 份；簇标签引导 3 份 | 见 A-06 | A-06 |
+| P13 | 算法注册表不驱动执行：`requires/provides` 无任何运行时读取，`profile` 只是"换引擎"开关，分派是手写 match | `algorithms.td`、`gvc.rs:76-144,213,1122-1371`、`layout/profile.rs:115-172` | A-05、A-06 |
+| P14 | 其它：`semantic_hash` = 打印全文再 FNV；所有 op 挂零信息的 `provenance`；文本度量无 memo，前端根本不调用真实度量；wasm 预算从 2.3 MB 放宽到 3.5 MB | `text.rs:27-35`、`ir_frontend.rs:183-185`、`common/textspan.rs:325` | A-01、A-10、A-12 |
+| P15 | 现有二进制编码不可用于生产：体积 ≈ 文本、编码逐位 VBR 且每条属性一次分配、大 module 解码失败（见 0.2） | `bitcode.rs:345,365-431` | A-01、A-02 |
+| P16 | 阶段间拷贝链：`graph_to_module`→`module_to_graph`、`build_layout_module`（含 blob）→`extract_layout_state`/`apply_attrs_state`、`layout_adapter::to_cgraph`、`d2_module_to_graph`、rich 的 `NodeRt`/`EdgeRt`、plain 渲染器的逐元素结构（480/544 字节） | `ir_frontend.rs:456,897`、`ir_pipeline.rs:611-622,882,1233`、`layout_adapter.rs:37`、`d2.rs:3702`、`rich/mod.rs:1088,1295` | A-01、A-11 |
+| P17 | 现状单线程（全仓没有并行代码）；`thread_local!` 分布在 20 个文件（common 6、layout 10、rich 2、ir_pipeline 1），任何数据并行都会踩到 | `rich/color.rs`、`rich/mod.rs`、`layout/**`、`common/**`、`ir_pipeline.rs` | A-14 |
+
+---
+
+## A-00 止血：保持全路径经 IR，建门禁并去重
+
+- [ ] **A-00** 所有路径继续经 IR；建立 CPU 时间门禁，并在 IR 内核落地前先去掉无谓的重复工作 — 规模 S
+  - 问题：P1；回归对所有现有门禁不可见。D-01 已决策为 A，所以修法是把 IR 做快，不是绕开。
+  - 验收：新增门禁在人为注入 50% 劣化时失败；默认 SVG 路径每个不可变 module 每次渲染只 verify 一次，不构建不被消费的产物；以 T-001 基准度量端到端下降（去重预计回收约 40%，不作为最终状态）。
+
+## A-01 arena 原生的 IR 存储
+
+- [ ] **A-01** IR 本身就是 chunk：IR 由不可变 chunk 组成，每个 chunk 是按线格式存放的同类记录，内存来自 pool/arena；读取零拷贝、纯安全（借用字节、按元素解码，不用 `unsafe`、不涉及所有权）；op 种类、属性键、字符串值驻留为整数 id；引擎在 typed 工作列上计算，阶段边界从 chunk 读入、向 chunk 写出；`Graph`/`Layout` 退化为 chunk 的读取 façade（运行期写入走覆盖层） — 规模 XL
+  - 问题：P3、P1、P15、P16。
+  - 验收：进程内不存在 Graph↔IR 的整图转换，也不存在阶段间的逐元素重建——整表数据通过只剩三次：解析写入 chunk、chunk 读入工作列、工作列写出 chunk；默认 `dot -Tsvg` 的 IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；二进制写出 = chunk 直出（wideflat-m 三个 module ≤ 20 ms），解码 = 包装 + 建索引（≤ 10 ms），corpus 全量可往返，体积 ≤ 现有 bitcode 的 1/3；`drawing_ir` 读取路径 `#![forbid(unsafe_code)]`；canonical text 的 roundtrip 测试不变。
+  - 依赖：A-00。
+
+## A-02 ODS 代码生成
+
+- [ ] **A-02** `ir-tblgen` 从 `.td` 生成代码而不只是数据表：闭合枚举、chunk 记录的类型化读写访问器、verifier、text printer/parser、op interface；verify 移到信任边界 — 规模 L
+  - 问题：P4。
+  - 验收：`ir-schema.sh --check` 通过；wideflat-m 规模 layout module 的 verify < 10 ms（现 552 ms）且零分配；verifier 热路径无 `format!`；`.td` 仍是唯一真相源。
+  - 依赖：A-01。
+
+## A-03 权威数据上移
+
+- [ ] **A-03** 清除 opaque payload 与引擎私有 blob：`graphviz_layout_state` / `graphviz_attrs_state` / `body.attributes` / `dot_*` / 约 93 个方言私有 key 全部成为一等 typed 字段或该方言自己声明的 op；typed 字段是派生 accessor 而非重复副本 — 规模 L
+  - 问题：P2、P9。
+  - 验收：`layout.*` op 的 metadata 不再承载引擎私有状态（verifier 规则强制）；`.td` 中每个被下游读取的 key 都有声明；`semantics.rs` 与各 lowering 不再出现方言私有字符串字面量；Graphviz 字节基线不变。
+  - 依赖：A-01、A-02。其中 T-030/T-031（删除 blob 与属性状态编码）提前并入纵向切片 T-003。
+
+## A-04 方言整理
+
+- [ ] **A-04** 去方言泄漏与接口化：前端专属语义成为各自方言的 op，与 `diagram.*` 同处一个 module（I11：所有 IR 过所有 pass）；`diagram.node` 瘦身，通用 `diagram.extension`（字符串 kind + 开放 payload）退役；`id` 作为唯一 Symbol、edge 端点单一表示、layout 词表合并、DrawIR 后端中立（类型化路径段/文本行 run/箭头）、`GeometryAttr` 拆分、`data-pptx-*` 迁出共享 schema — 规模 M
+  - 问题：P8、P5（id 唯一性）。
+  - 验收：verifier 拒绝同作用域重复 `id`；`diagram.node` 无 Mermaid/PlantUML 专属属性；`diagram.extension` 退役；`draw.*` 无 SVG 专有字符串；每个 pass 都遍历 module 中的全部 op，对不认识的 op 原样保留（有性质测试）；coverage 测试与 `docs/IR-COVERAGE.md` 同步；schema hash 更新。
+  - 依赖：A-02（可与 A-03 并行）。
+
+## A-05 统一布局问题表示与引擎契约
+
+- [ ] **A-05** `LayoutProblem`（SoA/CSR，一次构建多 phase 复用）+ `LayoutState` + `LayoutResult` 取代约 15 套引擎自建结构与两个 `LayoutEngine` trait；`algorithms.td` 的 `requires/provides` 进入运行时能力协商；`profile` 从换引擎开关改为算法组合选择器 — 规模 XL
+  - 问题：P7、P11、P13。
+  - 验收：`layout_adapter.rs` 与 `layout_bridge.rs` 的中间结构删除；跨引擎 thread_local 传参清零；10 个 Graphviz 引擎与 27 个扩展算法的字节/黄金 gate 全绿；缺能力返回类型化 `UnsupportedFeature`。；`LayoutAlgorithm` 契约与布局级 pass 是同一个契约（A-07）
+  - 依赖：A-01、A-03。
+
+## A-06 分层框架 phase 库与算法组合
+
+- [ ] **A-06** 布局拆成 sub / nano-pass：把共用的准备 / 发布，以及去环/rank/交叉最小化/坐标/路由/pack/后处理抽成可组合的 sub-pass（必要时再拆 nano-pass）；dot / dagre / elk.layered / tala / sequence 等成为 `algorithms.td` 声明的调度表——共用的头尾 + 算法专属的中段（类比寄存器分配：整体一个 pass，或展开为流水线；A-07 的调度表机制，深度不限）；只在"算法仅参数不同"时共享实现，否则共享基础设施 — 规模 XL
+  - 问题：P12。证据：去环 `dot/acyclic.rs:16`、`dagre/acyclic.rs:42`、`neato/elk_layered.rs:1071`、`neato/tala.rs:5424`；rank `dot/rank.rs:33`+`dot/ns.rs:39`、`dagre/rank.rs:121`、`elk_layered.rs:1509`、`tala.rs:5471`；交叉最小化 `dot/mincross.rs:1273`、`dagre/order.rs:356`、`elk_layered.rs:1885`、`tala.rs:7680`；坐标 `dot/position.rs:193`、`dagre/position.rs:488`、`elk_layered.rs:2252`；路由器三份 `neato/router.rs:540,699,713`、`osage/route.rs:920,350,377`、`twopi/splines.rs:1156,1028`；打包胶水 `circo/pack.rs:21`、`twopi/pack.rs:10`、`twopi/mod.rs:357`、`neato/elk_mrtree.rs:1528`。
+  - 验收：路由器、打包胶水、postproc、簇标签引导各 1 份；每个被共享的 phase 由使用它的每个引擎自己的 gate 证明（dot 走 `cross-validate` ε=0，其余走 `layout-oracle` / e2e 黄金）；每个算法拆成调度表后与拆分前的原子 pass 逐字节一致（等价 gate）；至少两个算法族（分层族、力导向族）按"共用头尾 + 专属中段"写成调度表；`docs/LAYOUT-ALGORITHM-INDEX.md` 同步。
+  - 依赖：A-05。
+
+## A-07 Pass 管理器与 lowering
+
+- [ ] **A-07** Pass 管理器与调度表，取代 `pipeline` 方言（D-02）：pass 分两级——IR module 级与布局级（类比 LLVM 的 MachineFunction pass，寄存器分配即此类）——共用同一个 PassManager；调度表是数据，且是深度不限的树——顶层流程与局部 pipeline（布局算法内部的 phase 序列、前端 lowering 序列、按 page / cluster / 连通分量重复执行的子流程）用同一种调度表表示；每个 pass 拿到其作用域内的完整 IR 并遍历全部 op；`LoweringRule` 带可执行体（pattern set + legality）；provenance trace 记录实际执行的整棵调度树；`ir-opt` 驱动 — 规模 L
+  - 问题：P6。
+  - 验收：`pipeline.*` 不再作为待 verify 的 IR module 出现在任何路径；调度表可以从文本加载（如 `module(lower(…), layout(dot), lower(…), render(…))`，以及嵌套的 `component(layout(…), pack)`）且与内置默认等价；每条 lowering 规则可单测；任一 pass 对它不认识的 op 保持原样（有性质测试）；provenance trace 含嵌套层级；`ir-opt --pass-pipeline/--print-ir-after-all` 可用；wasm 不携带该工具。
+  - 依赖：A-01、A-02。
+
+## A-08 前端共享 lowering 层
+
+- [ ] **A-08** 唯一的 `diagram → layout → draw` lowering 实现，前端的 lowering 序列是局部调度表（D-02）；6 个前端弃用网格预览，改走共享 lowering + 真实布局；IR→Graph 三份、SSA emitter 六份、facade 手写分派收敛 — 规模 L
+  - 问题：P10。
+  - 验收：`frontends/*` 中不再有固定盒尺寸常量与网格 materializer；新增一个文本前端只需实现 `TextFrontend`（parser → `diagram.*`）；每个前端至少一种图型经真实布局引擎产出 SVG（非 preview）；解析 conformance 保持 100%。
+  - 依赖：A-04、A-05、A-07。
+
+## A-09 增量计算
+
+- [ ] **A-09** 增量是唯一的模式（D-08）：只追加 + 阈值重生成（D-07），产出是 delta 与轨迹（D-04）：修订 = 追加的 chunk，已有 chunk 不改，未变 chunk 在修订之间直接共享；追加的 chunk 序列即变更日志，用于失效缓存（结果与重算逐位相同）；增量状态按会话界定；在此之上提供三档能力——layout delta（移动方案，引擎无关）、tween（轨迹，TALA 已有、提升为共享 pass）、连续性布局（存活元素不动、新元素贴放，TALA 已有，其它引擎按能力声明）；累计追加量达到阈值后整体重生成 — 规模 L
+  - 问题：P5。
+  - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。未声明 `continuity` 的引擎在会话内每次修订的输出与参考逐字节一致；一次性 API 的输出与会话历史无关。
+  - 依赖：A-01、A-02、A-07。
+
+## A-10 共享派生计算缓存
+
+- [ ] **A-10** 内容寻址 memo：`TextMetrics`（按 profile 的字体度量后端）、形状/record 几何、样条与标签放置 — 规模 M
+  - 问题：P14。
+  - 验收：所有前端与所有引擎的标签尺寸都经 `TextMetrics`；重复 `(font, size, style, text)` 不重复度量；增量路径下端点未变的边复用样条。
+  - 依赖：A-08（接口可先于它落地）。
+
+## A-11 渲染统一
+
+- [ ] **A-11** 所有渲染后端与 CLI 工具经 IR storage（随 A-01 的 façade 迁移自然成立）；rich 清理重复解析；DrawIR 渲染器与 rich 共用发射层，parity profile 下两后端字节一致 — 规模 L
+  - 问题：P7（`rich::NodeRt/EdgeRt` 是第五套表示）、P16、P1。
+  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；两个 SVG 后端在 parity profile 下输出字节相同。
+  - 依赖：A-03。
+
+## A-12 门禁与预算
+
+- [ ] **A-12** 性能/体积门禁：CPU 时间门禁、IR 开销预算（时间、分配、编解码）、增量 SLO 基准、wasm 体积预算回归 2.3 MB、`perf-clusters-l` 热点 — 规模 M
+  - 问题：回归不可见（0.1）；wasm 预算被放宽；`perf-clusters-l` 单位边成本约为 `layered-l` 的 3x（0.52 ms/边 vs 0.15 ms/边）。
+  - 验收：门禁脚本进 `judge/gates/` 并接入 CI；wasm release ≤ 2,300,000 B；`perf-clusters-l` 有定位结论（修复或登记为已知）。
+  - 依赖：T-001/T-002 属于 A-00；其余随各波次。
+
+## A-13 像素 parity profile 落地
+
+- [ ] **A-13** D2 / Mermaid / PlantUML 的渲染 parity 走共享 phase 库 + `TextMetrics` profile 后端 + 共享 lowering（对接 `docs/CONFORMANCE.md` 里程碑），像素一致率 ratchet 进 CI — 规模 XL
+  - 问题：当前 0%（`docs/CONFORMANCE.md`）；根因是 P10（没有真实布局与度量）。
+  - 验收：`tools/conformance/run.py` 报告的像素一致率只升不降并作为门禁；无逐夹具特判。
+  - 依赖：A-06、A-08、A-10、A-11。
+
+## A-14 数据并行
+
+- [ ] **A-14** 确定性的数据并行框架与可并行性分类：只在结果逐位不变的地方并行；前置条件是清除并行路径上的 thread_local / 全局可变状态 — 规模 M
+  - 问题：P17。D-05 用户同意并要求考虑数据并行。
+  - 验收：并行与串行输出逐字节相同，且与线程数无关（gate：同一输入在 1 / 2 / 4 线程下的三份输出比对）；首批并行点（标签度量、非 ortho 样条路由、按连通分量布局、SVG 发射、IR 校验与 chunk 编码）在 ≥4 核上有可测加速；wasm 与未开 feature 时走串行路径。
+  - 依赖：T-054（跨引擎 thread_local 传参清理）；首批并行点各自依赖对应模块（`TextMetrics` T-100、A-06 phase 库、A-11 渲染统一、A-02 生成式校验）。

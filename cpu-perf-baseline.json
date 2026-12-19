@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "description": "cpu-perf: default dot -Tsvg wall time over cross-validate/corpus-perf; profile perf, min-of-N, fixed cores. TOTAL regression > 10% fails.",
+  "method": "target/perf/dot -Tsvg -o /dev/null, min of rounds, taskset pinned",
+  "rounds": 5,
+  "taskset_cores": "2,3",
+  "recorded_at": "2026-12-19T05:57:01Z",
+  "files": {
+    "perf-clusters-l": 2391.724,
+    "perf-clusters-m": 726.224,
+    "perf-clusters-xs": 80.525,
+    "perf-crossings-l": 996.086,
+    "perf-crossings-m": 681.093,
+    "perf-crossings-xs": 31.514,
+    "perf-htmltables-m": 1145.97,
+    "perf-layered-l": 2098.574,
+    "perf-layered-m": 1603.109,
+    "perf-layered-s": 972.899,
+    "perf-layered-xs": 182.901,
+    "perf-mixed-m": 1107.409,
+    "perf-wideflat-m": 3415.761
+  },
+  "total_ms": 15433.789
+}

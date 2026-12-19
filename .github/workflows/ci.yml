@@ -62,6 +62,21 @@ jobs:
         # here; strict monotone-decrease still auto-passes without the flag.
         run: bash judge/gates/perf-lint.sh --mode enforce --tier all --baseline perf-lint-baseline.json --allow-policy-edit
 
+  cpu-perf:
+    name: cpu-time regression gate
+    # Push-only: the shared runner's frequency noise makes per-PR enforcement
+    # flaky; the local gate (judge/gates/cpu-perf.sh) is the primary signal.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cpu-perf gate
+        run: bash judge/gates/cpu-perf.sh
+
   wasm:
     name: wasm32 build + size budget
     runs-on: ubuntu-latest

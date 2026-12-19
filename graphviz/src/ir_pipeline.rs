@@ -468,7 +468,11 @@ pub fn render_from_artifacts_with_backend(
 ) -> Result<String, IrPipelineError> {
     match backend {
         SvgRenderBackend::RichParity => {
-            let graph = reconstruct_graph(&artifacts.text_module, &artifacts.layout_module)?;
+            // The artifacts come from the verified pipeline (`run_dot_pipeline*`
+            // / `project_layered_graph_through_ir`); do not re-verify an
+            // immutable module on the hot render path (T-002).
+            let graph =
+                reconstruct_graph_verified(&artifacts.text_module, &artifacts.layout_module)?;
             let mut bytes = Vec::new();
             render_svg_raw(&graph, &mut bytes, inline_svg)?;
             String::from_utf8(bytes).map_err(|err| IrPipelineError::Render {
@@ -525,7 +529,9 @@ impl GraphIrProjection {
     /// Reconstruct the cgraph Graph from the verified Text IR + LayoutIR
     /// artifacts (lossless layout and post-layout attribute state).
     pub fn reconstruct_graph(&self) -> Result<Graph, IrPipelineError> {
-        reconstruct_graph(&self.text_module, &self.layout_module)
+        // `project_layered_graph_through_ir` verified both modules before
+        // returning this projection; skip the duplicate verification.
+        reconstruct_graph_verified(&self.text_module, &self.layout_module)
     }
 }
 
@@ -600,8 +606,25 @@ pub fn render_svg_through_ir(
     engine: &str,
 ) -> Result<bool, IrPipelineError> {
     let options = DotIrOptions::new(engine);
-    let projection = project_layered_graph_through_ir(graph, engine, &options)?;
-    let reconstructed = projection.reconstruct_graph()?;
+    let algorithm = resolve_engine(engine)
+        .map(|resolved| resolved.algorithm)
+        .unwrap_or_else(|_| {
+            schema_gen::algorithm(engine.trim())
+                .map(|alg| alg.name.to_string())
+                .unwrap_or_else(|| "dot".to_string())
+        });
+
+    // RichParity consumes only the DrawIR-free text/layout artifacts, so do
+    // not build (or verify) DrawIR/SceneIR and the pipeline-log module here
+    // (T-002).  Both modules are verified exactly once, right after they are
+    // produced; the reconstruction below trusts them.
+    let text_module = graph_to_module(graph);
+    verify_stage(&text_module)?;
+    let layout_module =
+        build_layout_module(graph, &text_module, &options.layout_options, &algorithm)?;
+    verify_stage(&layout_module)?;
+
+    let reconstructed = reconstruct_graph_verified(&text_module, &layout_module)?;
     DEFAULT_SVG_IR_PROJECTIONS.with(|count| count.set(count.get() + 1));
     render_svg_raw(&reconstructed, w, inline_svg).map_err(IrPipelineError::from)
 }
@@ -614,6 +637,16 @@ pub fn reconstruct_graph(
 ) -> Result<Graph, IrPipelineError> {
     verify_stage(text_module)?;
     verify_stage(layout_module)?;
+    reconstruct_graph_verified(text_module, layout_module)
+}
+
+/// Reconstruct a Graph from modules that the caller already verified (or that
+/// were produced and verified by this module).  Kept private so the trust
+/// boundary (`reconstruct_graph`) remains fail-closed for external callers.
+fn reconstruct_graph_verified(
+    text_module: &Module,
+    layout_module: &Module,
+) -> Result<Graph, IrPipelineError> {
     let mut graph = module_to_graph(text_module).map_err(IrPipelineError::Frontend)?;
     graph.layout = extract_layout_state(layout_module)?;
     let attrs_state = extract_attrs_state(layout_module)?;
@@ -641,10 +674,11 @@ fn run_pipeline_impl(
         deterministic: true,
         strict: true,
     };
+    // `FrontendRegistry::parse` already runs `verify_module` fail-closed on
+    // the returned module; a second verify here is redundant (T-002).
     let text_module = registry
         .parse(DOT_FRONTEND, source, &frontend_options)
         .map_err(IrPipelineError::Frontend)?;
-    verify_stage(&text_module)?;
 
     // Stage 2: lower to cgraph Graph and run the authoritative layout
     // registry/profile.

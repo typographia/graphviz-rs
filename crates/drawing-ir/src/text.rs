@@ -24,14 +24,137 @@ pub fn parse_generic(input: &str) -> Result<Module, String> {
     p.parse_module()
 }
 
+/// Structural content hash of a module (T-012).
+///
+/// This hashes the same semantic fields that canonical text prints — op name,
+/// operands and their types, result ids/types, attributes and nested regions
+/// — directly over the in-memory structure, without formatting the module.
+/// Attribute maps are `BTreeMap`s, so iteration order is already canonical.
 pub fn semantic_hash(module: &Module) -> u64 {
-    let text = print_generic(module);
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for &b in text.as_bytes() {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x100000001b3);
+    let mut hasher = StructuralHasher::new();
+    hasher.write_bytes(b"module");
+    hasher.write_u64(module.ops.len() as u64);
+    for op in &module.ops {
+        hasher.hash_op(op);
     }
-    hash
+    hasher.finish()
+}
+
+struct StructuralHasher {
+    state: u64,
+}
+
+impl StructuralHasher {
+    fn new() -> StructuralHasher {
+        StructuralHasher {
+            state: 0xcbf29ce484222325,
+        }
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.state ^= u64::from(b);
+            self.state = self.state.wrapping_mul(0x100000001b3);
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.write_bytes(&value.to_le_bytes());
+    }
+
+    fn write_len(&mut self, len: usize) {
+        self.write_u64(len as u64);
+    }
+
+    fn finish(self) -> u64 {
+        self.state
+    }
+
+    fn hash_op(&mut self, op: &Operation) {
+        self.write_bytes(b"op");
+        self.write_len(op.name.len());
+        self.write_bytes(op.name.as_bytes());
+        self.write_len(op.operands.len());
+        for &operand in &op.operands {
+            self.write_u64(u64::from(operand));
+        }
+        self.write_len(op.operand_types.len());
+        for ty in &op.operand_types {
+            self.hash_type(ty);
+        }
+        self.write_len(op.results.len());
+        for (id, ty) in &op.results {
+            self.write_u64(u64::from(*id));
+            self.hash_type(ty);
+        }
+        self.write_len(op.attrs.len());
+        for (key, value) in &op.attrs {
+            self.write_len(key.len());
+            self.write_bytes(key.as_bytes());
+            self.hash_attr(value);
+        }
+        self.write_len(op.regions.len());
+        for region in &op.regions {
+            self.write_len(region.ops.len());
+            for nested in &region.ops {
+                self.hash_op(nested);
+            }
+        }
+    }
+
+    fn hash_type(&mut self, ty: &Type) {
+        self.write_bytes(b"type");
+        self.write_len(ty.name().len());
+        self.write_bytes(ty.name().as_bytes());
+    }
+
+    fn hash_attr(&mut self, attr: &Attr) {
+        match attr {
+            Attr::Unit => self.write_bytes(b"unit"),
+            Attr::Bool(value) => {
+                self.write_bytes(b"bool");
+                self.write_u64(u64::from(*value));
+            }
+            Attr::Int(value) => {
+                self.write_bytes(b"int");
+                self.write_u64(*value as u64);
+            }
+            Attr::Float(value) => {
+                self.write_bytes(b"float");
+                self.write_u64(value.to_bits());
+            }
+            Attr::Str(value) => {
+                self.write_bytes(b"str");
+                self.write_len(value.len());
+                self.write_bytes(value.as_bytes());
+            }
+            Attr::Bytes(value) => {
+                self.write_bytes(b"bytes");
+                self.write_len(value.len());
+                self.write_bytes(value);
+            }
+            Attr::Type(ty) => {
+                self.write_bytes(b"typeattr");
+                self.hash_type(ty);
+            }
+            Attr::Array(items) => {
+                self.write_bytes(b"array");
+                self.write_len(items.len());
+                for item in items {
+                    self.hash_attr(item);
+                }
+            }
+            Attr::Dict(map) => {
+                self.write_bytes(b"dict");
+                self.write_len(map.len());
+                for (key, value) in map {
+                    self.write_len(key.len());
+                    self.write_bytes(key.as_bytes());
+                    self.hash_attr(value);
+                }
+            }
+        }
+    }
 }
 
 fn print_op(out: &mut String, op: &Operation, indent: usize) {

@@ -1,0 +1,126 @@
+# TODO（可执行任务清单）
+
+> 用法：`T-xxx` 是 `ARCH-TODO.md` 中 `A-xx` 的分解，按架构任务分节。单条任务 = 一个可独立提交、可独立验证的交付。执行步骤、注意事项、验证命令见 `PLAN.md` 对应节；目标与不变量见 `GOAL.md`。
+> 状态：`[ ]` 未开始 · `[~]` 进行中（行尾标注 `@负责人/分支`）· `[x]` 完成（行尾追加 commit 与关键指标）。
+> 约束（GOAL.md D-01）：所有路径均不绕过 IR。任何任务都不得以"先直连、以后再接 IR"的方式交付。
+
+## A-00 止血：保持全路径经 IR，建门禁并去重
+
+- [x] T-001 新增 `judge/gates/cpu-perf.sh`：复用 `cross-validate/corpus-perf` 语料与 `--profile perf` 构建，min-of-N（5），基线 `cpu-perf-baseline.json`（本机 TOTAL 15433.789 ms，2026-12-19）；门禁口径沿用 corpus-perf（TOTAL 劣化 > 10% 失败，单文件只报告）；接入 `ci.yml` push-only job。已验证基线门禁通过、人为调低基线（1000 ms）时 FAIL。
+- [x] T-002 过渡期去重（A-01 落地前先做）：`reconstruct_graph` 不再重复 verify 已验证的不可变 module；`registry.parse` 与 `verify_stage` 二选一；`RichParity` 后端下不构建、不验证不被消费的 `draw_module` 与 pipeline 记录 module。以 T-001 基准度量：TOTAL 15433.789 → 12351.007 ms（-20.0%，本机 min-of-5，2026-12-19；预期回收的 40% 需 A-01 存储落地）。
+- [ ] T-003 纵向切片 1 —— 默认 `dot -Tsvg` 零整图转换经 IR：解析器直接产出 diagram chunk，`Graph` 成为 chunk 的读取 façade（T-014）；布局在 typed 工作列上进行并发布为 layout chunk（T-013）；删除 `ir_pipeline` 的投影/重建与 blob（T-030/T-031）；verify 只在解析后做一次；`render_svg_through_ir` 退役。验收：IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；全部字节 gate 不变。
+
+## A-01 arena 原生的 IR 存储
+
+- [x] T-010 `drawing_ir::ir` chunk 内核：`Chunk`（不可变字节缓冲：头部 = 记录种类、记录数、字节数；载荷 = 线格式记录）、`ChunkId`、chunk 目录与索引（符号表 `SymbolId ↔ &str`、元素 id → 最新记录所在的 chunk 与行号）、`ChunkBuilder`（写入 `Pool`，`finish()` 冻结为 chunk）、newtype id；类型化读取 = 借用字节 + 按元素安全解码；`#![forbid(unsafe_code)]`；零外部依赖；落地 `crates/drawing-ir/src/ir.rs`（Chunk/ChunkRef/ChunkBuilder/Pool/ChunkDir/SymbolTable/Index，8 个单测，crate 级 `#![forbid(unsafe_code)]`）。
+- [ ] T-011 `model::Module`（旧）↔ `ir::Module` 双向适配器，放在工具/序列化边界；canonical text roundtrip 不变。
+- [x] T-012 `semantic_hash` 改为结构哈希（无字符串打印）：`text.rs` 直接按 op/operand/result/attr/region 结构做 FNV-1a，字段集合与 canonical text 对齐；drawing-ir + dot_frontend/text2ir roundtrip 全绿。interned-id/chunk 内容版本随 T-011/T-016 的存储落地再切换。
+- [ ] T-013 layout 工作列与 layout chunk：`cgraph::model::Layout` 的 31 个并行 `Vec` 改为从 `Pool` 分配、可复用的 typed 工作列（引擎仍按下标读写）；布局结束发布为 layout chunk；稀疏通道（xlabel/anchor/channel）首次写入才分配。
+- [ ] T-014 diagram chunk 与 `Graph` façade：解析器直接把节点/边/子图表、属性表（`AttrList`：键值为 `SymbolId`，保留 `print`/`html` 标志与 cgraph 迭代顺序）、parse events、头部信息写入 diagram chunk；`Graph` 成为 chunk 的读取 façade，运行期的属性写入走覆盖层（读取先查覆盖层、未命中读 chunk），布局结束合并发布。
+- [ ] T-015 拷贝审计：列出并消除阶段间的整图拷贝与逐元素重建（`ir_pipeline` 往返、`layout_adapter::to_cgraph`、`d2_module_to_graph`、rich `NodeRt/EdgeRt`、plain 渲染器逐元素结构）；给非测试代码加 lint/review 清单，禁止对 IR storage 的深拷贝。
+- [ ] T-016 chunk 容器格式取代 `bitcode.rs`：容器 = 目录（chunk 种类、数量、偏移、schema hash、字节序与字长标记）+ 符号表 + chunk 字节。写出 = 目录 + chunk 直出；解码 = 包装字节 + 建索引（零拷贝、纯安全，D-06）。导出时按规范化顺序写出存活记录，保证增量修订与从头构建写出相同字节。修复大 module 解码失败。
+- [ ] T-017 只追加的增量修订：编辑只追加新 chunk（新记录 + 被修改记录的新版本），索引指向最新版本，已有 chunk 不改；累计追加量达到阈值后整体重生成（D-07）。
+
+## A-02 ODS 代码生成
+
+- [ ] T-020 `ir-tblgen` 生成闭合枚举 `OpKindId/AttrKeyId/TypeId` 与 interner 预留表；`--check` 字节复现。
+- [ ] T-021 生成每个 op kind 的 typed storage（SoA 列）与 accessor：数值字段内联 typed，新增稠密数组属性类型（`DenseF64/DenseU32/DenseI64/Bytes`）。
+- [ ] T-022 生成 verifier：按 op kind 的函数表；能由类型系统保证的检查不再运行时执行；热路径零分配。`verify_module` 拆为边界全量校验与可选 debug 校验。
+- [ ] T-023 生成 canonical text printer/parser（调试与交换格式）与 chunk 记录的类型化读写访问器（按 `.td` 的记录布局生成安全的按元素读/写方法）。
+- [ ] T-024 生成 op interface trait 与 dispatch 表（`IdentifiedOp`、`ElementOp`、`GeometricOp`、`LayeredOp`），取代按 op 名字符串 match。
+- [ ] T-025 消费者迁移到生成物：`verify.rs`、`text.rs`、`bitcode.rs`、`svg.rs`、`semantics.rs`、`incremental.rs`、`pipeline.rs`、`layout_bridge.rs`、各前端 emitter。
+
+## A-03 权威数据上移
+
+- [ ] T-030 删除 `graphviz_layout_state`：`Layout` 全部字段即 layout storage（T-013）的一等列；删除 `encode_layout_state/dec_layout_state`。并入纵向切片 T-003。
+- [ ] T-031 删除 `graphviz_attrs_state`：布局后的属性表就是 diagram storage 本身，不再 encode/apply。并入纵向切片 T-003。
+- [ ] T-032 DOT：`body.attributes` 与 23 个 `dot_*` key → 属性表 + 少量 `dot.*` 头部语义（kind/strict/name/seq/parse_events/cmd attrs）；`label/shape/size/constraints` 改为派生 accessor；删除每个 op 上零信息的 `provenance`。
+- [ ] T-033 非 DOT 前端：`d2_*`(15) / `mermaid_*`(35) / `plantuml_*`(5) / `textusm-*`(15) → typed 属性，或该方言自己声明的 op；`semantics.rs` 与下游不再按字符串字面量读 key。
+- [ ] T-034 schema 收口：取消 `open = 1` 的开放结构——需要新语义就声明 typed 字段，或成为该方言自己的 op（GOAL.md I11）；`PayloadAttr` 去掉内嵌 `payload` 键；新增 verifier 规则"`layout.*` op 的 metadata 禁止引擎私有 blob"。
+
+## A-04 方言整理
+
+- [ ] T-040 `diagram.node` 去方言泄漏：Mermaid 专属列（gitgraph/packet/ebnf/regex/journey/timeline/note/category/screen…）迁出，成为 `mermaid.*` 方言自己的 op——与 `diagram.*` 同处一个 module 的普通 op，引用用普通 SSA operand（GOAL.md I11）。通用 `diagram.extension`（字符串 kind + 开放 payload）退役：`d2.image`/`d2.sql_table`/`d2.class`/`d2.sequence` 成为 `d2.*` 的正式 op。
+- [ ] T-041 身份与引用：`id` 为 Symbol，verifier 保证同作用域唯一；region-scoped SymbolTable；`diagram.edge` 端点单一表示。
+- [ ] T-042 layout 词表合并：`layout.item` 与 `layout.node/edge/cluster` 二选一。
+- [ ] T-043 DrawIR 后端中立：`draw.path.d` → 类型化路径段；`draw.text` 行/run typed；`draw.connector.arrows` 类型化；`data-pptx-*` 迁出共享 `MetadataAttr`。
+- [ ] T-044 `GeometryAttr` 拆为几何与样式（去掉 fillcolor/style/rankdir）。
+
+## A-05 统一布局问题表示与引擎契约
+
+- [ ] T-050 定义 `LayoutProblem`（SoA/CSR：节点、边、簇树、端口、标签、约束）、`LayoutState`、`LayoutResult`；第一步直接以 IR 的 diagram/layout store 为后端（T-013/T-014 之后无需再经 `Graph`）。
+- [ ] T-051 统一引擎契约：一个 `LayoutAlgorithm` trait 取代 `gvc::LayoutEngine` 与 `drawing_ir::LayoutEngine`；`requires/provides` 进入运行时协商；该契约同时是布局级 pass 的契约（T-070）——一个算法是一个原子 pass，或一张布局级子调度表。
+- [ ] T-052 删除 `layout_adapter::CgraphLayoutEngine` 与 `layout_bridge` 的中间结构；`profile` 改为表驱动的算法组合选择器。
+- [ ] T-053 引擎迁移到 `&LayoutProblem` / `&mut LayoutState`，顺序 dot → neato 族 → 其余 Graphviz 引擎 → 扩展算法；每步跑对应字节/黄金 gate。
+- [ ] T-054 跨引擎传参的 thread_local 旁路（`neato/engine.rs:295,321,377` 使用点；定义散在 layout 目录 11 个文件）改为显式 `LayoutCtx`。
+
+## A-06 分层框架 phase 库与算法组合
+
+- [ ] T-060 从 dot 抽取 phase：`acyclic`、`rank`、`order`、`position`、`route`，签名统一为 `(problem, state, phase_opts)`；dot 字节不变。
+- [ ] T-061 dagre / elk.layered / tala / sequence / sequence2 的同名阶段逐个评估：仅参数不同 → 共享 phase + 参数集；否则保留实现但共享基础设施。
+- [ ] T-062 路由器三份拷贝（`neato/router.rs`、`osage/route.rs`、`twopi/splines.rs`）合并为一个带 mode 的路由器；删除 `osage/route.rs` 对 `support/cycles.rs` 的拷贝。
+- [ ] T-063 打包胶水四份、dot/neato postproc 两份、簇标签引导三份、`late_double_edge` 类助手各合一。
+- [ ] T-064 `algorithms.td` 的 `Algorithm` 记录增加调度表声明（有序的 sub-pass 引用 + 选项，可嵌套；算法 = 共用的头尾 + 算法专属的中段）：声明了调度表的算法展开为布局级子调度表，未声明的作为单个原子 pass（类比 LLVM 寄存器分配：整体一个 pass，或展开为流水线）；同步 `docs/LAYOUT-ALGORITHM-INDEX.md`。
+- [ ] T-065 布局 stage 拆为 sub / nano-pass：从各引擎抽出共用的 `prepare`（diagram → `LayoutProblem`）与 `publish`（`LayoutState` → layout chunk）；在 T-074(a)（dot 展开）之上，把分层族（dot）与力导向族（neato / sfdp）各写成"共用头尾 + 专属中段"的调度表；选一个 phase（rank）试拆 nano-pass；每一步拆分都有"原子 pass ↔ 拆分后调度表"的逐字节等价 gate。
+
+## A-07 Pass 管理器与 lowering
+
+- [ ] T-070 `PassManager` / `AnalysisManager` / `ChangeLog` 骨架：pass 分两级——IR module 级（遍历其作用域内的全部 op）与布局级（作用于完整的 `LayoutProblem` / `LayoutState`，类比 LLVM 的 MachineFunction pass）——共用调度表、分析依赖 / preserved、ChangeLog；调度表可嵌套：条目是原子 pass，或子调度表加作用域锚点（module / page / cluster / 连通分量）；对不认识的 op 原样保留（性质测试）；`IRMapping`。
+- [ ] T-071 `pipeline` 方言退出 IR：调度表 = 递归的表数据（内置默认由 TableGen 或 Rust 表生成，也可从文本加载）；provenance trace 记录实际执行的整棵调度树（含布局级 phase；名称、选项、作用域、阶段前后的内容哈希）；`PipelineBuilder` 退役。
+- [ ] T-072 lowering pattern 注册：`LoweringRule` 带可执行体与 legality；每条规则可单测。
+- [ ] T-073 `ir-opt` 工具：`--pass-pipeline`、`--run-pass`（只跑指定的 pass，含布局级 phase）、`--print-ir-after-all`、`--verify-each`、`--dump-timing`；读写列式二进制；不进 wasm。
+- [ ] T-074 局部调度表落地：(a) `layout(dot)` 条目展开为布局级子调度表（去环 → rank → 交叉最小化 → 坐标 → 路由 五个 pass），同时保留"整体当一个 pass"的调用方式，行为字节不变；(b) 至少一个前端（D2）的 lowering 序列是局部调度表；(c) 一个作用域锚定的子流程，例如按连通分量 `component(layout(…), pack)`。
+
+## A-08 前端共享 lowering 层
+
+- [ ] T-080 唯一的 `diagram → layout → draw` lowering；删除 6 份网格 materializer（d2/plantuml 200×76、mermaid/textusm 140×48、paperdraw/penrose √n）。
+- [ ] T-081 IR→Graph 三份转换（`ir_frontend.rs:897`、`d2.rs:3702`、`layout_adapter.rs:37`）合一；T-003 之后 `Graph` 是 IR storage 的 façade，它们退化为视图构造。
+- [ ] T-082 前端 emitter 合一：生成 builder 取代 `ModuleBuilder`×2、`Emitter`×2、`DrawBuilder`、`BodyBuilder`；`attr_str`×6、`provenance`×5、`JsonParser`×2 收敛。
+- [ ] T-083 facade 分派表驱动：`frontends/mod.rs:87-108` 与 `text2ir.rs:558-584` 的手写 match 改为注册表项。
+- [ ] T-084 同类图型共享语义 lowering：序列 / 类 / ER 的"解析后 → 共享 diagram 语义"只有一份。
+
+## A-09 增量计算
+
+- [ ] T-090 `ModuleEditor` 重写：编辑 = 向模块追加 chunk，不再就地改 `Operation`；寻址走索引（SymbolId → 最新记录），O(1)；`from_module` 不再全树扫描。
+- [ ] T-091 结构 diff：按 Symbol 对齐新旧修订，输出 added / removed / modified / moved。它就是"上次基准以来追加的 chunk 序列"；一次性调用（新会话）或从头解析得到的新修订用 chunk 内容哈希与旧修订对齐、共享未变 chunk。
+- [ ] T-092 缓存失效（结果与重算逐位相同）：AnalysisManager 以追加的 chunk 序列为变更日志，失效 `TextMetrics` / `NodeSizes` / `LabelLayout` / `LayoutResult` 等依赖它们的缓存；无追加则 0 失效。
+- [ ] T-093 每次修订的布局按引擎能力决定：声明了 `continuity` 的引擎把布局结果作为 chunk——未变部分直接复用，追加部分只算新增元素（新节点的位置、新边的路由）；未声明的引擎对当前内容重新布局（输出逐字节等于从头计算）。两者都产出 delta；累计追加量达到阈值后整体重生成，重生成后的输出与从头计算逐位一致（D-07、D-08）。
+- [ ] T-094 增量 SLO 基准（进 T-001 门禁体系）：1k 节点图连续编辑，测量单次"编辑 + 失效判定"、重生成前的最大延迟、整体重生成耗时；据此确定阈值的度量与取值。
+- [ ] T-095 layout delta：对齐新旧修订的 layout chunk（按 Symbol；先比 chunk 内容哈希，共享的 chunk 直接跳过），产出 `layout.delta` chunk——每个元素的 `moved / resized / rerouted / added / removed` 与前后几何；引擎无关。
+- [ ] T-096 tween 提升为共享 pass：把 TALA 的 `tween_geometry`（节点名/边身份/簇路径对齐、控制点插值、弧长重采样、enter/exit 记录）抽到共享层，输入两个 layout chunk + 进度 + 缓动；TALA 改为调用它，`tala_tween.rs` 的测试作为等价性 gate。
+- [ ] T-097 连续性布局能力：引擎在 `algorithms.td` 声明 `continuity`；TALA 已有（`tala-continuity` / `tala-export-previous`，改为读取上一修订的 layout chunk 而不是字符串属性）；力导向族加"以上次坐标为初值 + pin 存活节点"；分层族先实验"固定存活节点的 rank 与层内序、只插入新节点"，不成立则降级为 T-095 + T-096。力导向引擎另提供抽样逐迭代坐标的轨迹通道。
+- [ ] T-098 会话 API：`Session` 持有文档级增量状态（基准、chunk 目录、缓存），`Session::apply(edit)` 追加修订；一次性 API（CLI、`render(source)`、wasm `convert`）每次新建会话，输出与调用历史无关；跨会话只允许结果与重算逐位相同的内容寻址缓存。测试：同一内容经一次性 API 与经若干次编辑到达，未声明 `continuity` 的引擎输出逐字节相同，声明了的引擎在整体重生成后逐字节相同。
+
+## A-10 共享派生计算缓存
+
+- [ ] T-100 `TextMetrics` 服务：`measure(font, size, style, text)` + 内容寻址 memo；profile 后端 graphviz（现有 `textspan` 估算器）/ d2 / mermaid / plantuml。
+- [ ] T-101 形状几何与 record 布局 memo。
+- [ ] T-102 样条与标签放置 memo：端点几何、端口、样式哈希未变的边直接复用。
+- [ ] T-103 所有前端的标签尺寸改走 `TextMetrics`（当前前端不调用 `common/textspan.rs`，用固定盒或字符数估算）。
+
+## A-11 渲染统一
+
+- [ ] T-110 rich SVG 清理重复解析：`NodeRt/EdgeRt`（1128/1184 字节）瘦身为对 IR storage 的借用视图。
+- [ ] T-111 DrawIR 渲染器与 rich 共用发射层（数值打印、转义、渐变 defs、text-anchor）；parity profile 下两后端字节一致。
+- [ ] T-112 渲染分配优化：`render_open_tag` 的 `Vec<(String, String)>` 改为直接写输出缓冲。
+- [ ] T-113 全路径经 IR 的验证：为每个输出格式（canon/dot/plain/json/xdot/fig/pic/pov/tk/cmap/imap/svgz）与每个 CLI 工具（ccomps/edgepaint/gvmap/gvgen）加"读写 IR storage"的断言测试；plain 渲染器的逐元素结构（480/544 字节）改为借用视图。
+
+## A-12 门禁与预算
+
+- [ ] T-120 IR 开销预算门禁：默认路径 IR 相关时间 ≤ 5%，分配 ≤ 现状直连 rich 的 1.1x；二进制写出 ≤ 20 ms、解码（包装 + 建索引）≤ 10 ms（wideflat-m 三个 module），体积 ≤ 现有 bitcode 的 1/3，corpus 全量可往返；增量修订不产生对已有 chunk 的改写。
+- [ ] T-121 wasm 体积预算回归 2,300,000 B（当前 3.5 MB，基线 2.61 MB）；`feature-matrix.sh` 同步。
+- [x] T-122 `perf-clusters-l` 热点定位（已登记为已知图型特征，非簇专属超线性路径）：`perf record` 显示热点与 `layered-l` 同源——mincross transpose/cross_slices ~15%、ns::rank2 ~9.6%、ncross/rcross ~5.8%、pathplan/routespl ~12%、malloc ~5%；簇语料 2500 节点/3025 边/336 rank（7.4 节点/rank），`layered-l` 3840/5907/3271 rank（1.17 节点/rank），长边与簇内稠密 rank 产生更多 vnode 与交叉计算，单位边成本随图型而非簇代码路径增长。未发现可单独修复的簇相关超线性入口。
+
+## A-13 像素 parity profile 落地
+
+- [ ] T-130 D2 profile：布局走共享 phase 库，主题/形状/字体度量/SVG 发射进入共享 lowering；306 对参考 SVG。
+- [ ] T-131 Mermaid profile：dagre 几何 + 标签度量 + 主题；78 对官方参考 + 全量渲染有效性。
+- [ ] T-132 PlantUML profile：等价布局 + Creole + 字体度量；274 对参考 SVG。
+- [ ] T-133 conformance 像素一致率 ratchet 进 CI 门禁。
+
+## A-14 数据并行
+
+- [ ] T-140 确定性数据并行框架：`par_map_exact`——固定分块、每一项写自己的结果槽位、没有跨项归约；`std::thread::scope` 实现；feature `datapar` 门控，wasm 与未开 feature 时退化为顺序执行；不引入 `rayon` 等依赖（D-05）。
+- [ ] T-141 可并行性分类与状态审计：给每个阶段 / phase 标注类别——① 逐项独立（可并行，结果逐位不变）② 带浮点归约（并行会改变求和顺序，parity 引擎禁止）③ 固有串行；审计并清除并行路径上的 `thread_local!` 与全局可变状态（20 个文件：common 6、layout 10、rich 2、ir_pipeline 1）。
+- [ ] T-142 首批并行点：标签度量（`TextMetrics`）、非 ortho 的样条路由、按连通分量布局、SVG 发射（按元素产出片段、按序拼接）、IR 校验与 chunk 编码。
+- [ ] T-143 并行正确性 gate：同一输入在 1 / 2 / 4 线程下输出逐字节相同；进 `judge/gates/` 与 CI。

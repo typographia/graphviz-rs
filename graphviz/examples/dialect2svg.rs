@@ -9,6 +9,8 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 
 fn parse(frontend: &str, source: &str) -> Result<drawing_ir::Module, String> {
+    // Without any `text-*` feature every arm below is compiled out.
+    let _ = (frontend, source);
     match frontend {
         #[cfg(feature = "text-plantuml")]
         "plantuml" | "puml" => graphviz::frontends::plantuml::parse_plantuml_to_module(source)
@@ -30,6 +32,8 @@ fn parse(frontend: &str, source: &str) -> Result<drawing_ir::Module, String> {
 }
 
 fn render(frontend: &str, module: &drawing_ir::Module) -> Result<String, String> {
+    // Without any `text-*` feature every arm below is compiled out.
+    let _ = (frontend, module);
     match frontend {
         #[cfg(feature = "text-plantuml")]
         "plantuml" | "puml" => graphviz::frontends::plantuml::render_diagram_module_svg(module)
