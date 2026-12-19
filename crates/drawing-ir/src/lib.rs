@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bitcode;
+pub mod cache;
 pub mod delta;
 pub mod diff;
 pub mod frontend;
@@ -37,6 +38,10 @@ pub mod tween;
 pub mod verify;
 
 pub use bitcode::{decode as decode_bitcode, encode as encode_bitcode};
+pub use cache::{
+    ChunkAnalysisCache, ChunkChangeLog, ChunkChanges, ChunkDependency, ChunkFingerprint,
+    InvalidationReport, LABEL_SIZES_ANALYSIS, LabelSizes, RevisionToken,
+};
 pub use delta::{ElementDelta, ElementGeometry, ElementKind, LayoutDelta};
 pub use diff::{
     ChunkDiff, OpLocation, PathStep, StructuralChange, StructuralDiff, chunk_content_hash,

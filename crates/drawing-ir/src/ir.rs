@@ -38,7 +38,7 @@ pub struct SymbolId(pub u32);
 pub struct ElementId(pub u64);
 
 /// Chunk record family.  The value is part of the wire format.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
 pub enum ChunkKind {
     Document = 1,
