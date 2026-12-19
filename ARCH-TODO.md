@@ -85,7 +85,7 @@
 
 - [~] **A-02** `ir-tblgen` 从 `.td` 生成代码而不只是数据表：闭合枚举、chunk 记录的类型化读写访问器、verifier、text printer/parser、op interface；verify 移到信任边界 — 规模 L
   - 问题：P4。
-  - 验收：`ir-schema.sh --check` 通过；wideflat-m 规模 layout module 的 verify < 10 ms（现 552 ms）且零分配；verifier 热路径无 `format!`；进展：T-020 闭合 `OpKindId/AttrKeyId/TypeId`、T-024 op interface traits/dispatch 已生成并有 `--check`/测试；T-022 手写 verifier 已去掉 happy-path `format!` 与每 region scope clone（cpu-perf 再降至 10251 ms）；typed SoA/生成式 verifier/printer 与剩余消费者迁移仍待 T-021/T-023/T-025。
+  - 验收：`ir-schema.sh --check` 通过；wideflat-m 规模 layout module 的 verify < 10 ms（现 552 ms）且零分配；verifier 热路径无 `format!`；进展：T-020 闭合 `OpKindId/AttrKeyId/TypeId`、T-024 op interface traits/dispatch 已生成并有 `--check`/测试；T-022 手写 verifier 已去掉 happy-path `format!` 与每 region scope clone（cpu-perf 再降至 10251 ms）；typed SoA/生成式 verifier/printer 仍待 T-021/T-023；T-025 主要消费者迁移已完成。
   - 依赖：A-01。
 
 ## A-03 权威数据上移
@@ -120,7 +120,7 @@
 
 - [~] **A-07** Pass 管理器与调度表，取代 `pipeline` 方言（D-02）：pass 分两级——IR module 级与布局级（类比 LLVM 的 MachineFunction pass，寄存器分配即此类）——共用同一个 PassManager；调度表是数据，且是深度不限的树——顶层流程与局部 pipeline（布局算法内部的 phase 序列、前端 lowering 序列、按 page / cluster / 连通分量重复执行的子流程）用同一种调度表表示；每个 pass 拿到其作用域内的完整 IR 并遍历全部 op；`LoweringRule` 带可执行体（pattern set + legality）；provenance trace 记录实际执行的整棵调度树；`ir-opt` 驱动 — 规模 L
   - 问题：P6。
-  - 验收：`pipeline.*` 不再作为待 verify 的 IR module 出现在任何路径；调度表可以从文本加载（如 `module(lower(…), layout(dot), lower(…), render(…))`，以及嵌套的 `component(layout(…), pack)`）且与内置默认等价；每条 lowering 规则可单测；任一 pass 对它不认识的 op 保持原样（有性质测试）；provenance trace 含嵌套层级；`ir-opt --pass-pipeline/--print-ir-after-all` 可用；进展：T-070 PassManager/AnalysisManager/ChangeLog/IRMapping、T-071 pipeline 方言退出默认路径（schedule+trace）、T-073 ir-opt 驱动（schedule 文本、--run-pass/--verify-each/--print-ir-after-all/--dump-timing、chunk 容器 I/O）已落地；T-072 可执行 lowering、T-074 局部调度表、pipeline.* TableGen 定义彻底删除仍待做。
+  - 验收：`pipeline.*` 不再作为待 verify 的 IR module 出现在任何路径；调度表可以从文本加载（如 `module(lower(…), layout(dot), lower(…), render(…))`，以及嵌套的 `component(layout(…), pack)`）且与内置默认等价；每条 lowering 规则可单测；任一 pass 对它不认识的 op 保持原样（有性质测试）；provenance trace 含嵌套层级；`ir-opt --pass-pipeline/--print-ir-after-all` 可用；进展：T-070 PassManager/AnalysisManager/ChangeLog/IRMapping、T-071 pipeline 方言退出默认路径（schedule+trace）、T-073 ir-opt 驱动（schedule 文本、--run-pass/--verify-each/--print-ir-after-all/--dump-timing、chunk 容器 I/O）已落地；T-072 可执行 lowering 已落地，T-074(a) dot 布局级子调度表已完成（字节等价 gate）；T-074(b)/(c)、pipeline.* TableGen 定义彻底删除仍待做。
   - 依赖：A-01、A-02。
 
 ## A-08 前端共享 lowering 层
