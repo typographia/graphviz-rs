@@ -30,6 +30,7 @@ pub mod pass;
 pub mod pipeline;
 pub mod schema_gen;
 pub mod semantics;
+pub mod session;
 pub mod svg;
 pub mod text;
 pub mod text_metrics;
@@ -77,6 +78,7 @@ pub use semantics::{
     SequenceMessageKind, SequenceModel, SequenceParticipant, TableColumn, TableInfo, chart_info,
     class_members, entity_fields, label_format, relation_info, sequence_model, table_info,
 };
+pub use session::{RenderFingerprint, RevisionInfo, Session};
 pub use svg::{SvgRenderError, render_svg, render_svg_str};
 pub use text::{parse_generic, print_generic, semantic_hash};
 pub use text_metrics::{FontSpec, FontSpecError, MemoizedMetrics, TextMeasurement, TextMetrics};
