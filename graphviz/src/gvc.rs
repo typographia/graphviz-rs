@@ -1388,6 +1388,28 @@ pub fn layout_with_options(
     layout(g, engine)
 }
 pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
+    let mut ctx = LayoutCtx::default();
+    layout_with_ctx(g, engine, &mut ctx)
+}
+
+/// T-097: run a normal layout while collecting the force engines' sampled
+/// per-iteration coordinate trace.  The trace lives outside the graph and the
+/// normal output; engines that do not sample leave it empty.  Opt-in only.
+pub fn layout_with_force_trace(
+    g: &mut Graph,
+    engine: Engine,
+) -> Result<crate::layout::CoordinateTrace, LayoutFailure> {
+    let mut ctx = LayoutCtx::default();
+    ctx.force_trace = Some(crate::layout::CoordinateTrace::default());
+    layout_with_ctx(g, engine, &mut ctx)?;
+    Ok(ctx.force_trace.unwrap_or_default())
+}
+
+fn layout_with_ctx(
+    g: &mut Graph,
+    engine: Engine,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
     g.layout.charset = crate::common::shape::html::find_charset(g);
     if engine != Engine::Dot {
         g.layout.nop_level = match engine {
@@ -1396,10 +1418,9 @@ pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
             _ => 0,
         };
     }
-    let mut ctx = LayoutCtx::default();
     ctx.concentrate = crate::common::map_bool(
         g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
             .unwrap_or_default(),
     );
-    crate::layout::profile::layout_with_profile(g, engine, &mut ctx)
+    crate::layout::profile::layout_with_profile(g, engine, ctx)
 }

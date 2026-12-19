@@ -26,7 +26,7 @@ use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::strconv::c_strtod;
 use crate::layout::neato::engine::ProcessStreams;
 use crate::layout::neato::state::{self, InitKind, Scope};
-use crate::layout::{LayoutCtx, LayoutFailure};
+use crate::layout::{CoordinateFrame, CoordinateSample, LayoutCtx, LayoutFailure};
 
 /// Displacement per unit force.  Small enough that long edges do not
 /// overshoot between two iterations.
@@ -346,6 +346,14 @@ pub(crate) fn solve(
     let gravity = state::late_double_graph(g, "gravity", 1.0, -f64::MAX);
     let scaling_ratio = state::late_double_graph(g, "scaling_ratio", 2.0, 0.0);
     let approx = force_approx_options(g)?;
+    // T-097: opt-in, bounded per-iteration coordinate trace.  Taken from the
+    // context so the default path (None) allocates nothing.
+    let mut trace = ctx.force_trace.take();
+    let trace_names: Vec<&str> = if trace.is_some() {
+        nlist.iter().map(|&n| g.node(n).name.as_str()).collect()
+    } else {
+        Vec::new()
+    };
 
     // Local adjacency over the scope's node list.
     let mut index: std::collections::HashMap<usize, usize> =
@@ -365,6 +373,7 @@ pub(crate) fn solve(
         }
     }
     let iterations = maxiter.clamp(0, 100_000) as usize;
+    let trace_stride = (iterations.div_ceil(64)).max(1);
     let mut force = vec![[0.0f64; 2]; n_g];
     let mut bh_tree: Vec<BhNode> = Vec::new();
     for it in 0..iterations {
@@ -472,7 +481,25 @@ pub(crate) fn solve(
                 pos_by_id[i][1] = 0.0;
             }
         }
+        if let Some(trace) = trace.as_mut()
+            && (it % trace_stride == 0 || it + 1 == iterations)
+        {
+            let nodes = trace_names
+                .iter()
+                .enumerate()
+                .map(|(i, id)| CoordinateSample {
+                    id: (*id).to_string(),
+                    x: pos_by_id[i][0] * crate::common::shape::POINTS_PER_INCH,
+                    y: pos_by_id[i][1] * crate::common::shape::POINTS_PER_INCH,
+                })
+                .collect();
+            trace.frames.push(CoordinateFrame {
+                iteration: it,
+                nodes,
+            });
+        }
     }
+    ctx.force_trace = trace;
     Ok(())
 }
 

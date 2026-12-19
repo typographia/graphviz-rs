@@ -93,7 +93,21 @@ pub fn layout_with_continuity(
             .expect("checked above")
             .decode()
             .map_err(chunk_error)?;
-        reuse_layout(&previous, graph, options)?
+        // T-097: an engine that implements the native continuity hook consumes
+        // the previous revision's geometry itself (TALA reads it as a layout
+        // chunk at the driver boundary).  Engines without the hook keep the
+        // generic surviving-geometry path from T-093.
+        let result = match engine.layout_with_previous(graph, options, &previous) {
+            Some(result) => result?,
+            None => reuse_layout(&previous, graph, options)?,
+        };
+        result.validate_finite().map_err(|err| {
+            LayoutError::Engine(format!(
+                "engine '{}' produced non-finite continuity layout: {err}",
+                engine.id()
+            ))
+        })?;
+        result
     } else {
         run_layout_pipeline(engine, graph, options, None)?
     };
