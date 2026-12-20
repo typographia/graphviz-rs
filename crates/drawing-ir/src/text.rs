@@ -19,6 +19,41 @@ pub fn print_generic(module: &Module) -> String {
     out
 }
 
+/// Parse canonical text and validate every op/attribute against the generated
+/// storage schema (T-023).  Unknown ops or attributes fail closed; the
+/// permissive [`parse_generic`] is kept for custom/extension producers.
+pub fn parse_generic_checked(input: &str) -> Result<Module, String> {
+    let module = parse_generic(input)?;
+    validate_generic_module(&module)?;
+    Ok(module)
+}
+
+/// Validate an already parsed module against the generated op storage schema.
+pub fn validate_generic_module(module: &Module) -> Result<(), String> {
+    fn walk(ops: &[Operation]) -> Result<(), String> {
+        for op in ops {
+            let columns = crate::schema_gen::op_storage(&op.name)
+                .ok_or_else(|| format!("unknown op '{}' (not in generated schema)", op.name))?;
+            for key in op.attrs.keys() {
+                if key.starts_with("discardable.") {
+                    continue;
+                }
+                if !columns.iter().any(|column| column.name == key.as_str()) {
+                    return Err(format!(
+                        "op '{}' has attribute '{}' with no generated storage column",
+                        op.name, key
+                    ));
+                }
+            }
+            for region in &op.regions {
+                walk(&region.ops)?;
+            }
+        }
+        Ok(())
+    }
+    walk(&module.ops)
+}
+
 pub fn parse_generic(input: &str) -> Result<Module, String> {
     let mut p = Parser::new(input);
     p.parse_module()

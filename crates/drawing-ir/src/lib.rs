@@ -98,7 +98,8 @@ pub use session::{DEFAULT_REGENERATE_APPEND_FACTOR, RenderFingerprint, RevisionI
 pub use slo::{DEFAULT_NODE_COUNT, DEFAULT_REVISION_COUNT, LatencyStats, SloReport};
 pub use svg::{SvgRenderError, render_svg, render_svg_str};
 pub use text::{
-    parse_attr_canonical, parse_generic, print_attr_canonical, print_generic, semantic_hash,
+    parse_attr_canonical, parse_generic, parse_generic_checked, print_attr_canonical,
+    print_generic, semantic_hash, validate_generic_module,
 };
 pub use text_metrics::{FontSpec, FontSpecError, MemoizedMetrics, TextMeasurement, TextMetrics};
 pub use tween::{
