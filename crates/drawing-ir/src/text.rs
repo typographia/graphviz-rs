@@ -166,7 +166,12 @@ fn print_op(out: &mut String, op: &Operation, indent: usize) {
         out.push_str(" = ");
     }
     out.push('"');
-    out.push_str(&escape_string(&op.name));
+    // Canonical spelling comes from the generated op-name table; unknown
+    // names (custom/extension producers) are preserved verbatim (T-023).
+    let canonical = crate::schema_gen::op_kind(&op.name)
+        .map(|kind| kind.name())
+        .unwrap_or(op.name.as_str());
+    out.push_str(&escape_string(canonical));
     out.push('"');
     out.push('(');
     for (i, &id) in op.operands.iter().enumerate() {
