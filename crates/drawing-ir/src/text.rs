@@ -233,6 +233,23 @@ fn print_op(out: &mut String, op: &Operation, indent: usize) {
     out.push('\n');
 }
 
+/// Canonical spelling of one attribute value (debug/exchange storage).
+pub fn print_attr_canonical(attr: &Attr) -> String {
+    print_attr(attr)
+}
+
+/// Parse one canonical attribute value produced by
+/// [`print_attr_canonical`].  Fails closed on trailing input.
+pub fn parse_attr_canonical(input: &str) -> Result<Attr, String> {
+    let mut parser = Parser::new(input);
+    let attr = parser.parse_attr()?;
+    parser.skip_ws();
+    if parser.peek().is_some() {
+        return Err(parser.err("trailing input after attribute value"));
+    }
+    Ok(attr)
+}
+
 fn print_key(key: &str) -> String {
     if key
         .chars()

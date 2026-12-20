@@ -31,6 +31,7 @@ pub mod layout_chunk;
 pub mod layout_engine;
 pub mod layout_problem;
 pub mod model;
+pub mod op_storage;
 pub mod pass;
 pub mod pipeline;
 pub mod schema_gen;
@@ -72,6 +73,7 @@ pub use layout_engine::{
     required_features, run_layout_pipeline, validate_input,
 };
 pub use model::{Attr, Module, Operation, Region, Span, Type, ValueId};
+pub use op_storage::{StorageError, decode_operation, encode_operation, op_column_spec};
 pub use pass::{
     AnalysisManager, Anchor, AnchorKind, AtomicPass, ChangeLog, Entry, ExecutionScope, IRMapping,
     IrModulePass, IrPassManager, LayoutPass, LayoutPassManager, LayoutProblem, LayoutScope,
@@ -93,7 +95,9 @@ pub use semantics::{
 pub use session::{DEFAULT_REGENERATE_APPEND_FACTOR, RenderFingerprint, RevisionInfo, Session};
 pub use slo::{DEFAULT_NODE_COUNT, DEFAULT_REVISION_COUNT, LatencyStats, SloReport};
 pub use svg::{SvgRenderError, render_svg, render_svg_str};
-pub use text::{parse_generic, print_generic, semantic_hash};
+pub use text::{
+    parse_attr_canonical, parse_generic, print_attr_canonical, print_generic, semantic_hash,
+};
 pub use text_metrics::{FontSpec, FontSpecError, MemoizedMetrics, TextMeasurement, TextMetrics};
 pub use tween::{
     ClusterFrame, Easing, EdgeFrame, MAX_RESAMPLE_SEGMENTS, NodeFrame, TweenFrame,

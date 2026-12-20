@@ -85,7 +85,7 @@
 
 - [~] **A-02** `ir-tblgen` 从 `.td` 生成代码而不只是数据表：闭合枚举、chunk 记录的类型化读写访问器、verifier、text printer/parser、op interface；verify 移到信任边界 — 规模 L
   - 问题：P4。
-  - 验收：`ir-schema.sh --check` 通过；wideflat-m 规模 layout module 的 verify < 10 ms（现 552 ms）且零分配；verifier 热路径无 `format!`；进展：T-020 闭合 `OpKindId/AttrKeyId/TypeId`、T-024 op interface traits/dispatch 已生成并有 `--check`/测试；T-022 手写 verifier 已去掉 happy-path `format!` 与每 region scope clone（cpu-perf 再降至 10251 ms）；生成式 storage column schema 已随 T-021 落地，storage column schema 与 canonical printer 的生成表 dispatch 已落地，typed accessor/verifier 与生成式 parser 仍待 T-021/T-023；T-025 主要消费者迁移已完成。
+  - 验收：`ir-schema.sh --check` 通过；wideflat-m 规模 layout module 的 verify < 10 ms（现 552 ms）且零分配；verifier 热路径无 `format!`；进展：T-020 闭合 `OpKindId/AttrKeyId/TypeId`、T-024 op interface traits/dispatch 已生成并有 `--check`/测试；T-022 手写 verifier 已去掉 happy-path `format!` 与每 region scope clone（cpu-perf 再降至 10251 ms）；生成式 storage column schema 已随 T-021 落地，storage column schema 与 canonical printer 的生成表 dispatch 已落地，typed chunk accessor 已落地（op_storage），生成式 verifier/parser 与稠密数组列仍待 T-021/T-023；T-025 主要消费者迁移已完成。
   - 依赖：A-01。
 
 ## A-03 权威数据上移
