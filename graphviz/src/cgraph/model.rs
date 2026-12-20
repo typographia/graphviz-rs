@@ -1106,3 +1106,137 @@ impl Graph {
     }
 }
 use crate::common::iter::IteratorExt as _;
+
+impl Layout {
+    /// Publish this completed layout as the shared bridge result / layout
+    /// chunk (T-013).  This is the boundary where engines hand geometry to
+    /// the incremental layer; it does not run on the default render path.
+    pub fn to_layout_result(&self, g: &Graph) -> drawing_ir::layout_bridge::LayoutResult {
+        use drawing_ir::layout_bridge::{
+            LayoutResult, PlacedCluster, PlacedEdge, PlacedNode, Point,
+        };
+        let nodes = g
+            .iter_nodes()
+            .map(|(id, node)| {
+                let i = id;
+                let pos = self.pos.get(i).copied().flatten().unwrap_or((0.0, 0.0));
+                let geom = self.node_geom.get(i).copied().flatten();
+                let (width, height) = match geom {
+                    Some(geom) => (geom.bb.1.0 - geom.bb.0.0, geom.bb.1.1 - geom.bb.0.1),
+                    None => (0.0, 0.0),
+                };
+                PlacedNode {
+                    id: node.name.clone(),
+                    x: pos.0,
+                    y: pos.1,
+                    width,
+                    height,
+                    xlabel_pos: self
+                        .node_xlabel_pos
+                        .get(i)
+                        .copied()
+                        .flatten()
+                        .map(|(x, y)| Point::new(x, y)),
+                    ports: Vec::new(),
+                }
+            })
+            .collect();
+        let edges = g
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(i, edge)| {
+                let id = if edge.key.is_empty() {
+                    format!(
+                        "{}->{}#{}",
+                        g.node(edge.tail).name,
+                        g.node(edge.head).name,
+                        i
+                    )
+                } else {
+                    edge.key.clone()
+                };
+                let mut points = Vec::new();
+                if let Some(spline) = self.splines.get(i).and_then(|s| s.as_ref()) {
+                    for bezier in &spline.list {
+                        points.extend(bezier.list.iter().map(|&(x, y)| Point::new(x, y)));
+                    }
+                }
+                PlacedEdge {
+                    id,
+                    points,
+                    label_pos: self
+                        .edge_label_pos
+                        .get(i)
+                        .copied()
+                        .flatten()
+                        .map(|(x, y)| Point::new(x, y)),
+                    head_label_pos: self
+                        .head_label_pos
+                        .get(i)
+                        .copied()
+                        .flatten()
+                        .map(|(x, y)| Point::new(x, y)),
+                    tail_label_pos: self
+                        .tail_label_pos
+                        .get(i)
+                        .copied()
+                        .flatten()
+                        .map(|(x, y)| Point::new(x, y)),
+                    xlabel_pos: self
+                        .edge_xlabel_pos
+                        .get(i)
+                        .copied()
+                        .flatten()
+                        .map(|(x, y)| Point::new(x, y)),
+                    routing_kind: None,
+                    source_port: None,
+                    target_port: None,
+                }
+            })
+            .collect();
+        let clusters = self
+            .clusters
+            .iter()
+            .enumerate()
+            .map(|(i, cluster)| {
+                let path = self.cluster_paths.get(i);
+                let id = path
+                    .map(|p| p.iter().map(usize::to_string).collect::<Vec<_>>().join("/"))
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| format!("cluster#{i}"));
+                PlacedCluster {
+                    id,
+                    path: None,
+                    x: cluster.bb.0.0,
+                    y: cluster.bb.0.1,
+                    width: cluster.bb.1.0 - cluster.bb.0.0,
+                    height: cluster.bb.1.1 - cluster.bb.0.1,
+                    label_pos: cluster.label_pos.map(|(x, y)| Point::new(x, y)),
+                    label_size: cluster.label_dimen.map(|(w, h)| {
+                        drawing_ir::layout_bridge::LayoutSize {
+                            width: w,
+                            height: h,
+                        }
+                    }),
+                }
+            })
+            .collect();
+        LayoutResult {
+            nodes,
+            edges,
+            clusters,
+            graph_size: Point::new(self.bb.1.0 - self.bb.0.0, self.bb.1.1 - self.bb.0.1),
+        }
+    }
+
+    /// Encode the completed layout into the chunk-backed format (T-013).
+    pub fn publish_layout_chunk(
+        &self,
+        g: &Graph,
+    ) -> Result<drawing_ir::layout_chunk::LayoutChunk, drawing_ir::layout_chunk::LayoutChunkError>
+    {
+        let result = self.to_layout_result(g);
+        drawing_ir::layout_chunk::LayoutChunk::encode(&result)
+    }
+}
