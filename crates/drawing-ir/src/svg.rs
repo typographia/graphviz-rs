@@ -204,7 +204,7 @@ pub fn render_svg_str(module: &Module) -> Result<String, SvgRenderError> {
 
     let mut out = String::new();
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    out.push_str(&render_open_tag("svg", &svg_attrs));
+    write_open_tag(&mut out, "svg", &svg_attrs);
     out.push('\n');
     if !renderer.defs.is_empty() {
         out.push_str("  <defs>\n");
@@ -330,30 +330,23 @@ fn escape_attr(s: &str) -> String {
     String::from_utf8(out).expect("escaped attribute is valid UTF-8")
 }
 
-fn render_open_tag(tag: &str, attrs: &[(String, String)]) -> String {
-    let mut s = format!("<{tag}");
+fn write_open_tag(out: &mut String, tag: &str, attrs: &[(String, String)]) {
+    out.push('<');
+    out.push_str(tag);
     for (k, v) in attrs {
-        s.push(' ');
-        s.push_str(k);
-        s.push_str("=\"");
-        s.push_str(&escape_attr(v));
-        s.push('"');
+        out.push(' ');
+        out.push_str(k);
+        out.push_str("=\"");
+        out.push_str(&escape_attr(v));
+        out.push('"');
     }
-    s.push('>');
-    s
+    out.push('>');
 }
 
-fn render_empty_tag(tag: &str, attrs: &[(String, String)]) -> String {
-    let mut s = format!("<{tag}");
-    for (k, v) in attrs {
-        s.push(' ');
-        s.push_str(k);
-        s.push_str("=\"");
-        s.push_str(&escape_attr(v));
-        s.push('"');
-    }
-    s.push_str("/>");
-    s
+fn write_empty_tag(out: &mut String, tag: &str, attrs: &[(String, String)]) {
+    write_open_tag(out, tag, attrs);
+    let len = out.len();
+    out.replace_range(len - 1..len, "/>");
 }
 
 fn indent_str(level: usize) -> String {
@@ -1769,11 +1762,11 @@ impl Renderer {
             out.push_str(&pfx);
             match content {
                 Some(c) => {
-                    out.push_str(&render_open_tag(tag, &attrs));
+                    write_open_tag(out, tag, &attrs);
                     out.push_str(c);
                     out.push_str(&format!("</{tag}>"));
                 }
-                None => out.push_str(&render_empty_tag(tag, &attrs)),
+                None => write_empty_tag(out, tag, &attrs),
             }
             out.push('\n');
             out.push_str(&indent_str(indent));
@@ -1782,11 +1775,11 @@ impl Renderer {
             out.push_str(&pfx);
             match content {
                 Some(c) => {
-                    out.push_str(&render_open_tag(tag, &attrs));
+                    write_open_tag(out, tag, &attrs);
                     out.push_str(c);
                     out.push_str(&format!("</{tag}>"));
                 }
-                None => out.push_str(&render_empty_tag(tag, &attrs)),
+                None => write_empty_tag(out, tag, &attrs),
             }
             out.push('\n');
         }
@@ -1811,11 +1804,11 @@ impl Renderer {
         let pfx = indent_str(indent);
         if child_buf.is_empty() {
             out.push_str(&pfx);
-            out.push_str(&render_empty_tag("g", &attrs));
+            write_empty_tag(out, "g", &attrs);
             out.push('\n');
         } else {
             out.push_str(&pfx);
-            out.push_str(&render_open_tag("g", &attrs));
+            write_open_tag(out, "g", &attrs);
             out.push('\n');
             out.push_str(&child_buf);
             out.push_str(&pfx);
@@ -1849,11 +1842,11 @@ impl Renderer {
         let pfx = indent_str(indent);
         if child_buf.is_empty() {
             out.push_str(&pfx);
-            out.push_str(&render_empty_tag("g", &attrs));
+            write_empty_tag(out, "g", &attrs);
             out.push('\n');
         } else {
             out.push_str(&pfx);
-            out.push_str(&render_open_tag("g", &attrs));
+            write_open_tag(out, "g", &attrs);
             out.push('\n');
             out.push_str(&child_buf);
             out.push_str(&pfx);
@@ -1899,11 +1892,11 @@ impl Renderer {
             ];
             if child_buf.is_empty() {
                 out.push_str(&pfx);
-                out.push_str(&render_empty_tag("svg", &attrs));
+                write_empty_tag(out, "svg", &attrs);
                 out.push('\n');
             } else {
                 out.push_str(&pfx);
-                out.push_str(&render_open_tag("svg", &attrs));
+                write_open_tag(out, "svg", &attrs);
                 out.push('\n');
                 out.push_str(&child_buf);
                 out.push_str(&pfx);
@@ -1913,11 +1906,11 @@ impl Renderer {
             let attrs = vec![("id".into(), elem_id), ("class".into(), "draw-page".into())];
             if child_buf.is_empty() {
                 out.push_str(&pfx);
-                out.push_str(&render_empty_tag("g", &attrs));
+                write_empty_tag(out, "g", &attrs);
                 out.push('\n');
             } else {
                 out.push_str(&pfx);
-                out.push_str(&render_open_tag("g", &attrs));
+                write_open_tag(out, "g", &attrs);
                 out.push('\n');
                 out.push_str(&child_buf);
                 out.push_str(&pfx);
@@ -2625,7 +2618,7 @@ impl Renderer {
                     ("y".into(), format_finite_unchecked(cl.y)),
                 ];
                 line_attrs.extend(diff_text_attrs(&base, &cl.effective));
-                buf.push_str(&render_open_tag("tspan", &line_attrs));
+                write_open_tag(&mut buf, "tspan", &line_attrs);
                 if cl.line.runs.len() == 1 && cl.line.runs[0].style == TextStyle::default() {
                     buf.push_str(&escape_text(&cl.line.runs[0].text));
                 } else {
@@ -2637,7 +2630,7 @@ impl Renderer {
                         if run_attrs.is_empty() {
                             buf.push_str(&escape_text(&run.text));
                         } else {
-                            buf.push_str(&render_open_tag("tspan", &run_attrs));
+                            write_open_tag(&mut buf, "tspan", &run_attrs);
                             buf.push_str(&escape_text(&run.text));
                             buf.push_str("</tspan>");
                         }

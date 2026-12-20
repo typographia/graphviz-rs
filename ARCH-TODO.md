@@ -148,7 +148,7 @@
 
 - [ ] **A-11** 所有渲染后端与 CLI 工具经 IR storage（随 A-01 的 façade 迁移自然成立）；rich 清理重复解析；DrawIR 渲染器与 rich 共用发射层，parity profile 下两后端字节一致 — 规模 L
   - 问题：P7（`rich::NodeRt/EdgeRt` 是第五套表示）、P16、P1。
-  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B；T-110 已缩小 NodeRt/EdgeRt 并去掉重复解析（完整借用仍被 T-003/T-014 façade 阻塞，4 项 ignore 断言）；T-111 已落地（共享发射原语，字节基线不变）；T-112 待做。
+  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B；T-110 已缩小 NodeRt/EdgeRt 并去掉重复解析（完整借用仍被 T-003/T-014 façade 阻塞，4 项 ignore 断言）；T-111 共享发射原语与 T-112 直接写缓冲已落地（字节基线不变）。
   - 依赖：A-03。
 
 ## A-12 门禁与预算
