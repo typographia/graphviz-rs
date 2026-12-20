@@ -1402,12 +1402,32 @@ fn render_op_interfaces(out: &mut String, schema: &Schema) {
 /// The numeric value is stable for a given schema hash and is only an interning
 /// handle: output ordering/hashing must still follow the name (GOAL.md I8).
 /// `Unknown = 0` is reserved so `Option`-free wire fields can use 0 as "none".
+fn render_interned_ids(out: &mut String, schema: &Schema) {
+    let op_names: Vec<&str> = schema.ops.iter().map(|op| op.name.as_str()).collect();
+    let type_names: Vec<&str> = schema.types.iter().map(|(name, _)| name.as_str()).collect();
+    let mut key_set = BTreeSet::new();
+    for op in &schema.ops {
+        for attr in &op.attrs {
+            key_set.insert(attr.name.clone());
+        }
+    }
+    for attr in &schema.attrs {
+        for (key, _, _) in &attr.keys {
+            key_set.insert(key.clone());
+        }
+    }
+    let key_names: Vec<String> = key_set.into_iter().collect();
+    render_id_enum(out, "OpKindId", "OP_KIND", &op_names);
+    render_id_enum(out, "AttrKeyId", "ATTR_KEY", &key_names);
+    render_id_enum(out, "TypeId", "TYPE", &type_names);
+}
 
 /// Generated typed-storage column schema per op kind (T-021).
 fn render_storage_schema(out: &mut String, schema: &Schema) {
-    out.push_str("\n#[rustfmt::skip]\n");
+    out.push('\n');
     for op in &schema.ops {
         let id = ident(&op.name);
+        out.push_str("#[rustfmt::skip]\n");
         let _ = writeln!(out, "static OP_{id}_STORAGE: &[StorageColumnInfo] = &[");
         for attr in &op.attrs {
             let _ = writeln!(
@@ -1430,26 +1450,6 @@ fn render_storage_schema(out: &mut String, schema: &Schema) {
         );
     }
     out.push_str("];\n\n#[rustfmt::skip]\npub fn op_storage(name: &str) -> Option<&'static [StorageColumnInfo]> {\n    OP_STORAGE.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| OP_STORAGE[i].columns)\n}\n");
-}
-
-fn render_interned_ids(out: &mut String, schema: &Schema) {
-    let op_names: Vec<&str> = schema.ops.iter().map(|op| op.name.as_str()).collect();
-    let type_names: Vec<&str> = schema.types.iter().map(|(name, _)| name.as_str()).collect();
-    let mut key_set = BTreeSet::new();
-    for op in &schema.ops {
-        for attr in &op.attrs {
-            key_set.insert(attr.name.clone());
-        }
-    }
-    for attr in &schema.attrs {
-        for (key, _, _) in &attr.keys {
-            key_set.insert(key.clone());
-        }
-    }
-    let key_names: Vec<String> = key_set.into_iter().collect();
-    render_id_enum(out, "OpKindId", "OP_KIND", &op_names);
-    render_id_enum(out, "AttrKeyId", "ATTR_KEY", &key_names);
-    render_id_enum(out, "TypeId", "TYPE", &type_names);
 }
 
 fn render_id_enum(out: &mut String, enum_name: &str, prefix: &str, names: &[impl AsRef<str>]) {
