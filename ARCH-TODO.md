@@ -160,9 +160,9 @@
 
 ## A-13 像素 parity profile 落地
 
-- [ ] **A-13** D2 / Mermaid / PlantUML 的渲染 parity 走共享 phase 库 + `TextMetrics` profile 后端 + 共享 lowering（对接 `docs/CONFORMANCE.md` 里程碑），像素一致率 ratchet 进 CI — 规模 XL
+- [~] **A-13** D2 / Mermaid / PlantUML 的渲染 parity 走共享 phase 库 + `TextMetrics` profile 后端 + 共享 lowering（对接 `docs/CONFORMANCE.md` 里程碑），像素一致率 ratchet 进 CI — 规模 XL
   - 问题：当前 0%（`docs/CONFORMANCE.md`）；根因是 P10（没有真实布局与度量）。
-  - 验收：`tools/conformance/run.py` 报告的像素一致率只升不降并作为门禁；无逐夹具特判。
+  - 验收：`tools/conformance/run.py` 报告的像素一致率只升不降并作为门禁；进展：T-133 conformance parse/pixel ratchet 门禁与基线已进 CI；T-130/T-131/T-132 的像素对齐仍待做（当前 pixel_ok 基线 0）。
   - 依赖：A-06、A-08、A-10、A-11。
 
 ## A-14 数据并行

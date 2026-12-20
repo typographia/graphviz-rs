@@ -116,7 +116,7 @@
 - [ ] T-130 D2 profile：布局走共享 phase 库，主题/形状/字体度量/SVG 发射进入共享 lowering；306 对参考 SVG。
 - [ ] T-131 Mermaid profile：dagre 几何 + 标签度量 + 主题；78 对官方参考 + 全量渲染有效性。
 - [ ] T-132 PlantUML profile：等价布局 + Creole + 字体度量；274 对参考 SVG。
-- [ ] T-133 conformance 像素一致率 ratchet 进 CI 门禁。
+- [x] T-133 conformance 像素一致率 ratchet 进 CI 门禁。落地 `tools/conformance/run.py` 增加 `pixel_ok/pixel_total` 计数、`conformance-baseline.json`（parse 286/1637/363 全过，pixel_ok 初始 0）与 `judge/gates/conformance-ratchet.sh`（parse corpus/parse_ok/pixel_ok 只升不降；`--pixel` 可全量、`--update-baseline` 仅向上更新），接入 CI test job。另修复 T-111 共享 escaping 引入的非 ASCII Latin-1 UTF-8 截断回归（conformance 恢复 plantuml 286/286、mermaid 1637/1637、d2 363/363）。
 
 ## A-14 数据并行
 

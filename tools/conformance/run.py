@@ -273,6 +273,8 @@ def main() -> int:
         error_rows = []
         ref_status = Counter()
         pixel_diffs = []
+        pixel_ok = 0
+        pixel_total = 0
         ref_total = 0
         for idx, entry in enumerate(entries):
             src = str(entry["source"])
@@ -311,7 +313,10 @@ def main() -> int:
             key = f"{dialect}_{idx}"
             res = pixel_equal(out_svg, ref, workdir, key)
             ref_status[res["status"]] += 1
-            if res["status"] != "equal":
+            pixel_total += 1
+            if res["status"] == "equal":
+                pixel_ok += 1
+            else:
                 pixel_diffs.append({
                     "source": str(entry["source"]),
                     "ref": str(ref),
@@ -326,6 +331,8 @@ def main() -> int:
             "parse_error_samples": error_samples,
             "reference_total": ref_total,
             "reference_status": dict(ref_status),
+            "pixel_ok": pixel_ok,
+            "pixel_total": pixel_total,
             "pixel_diff_samples": pixel_diffs[:20],
         }
         print()

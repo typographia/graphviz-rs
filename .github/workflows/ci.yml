@@ -63,6 +63,8 @@ jobs:
         run: bash judge/gates/parallel-parity.sh
       - name: feature split matrix
         run: bash judge/gates/feature-matrix.sh
+      - name: dialect conformance ratchet
+        run: bash judge/gates/conformance-ratchet.sh
       - name: perf-lint gate
         # Baseline/tier updates for reviewed opt-in modules are acknowledged
         # here; strict monotone-decrease still auto-passes without the flag.
