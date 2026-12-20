@@ -63,12 +63,7 @@ pub fn op_column_spec(op_name: &str) -> Result<Vec<ColumnSpec>, StorageError> {
     let mut spec = Vec::with_capacity(columns.len() + 1);
     spec.push(ColumnSpec::new(PRESENT, ColumnType::U64));
     for column in columns {
-        // `ColumnSpec::name` is `&'static str`; generated names are static.
-        let name: &'static str = schema_gen::op_storage(op_name)
-            .and_then(|cols| cols.iter().find(|c| c.name == column.name))
-            .map(|c| c.name)
-            .ok_or_else(|| StorageError::BadAttribute(column.name.to_string()))?;
-        spec.push(ColumnSpec::new(name, column_type(column.kind)));
+        spec.push(ColumnSpec::new(column.name, column_type(column.kind)));
     }
     Ok(spec)
 }
@@ -103,7 +98,7 @@ pub fn encode_operations(
 fn write_row(
     builder: &mut ChunkBuilder,
     op: &Operation,
-    columns: &[schema_gen::StorageColumnInfo],
+    columns: &[schema_gen::AttrInfo],
     symbols: &mut SymbolTable,
 ) -> Result<(), StorageError> {
     builder.begin_row()?;
@@ -193,7 +188,7 @@ pub fn decode_operations(
 
 fn read_row(
     op_name: &str,
-    columns: &[schema_gen::StorageColumnInfo],
+    columns: &[schema_gen::AttrInfo],
     chunk: &ChunkRef<'_>,
     row: u32,
     symbols: &SymbolTable,

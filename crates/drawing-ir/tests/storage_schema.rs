@@ -1,10 +1,9 @@
 //! T-021: generated typed-storage column schema is closed and complete.
 
-use drawing_ir::schema_gen::{OP_STORAGE, OPS, op_attr, op_storage};
+use drawing_ir::schema_gen::{OPS, op_attr, op_storage};
 
 #[test]
 fn every_op_has_generated_storage_columns() {
-    assert_eq!(OP_STORAGE.len(), OPS.len());
     for op in OPS {
         let columns = op_storage(op.name).unwrap_or_else(|| panic!("no storage for {}", op.name));
         assert_eq!(columns.len(), op.attrs.len(), "{}", op.name);

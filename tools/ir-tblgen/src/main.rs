@@ -947,28 +947,6 @@ pub struct AttrInfo {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, Copy)]
-pub struct StorageColumnInfo {
-    pub name: &'static str,
-    pub kind: &'static str,
-    pub optional: bool,
-}
-
-#[rustfmt::skip]
-#[derive(Debug, Clone, Copy)]
-pub struct OpAttrInfo {
-    pub name: &'static str,
-    pub attrs: &'static [StorageColumnInfo],
-}
-
-#[rustfmt::skip]
-#[derive(Debug, Clone, Copy)]
-pub struct OpStorageInfo {
-    pub name: &'static str,
-    pub columns: &'static [StorageColumnInfo],
-}
-
-#[rustfmt::skip]
-#[derive(Debug, Clone, Copy)]
 pub struct RegionInfo {
     pub name: &'static str,
     pub kind: &'static str,
@@ -1430,63 +1408,8 @@ fn render_interned_ids(out: &mut String, schema: &Schema) {
 }
 
 /// Generated typed-storage column schema per op kind (T-021).
-fn render_storage_schema(out: &mut String, schema: &Schema) {
-    out.push('\n');
-    for op in &schema.ops {
-        let id = ident(&op.name);
-        out.push_str("#[rustfmt::skip]\n");
-        let _ = writeln!(out, "static OP_{id}_STORAGE: &[StorageColumnInfo] = &[");
-        for attr in &op.attrs {
-            let _ = writeln!(
-                out,
-                "    StorageColumnInfo {{ name: {}, kind: {}, optional: {} }},",
-                rstr(&attr.name),
-                rstr(&attr.kind),
-                attr.optional
-            );
-        }
-        out.push_str("];\n");
-    }
-    out.push_str("\n#[rustfmt::skip]\npub static OP_STORAGE: &[OpStorageInfo] = &[\n");
-    for op in &schema.ops {
-        let id = ident(&op.name);
-        let _ = writeln!(
-            out,
-            "    OpStorageInfo {{ name: {}, columns: OP_{id}_STORAGE }},",
-            rstr(&op.name)
-        );
-    }
-    out.push_str("];\n");
-    for op in &schema.ops {
-        let id = ident(&op.name);
-        let mut attrs: Vec<&AttrPort> = op.attrs.iter().collect();
-        attrs.sort_by(|a, b| a.name.cmp(&b.name));
-        out.push_str("#[rustfmt::skip]\n");
-        let _ = writeln!(
-            out,
-            "static OP_{id}_ATTRS_SORTED: &[StorageColumnInfo] = &["
-        );
-        for attr in attrs {
-            let _ = writeln!(
-                out,
-                "    StorageColumnInfo {{ name: {}, kind: {}, optional: {} }},",
-                rstr(&attr.name),
-                rstr(&attr.kind),
-                attr.optional
-            );
-        }
-        out.push_str("];\n");
-    }
-    out.push_str("\n#[rustfmt::skip]\npub static OP_ATTRS: &[OpAttrInfo] = &[\n");
-    for op in &schema.ops {
-        let id = ident(&op.name);
-        let _ = writeln!(
-            out,
-            "    OpAttrInfo {{ name: {}, attrs: OP_{id}_ATTRS_SORTED }},",
-            rstr(&op.name)
-        );
-    }
-    out.push_str("];\n\n#[rustfmt::skip]\npub fn op_storage(name: &str) -> Option<&'static [StorageColumnInfo]> {\n    OP_STORAGE.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| OP_STORAGE[i].columns)\n}\n\n#[rustfmt::skip]\npub fn op_attr(op_name: &str, key: &str) -> Option<&'static StorageColumnInfo> {\n    let attrs = OP_ATTRS.binary_search_by(|op| op.name.cmp(op_name)).ok().map(|i| OP_ATTRS[i].attrs)?;\n    attrs.binary_search_by(|column| column.name.cmp(key)).ok().map(|i| &attrs[i])\n}\n");
+fn render_storage_schema(out: &mut String, _schema: &Schema) {
+    out.push_str("\n#[rustfmt::skip]\npub fn op_storage(name: &str) -> Option<&'static [AttrInfo]> {\n    lookup(name).map(|op| op.attrs)\n}\n\n#[rustfmt::skip]\npub fn op_attr(op_name: &str, key: &str) -> Option<&'static AttrInfo> {\n    lookup(op_name)?.attrs.iter().find(|attr| attr.name == key)\n}\n");
 }
 
 fn render_id_enum(out: &mut String, enum_name: &str, prefix: &str, names: &[impl AsRef<str>]) {
