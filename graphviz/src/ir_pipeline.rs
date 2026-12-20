@@ -652,13 +652,16 @@ pub fn render_svg_through_ir(
         crate::ir_stats::Phase::VerifyText,
         verify_stage(&text_module)
     )?;
-    let layout_module = timed_phase!(
+    // Layout is published as a chunk (T-013) instead of rebuilding the old
+    // `layout.*` + blob module: the rich backend consumes the verified source
+    // graph, and the chunk is the IR storage of the completed geometry.
+    let _layout_chunk = timed_phase!(
         crate::ir_stats::Phase::BuildLayout,
-        build_layout_module(graph, &text_module, &options.layout_options, &algorithm)
-    )?;
-    timed_phase!(
-        crate::ir_stats::Phase::VerifyLayout,
-        verify_stage(&layout_module)
+        graph.layout.publish_layout_chunk(graph).map_err(|err| {
+            IrPipelineError::Render {
+                message: format!("layout chunk publish failed: {err}"),
+            }
+        })
     )?;
 
     // The projection above is built from (and verified against) this exact
