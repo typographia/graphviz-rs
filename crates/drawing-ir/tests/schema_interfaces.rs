@@ -34,7 +34,6 @@ const IDENTIFIED: &[&str] = &[
     "layer.stack",
     "layout.cluster",
     "layout.edge",
-    "layout.item",
     "layout.node",
     "layout.page",
 ];
@@ -46,7 +45,6 @@ const ELEMENT: &[&str] = &[
     "layer.item",
     "layout.cluster",
     "layout.edge",
-    "layout.item",
     "layout.node",
 ];
 
@@ -65,7 +63,6 @@ const GEOMETRIC: &[&str] = &[
     "layout.cluster",
     "layout.edge",
     "layout.graph",
-    "layout.item",
     "layout.node",
     "layout.page",
 ];

@@ -41,7 +41,7 @@ def LayerItemOp : Op<LayerDialect, "item", [Scene], [IdentifiedOp, ElementOp, Ge
   let arguments = !con(
                        arg_parent_id.args,
                        arg_id.args,
-                       (ins AnyOf<[DrawShapeType, DrawPathType, DrawTextType, DrawImageType, DrawConnectorType, DrawTableType, DrawChartType, DrawFormulaType, DrawMediaType, DrawMetadataType, DiagramNodeType, DiagramEdgeType, DiagramClusterType, LayoutNodeType, LayoutEdgeType, LayoutClusterType, LayoutItemType]>:$item,
+                       (ins AnyOf<[DrawShapeType, DrawPathType, DrawTextType, DrawImageType, DrawConnectorType, DrawTableType, DrawChartType, DrawFormulaType, DrawMediaType, DrawMetadataType, DiagramNodeType, DiagramEdgeType, DiagramClusterType, LayoutNodeType, LayoutEdgeType, LayoutClusterType]>:$item,
                             OptionalAttr<LayerItemAttr>:$binding,
                             OptionalAttr<LayerVisibilityAttr>:$visibility,
                             OptionalAttr<BlendAttr>:$blend,

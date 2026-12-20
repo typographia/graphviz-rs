@@ -54,7 +54,6 @@ def DiagramTableType : Type<"diagram.table">;
 def DiagramFormulaType : Type<"diagram.formula">;
 def DiagramBoardType : Type<"diagram.board">;
 def DiagramUiType : Type<"diagram.ui">;
-def LayoutItemType : Type<"layout.item">;
 def DrawTableType : Type<"draw.table">;
 def DrawChartType : Type<"draw.chart">;
 def DrawFormulaType : Type<"draw.formula">;
@@ -125,7 +124,7 @@ def LayerOrderType : Type<"layer.order">;
 class TypeGroup<list<Type> ts> { list<Type> types = ts; }
 def DiagramElementTypes : TypeGroup<[DiagramNodeType, DiagramExtensionType, DiagramTextType, DiagramTableType, DiagramChartType, DiagramFormulaType, DiagramBoardType, DiagramUiType]>;
 def DiagramContentTypes : TypeGroup<!listconcat([DiagramDocumentType, DiagramPageType, DiagramEdgeType, DiagramClusterType], DiagramElementTypes.types)>;
-def LayoutContentTypes : TypeGroup<[LayoutGraphType, LayoutPageType, LayoutNodeType, LayoutEdgeType, LayoutClusterType, LayoutItemType, LayoutDiagnosticType]>;
+def LayoutContentTypes : TypeGroup<[LayoutGraphType, LayoutPageType, LayoutNodeType, LayoutEdgeType, LayoutClusterType, LayoutDiagnosticType]>;
 def DrawContentTypes : TypeGroup<[DrawSceneType, DrawPageType, DrawGroupType, DrawShapeType, DrawPathType, DrawTextType, DrawImageType, DrawConnectorType, DrawTableType, DrawChartType, DrawFormulaType, DrawMediaType, DrawMetadataType]>;
 def LayerContentTypes : TypeGroup<[LayerStackType, LayerGroupType, LayerItemType, LayerRefType, LayerOrderType]>;
 def PptxPackageTypes : TypeGroup<[PptxDeckType, PptxSlideType]>;

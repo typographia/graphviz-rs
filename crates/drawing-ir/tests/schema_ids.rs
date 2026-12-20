@@ -4,7 +4,7 @@ use drawing_ir::schema_gen::{ATTR_KEY_NAMES, OP_KIND_NAMES, TYPE_NAMES};
 
 #[test]
 fn op_kind_ids_roundtrip_by_name() {
-    assert_eq!(OP_KIND_NAMES.len(), 99);
+    assert_eq!(OP_KIND_NAMES.len(), 98);
     for name in &OP_KIND_NAMES[1..] {
         let id = drawing_ir::schema_gen::OpKindId::from_name(name).expect("op kind id");
         assert_eq!(id.name(), Some(*name));

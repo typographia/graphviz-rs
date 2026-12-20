@@ -1,7 +1,7 @@
 # Drawing IR 覆盖论证与验证
 
 > 结论：`crates/drawing-ir` 的 TableGen 方言（`plan/diagram/layout/draw/pptx/sysml/opm/
-> penrose/paperdraw/pipeline/layer`，98 ops / 95 named types / 126 named attrs）可以编码
+> penrose/paperdraw/pipeline/layer`，97 ops / 94 named types / 126 named attrs）可以编码
 > 当前本地生态中各类 text2graph / 建模 / PPT 绘图的**全部语义内容**，以及统一流水线
 > 与图层管理本身。本文件给出逐类映射论证与自动化验证入口；
 > 验证测试见 `crates/drawing-ir/tests/coverage.rs` 与 `tests/roundtrip.rs`。
@@ -22,7 +22,7 @@
 
 | 测试 | 范围 |
 |---|---|
-| `roundtrip.rs: tablegen_schema_registry_is_generated` | generated schema 有 98 ops；关键 dialect/type/attr 可查 |
+| `roundtrip.rs: tablegen_schema_registry_is_generated` | generated schema 有 97 ops；关键 dialect/type/attr 可查 |
 | `roundtrip.rs: verifier_checks_port_types_positionally` | 端口约束按位置检查（并集成员不够） |
 | `roundtrip.rs: verifier_enforces_definition_before_use` | 定义先于使用 |
 | `roundtrip.rs: verifier_scopes_values_to_enclosing_regions` | region 内定义不外泄 |
