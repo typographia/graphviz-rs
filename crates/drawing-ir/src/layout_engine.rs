@@ -635,6 +635,83 @@ pub mod contract {
     }
 }
 
+/// Unified layout-algorithm contract over the SoA problem/state (T-051).
+///
+/// This is the target contract: an algorithm consumes `LayoutProblem`,
+/// mutates typed `LayoutState` columns, and optionally receives the previous
+/// revision's result for continuity.  `EngineAlgorithm` adapts the existing
+/// value-passed [`LayoutEngine`] implementations, so engines can migrate one
+/// at a time without changing their gates.
+pub trait LayoutAlgorithm: Sync {
+    fn id(&self) -> &'static str;
+    fn version(&self) -> &'static str;
+    fn capabilities(&self) -> Capabilities;
+    fn incremental_policy(&self) -> IncrementalPolicy;
+
+    fn layout(
+        &self,
+        problem: &crate::layout_problem::LayoutProblem,
+        options: &LayoutEngineOptions,
+        state: &mut crate::layout_problem::LayoutState,
+        previous: Option<&LayoutResult>,
+    ) -> Result<(), LayoutError>;
+}
+
+/// Transitional adapter: a value-passed [`LayoutEngine`] as a
+/// [`LayoutAlgorithm`].  It rebuilds the bridge graph, runs the engine (using
+/// its native continuity hook when a previous result is supplied), and loads
+/// the result into the typed columns.
+pub struct EngineAlgorithm<E: LayoutEngine> {
+    engine: E,
+}
+
+impl<E: LayoutEngine> EngineAlgorithm<E> {
+    pub fn new(engine: E) -> EngineAlgorithm<E> {
+        EngineAlgorithm { engine }
+    }
+
+    pub fn inner(&self) -> &E {
+        &self.engine
+    }
+}
+
+impl<E: LayoutEngine> LayoutAlgorithm for EngineAlgorithm<E> {
+    fn id(&self) -> &'static str {
+        self.engine.id()
+    }
+
+    fn version(&self) -> &'static str {
+        self.engine.version()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.engine.capabilities()
+    }
+
+    fn incremental_policy(&self) -> IncrementalPolicy {
+        self.engine.incremental_policy()
+    }
+
+    fn layout(
+        &self,
+        problem: &crate::layout_problem::LayoutProblem,
+        options: &LayoutEngineOptions,
+        state: &mut crate::layout_problem::LayoutState,
+        previous: Option<&LayoutResult>,
+    ) -> Result<(), LayoutError> {
+        let graph = problem.to_graph();
+        let result = match previous {
+            Some(previous) => match self.engine.layout_with_previous(&graph, options, previous) {
+                Some(result) => result?,
+                None => self.engine.layout(&graph, options)?,
+            },
+            None => self.engine.layout(&graph, options)?,
+        };
+        *state = crate::layout_problem::LayoutState::from_result(problem, &result);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

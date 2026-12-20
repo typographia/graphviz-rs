@@ -49,7 +49,7 @@
 ## A-05 统一布局问题表示与引擎契约
 
 - [~] T-050 定义 `LayoutProblem`（SoA/CSR：节点、边、簇树、端口、标签、约束）、`LayoutState`、`LayoutResult`；第一步直接以 IR 的 diagram/layout store 为后端（T-013/T-014 之后无需再经 `Graph`）。当前进度：`drawing-ir::layout_problem` 定义 `LayoutProblem`（节点/边/簇索引 + CSR 端口）、`LayoutState`（typed node x/y/w/h + edge point CSR）与 `from_graph`/`from_result`/`to_result` 无损适配，含往返单测；尚未以 IR store 为后端（待 T-013/T-014）。
-- [ ] T-051 统一引擎契约：一个 `LayoutAlgorithm` trait 取代 `gvc::LayoutEngine` 与 `drawing_ir::LayoutEngine`；`requires/provides` 进入运行时协商；该契约同时是布局级 pass 的契约（T-070）——一个算法是一个原子 pass，或一张布局级子调度表。
+- [~] T-051 统一引擎契约：一个 `LayoutAlgorithm` trait 取代 `gvc::LayoutEngine` 与 `drawing_ir::LayoutEngine`；`requires/provides` 进入运行时协商；当前进度：`drawing-ir::layout_engine::LayoutAlgorithm`（id/version/capabilities/incremental_policy + `layout(&LayoutProblem,&Options,&mut LayoutState,prev)`）已定义；`EngineAlgorithm<E: LayoutEngine>` 适配器把现有 value-passed 引擎桥接到 SoA problem/state（含 native continuity hook），`LayoutProblem::to_graph` 提供过渡转换；引擎逐个迁移（T-053）与删除两套 trait（T-052）仍待做。
 - [ ] T-052 删除 `layout_adapter::CgraphLayoutEngine` 与 `layout_bridge` 的中间结构；`profile` 改为表驱动的算法组合选择器。
 - [ ] T-053 引擎迁移到 `&LayoutProblem` / `&mut LayoutState`，顺序 dot → neato 族 → 其余 Graphviz 引擎 → 扩展算法；每步跑对应字节/黄金 gate。
 - [ ] T-054 跨引擎传参的 thread_local 旁路（`neato/engine.rs:295,321,377` 使用点；定义散在 layout 目录 11 个文件）改为显式 `LayoutCtx`。

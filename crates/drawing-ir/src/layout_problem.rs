@@ -138,6 +138,62 @@ impl LayoutProblem {
         &self.ports[range.start as usize..(range.start + range.count) as usize]
     }
 
+    /// Rebuild a bridge input graph (used by the transitional engine adapter).
+    pub fn to_graph(&self) -> LayoutGraph {
+        let node_ids: Vec<&str> = self.nodes.iter().map(|n| n.id.as_str()).collect();
+        let cluster_ids: Vec<&str> = self.clusters.iter().map(|c| c.id.as_str()).collect();
+        LayoutGraph {
+            nodes: self
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(i, node)| crate::layout_bridge::LayoutNode {
+                    id: node.id.clone(),
+                    parent: node
+                        .parent
+                        .and_then(|p| cluster_ids.get(p as usize).map(|id| id.to_string())),
+                    width: node.width,
+                    height: node.height,
+                    label: node.label.clone(),
+                    ports: self.node_ports(i).to_vec(),
+                })
+                .collect(),
+            edges: self
+                .edges
+                .iter()
+                .map(|edge| crate::layout_bridge::LayoutEdge {
+                    id: edge.id.clone(),
+                    source: node_ids
+                        .get(edge.source as usize)
+                        .copied()
+                        .unwrap_or_default()
+                        .to_string(),
+                    target: node_ids
+                        .get(edge.target as usize)
+                        .copied()
+                        .unwrap_or_default()
+                        .to_string(),
+                    name: edge.name.clone(),
+                    label: edge.label.clone(),
+                    source_port: edge.source_port.clone(),
+                    target_port: edge.target_port.clone(),
+                    routing_kind: edge.routing_kind,
+                })
+                .collect(),
+            clusters: self
+                .clusters
+                .iter()
+                .map(|cluster| crate::layout_bridge::LayoutCluster {
+                    id: cluster.id.clone(),
+                    parent: cluster
+                        .parent
+                        .and_then(|p| cluster_ids.get(p as usize).map(|id| id.to_string())),
+                    label: cluster.label.clone(),
+                })
+                .collect(),
+        }
+    }
+
     pub fn node_by_id(&self, id: &str) -> Option<usize> {
         self.nodes.iter().position(|node| node.id == id)
     }
