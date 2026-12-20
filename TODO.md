@@ -57,7 +57,7 @@
 ## A-06 分层框架 phase 库与算法组合
 
 - [ ] T-060 从 dot 抽取 phase：`acyclic`、`rank`、`order`、`position`、`route`，签名统一为 `(problem, state, phase_opts)`；dot 字节不变。
-- [ ] T-061 dagre / elk.layered / tala / sequence / sequence2 的同名阶段逐个评估：仅参数不同 → 共享 phase + 参数集；否则保留实现但共享基础设施。
+- [~] T-061 dagre / elk.layered / tala / sequence / sequence2 的同名阶段逐个评估：仅参数不同 → 共享 phase + 参数集；评估矩阵与决策已写入 `docs/LAYOUT-PHASE-REUSE.md`：acyclic/rank/order 保留实现（仅共享基础设施，待逐引擎 gate）；position（Brandes–Köpf）与 router/pack 为下一批共享候选；dot 已可通过 T-074(a) 调度表逐 phase 替换。实际共享实现（router/pack/position）仍待 T-062/T-063 及单独 gate。
 - [ ] T-062 路由器三份拷贝（`neato/router.rs`、`osage/route.rs`、`twopi/splines.rs`）合并为一个带 mode 的路由器；删除 `osage/route.rs` 对 `support/cycles.rs` 的拷贝。
 - [ ] T-063 打包胶水四份、dot/neato postproc 两份、簇标签引导三份、`late_double_edge` 类助手各合一。
 - [ ] T-064 `algorithms.td` 的 `Algorithm` 记录增加调度表声明（有序的 sub-pass 引用 + 选项，可嵌套；算法 = 共用的头尾 + 算法专属的中段）：声明了调度表的算法展开为布局级子调度表，未声明的作为单个原子 pass（类比 LLVM 寄存器分配：整体一个 pass，或展开为流水线）；同步 `docs/LAYOUT-ALGORITHM-INDEX.md`。
