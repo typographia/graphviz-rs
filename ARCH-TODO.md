@@ -104,9 +104,9 @@
 
 ## A-05 统一布局问题表示与引擎契约
 
-- [ ] **A-05** `LayoutProblem`（SoA/CSR，一次构建多 phase 复用）+ `LayoutState` + `LayoutResult` 取代约 15 套引擎自建结构与两个 `LayoutEngine` trait；`algorithms.td` 的 `requires/provides` 进入运行时能力协商；`profile` 从换引擎开关改为算法组合选择器 — 规模 XL
+- [~] **A-05** `LayoutProblem`（SoA/CSR，一次构建多 phase 复用）+ `LayoutState` + `LayoutResult` 取代约 15 套引擎自建结构与两个 `LayoutEngine` trait；`algorithms.td` 的 `requires/provides` 进入运行时能力协商；`profile` 从换引擎开关改为算法组合选择器 — 规模 XL
   - 问题：P7、P11、P13。
-  - 验收：`layout_adapter.rs` 与 `layout_bridge.rs` 的中间结构删除；跨引擎 thread_local 传参清零；10 个 Graphviz 引擎与 27 个扩展算法的字节/黄金 gate 全绿；缺能力返回类型化 `UnsupportedFeature`。；`LayoutAlgorithm` 契约与布局级 pass 是同一个契约（A-07）
+  - 验收：`layout_adapter.rs` 与 `layout_bridge.rs` 的中间结构删除；跨引擎 thread_local 传参清零；10 个 Graphviz 引擎与 27 个扩展算法的字节/黄金 gate 全绿；缺能力返回类型化 `UnsupportedFeature`。；进展：T-050 的 `LayoutProblem/LayoutState` 与 bridge 适配已落地；T-051 统一引擎契约、T-052 删除中间结构、T-053 引擎迁移、T-054 LayoutCtx 仍待做。`LayoutAlgorithm` 契约与布局级 pass 是同一个契约（A-07）
   - 依赖：A-01、A-03。
 
 ## A-06 分层框架 phase 库与算法组合

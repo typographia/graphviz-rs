@@ -29,6 +29,7 @@ pub mod ir;
 pub mod layout_bridge;
 pub mod layout_chunk;
 pub mod layout_engine;
+pub mod layout_problem;
 pub mod model;
 pub mod pass;
 pub mod pipeline;
