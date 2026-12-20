@@ -629,17 +629,8 @@ pub fn render_svg_through_ir(
     graph: &Graph,
     w: &mut dyn std::io::Write,
     inline_svg: bool,
-    engine: &str,
+    _engine: &str,
 ) -> Result<bool, IrPipelineError> {
-    let options = DotIrOptions::new(engine);
-    let algorithm = resolve_engine(engine)
-        .map(|resolved| resolved.algorithm)
-        .unwrap_or_else(|_| {
-            schema_gen::algorithm(engine.trim())
-                .map(|alg| alg.name.to_string())
-                .unwrap_or_else(|| "dot".to_string())
-        });
-
     // RichParity consumes only the DrawIR-free text/layout artifacts, so do
     // not build (or verify) DrawIR/SceneIR and the pipeline-log module here
     // (T-002).  Both modules are verified exactly once, right after they are
