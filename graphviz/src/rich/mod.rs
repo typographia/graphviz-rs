@@ -403,38 +403,9 @@ impl RichResult {
     }
 }
 pub(crate) fn print_double_into(out: &mut Vec<u8>, v: f64) {
-    if v > -0.005 && v < 0.005 {
-        out.push(b'0');
-        return;
-    }
-    let start = out.len();
-    fmt_f_into(out, v, 2);
-    let len = (out.len() - start).min(49);
-    out.truncate(start + len);
-    let written = &out[start..];
-    let kept = match written.iter().rposition(|b| *b == b'.') {
-        None => len,
-        Some(dot) => {
-            if written.len() - dot - 1 != 2 {
-                panic!(
-                    "gvdevice.c:500: gv_trim_zeros: Assertion `isdigit((int)dotp[1]) && \
-                     isdigit((int)dotp[2]) && dotp[3] == '\\0'' failed — snprintf(50) \
-                     truncated inside the %.02f fraction"
-                );
-            }
-            if written[dot + 2] == b'0' {
-                if written[dot + 1] == b'0' {
-                    dot
-                } else {
-                    dot + 2
-                }
-            } else {
-                len
-            }
-        }
-    };
-    out.truncate(start + kept);
+    drawing_ir::emit::print_double_into(out, v);
 }
+
 fn write_comment(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(b"<!-- ");
     escape_xml(out, s, false, true, true);
@@ -450,57 +421,11 @@ fn push_model_bytes(out: &mut Vec<u8>, s: &str) {
     }));
 }
 pub(crate) fn escape_xml(out: &mut Vec<u8>, s: &str, raw: bool, dash: bool, nbsp: bool) {
-    let mut previous = 0u8;
-    for (i, ch) in s.char_indices() {
-        debug_assert!(
-            ch as u32 <= 0xFF,
-            "model holds a char above U+00FF: non-Latin-1 projection"
-        );
-        let c = ch as u8;
-        match c {
-            b'&' => {
-                if raw || !xml_isentity(&s.as_bytes()[i..]) {
-                    out.extend_from_slice(b"&amp;");
-                } else {
-                    out.push(b'&');
-                }
-            }
-            b'<' => out.extend_from_slice(b"&lt;"),
-            b'>' => out.extend_from_slice(b"&gt;"),
-            b'-' if dash => out.extend_from_slice(b"&#45;"),
-            b' ' if nbsp && previous == b' ' => out.extend_from_slice(b"&#160;"),
-            b'"' => out.extend_from_slice(b"&quot;"),
-            b'\'' => out.extend_from_slice(b"&#39;"),
-            b'\n' if raw => out.extend_from_slice(b"&#10;"),
-            b'\r' if raw => out.extend_from_slice(b"&#13;"),
-            _ => out.push(c),
-        }
-        previous = c;
-    }
-}
-fn xml_isentity(s: &[u8]) -> bool {
-    let mut i = 1;
-    if s.get(i) == Some(&b';') {
-        return false;
-    }
-    if s.get(i) == Some(&b'#') {
-        i += 1;
-        if matches!(s.get(i), Some(b'x') | Some(b'X')) {
-            i += 1;
-            while i < s.len() && s[i].is_ascii_hexdigit() {
-                i += 1;
-            }
-        } else {
-            while i < s.len() && s[i].is_ascii_digit() {
-                i += 1;
-            }
-        }
-    } else {
-        while i < s.len() && s[i].is_ascii_alphabetic() {
-            i += 1;
-        }
-    }
-    s.get(i) == Some(&b';')
+    drawing_ir::emit::escape_xml(
+        out,
+        s,
+        drawing_ir::emit::XmlEscapeOptions::graphviz(raw, dash, nbsp),
+    );
 }
 fn grstyle(out: &mut Vec<u8>, style: &Style, filled: bool, obj_id: Option<&str>, gid: Option<u64>) {
     out.extend_from_slice(b" fill=\"");
@@ -614,43 +539,7 @@ fn print_stop(out: &mut Vec<u8>, offset: f64, color: &Paint) {
     out.extend_from_slice(b";\"/>\n");
 }
 fn gradient_points(a: &[Pt], angle: f64) -> (Pt, Pt) {
-    let (min, max) = if a.len() == 2 {
-        let rx = a[1].0 - a[0].0;
-        let ry = a[1].1 - a[0].1;
-        ((a[0].0 - rx, a[0].1 - ry), (a[0].0 + rx, a[0].1 + ry))
-    } else {
-        let mut min = a[0];
-        let mut max = a[0];
-        for p in a {
-            if p.0 < min.0 {
-                min.0 = p.0;
-            }
-            if p.1 < min.1 {
-                min.1 = p.1;
-            }
-            if p.0 > max.0 {
-                max.0 = p.0;
-            }
-            if p.1 > max.1 {
-                max.1 = p.1;
-            }
-        }
-        (min, max)
-    };
-    let center = ((min.0 + max.0) / 2.0, (min.1 + max.1) / 2.0);
-    let half_x = max.0 - center.0;
-    let sina = angle.sin();
-    let cosa = angle.cos();
-    (
-        (
-            center.0 - half_x * cosa,
-            -center.1 + (max.1 - center.1) * sina,
-        ),
-        (
-            center.0 + half_x * cosa,
-            -center.1 - (center.1 - min.1) * sina,
-        ),
-    )
+    drawing_ir::emit::linear_gradient_endpoints(a, angle)
 }
 fn write_grad_defs(
     out: &mut Vec<u8>,
@@ -698,6 +587,14 @@ fn write_lin_defs(
     out.extend_from_slice(b"</linearGradient>\n</defs>\n");
     id
 }
+#[cfg(test)]
+fn radial_gradient_focus_for_test(angle: i32) -> (f64, f64) {
+    drawing_ir::emit::radial_gradient_focus(angle)
+}
+#[cfg(test)]
+fn anchor_token_for_test(just: char) -> &'static str {
+    drawing_ir::emit::anchor_from_justification(just)
+}
 fn write_rgrad_defs(
     out: &mut Vec<u8>,
     g: &Gradient,
@@ -706,15 +603,7 @@ fn write_rgrad_defs(
     st: &mut SvgState,
 ) -> u64 {
     let id = st.next_radial();
-    let (ifx, ify) = if g.angle == 0 {
-        (50.0, 50.0)
-    } else {
-        let angle = g.angle as f64 * std::f64::consts::PI / 180.0;
-        (
-            (50.0 * (1.0 + angle.cos())).round(),
-            (50.0 * (1.0 - angle.sin())).round(),
-        )
-    };
+    let (ifx, ify) = drawing_ir::emit::radial_gradient_focus(g.angle);
     out.extend_from_slice(b"<defs>\n<radialGradient id=\"");
     print_obj_id(out, obj_id);
     out.extend_from_slice(b"r_");
@@ -920,11 +809,9 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState) {
             ..
         } => {
             out.extend_from_slice(b"<text xml:space=\"preserve\"");
-            match just {
-                'l' => out.extend_from_slice(b" text-anchor=\"start\""),
-                'r' => out.extend_from_slice(b" text-anchor=\"end\""),
-                _ => out.extend_from_slice(b" text-anchor=\"middle\""),
-            }
+            out.extend_from_slice(b" text-anchor=\"");
+            out.extend_from_slice(drawing_ir::emit::anchor_from_justification(*just).as_bytes());
+            out.push(b'"');
             out.extend_from_slice(b" x=\"");
             print_double_into(out, pos.0);
             out.extend_from_slice(b"\" y=\"");
@@ -8886,5 +8773,88 @@ mod rich_view_size_pins {
             edge, 1160,
             "EdgeRt grew; keep the T-110 borrowed-view shrink"
         );
+    }
+}
+
+#[cfg(test)]
+mod rich_drawir_emission_parity {
+    use super::{escape_xml, gradient_points, print_double_into};
+    use drawing_ir::emit;
+
+    fn rich_double(v: f64) -> Vec<u8> {
+        let mut out = Vec::new();
+        print_double_into(&mut out, v);
+        out
+    }
+
+    fn shared_double(v: f64) -> Vec<u8> {
+        let mut out = Vec::new();
+        emit::print_double_into(&mut out, v);
+        out
+    }
+
+    #[test]
+    fn number_and_escape_primitives_are_identical_on_same_inputs() {
+        for v in [
+            0.0,
+            -0.0,
+            0.004,
+            -0.004,
+            0.005,
+            72.0,
+            1.0 / 3.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            assert_eq!(rich_double(v), shared_double(v), "value {v}");
+        }
+
+        for text in [
+            "plain", "a & b", "&amp;", "x-y", "a  b", "q\"z", "a\nb", "<>",
+        ] {
+            for (raw, dash, nbsp) in [
+                (false, false, false),
+                (false, true, true),
+                (true, true, true),
+                (true, false, false),
+            ] {
+                let mut rich = Vec::new();
+                escape_xml(&mut rich, text, raw, dash, nbsp);
+                let mut shared = Vec::new();
+                emit::escape_xml(
+                    &mut shared,
+                    text,
+                    emit::XmlEscapeOptions::graphviz(raw, dash, nbsp),
+                );
+                assert_eq!(rich, shared, "text {text:?} flags {raw}/{dash}/{nbsp}");
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_geometry_and_anchors_are_shared() {
+        let pts = [(0.0, 0.0), (100.0, 50.0)];
+        for angle in [0.0, 0.5, std::f64::consts::FRAC_PI_2] {
+            assert_eq!(
+                gradient_points(&pts, angle),
+                emit::linear_gradient_endpoints(&pts, angle)
+            );
+        }
+        assert_eq!(
+            super::radial_gradient_focus_for_test(0),
+            emit::radial_gradient_focus(0)
+        );
+        assert_eq!(
+            super::radial_gradient_focus_for_test(90),
+            emit::radial_gradient_focus(90)
+        );
+        for just in ['l', 'r', 'c', '?'] {
+            let mut rich = Vec::new();
+            rich.extend_from_slice(emit::anchor_from_justification(just).as_bytes());
+            let mut shared = Vec::new();
+            shared.extend_from_slice(super::anchor_token_for_test(just).as_bytes());
+            assert_eq!(rich, shared);
+        }
     }
 }

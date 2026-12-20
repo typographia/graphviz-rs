@@ -1022,3 +1022,105 @@ fn default_cli_svg_matches_rich_baseline_and_invalid_input_errors_unchanged() {
         "Error: <stdin>: syntax error in line 1 near '}'\n"
     );
 }
+
+fn scalar_attributes(svg: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let bytes = svg.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'=' && i + 1 < bytes.len() && bytes[i + 1] == b'"' {
+            let start = i + 2;
+            let mut end = start;
+            while end < bytes.len() && bytes[end] != b'"' {
+                end += 1;
+            }
+            let value = &svg[start..end];
+            if value.parse::<f64>().is_ok() {
+                let mut name_start = i;
+                while name_start > 0 {
+                    let c = bytes[name_start - 1];
+                    if c.is_ascii_alphanumeric() || c == b'-' || c == b':' {
+                        name_start -= 1;
+                    } else {
+                        break;
+                    }
+                }
+                out.push((svg[name_start..i].to_string(), value.to_string()));
+            }
+            i = end;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn anchor_attributes(svg: &str) -> Vec<String> {
+    let needle = "text-anchor=\"";
+    let mut out = Vec::new();
+    let mut rest = svg;
+    while let Some(pos) = rest.find(needle) {
+        let start = pos + needle.len();
+        let end = rest[start..].find('"').map(|e| start + e).unwrap_or(start);
+        out.push(rest[start..end].to_string());
+        rest = &rest[end..];
+    }
+    out
+}
+
+#[test]
+fn drawir_and_rich_share_emission_primitives_on_same_geometry() {
+    let source = r##"digraph shared {
+      node [shape=box, penwidth=1.5];
+      a [label="hi & bye", fillcolor="#ff8000", style=filled];
+      a -> b [label="edge", penwidth=2.25];
+    }"##;
+    let rich =
+        render_dot_via_ir_with_options(source, &DotIrOptions::new("dot")).expect("rich backend");
+    let draw = render_dot_via_ir_with_options(
+        source,
+        &DotIrOptions::new("dot").with_render_backend(SvgRenderBackend::DrawIr),
+    )
+    .expect("drawir backend");
+
+    let mut checked = 0;
+    for (backend, svg) in [("rich", &rich.svg), ("drawir", &draw.svg)] {
+        for (name, value) in scalar_attributes(svg) {
+            if !matches!(
+                name.as_str(),
+                "x" | "y"
+                    | "cx"
+                    | "cy"
+                    | "rx"
+                    | "ry"
+                    | "r"
+                    | "x1"
+                    | "y1"
+                    | "x2"
+                    | "y2"
+                    | "stroke-width"
+            ) {
+                continue;
+            }
+            let parsed: f64 = value.parse().expect("numeric attribute");
+            assert_eq!(
+                value,
+                drawing_ir::emit::format_double(parsed),
+                "{backend} attribute {name} is not emitted through the shared number primitive"
+            );
+            checked += 1;
+        }
+        for anchor in anchor_attributes(svg) {
+            assert_eq!(
+                anchor,
+                drawing_ir::emit::text_anchor_value(&anchor),
+                "{backend} anchor is not a shared canonical token"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no shared primitives were emitted");
+    assert!(
+        !anchor_attributes(&rich.svg).is_empty(),
+        "rich backend emitted no text-anchor primitive"
+    );
+}

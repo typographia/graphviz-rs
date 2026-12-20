@@ -22,6 +22,7 @@ pub mod cache;
 pub mod continuity;
 pub mod delta;
 pub mod diff;
+pub mod emit;
 pub mod frontend;
 pub mod incremental;
 pub mod ir;
