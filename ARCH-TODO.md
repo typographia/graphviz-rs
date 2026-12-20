@@ -120,7 +120,7 @@
 
 - [~] **A-07** Pass 管理器与调度表，取代 `pipeline` 方言（D-02）：pass 分两级——IR module 级与布局级（类比 LLVM 的 MachineFunction pass，寄存器分配即此类）——共用同一个 PassManager；调度表是数据，且是深度不限的树——顶层流程与局部 pipeline（布局算法内部的 phase 序列、前端 lowering 序列、按 page / cluster / 连通分量重复执行的子流程）用同一种调度表表示；每个 pass 拿到其作用域内的完整 IR 并遍历全部 op；`LoweringRule` 带可执行体（pattern set + legality）；provenance trace 记录实际执行的整棵调度树；`ir-opt` 驱动 — 规模 L
   - 问题：P6。
-  - 验收：`pipeline.*` 不再作为待 verify 的 IR module 出现在任何路径；调度表可以从文本加载（如 `module(lower(…), layout(dot), lower(…), render(…))`，以及嵌套的 `component(layout(…), pack)`）且与内置默认等价；每条 lowering 规则可单测；任一 pass 对它不认识的 op 保持原样（有性质测试）；provenance trace 含嵌套层级；`ir-opt --pass-pipeline/--print-ir-after-all` 可用；进展：T-070 PassManager/AnalysisManager/ChangeLog/IRMapping、T-071 pipeline 方言退出默认路径（schedule+trace）、T-073 ir-opt 驱动（schedule 文本、--run-pass/--verify-each/--print-ir-after-all/--dump-timing、chunk 容器 I/O）已落地；T-072 可执行 lowering 已落地，T-074(a) dot 布局级子调度表已完成（字节等价 gate）；T-074(b)/(c)、pipeline.* TableGen 定义彻底删除仍待做。
+  - 验收：`pipeline.*` 不再作为待 verify 的 IR module 出现在任何路径；调度表可以从文本加载（如 `module(lower(…), layout(dot), lower(…), render(…))`，以及嵌套的 `component(layout(…), pack)`）且与内置默认等价；每条 lowering 规则可单测；任一 pass 对它不认识的 op 保持原样（有性质测试）；provenance trace 含嵌套层级；`ir-opt --pass-pipeline/--print-ir-after-all` 可用；进展：T-070 PassManager/AnalysisManager/ChangeLog/IRMapping、T-071 pipeline 方言退出默认路径（schedule+trace）、T-073 ir-opt 驱动（schedule 文本、--run-pass/--verify-each/--print-ir-after-all/--dump-timing、chunk 容器 I/O）已落地；T-072 可执行 lowering 已落地，T-074(a) dot 布局级子调度表（字节等价 gate）与 T-074(b) D2 lowering 局部调度表已完成；T-074(c)、pipeline.* TableGen 定义彻底删除仍待做。
   - 依赖：A-01、A-02。
 
 ## A-08 前端共享 lowering 层

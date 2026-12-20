@@ -80,12 +80,14 @@ use crate::common::text_metrics::{
 };
 use crate::gvc::{self, Engine};
 use crate::render::svg::render_svg as render_cgraph_svg;
+use drawing_ir::pass::{IrModulePass, IrPassManager, Pass, PassContext, PassError, Schedule};
 use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
     Type, ValueId, render_svg_str, verify_module,
 };
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 /// Canonical frontend id.
 pub const FRONTEND_ID: &str = "d2";
@@ -3637,9 +3639,78 @@ pub fn parse_d2_to_draw_module(source: &str) -> Result<Module, FrontendError> {
     materialize_draw_module(&diagram)
 }
 
+/// D2's frontend lowering sequence as a local pass schedule (T-074b).
+///
+/// `verify-diagram` checks the parsed `diagram.*` module at the trust
+/// boundary, then `diagram-to-draw` materializes the shared DrawIR/SceneIR.
+/// The same functions are used by the non-scheduled helpers below; this
+/// schedule is the executable form consumed by the PassManager.
+pub fn d2_lowering_schedule() -> Schedule {
+    Schedule::new()
+        .with_pass(Pass::new("d2.verify-diagram"))
+        .with_pass(Pass::new("diagram.to-draw"))
+}
+
+struct D2VerifyDiagramPass;
+
+impl IrModulePass for D2VerifyDiagramPass {
+    fn name(&self) -> &str {
+        "d2.verify-diagram"
+    }
+
+    fn run(&mut self, module: &mut Module, _ctx: &mut PassContext<'_>) -> Result<(), PassError> {
+        verify_module(module).map_err(|errors| PassError::Verification {
+            pass: self.name().to_string(),
+            errors: errors.iter().map(ToString::to_string).collect(),
+        })
+    }
+}
+
+struct D2MaterializePass {
+    slot: Arc<Mutex<Option<Module>>>,
+}
+
+impl IrModulePass for D2MaterializePass {
+    fn name(&self) -> &str {
+        "diagram.to-draw"
+    }
+
+    fn run(&mut self, module: &mut Module, _ctx: &mut PassContext<'_>) -> Result<(), PassError> {
+        let draw = materialize_draw_module(module).map_err(|err| PassError::Failed {
+            pass: self.name().to_string(),
+            message: err.to_string(),
+        })?;
+        *self.slot.lock().map_err(|_| PassError::Failed {
+            pass: self.name().to_string(),
+            message: "draw slot is poisoned".to_string(),
+        })? = Some(draw.clone());
+        *module = draw;
+        Ok(())
+    }
+}
+
+/// Run D2's local lowering schedule over a parsed module.
+pub fn lower_d2_module_scheduled(module: &Module) -> Result<Module, FrontendError> {
+    let slot = Arc::new(Mutex::new(None));
+    let mut manager = IrPassManager::new();
+    manager.register_ir(D2VerifyDiagramPass);
+    manager.register_ir(D2MaterializePass { slot: slot.clone() });
+    let mut working = module.clone();
+    manager
+        .run(&mut working, &d2_lowering_schedule())
+        .map_err(|err| {
+            FrontendError::new(FRONTEND_ID, format!("D2 lowering schedule failed: {err}"))
+        })?;
+    Ok(slot
+        .lock()
+        .map_err(|_| FrontendError::new(FRONTEND_ID, "D2 lowering slot is poisoned"))?
+        .take()
+        .unwrap_or(working))
+}
+
 /// Lower a parsed D2 module to DrawIR and render SVG via shared SVG backend.
 pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendError> {
-    let draw = materialize_draw_module(module)?;
+    let draw = lower_d2_module_scheduled(module)?;
     render_svg_str(&draw)
         .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG render failed: {err}")))
 }
@@ -4071,5 +4142,16 @@ mod label_metrics_tests {
         let long_w = d2_box_width(&long);
         assert!(long_w > short_w, "{long_w} <= {short_w}");
         assert!(long_w > 200.0, "long label box should grow: {long_w}");
+    }
+    #[test]
+    fn local_lowering_schedule_matches_direct_materializer() {
+        let module = parse_d2_to_module("a -> b: label").expect("parse d2");
+        let direct = materialize_draw_module(&module).expect("direct draw");
+        let scheduled = lower_d2_module_scheduled(&module).expect("scheduled draw");
+        assert_eq!(
+            drawing_ir::print_generic(&scheduled),
+            drawing_ir::print_generic(&direct)
+        );
+        assert_eq!(d2_lowering_schedule().entries.len(), 2);
     }
 }
