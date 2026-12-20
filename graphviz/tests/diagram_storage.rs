@@ -1,7 +1,6 @@
 //! T-014 transitional check: a parsed graph projects into chunk storage and
 //! decodes back to the verified diagram module exactly.
 
-use drawing_ir::StorageModule;
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::ir_frontend::{graph_to_module, graph_to_storage};
 
