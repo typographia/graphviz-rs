@@ -1,0 +1,213 @@
+{
+  "schema": 1,
+  "description": "T-120 IR overhead + container budgets: default dot -Tsvg vs direct rich render (ir-stats phase timers + counting allocator) and wideflat-m chunk container encode/decode/size. Ratchet gate; absolute SC-A1/SC-A12 targets are reported and only enforced with --strict-targets.",
+  "method": "target/perf/examples/ir_overhead --rounds N over cross-validate/corpus-perf, taskset pinned; phase timers exclude the shared rich render",
+  "rounds": 3,
+  "taskset_cores": "2,3",
+  "recorded_at": "2026-12-19T22:09:06Z",
+  "absolute_targets": {
+    "ir_ratio": 0.05,
+    "alloc_ratio": 1.1,
+    "encode_ms": 20.0,
+    "decode_ms": 10.0,
+    "size_ratio": 0.3333333333333333
+  },
+  "tolerance": {
+    "ir_ratio": 1.5,
+    "alloc_ratio": 1.02,
+    "encode_ms": 2.0,
+    "decode_ms": 2.0,
+    "size_ratio": 1.02
+  },
+  "measured": {
+    "schema": 1,
+    "rounds": 3,
+    "files": {
+      "perf-clusters-l": {
+        "total_ms": 2002.319,
+        "ir_ms": 304.352,
+        "ir_ratio": 0.152,
+        "direct_ms": 1642.599,
+        "alloc_default": 2573253,
+        "alloc_direct": 907423,
+        "alloc_ratio": 2.8358,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-clusters-m": {
+        "total_ms": 574.514,
+        "ir_ms": 141.897,
+        "ir_ratio": 0.247,
+        "direct_ms": 405.391,
+        "alloc_default": 1215243,
+        "alloc_direct": 430313,
+        "alloc_ratio": 2.8241,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-clusters-xs": {
+        "total_ms": 50.534,
+        "ir_ms": 21.024,
+        "ir_ratio": 0.416,
+        "direct_ms": 25.162,
+        "alloc_default": 185599,
+        "alloc_direct": 65735,
+        "alloc_ratio": 2.8234,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-crossings-l": {
+        "total_ms": 699.225,
+        "ir_ms": 196.572,
+        "ir_ratio": 0.2811,
+        "direct_ms": 460.35,
+        "alloc_default": 1530405,
+        "alloc_direct": 486517,
+        "alloc_ratio": 3.1456,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-crossings-m": {
+        "total_ms": 462.976,
+        "ir_ms": 151.824,
+        "ir_ratio": 0.3279,
+        "direct_ms": 279.712,
+        "alloc_default": 1169588,
+        "alloc_direct": 368476,
+        "alloc_ratio": 3.1741,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-crossings-xs": {
+        "total_ms": 13.52,
+        "ir_ms": 6.846,
+        "ir_ratio": 0.5064,
+        "direct_ms": 5.429,
+        "alloc_default": 59213,
+        "alloc_direct": 19042,
+        "alloc_ratio": 3.1096,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-htmltables-m": {
+        "total_ms": 966.314,
+        "ir_ms": 295.41,
+        "ir_ratio": 0.3057,
+        "direct_ms": 610.492,
+        "alloc_default": 4423605,
+        "alloc_direct": 2800311,
+        "alloc_ratio": 1.5797,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-layered-l": {
+        "total_ms": 1551.767,
+        "ir_ms": 446.886,
+        "ir_ratio": 0.288,
+        "direct_ms": 1016.891,
+        "alloc_default": 3513081,
+        "alloc_direct": 1138451,
+        "alloc_ratio": 3.0858,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-layered-m": {
+        "total_ms": 1235.923,
+        "ir_ms": 348.174,
+        "ir_ratio": 0.2817,
+        "direct_ms": 809.408,
+        "alloc_default": 2739192,
+        "alloc_direct": 889546,
+        "alloc_ratio": 3.0793,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-layered-s": {
+        "total_ms": 717.279,
+        "ir_ms": 237.477,
+        "ir_ratio": 0.3311,
+        "direct_ms": 435.659,
+        "alloc_default": 1819203,
+        "alloc_direct": 590201,
+        "alloc_ratio": 3.0823,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-layered-xs": {
+        "total_ms": 119.764,
+        "ir_ms": 48.398,
+        "ir_ratio": 0.4041,
+        "direct_ms": 61.757,
+        "alloc_default": 405971,
+        "alloc_direct": 132652,
+        "alloc_ratio": 3.0604,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-mixed-m": {
+        "total_ms": 905.449,
+        "ir_ms": 252.232,
+        "ir_ratio": 0.2786,
+        "direct_ms": 601.892,
+        "alloc_default": 2375281,
+        "alloc_direct": 960944,
+        "alloc_ratio": 2.4718,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      },
+      "perf-wideflat-m": {
+        "total_ms": 2211.349,
+        "ir_ms": 1251.332,
+        "ir_ratio": 0.5659,
+        "direct_ms": 668.611,
+        "alloc_default": 9484326,
+        "alloc_direct": 2939151,
+        "alloc_ratio": 3.2269,
+        "roundtrip": true,
+        "roundtrip_failed": 0
+      }
+    },
+    "total": {
+      "total_ms": 11510.932,
+      "ir_ms": 3702.425,
+      "ir_ratio": 0.3216,
+      "direct_ms": 7023.353,
+      "alloc_default": 31493960,
+      "alloc_direct": 11728762,
+      "alloc_ratio": 2.6852
+    },
+    "container": {
+      "wideflat-m": {
+        "text": {
+          "encode_ms": 1.8264,
+          "decode_ms": 40.1812,
+          "container_bytes": 18862104,
+          "bitcode_bytes": 13909012,
+          "size_ratio": 1.3561,
+          "roundtrip": true
+        },
+        "layout": {
+          "encode_ms": 22.0974,
+          "decode_ms": 15.0325,
+          "container_bytes": 64669643,
+          "bitcode_bytes": 21252916,
+          "size_ratio": 3.0429,
+          "roundtrip": true
+        },
+        "draw": {
+          "encode_ms": 2.3015,
+          "decode_ms": 52.8904,
+          "container_bytes": 20749397,
+          "bitcode_bytes": 18050376,
+          "size_ratio": 1.1495,
+          "roundtrip": true
+        }
+      }
+    },
+    "corpus_roundtrip": true,
+    "incremental": {
+      "checked": true,
+      "old_chunks_rewritten": false
+    }
+  }
+}

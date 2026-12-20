@@ -75,6 +75,24 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fmt::Write as _;
 
+/// Time one IR-only phase when the `ir-stats` feature is enabled; expand to
+/// the expression unchanged otherwise (zero default-path overhead).
+#[cfg(feature = "ir-stats")]
+macro_rules! timed_phase {
+    ($phase:expr, $expr:expr) => {{
+        let __start = std::time::Instant::now();
+        let __value = $expr;
+        crate::ir_stats::add($phase, __start.elapsed().as_nanos() as u64);
+        __value
+    }};
+}
+#[cfg(not(feature = "ir-stats"))]
+macro_rules! timed_phase {
+    ($phase:expr, $expr:expr) => {
+        $expr
+    };
+}
+
 /// Frontend id used by the DOT pipeline driver.
 pub const DOT_FRONTEND: &str = "dot";
 
@@ -626,13 +644,27 @@ pub fn render_svg_through_ir(
     // not build (or verify) DrawIR/SceneIR and the pipeline-log module here
     // (T-002).  Both modules are verified exactly once, right after they are
     // produced; the reconstruction below trusts them.
-    let text_module = graph_to_module(graph);
-    verify_stage(&text_module)?;
-    let layout_module =
-        build_layout_module(graph, &text_module, &options.layout_options, &algorithm)?;
-    verify_stage(&layout_module)?;
+    let text_module = timed_phase!(
+        crate::ir_stats::Phase::GraphToModule,
+        graph_to_module(graph)
+    );
+    timed_phase!(
+        crate::ir_stats::Phase::VerifyText,
+        verify_stage(&text_module)
+    )?;
+    let layout_module = timed_phase!(
+        crate::ir_stats::Phase::BuildLayout,
+        build_layout_module(graph, &text_module, &options.layout_options, &algorithm)
+    )?;
+    timed_phase!(
+        crate::ir_stats::Phase::VerifyLayout,
+        verify_stage(&layout_module)
+    )?;
 
-    let reconstructed = reconstruct_graph_verified(&text_module, &layout_module)?;
+    let reconstructed = timed_phase!(
+        crate::ir_stats::Phase::Reconstruct,
+        reconstruct_graph_verified(&text_module, &layout_module)
+    )?;
     DEFAULT_SVG_IR_PROJECTIONS.with(|count| count.set(count.get() + 1));
     render_svg_raw(&reconstructed, w, inline_svg).map_err(IrPipelineError::from)
 }
