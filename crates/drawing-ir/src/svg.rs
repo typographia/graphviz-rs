@@ -293,20 +293,7 @@ fn format_number(v: f64, op: &Operation, id: &str, attr: &str) -> Result<String,
 }
 
 fn format_finite_unchecked(v: f64) -> String {
-    let v = if v == 0.0 { 0.0 } else { v };
-    let mut s = format!("{v:.6}");
-    if s.contains('.') {
-        while s.ends_with('0') {
-            s.pop();
-        }
-        if s.ends_with('.') {
-            s.pop();
-        }
-    }
-    if s == "-0" {
-        s = "0".into();
-    }
-    s
+    crate::emit::format_double(v)
 }
 
 fn number_from_str(
@@ -331,41 +318,16 @@ fn number_from_str(
     Ok(v)
 }
 
-fn xml_valid_char(c: char) -> bool {
-    matches!(c, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-}
-
 fn escape_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            c if xml_valid_char(c) => out.push(c),
-            _ => out.push('\u{FFFD}'),
-        }
-    }
-    out
+    let mut out = Vec::with_capacity(s.len());
+    crate::emit::escape_xml(&mut out, s, crate::emit::XmlEscapeOptions::drawing_text());
+    String::from_utf8(out).expect("escaped text is valid UTF-8")
 }
 
 fn escape_attr(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            '\t' => out.push_str("&#9;"),
-            c if xml_valid_char(c) => out.push(c),
-            _ => out.push('\u{FFFD}'),
-        }
-    }
-    out
+    let mut out = Vec::with_capacity(s.len());
+    crate::emit::escape_xml(&mut out, s, crate::emit::XmlEscapeOptions::drawing_attr());
+    String::from_utf8(out).expect("escaped attribute is valid UTF-8")
 }
 
 fn render_open_tag(tag: &str, attrs: &[(String, String)]) -> String {
@@ -3322,7 +3284,11 @@ fn full_text_attrs(style: &TextStyle) -> Vec<(String, String)> {
         push_attr(&mut attrs, "opacity", format_finite_unchecked(opacity));
     }
     if let Some(anchor) = &style.anchor {
-        push_attr(&mut attrs, "text-anchor", anchor.clone());
+        push_attr(
+            &mut attrs,
+            "text-anchor",
+            crate::emit::text_anchor_value(anchor).to_string(),
+        );
     }
     if let Some(dec) = decoration_string(style) {
         push_attr(&mut attrs, "text-decoration", dec);
@@ -3371,7 +3337,11 @@ fn diff_text_attrs(parent: &TextStyle, child: &TextStyle) -> Vec<(String, String
     if child.anchor != parent.anchor
         && let Some(anchor) = &child.anchor
     {
-        push_attr(&mut attrs, "text-anchor", anchor.clone());
+        push_attr(
+            &mut attrs,
+            "text-anchor",
+            crate::emit::text_anchor_value(anchor).to_string(),
+        );
     }
     let parent_dec = decoration_string(parent);
     let child_dec = decoration_string(child);
