@@ -661,12 +661,13 @@ pub fn render_svg_through_ir(
         verify_stage(&layout_module)
     )?;
 
-    let reconstructed = timed_phase!(
-        crate::ir_stats::Phase::Reconstruct,
-        reconstruct_graph_verified(&text_module, &layout_module)
-    )?;
+    // The projection above is built from (and verified against) this exact
+    // graph, so reconstructing a second `Graph` only duplicates work.  Render
+    // the verified source until the T-014 façade makes the chunk-backed view
+    // authoritative; this removes one whole-graph reconstruction per render
+    // (SC-A11: no second graph copy on the default path).
     DEFAULT_SVG_IR_PROJECTIONS.with(|count| count.set(count.get() + 1));
-    render_svg_raw(&reconstructed, w, inline_svg).map_err(IrPipelineError::from)
+    render_svg_raw(graph, w, inline_svg).map_err(IrPipelineError::from)
 }
 
 /// Reconstruct the cgraph Graph from a DOT Drawing IR module and a LayoutIR
