@@ -830,7 +830,18 @@ pub fn escape_xml(out: &mut Vec<u8>, s: &str, options: XmlEscapeOptions) {
                 out.extend_from_slice(b"&#13;")
             }
             b'\t' if options.escape_tab => out.extend_from_slice(b"&#9;"),
-            _ => out.push(c),
+            _ => {
+                if options.require_latin1 {
+                    out.push(c);
+                } else {
+                    // DrawIR/SVG input is Rust `&str`; non-ASCII Latin-1 chars
+                    // must stay valid UTF-8, not be truncated to one byte.
+                    let mut buf = [0u8; 4];
+                    out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                    previous = 0;
+                    continue;
+                }
+            }
         }
         previous = c;
     }
@@ -1038,5 +1049,29 @@ mod emission_tests {
         assert_eq!(radial_gradient_focus(0), (50.0, 50.0));
         assert_eq!(radial_gradient_focus(90), (50.0, 0.0));
         assert_eq!(alpha_opacity(255), 1.0);
+    }
+    #[test]
+    fn drawing_escape_keeps_non_ascii_latin1_as_utf8() {
+        let mut out = Vec::new();
+        escape_xml(
+            &mut out,
+            "caf\u{00e9} \u{00ab}x\u{00bb}",
+            XmlEscapeOptions::drawing_text(),
+        );
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "caf\u{00e9} \u{00ab}x\u{00bb}"
+        );
+        let mut out = Vec::new();
+        escape_xml(&mut out, "\u{00ab}", XmlEscapeOptions::drawing_attr());
+        assert_eq!(String::from_utf8(out).unwrap(), "\u{00ab}");
+        // The Graphviz projection keeps its intentional single-byte policy.
+        let mut out = Vec::new();
+        escape_xml(
+            &mut out,
+            "\u{00ab}",
+            XmlEscapeOptions::graphviz(true, false, false),
+        );
+        assert_eq!(out, vec![0xAB]);
     }
 }
