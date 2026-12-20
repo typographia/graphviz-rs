@@ -75,7 +75,10 @@ pub use layout_engine::{
     required_features, run_layout_pipeline, validate_input,
 };
 pub use model::{Attr, Module, Operation, Region, Span, Type, ValueId};
-pub use op_storage::{StorageError, decode_operation, encode_operation, op_column_spec};
+pub use op_storage::{
+    StorageError, decode_operation, decode_operations, encode_operation, encode_operations,
+    op_column_spec,
+};
 pub use pass::{
     AnalysisManager, Anchor, AnchorKind, AtomicPass, ChangeLog, Entry, ExecutionScope, IRMapping,
     IrModulePass, IrPassManager, LayoutPass, LayoutPassManager, LayoutProblem, LayoutScope,

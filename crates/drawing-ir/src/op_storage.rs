@@ -75,10 +75,37 @@ pub fn op_column_spec(op_name: &str) -> Result<Vec<ColumnSpec>, StorageError> {
 
 /// Encode one operation's attributes as a single-row chunk of its op kind.
 pub fn encode_operation(op: &Operation, symbols: &mut SymbolTable) -> Result<Chunk, StorageError> {
-    let columns =
-        schema_gen::op_storage(&op.name).ok_or_else(|| StorageError::UnknownOp(op.name.clone()))?;
-    let spec = op_column_spec(&op.name)?;
+    encode_operations(&op.name, std::slice::from_ref(op), symbols)
+}
+
+/// Encode many operations of one kind into one multi-row chunk.
+pub fn encode_operations(
+    op_name: &str,
+    ops: &[Operation],
+    symbols: &mut SymbolTable,
+) -> Result<Chunk, StorageError> {
+    let columns = schema_gen::op_storage(op_name)
+        .ok_or_else(|| StorageError::UnknownOp(op_name.to_string()))?;
+    let spec = op_column_spec(op_name)?;
     let mut builder = ChunkBuilder::new(ChunkKind::Attribute, &spec);
+    for op in ops {
+        if op.name != op_name {
+            return Err(StorageError::BadAttribute(format!(
+                "expected op '{op_name}', got '{}'",
+                op.name
+            )));
+        }
+        write_row(&mut builder, op, columns, symbols)?;
+    }
+    Ok(builder.finish()?)
+}
+
+fn write_row(
+    builder: &mut ChunkBuilder,
+    op: &Operation,
+    columns: &[schema_gen::StorageColumnInfo],
+    symbols: &mut SymbolTable,
+) -> Result<(), StorageError> {
     builder.begin_row()?;
     let mut present = 0u64;
     for (index, column) in columns.iter().enumerate() {
@@ -130,7 +157,7 @@ pub fn encode_operation(op: &Operation, symbols: &mut SymbolTable) -> Result<Chu
     }
     builder.set_u64(PRESENT, present)?;
     builder.end_row()?;
-    Ok(builder.finish()?)
+    Ok(())
 }
 
 /// Decode a single-row chunk produced by [`encode_operation`].
@@ -139,9 +166,39 @@ pub fn decode_operation(
     chunk: &ChunkRef<'_>,
     symbols: &SymbolTable,
 ) -> Result<Operation, StorageError> {
+    let mut ops = decode_operations(op_name, chunk, symbols)?;
+    if ops.len() != 1 {
+        return Err(StorageError::BadAttribute(format!(
+            "{op_name}: expected 1 record, got {}",
+            ops.len()
+        )));
+    }
+    Ok(ops.remove(0))
+}
+
+/// Decode a multi-row operation chunk.
+pub fn decode_operations(
+    op_name: &str,
+    chunk: &ChunkRef<'_>,
+    symbols: &SymbolTable,
+) -> Result<Vec<Operation>, StorageError> {
     let columns = schema_gen::op_storage(op_name)
         .ok_or_else(|| StorageError::UnknownOp(op_name.to_string()))?;
-    let present = chunk.u64_at(PRESENT, 0)?;
+    let mut ops = Vec::with_capacity(chunk.records() as usize);
+    for row in 0..chunk.records() {
+        ops.push(read_row(op_name, columns, chunk, row, symbols)?);
+    }
+    Ok(ops)
+}
+
+fn read_row(
+    op_name: &str,
+    columns: &[schema_gen::StorageColumnInfo],
+    chunk: &ChunkRef<'_>,
+    row: u32,
+    symbols: &SymbolTable,
+) -> Result<Operation, StorageError> {
+    let present = chunk.u64_at(PRESENT, row)?;
     let mut op = Operation::new(op_name);
     let mut attrs = BTreeMap::new();
     for (index, column) in columns.iter().enumerate() {
@@ -149,11 +206,11 @@ pub fn decode_operation(
             continue;
         }
         let value = match column.kind {
-            "i64" => Attr::Int(chunk.i64_at(column.name, 0)?),
-            "f64" => Attr::Float(chunk.f64_at(column.name, 0)?),
-            "bool" => Attr::Bool(chunk.bool_at(column.name, 0)?),
+            "i64" => Attr::Int(chunk.i64_at(column.name, row)?),
+            "f64" => Attr::Float(chunk.f64_at(column.name, row)?),
+            "bool" => Attr::Bool(chunk.bool_at(column.name, row)?),
             _ => {
-                let symbol = chunk.symbol_at(column.name, 0)?;
+                let symbol = chunk.symbol_at(column.name, row)?;
                 let text = symbols.resolve(symbol).ok_or_else(|| {
                     StorageError::BadAttribute(format!("unknown symbol {symbol:?}"))
                 })?;
@@ -248,5 +305,23 @@ mod tests {
             encode_operation(&op, &mut symbols),
             Err(StorageError::UnknownOp(_))
         ));
+    }
+    #[test]
+    fn multi_record_chunk_roundtrips_and_keeps_optional_presence_per_row() {
+        let mut symbols = SymbolTable::new();
+        let mut ops = Vec::new();
+        for i in 0..3 {
+            let mut op = Operation::new("diagram.node");
+            op.attrs.insert("id".into(), Attr::str(format!("n{i}")));
+            if i != 1 {
+                op.attrs.insert("label".into(), Attr::str(format!("L{i}")));
+            }
+            ops.push(op);
+        }
+        let chunk = encode_operations("diagram.node", &ops, &mut symbols).expect("encode");
+        assert_eq!(chunk.records(), 3);
+        let decoded = decode_operations("diagram.node", &chunk.view(), &symbols).expect("decode");
+        assert_eq!(decoded, ops);
+        assert!(!decoded[1].attrs.contains_key("label"));
     }
 }
