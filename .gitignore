@@ -32,3 +32,6 @@ profile-out/
 # Python bytecode caches (acceptance/compat shims)
 __pycache__/
 *.pyc
+
+# HomeGraph semantic index (local tooling)
+.homegraph/
