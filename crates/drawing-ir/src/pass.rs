@@ -997,6 +997,16 @@ fn apply_ops(ops: &mut [Operation], mapping: &IRMapping) {
     }
 }
 
+/// Build a component-anchored sub-flow: run `layout` then `pack` once per
+/// connected component (T-074c).
+///
+/// The anchor value is a stable textual placeholder; the actual component
+/// list is supplied by the scope's anchor provider, so the schedule stays
+/// data and depth-limited only by the nesting.
+pub fn component_schedule(layout: Schedule, pack: Pass) -> Schedule {
+    Schedule::new().with_nested(Anchor::component("components"), layout.with_pass(pack))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1638,5 +1648,82 @@ mod tests {
         assert_eq!(node.before_hash, before);
         assert_eq!(node.after_hash, scope.content_hash());
         assert_ne!(node.before_hash, node.after_hash);
+    }
+    #[test]
+    fn component_schedule_expands_per_component_anchor() {
+        #[derive(Clone, Default)]
+        struct Scope {
+            runs: Vec<String>,
+        }
+
+        impl ExecutionScope for Scope {
+            fn content_hash(&self) -> u64 {
+                0
+            }
+
+            fn anchor_children(&self, kind: AnchorKind) -> Vec<Anchor> {
+                match kind {
+                    AnchorKind::Component => {
+                        vec![Anchor::component("c0"), Anchor::component("c1")]
+                    }
+                    _ => Vec::new(),
+                }
+            }
+
+            fn with_anchor(
+                &mut self,
+                anchor: &Anchor,
+                f: &mut dyn FnMut(&mut Self) -> Result<(), PassError>,
+            ) -> Result<bool, PassError> {
+                self.runs.push(anchor_name(anchor));
+                f(self)?;
+                Ok(true)
+            }
+        }
+
+        fn anchor_name(anchor: &Anchor) -> String {
+            match anchor {
+                Anchor::Component(id) => id.clone(),
+                other => format!("{other:?}"),
+            }
+        }
+
+        struct Rec(&'static str);
+
+        impl AtomicPass<Scope> for Rec {
+            fn name(&self) -> &str {
+                self.0
+            }
+
+            fn run(
+                &mut self,
+                scope: &mut Scope,
+                _ctx: &mut PassContext<'_>,
+            ) -> Result<(), PassError> {
+                scope.runs.push(self.0.to_string());
+                Ok(())
+            }
+        }
+
+        let mut manager = PassManager::<Scope>::new();
+        manager.register(Rec("layout"));
+        manager.register(Rec("pack"));
+        let schedule = component_schedule(
+            Schedule::new().with_pass(Pass::new("layout")),
+            Pass::new("pack"),
+        );
+        let mut scope = Scope::default();
+        manager.run(&mut scope, &schedule).expect("components run");
+        assert_eq!(
+            scope.runs,
+            vec!["c0", "layout", "pack", "c1", "layout", "pack"]
+        );
+        let scopes = manager
+            .change_log()
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.kind, TraceKind::Scope))
+            .count();
+        assert_eq!(scopes, 2, "one scope per component");
     }
 }
