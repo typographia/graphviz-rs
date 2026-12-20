@@ -84,6 +84,11 @@ jobs:
         run: bash judge/gates/cpu-perf.sh
       - name: incremental SLO gate (T-094)
         run: bash judge/gates/incremental-slo.sh
+      - name: IR overhead + container budget gate (T-120)
+        # Ratchet against ir-overhead-baseline.json; absolute SC-A1/SC-A12
+        # target misses are reported until T-003/T-016/T-021 land.
+        timeout-minutes: 30
+        run: bash judge/gates/ir-overhead.sh
 
   wasm:
     name: wasm32 build + size budget

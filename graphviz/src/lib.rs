@@ -28,6 +28,8 @@ pub mod gvmap;
 pub mod ir_frontend;
 pub mod ir_path;
 pub mod ir_pipeline;
+#[cfg(feature = "ir-stats")]
+pub mod ir_stats;
 #[cfg(feature = "text-mermaid")]
 pub use frontends::{MermaidFrontend, register_mermaid_frontend};
 #[cfg(feature = "text-paperdraw")]
