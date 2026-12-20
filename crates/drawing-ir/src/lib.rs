@@ -40,6 +40,7 @@ pub mod semantics;
 pub mod session;
 pub mod slo;
 pub mod svg;
+pub mod symbols;
 pub mod text;
 pub mod text_metrics;
 pub mod tween;
@@ -100,6 +101,7 @@ pub use semantics::{
 pub use session::{DEFAULT_REGENERATE_APPEND_FACTOR, RenderFingerprint, RevisionInfo, Session};
 pub use slo::{DEFAULT_NODE_COUNT, DEFAULT_REVISION_COUNT, LatencyStats, SloReport};
 pub use svg::{SvgRenderError, render_svg, render_svg_str};
+pub use symbols::{DuplicateIdentity, OpPath, ScopeSymbols};
 pub use text::{
     parse_attr_canonical, parse_generic, parse_generic_checked, print_attr_canonical,
     print_generic, semantic_hash, validate_generic_module,
