@@ -679,6 +679,16 @@ pub fn graph_to_module(graph: &Graph) -> Module {
     Module::new(vec![document])
 }
 
+/// Project a parsed cgraph Graph into chunk-backed diagram storage (T-014
+/// transitional entry point).  Until the parser writes chunks directly, this
+/// is the single conversion at the parse/工具 boundary; callers can then read
+/// the same `StorageModule` the façade migration will use.
+pub fn graph_to_storage(
+    graph: &Graph,
+) -> Result<drawing_ir::ir::StorageModule, drawing_ir::ir::ChunkError> {
+    drawing_ir::ir::StorageModule::from_model(&graph_to_module(graph))
+}
+
 /// Parse DOT source and project it to a verified Drawing IR module.
 pub fn parse_dot_to_module(source: &str) -> Result<Module, FrontendError> {
     DotFrontend.parse(source, &FrontendOptions::default())
