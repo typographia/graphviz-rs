@@ -1,9 +1,7 @@
 //! Structural + TableGen-schema verifier for Drawing IR.
 
 use crate::model::{Attr, Module, Operation, Type, ValueId};
-use crate::schema_gen::{
-    self, AttrInfo, AttrTypeInfo, KeyInfo, OpInfo, OpKind, PortInfo, Shape, op_kind,
-};
+use crate::schema_gen::{self, AttrTypeInfo, KeyInfo, OpInfo, OpKind, PortInfo, Shape, op_kind};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,18 +122,39 @@ fn verify_op(op: &Operation, scope: &Scope) -> Result<(), Vec<VerifyError>> {
     check_ports(info.operands, &op.operand_types, "operand", &mut errors);
     let result_types: Vec<Type> = op.results.iter().map(|(_, t)| t.clone()).collect();
     check_ports(info.results, &result_types, "result", &mut errors);
-    // attributes: required present, no unknown unless discardable.
-    for spec in info.attrs {
-        if !spec.optional && !op.attrs.contains_key(spec.name) {
-            errors.push(err(&format!("missing required attribute '{}'", spec.name)));
+    // Attributes: required present, no unknown unless discardable.  The
+    // generated storage columns are the closed key/kind table; info.attrs is
+    // kept as a fallback for legacy schemas without a generated storage row.
+    let storage = schema_gen::op_storage(&op.name);
+    if let Some(columns) = storage {
+        for column in columns {
+            if !column.optional && !op.attrs.contains_key(column.name) {
+                errors.push(err(&format!(
+                    "missing required attribute '{}'",
+                    column.name
+                )));
+            }
+        }
+    } else {
+        for spec in info.attrs {
+            if !spec.optional && !op.attrs.contains_key(spec.name) {
+                errors.push(err(&format!("missing required attribute '{}'", spec.name)));
+            }
         }
     }
     for (key, value) in &op.attrs {
-        if !info.attrs.iter().any(|a| a.name == key.as_str()) && !key.starts_with("discardable.") {
+        let column =
+            storage.and_then(|columns| columns.iter().find(|column| column.name == key.as_str()));
+        if column.is_none()
+            && !info.attrs.iter().any(|a| a.name == key.as_str())
+            && !key.starts_with("discardable.")
+        {
             errors.push(err(&format!("unknown attribute '{key}'")));
         }
-        if let Some(spec) = info.attrs.iter().find(|a| a.name == key.as_str()) {
-            check_attr_value(key, value, spec, &mut errors);
+        if let Some(column) = column {
+            check_attr_value(key, value, column.kind, &mut errors);
+        } else if let Some(spec) = info.attrs.iter().find(|a| a.name == key.as_str()) {
+            check_attr_value(key, value, spec.kind, &mut errors);
         }
     }
     check_algorithm_options(op, info, &mut errors);
@@ -234,8 +253,7 @@ fn check_ports(
     }
 }
 
-fn check_attr_value(key: &str, value: &Attr, spec: &AttrInfo, errors: &mut Vec<VerifyError>) {
-    let kind = spec.kind;
+fn check_attr_value(key: &str, value: &Attr, kind: &str, errors: &mut Vec<VerifyError>) {
     if let Some(t) = schema_gen::attr_type(kind) {
         match t.shape {
             Shape::Enum => {
