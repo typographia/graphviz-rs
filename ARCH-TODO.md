@@ -148,14 +148,14 @@
 
 - [ ] **A-11** 所有渲染后端与 CLI 工具经 IR storage（随 A-01 的 façade 迁移自然成立）；rich 清理重复解析；DrawIR 渲染器与 rich 共用发射层，parity profile 下两后端字节一致 — 规模 L
   - 问题：P7（`rich::NodeRt/EdgeRt` 是第五套表示）、P16、P1。
-  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B；T-110 已缩小 NodeRt/EdgeRt 并去掉重复解析（完整借用仍被 T-003/T-014 façade 阻塞，4 项 ignore 断言）；T-111/T-112 待做。
+  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B；T-110 已缩小 NodeRt/EdgeRt 并去掉重复解析（完整借用仍被 T-003/T-014 façade 阻塞，4 项 ignore 断言）；T-111 已落地（共享发射原语，字节基线不变）；T-112 待做。
   - 依赖：A-03。
 
 ## A-12 门禁与预算
 
-- [ ] **A-12** 性能/体积门禁：CPU 时间门禁、IR 开销预算（时间、分配、编解码）、增量 SLO 基准、wasm 体积预算回归 2.3 MB、`perf-clusters-l` 热点 — 规模 M
+- [~] **A-12** 性能/体积门禁：CPU 时间门禁、IR 开销预算（时间、分配、编解码）、增量 SLO 基准、wasm 体积预算回归 2.3 MB、`perf-clusters-l` 热点 — 规模 M
   - 问题：回归不可见（0.1）；wasm 预算被放宽；`perf-clusters-l` 单位边成本约为 `layered-l` 的 3x（0.52 ms/边 vs 0.15 ms/边）。
-  - 验收：门禁脚本进 `judge/gates/` 并接入 CI；wasm release ≤ 2,300,000 B；`perf-clusters-l` 有定位结论（修复或登记为已知）。
+  - 验收：门禁脚本进 `judge/gates/` 并接入 CI；wasm release ≤ 2,300,000 B；进展：T-001/T-094/T-120 门禁已落地（cpu-perf、incremental-slo、ir-overhead ratchet + 显式 TARGET MISS）；T-121 wasm 2.3 MB 与 T-122 已登记；absolute SC-A1/A12 待 T-003/T-016/T-021。
   - 依赖：T-001/T-002 属于 A-00；其余随各波次。
 
 ## A-13 像素 parity profile 落地
