@@ -27,6 +27,21 @@ pub struct AttrInfo {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, Copy)]
+pub struct StorageColumnInfo {
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub optional: bool,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
+pub struct OpStorageInfo {
+    pub name: &'static str,
+    pub columns: &'static [StorageColumnInfo],
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
 pub struct RegionInfo {
     pub name: &'static str,
     pub kind: &'static str,
@@ -3966,6 +3981,3784 @@ pub fn lookup(name: &str) -> Option<&'static OpInfo> {
 #[rustfmt::skip]
 pub fn attr_type(kind: &str) -> Option<&'static AttrTypeInfo> {
     ATTRS.binary_search_by(|a| a.name.cmp(kind)).ok().map(|i| &ATTRS[i])
+}
+
+#[rustfmt::skip]
+static OP_DIAGRAM_BOARD_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo { name: "page_id", kind: "str", optional: true },
+    StorageColumnInfo { name: "id", kind: "str", optional: false },
+    StorageColumnInfo { name: "board", kind: "board", optional: false },
+    StorageColumnInfo { name: "style", kind: "str", optional: true },
+    StorageColumnInfo { name: "metadata", kind: "metadata", optional: true },
+    StorageColumnInfo { name: "provenance", kind: "provenance", optional: true },
+];
+static OP_DIAGRAM_CHART_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "page_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "chart_kind",
+        kind: "diagram.chart.chart_kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "chart",
+        kind: "chart",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "title",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "style",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_DIAGRAM_CLUSTER_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "page_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "parent_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "label",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "cluster_kind",
+        kind: "element_kind",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fragment",
+        kind: "fragment",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "body",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "screen",
+        kind: "screen",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layout_options",
+        kind: "layout_options",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "style",
+        kind: "style",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "geometry_hint",
+        kind: "geometry",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_DIAGRAM_DOCUMENT_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "kind",
+        kind: "diagram.document.kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "source_frontend",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "canvas",
+        kind: "canvas",
+        optional: true,
+    },
+];
+static OP_DIAGRAM_EDGE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "page_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "source_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "target_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "source_port",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "target_port",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "label",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "style",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "edge_kind",
+        kind: "element_kind",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "relation_kind",
+        kind: "relation_kind",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "body",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "sequence",
+        kind: "sequence",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "state",
+        kind: "state",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "activity",
+        kind: "activity",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "sequence_style",
+        kind: "sequence",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "category",
+        kind: "category",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "annotation",
+        kind: "annotation",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "constraints",
+        kind: "constraint",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_DIAGRAM_EXTENSION_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "kind",
+        kind: "diagram.extension.kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_DIAGRAM_FORMULA_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "page_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "formula",
+        kind: "formula",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "style",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_DIAGRAM_NODE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "page_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "parent_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "label",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "size",
+        kind: "size",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "geometry",
+        kind: "geometry",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "shape",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "element_kind",
+        kind: "element_kind",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "body",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "icon",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "sequence",
+        kind: "sequence",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "activity",
+        kind: "activity",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "state",
+        kind: "state",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "member",
+        kind: "class_member",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "entity",
+        kind: "entity",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "architecture",
+        kind: "architecture",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "timing",
+        kind: "timing",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "requirement",
+        kind: "requirement",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "gitgraph",
+        kind: "gitgraph",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "journey",
+        kind: "journey",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "timeline",
+        kind: "timeline",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "packet",
+        kind: "packet",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "ebnf",
+        kind: "ebnf",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "regex",
+        kind: "regex",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "note",
+        kind: "note",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "annotation",
+        kind: "annotation",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "category",
+        kind: "category",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "screen",
+        kind: "screen",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "ports",
+        kind: "port",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "style",
+        kind: "style",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "semantic_role",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_DIAGRAM_PAGE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "document_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "canvas",
+        kind: "canvas",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "theme_ref",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_DIAGRAM_TABLE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "page_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "table",
+        kind: "table",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "table_kind",
+        kind: "element_kind",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "style",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_DIAGRAM_TEXT_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "page_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "text_kind",
+        kind: "text_kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "content",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "language",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "style",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_DIAGRAM_UI_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "page_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "ui",
+        kind: "ui",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "style",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_DRAW_CHART_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "chart",
+        kind: "chart",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "bbox",
+        kind: "box",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "effect",
+        kind: "effect",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "native_data_ref",
+        kind: "native_data_ref",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fallback_hash",
+        kind: "fallback_hash",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fidelity",
+        kind: "fidelity",
+        optional: true,
+    },
+];
+static OP_DRAW_CONNECTOR_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "spline",
+        kind: "spline",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "source_anchor",
+        kind: "point",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "target_anchor",
+        kind: "point",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "arrows",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "stroke",
+        kind: "stroke",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_DRAW_FORMULA_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "formula",
+        kind: "formula",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "bbox",
+        kind: "box",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fidelity",
+        kind: "fidelity",
+        optional: true,
+    },
+];
+static OP_DRAW_GROUP_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "clip",
+        kind: "clip",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_DRAW_IMAGE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "source",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "embedded",
+        kind: "bytes",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "bbox",
+        kind: "box",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "crop_policy",
+        kind: "crop_policy",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "shape_clip",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "effect",
+        kind: "effect",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "hyperlink",
+        kind: "hyperlink",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "clip",
+        kind: "clip",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "image_fit",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "image_scale",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fidelity",
+        kind: "fidelity",
+        optional: true,
+    },
+];
+static OP_DRAW_MEDIA_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "media_kind",
+        kind: "media_kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "source",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "bbox",
+        kind: "box",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "poster",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "timing",
+        kind: "motion",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_DRAW_METADATA_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: false,
+    },
+];
+static OP_DRAW_PAGE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "canvas",
+        kind: "canvas",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_DRAW_PATH_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "d",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "fill",
+        kind: "fill",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "stroke",
+        kind: "stroke",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fidelity",
+        kind: "fidelity",
+        optional: true,
+    },
+];
+static OP_DRAW_SCENE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "canvas",
+        kind: "canvas",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "page_index",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "theme_ref",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "page_role",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_DRAW_SHAPE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "geometry",
+        kind: "geometry",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "fill",
+        kind: "fill",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "stroke",
+        kind: "stroke",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "clip",
+        kind: "clip",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "effect",
+        kind: "effect",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "hyperlink",
+        kind: "hyperlink",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "pattern",
+        kind: "pattern",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fidelity",
+        kind: "fidelity",
+        optional: true,
+    },
+];
+static OP_DRAW_TABLE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "table",
+        kind: "table",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "bbox",
+        kind: "box",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "clip",
+        kind: "clip",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "style",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fidelity",
+        kind: "fidelity",
+        optional: true,
+    },
+];
+static OP_DRAW_TEXT_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "text_layout",
+        kind: "text_layout",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "run_style",
+        kind: "text_run",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "font",
+        kind: "font",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "clip",
+        kind: "clip",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "effect",
+        kind: "effect",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "hyperlink",
+        kind: "hyperlink",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fidelity",
+        kind: "fidelity",
+        optional: true,
+    },
+];
+static OP_LAYER_GROUP_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "parent_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "group",
+        kind: "layer_group",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "visibility",
+        kind: "layer_visibility",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "blend",
+        kind: "blend",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "compositing",
+        kind: "compositing",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "inheritance",
+        kind: "layer_inheritance",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "clip",
+        kind: "clip",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_LAYER_ITEM_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "parent_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "binding",
+        kind: "layer_item",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "visibility",
+        kind: "layer_visibility",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "blend",
+        kind: "blend",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "compositing",
+        kind: "compositing",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "inheritance",
+        kind: "layer_inheritance",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "clip",
+        kind: "clip",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_LAYER_ORDER_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "parent_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "order",
+        kind: "layer_order",
+        optional: false,
+    },
+];
+static OP_LAYER_REF_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "parent_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "ref",
+        kind: "layer_ref",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "visibility",
+        kind: "layer_visibility",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "blend",
+        kind: "blend",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "compositing",
+        kind: "compositing",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "inheritance",
+        kind: "layer_inheritance",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_LAYER_STACK_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "owner_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "stack",
+        kind: "layer_stack",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "defaults",
+        kind: "layer_visibility",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "compositing",
+        kind: "compositing",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "inheritance",
+        kind: "layer_inheritance",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_LAYOUT_CLUSTER_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "path",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "bbox",
+        kind: "box",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "label_pos",
+        kind: "point",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "label_dimen",
+        kind: "size",
+        optional: true,
+    },
+];
+static OP_LAYOUT_DIAGNOSTIC_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "level",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "message",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "anchor",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_LAYOUT_EDGE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "spline",
+        kind: "spline",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "routing_kind",
+        kind: "spline_kind",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "label_pos",
+        kind: "point",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "head_label_pos",
+        kind: "point",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "tail_label_pos",
+        kind: "point",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "xlabel_pos",
+        kind: "point",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_LAYOUT_GRAPH_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "engine",
+        kind: "algorithm",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "engine_version",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "options",
+        kind: "layout_options",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "graph_size",
+        kind: "size",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "canvas",
+        kind: "canvas",
+        optional: true,
+    },
+];
+static OP_LAYOUT_NODE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "x",
+        kind: "f64",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "y",
+        kind: "f64",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "width",
+        kind: "f64",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "height",
+        kind: "f64",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "geometry",
+        kind: "geometry",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "bbox",
+        kind: "box",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "xlabel_pos",
+        kind: "point",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "shape",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_LAYOUT_PAGE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "canvas",
+        kind: "canvas",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "bbox",
+        kind: "box",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "viewport",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "zoom",
+        kind: "f64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "rotation",
+        kind: "f64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "spline_kind",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_OPM_LINK_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "opm.link.kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "source_state",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "target_state",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "cardinality",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "label",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "blabel",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "prob",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "where",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "path",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "cond",
+        kind: "bool",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "evt",
+        kind: "bool",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "not",
+        kind: "bool",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "bi",
+        kind: "bool",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "logic",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "duration",
+        kind: "opm_duration",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "modifiers",
+        kind: "opm_link_modifiers",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "tag",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_OPM_OPD_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "root_view",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "parent_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "visible",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "zoom",
+        kind: "opm_zoom",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layout",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_OPM_OPL_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "sentence",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "source",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "projection",
+        kind: "opm_sentence",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_OPM_STATE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "owner_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "ordinal",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "markers",
+        kind: "opm_state_marker",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "duration",
+        kind: "opm_duration",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "value",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_OPM_THING_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "opm.thing.kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "essence",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "affiliation",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "perseverance",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "value_type",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "states_open",
+        kind: "bool",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "duration",
+        kind: "opm_duration",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "opm_attributes",
+        kind: "opm_attributes",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "body",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PAPERDRAW_ARTIST_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "variant",
+        kind: "paperdraw_artist_variant",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "preferences",
+        kind: "paperdraw_preference",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "reference",
+        kind: "paperdraw_reference",
+        optional: true,
+    },
+];
+static OP_PAPERDRAW_FIGURE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "paperdraw_kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "figure_plan",
+        kind: "paperdraw_figure_plan",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "reference",
+        kind: "paperdraw_reference",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "preferences",
+        kind: "paperdraw_preference",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "content",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PAPERDRAW_INSTALL_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "install",
+        kind: "paperdraw_install",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "latex_source",
+        kind: "paperdraw_latex_source",
+        optional: true,
+    },
+];
+static OP_PAPERDRAW_LATEX_SOURCE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "latex_source",
+        kind: "paperdraw_latex_source",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "content",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_PAPERDRAW_PLAN_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "plan",
+        kind: "paperdraw_plan",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "latex_source",
+        kind: "paperdraw_latex_source",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "preferences",
+        kind: "paperdraw_preference",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PAPERDRAW_PREFERENCE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "preferences",
+        kind: "paperdraw_preference",
+        optional: false,
+    },
+];
+static OP_PAPERDRAW_PROOFREAD_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "proofread",
+        kind: "paperdraw_proofread",
+        optional: false,
+    },
+];
+static OP_PAPERDRAW_REFERENCE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "reference",
+        kind: "paperdraw_reference",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "preferences",
+        kind: "paperdraw_preference",
+        optional: true,
+    },
+];
+static OP_PAPERDRAW_TABLE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "paperdraw_kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "table_plan",
+        kind: "paperdraw_table_plan",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "preferences",
+        kind: "paperdraw_preference",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "content",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PENROSE_DOMAIN_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "program",
+        kind: "penrose_domain_program",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PENROSE_LABEL_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "label",
+        kind: "penrose_label",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "center",
+        kind: "point",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "style",
+        kind: "style",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_PENROSE_OPTIMIZE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "optimization",
+        kind: "penrose_optimization",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "variation",
+        kind: "penrose_variation",
+        optional: true,
+    },
+];
+static OP_PENROSE_RENDER_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "canvas",
+        kind: "canvas",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "renderer",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_PENROSE_SHAPE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "shape",
+        kind: "penrose_shape",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "style",
+        kind: "style",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "transform",
+        kind: "transform",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "z",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_PENROSE_STYLE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "program",
+        kind: "penrose_style_program",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "canvas",
+        kind: "canvas",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "variation",
+        kind: "penrose_variation",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PENROSE_STYLE_RULE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "selector",
+        kind: "penrose_selector",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "block",
+        kind: "penrose_block",
+        optional: false,
+    },
+];
+static OP_PENROSE_SUBSTANCE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "program",
+        kind: "penrose_substance_program",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "labels",
+        kind: "penrose_label",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PIPELINE_ARTIFACT_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "artifact_kind",
+        kind: "pipeline.artifact.artifact_kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PIPELINE_DOCUMENT_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "frontend",
+        kind: "frontend",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "options",
+        kind: "pipeline_options",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PIPELINE_LAYERIZE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "stack",
+        kind: "layer_stack",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "options",
+        kind: "pipeline_options",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PIPELINE_LAYOUT_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "engine",
+        kind: "algorithm",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "engine_version",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "options",
+        kind: "layout_options",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "pipeline_options",
+        kind: "pipeline_options",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PIPELINE_LOWER_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "rule",
+        kind: "lowering_rule",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "options",
+        kind: "pipeline_options",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PIPELINE_MATERIALIZE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "options",
+        kind: "pipeline_options",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PIPELINE_NORMALIZE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "frontend",
+        kind: "frontend",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "rule",
+        kind: "lowering_rule",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "options",
+        kind: "pipeline_options",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PIPELINE_PACKAGE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "package_kind",
+        kind: "package_kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "options",
+        kind: "pipeline_options",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PIPELINE_RENDER_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "renderer",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "format",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "fidelity",
+        kind: "fidelity",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "options",
+        kind: "pipeline_options",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PIPELINE_STAGE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "stage",
+        kind: "pipeline_stage",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_PLAN_BINDING_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "binding",
+        kind: "binding",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "target",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_PLAN_DECK_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "title",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "canvas",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "primary_language",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "page_count",
+        kind: "i64",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "reading_mode",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "generation_mode",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "content_strategy",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "design_style",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "theme",
+        kind: "theme",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "typography",
+        kind: "typography",
+        optional: true,
+    },
+];
+static OP_PLAN_RESOURCE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "filename",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "dimensions",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "purpose",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "type",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "crop_policy",
+        kind: "crop_policy",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "acquire_via",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "status",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "reference",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_PLAN_SLIDE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "index",
+        kind: "i64",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "page_role",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "title",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "audience_move",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "core_message",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "content",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "relationships",
+        kind: "relationships",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "composition",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "visualization",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "images",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "motion_suggestion",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "hyperlinks",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fact_ids",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "data_class",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "speaker_notes",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_PLAN_THEME_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "mode",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "visual_style",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "tone",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "theme",
+        kind: "theme",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "typography",
+        kind: "typography",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "spacing_anchors",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_PPTX_DECK_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "structure_mode",
+        kind: "structure_mode",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "canvas",
+        kind: "canvas",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "theme",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "slide_width_emu",
+        kind: "i64",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "slide_height_emu",
+        kind: "i64",
+        optional: true,
+    },
+];
+static OP_PPTX_HYPERLINK_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "hyperlink",
+        kind: "hyperlink",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "text",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "target",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_PPTX_LAYOUT_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "master_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_PPTX_MASTER_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_PPTX_MEDIA_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "slide_id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "media_kind",
+        kind: "media_kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "source",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "poster",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "narration",
+        kind: "motion",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "timing",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_PPTX_MOTION_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "slide_id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "motion",
+        kind: "motion",
+        optional: false,
+    },
+];
+static OP_PPTX_NATIVE_OBJECT_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "pptx.native_object.kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "data_ref",
+        kind: "native_data_ref",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fidelity",
+        kind: "fidelity",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "fallback_hash",
+        kind: "fallback_hash",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "replace_with_opt_in",
+        kind: "bool",
+        optional: true,
+    },
+];
+static OP_PPTX_NOTES_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "slide_id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "content",
+        kind: "str",
+        optional: false,
+    },
+];
+static OP_PPTX_PLACEHOLDER_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "pptx.placeholder.kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "bounds",
+        kind: "box",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "binding",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "carrier",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_PPTX_SLIDE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "index",
+        kind: "i64",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "master",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layout",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "page_role",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "structure_mode",
+        kind: "structure_mode",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "motion",
+        kind: "motion",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "transition",
+        kind: "transition",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "notes_ref",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "hyperlinks",
+        kind: "hyperlink",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "layer",
+        kind: "layer",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+];
+static OP_PPTX_THEME_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "theme",
+        kind: "theme",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "typography",
+        kind: "typography",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "font_plan",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "upgrade",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "color_roles",
+        kind: "str",
+        optional: true,
+    },
+];
+static OP_PPTX_TRANSITION_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "slide_id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "transition",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "motion",
+        optional: true,
+    },
+];
+static OP_SYSML_CALCULATION_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "expression",
+        kind: "expression",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "inputs",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "result",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_SYSML_CONNECTION_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "sysml.connection.kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "source_port",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "target_port",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "interface_def",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "connection",
+        kind: "connection",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_SYSML_CONSTRAINT_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "expression",
+        kind: "expression",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "unit",
+        kind: "unit_measure",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "range",
+        kind: "range",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_SYSML_DEFINITION_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "sysml.definition.kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "qualified_name",
+        kind: "qualified_name",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "visibility",
+        kind: "visibility",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "is_abstract",
+        kind: "bool",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "is_variadic",
+        kind: "bool",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "specializes",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "redefines",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "subsets",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "multiplicity",
+        kind: "multiplicity",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "value_type",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "unit",
+        kind: "unit_measure",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "expression",
+        kind: "expression",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "body",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "doc",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_SYSML_FEATURE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "owner_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "sysml.feature.kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "type_ref",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "multiplicity",
+        kind: "multiplicity",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "direction",
+        kind: "direction",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "visibility",
+        kind: "visibility",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_SYSML_PACKAGE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "qualified_name",
+        kind: "qualified_name",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "visibility",
+        kind: "visibility",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "imports",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "doc",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_SYSML_PORT_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "owner_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "direction",
+        kind: "direction",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "type_ref",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "is_conjugated",
+        kind: "bool",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "multiplicity",
+        kind: "multiplicity",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_SYSML_REQUIREMENT_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "req_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "text",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "risk",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "verify_method",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "rationale",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "constraint",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "relationships",
+        kind: "relationships",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_SYSML_STATE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "owner_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "entry",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "do_action",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "exit",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "state_machine",
+        kind: "state_machine",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_SYSML_TRANSITION_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "trigger",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "guard",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "effect",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "state_machine",
+        kind: "state_machine",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_SYSML_USAGE_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "kind",
+        kind: "sysml.usage.kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "type_ref",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "owner_id",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "visibility",
+        kind: "visibility",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "multiplicity",
+        kind: "multiplicity",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "direction",
+        kind: "direction",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "redefines",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "subsets",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "default_value",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "range",
+        kind: "range",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "unit",
+        kind: "unit_measure",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "expression",
+        kind: "expression",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "payload",
+        kind: "payload",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+static OP_SYSML_VIEW_STORAGE: &[StorageColumnInfo] = &[
+    StorageColumnInfo {
+        name: "id",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "name",
+        kind: "str",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "view_kind",
+        kind: "sysml.view.view_kind",
+        optional: false,
+    },
+    StorageColumnInfo {
+        name: "frame",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "exposes",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "projection",
+        kind: "str",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "view",
+        kind: "view",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "metadata",
+        kind: "metadata",
+        optional: true,
+    },
+    StorageColumnInfo {
+        name: "provenance",
+        kind: "provenance",
+        optional: true,
+    },
+];
+
+#[rustfmt::skip]
+pub static OP_STORAGE: &[OpStorageInfo] = &[
+    OpStorageInfo { name: "diagram.board", columns: OP_DIAGRAM_BOARD_STORAGE },
+    OpStorageInfo { name: "diagram.chart", columns: OP_DIAGRAM_CHART_STORAGE },
+    OpStorageInfo { name: "diagram.cluster", columns: OP_DIAGRAM_CLUSTER_STORAGE },
+    OpStorageInfo { name: "diagram.document", columns: OP_DIAGRAM_DOCUMENT_STORAGE },
+    OpStorageInfo { name: "diagram.edge", columns: OP_DIAGRAM_EDGE_STORAGE },
+    OpStorageInfo { name: "diagram.extension", columns: OP_DIAGRAM_EXTENSION_STORAGE },
+    OpStorageInfo { name: "diagram.formula", columns: OP_DIAGRAM_FORMULA_STORAGE },
+    OpStorageInfo { name: "diagram.node", columns: OP_DIAGRAM_NODE_STORAGE },
+    OpStorageInfo { name: "diagram.page", columns: OP_DIAGRAM_PAGE_STORAGE },
+    OpStorageInfo { name: "diagram.table", columns: OP_DIAGRAM_TABLE_STORAGE },
+    OpStorageInfo { name: "diagram.text", columns: OP_DIAGRAM_TEXT_STORAGE },
+    OpStorageInfo { name: "diagram.ui", columns: OP_DIAGRAM_UI_STORAGE },
+    OpStorageInfo { name: "draw.chart", columns: OP_DRAW_CHART_STORAGE },
+    OpStorageInfo { name: "draw.connector", columns: OP_DRAW_CONNECTOR_STORAGE },
+    OpStorageInfo { name: "draw.formula", columns: OP_DRAW_FORMULA_STORAGE },
+    OpStorageInfo { name: "draw.group", columns: OP_DRAW_GROUP_STORAGE },
+    OpStorageInfo { name: "draw.image", columns: OP_DRAW_IMAGE_STORAGE },
+    OpStorageInfo { name: "draw.media", columns: OP_DRAW_MEDIA_STORAGE },
+    OpStorageInfo { name: "draw.metadata", columns: OP_DRAW_METADATA_STORAGE },
+    OpStorageInfo { name: "draw.page", columns: OP_DRAW_PAGE_STORAGE },
+    OpStorageInfo { name: "draw.path", columns: OP_DRAW_PATH_STORAGE },
+    OpStorageInfo { name: "draw.scene", columns: OP_DRAW_SCENE_STORAGE },
+    OpStorageInfo { name: "draw.shape", columns: OP_DRAW_SHAPE_STORAGE },
+    OpStorageInfo { name: "draw.table", columns: OP_DRAW_TABLE_STORAGE },
+    OpStorageInfo { name: "draw.text", columns: OP_DRAW_TEXT_STORAGE },
+    OpStorageInfo { name: "layer.group", columns: OP_LAYER_GROUP_STORAGE },
+    OpStorageInfo { name: "layer.item", columns: OP_LAYER_ITEM_STORAGE },
+    OpStorageInfo { name: "layer.order", columns: OP_LAYER_ORDER_STORAGE },
+    OpStorageInfo { name: "layer.ref", columns: OP_LAYER_REF_STORAGE },
+    OpStorageInfo { name: "layer.stack", columns: OP_LAYER_STACK_STORAGE },
+    OpStorageInfo { name: "layout.cluster", columns: OP_LAYOUT_CLUSTER_STORAGE },
+    OpStorageInfo { name: "layout.diagnostic", columns: OP_LAYOUT_DIAGNOSTIC_STORAGE },
+    OpStorageInfo { name: "layout.edge", columns: OP_LAYOUT_EDGE_STORAGE },
+    OpStorageInfo { name: "layout.graph", columns: OP_LAYOUT_GRAPH_STORAGE },
+    OpStorageInfo { name: "layout.node", columns: OP_LAYOUT_NODE_STORAGE },
+    OpStorageInfo { name: "layout.page", columns: OP_LAYOUT_PAGE_STORAGE },
+    OpStorageInfo { name: "opm.link", columns: OP_OPM_LINK_STORAGE },
+    OpStorageInfo { name: "opm.opd", columns: OP_OPM_OPD_STORAGE },
+    OpStorageInfo { name: "opm.opl", columns: OP_OPM_OPL_STORAGE },
+    OpStorageInfo { name: "opm.state", columns: OP_OPM_STATE_STORAGE },
+    OpStorageInfo { name: "opm.thing", columns: OP_OPM_THING_STORAGE },
+    OpStorageInfo { name: "paperdraw.artist", columns: OP_PAPERDRAW_ARTIST_STORAGE },
+    OpStorageInfo { name: "paperdraw.figure", columns: OP_PAPERDRAW_FIGURE_STORAGE },
+    OpStorageInfo { name: "paperdraw.install", columns: OP_PAPERDRAW_INSTALL_STORAGE },
+    OpStorageInfo { name: "paperdraw.latex_source", columns: OP_PAPERDRAW_LATEX_SOURCE_STORAGE },
+    OpStorageInfo { name: "paperdraw.plan", columns: OP_PAPERDRAW_PLAN_STORAGE },
+    OpStorageInfo { name: "paperdraw.preference", columns: OP_PAPERDRAW_PREFERENCE_STORAGE },
+    OpStorageInfo { name: "paperdraw.proofread", columns: OP_PAPERDRAW_PROOFREAD_STORAGE },
+    OpStorageInfo { name: "paperdraw.reference", columns: OP_PAPERDRAW_REFERENCE_STORAGE },
+    OpStorageInfo { name: "paperdraw.table", columns: OP_PAPERDRAW_TABLE_STORAGE },
+    OpStorageInfo { name: "penrose.domain", columns: OP_PENROSE_DOMAIN_STORAGE },
+    OpStorageInfo { name: "penrose.label", columns: OP_PENROSE_LABEL_STORAGE },
+    OpStorageInfo { name: "penrose.optimize", columns: OP_PENROSE_OPTIMIZE_STORAGE },
+    OpStorageInfo { name: "penrose.render", columns: OP_PENROSE_RENDER_STORAGE },
+    OpStorageInfo { name: "penrose.shape", columns: OP_PENROSE_SHAPE_STORAGE },
+    OpStorageInfo { name: "penrose.style", columns: OP_PENROSE_STYLE_STORAGE },
+    OpStorageInfo { name: "penrose.style_rule", columns: OP_PENROSE_STYLE_RULE_STORAGE },
+    OpStorageInfo { name: "penrose.substance", columns: OP_PENROSE_SUBSTANCE_STORAGE },
+    OpStorageInfo { name: "pipeline.artifact", columns: OP_PIPELINE_ARTIFACT_STORAGE },
+    OpStorageInfo { name: "pipeline.document", columns: OP_PIPELINE_DOCUMENT_STORAGE },
+    OpStorageInfo { name: "pipeline.layerize", columns: OP_PIPELINE_LAYERIZE_STORAGE },
+    OpStorageInfo { name: "pipeline.layout", columns: OP_PIPELINE_LAYOUT_STORAGE },
+    OpStorageInfo { name: "pipeline.lower", columns: OP_PIPELINE_LOWER_STORAGE },
+    OpStorageInfo { name: "pipeline.materialize", columns: OP_PIPELINE_MATERIALIZE_STORAGE },
+    OpStorageInfo { name: "pipeline.normalize", columns: OP_PIPELINE_NORMALIZE_STORAGE },
+    OpStorageInfo { name: "pipeline.package", columns: OP_PIPELINE_PACKAGE_STORAGE },
+    OpStorageInfo { name: "pipeline.render", columns: OP_PIPELINE_RENDER_STORAGE },
+    OpStorageInfo { name: "pipeline.stage", columns: OP_PIPELINE_STAGE_STORAGE },
+    OpStorageInfo { name: "plan.binding", columns: OP_PLAN_BINDING_STORAGE },
+    OpStorageInfo { name: "plan.deck", columns: OP_PLAN_DECK_STORAGE },
+    OpStorageInfo { name: "plan.resource", columns: OP_PLAN_RESOURCE_STORAGE },
+    OpStorageInfo { name: "plan.slide", columns: OP_PLAN_SLIDE_STORAGE },
+    OpStorageInfo { name: "plan.theme", columns: OP_PLAN_THEME_STORAGE },
+    OpStorageInfo { name: "pptx.deck", columns: OP_PPTX_DECK_STORAGE },
+    OpStorageInfo { name: "pptx.hyperlink", columns: OP_PPTX_HYPERLINK_STORAGE },
+    OpStorageInfo { name: "pptx.layout", columns: OP_PPTX_LAYOUT_STORAGE },
+    OpStorageInfo { name: "pptx.master", columns: OP_PPTX_MASTER_STORAGE },
+    OpStorageInfo { name: "pptx.media", columns: OP_PPTX_MEDIA_STORAGE },
+    OpStorageInfo { name: "pptx.motion", columns: OP_PPTX_MOTION_STORAGE },
+    OpStorageInfo { name: "pptx.native_object", columns: OP_PPTX_NATIVE_OBJECT_STORAGE },
+    OpStorageInfo { name: "pptx.notes", columns: OP_PPTX_NOTES_STORAGE },
+    OpStorageInfo { name: "pptx.placeholder", columns: OP_PPTX_PLACEHOLDER_STORAGE },
+    OpStorageInfo { name: "pptx.slide", columns: OP_PPTX_SLIDE_STORAGE },
+    OpStorageInfo { name: "pptx.theme", columns: OP_PPTX_THEME_STORAGE },
+    OpStorageInfo { name: "pptx.transition", columns: OP_PPTX_TRANSITION_STORAGE },
+    OpStorageInfo { name: "sysml.calculation", columns: OP_SYSML_CALCULATION_STORAGE },
+    OpStorageInfo { name: "sysml.connection", columns: OP_SYSML_CONNECTION_STORAGE },
+    OpStorageInfo { name: "sysml.constraint", columns: OP_SYSML_CONSTRAINT_STORAGE },
+    OpStorageInfo { name: "sysml.definition", columns: OP_SYSML_DEFINITION_STORAGE },
+    OpStorageInfo { name: "sysml.feature", columns: OP_SYSML_FEATURE_STORAGE },
+    OpStorageInfo { name: "sysml.package", columns: OP_SYSML_PACKAGE_STORAGE },
+    OpStorageInfo { name: "sysml.port", columns: OP_SYSML_PORT_STORAGE },
+    OpStorageInfo { name: "sysml.requirement", columns: OP_SYSML_REQUIREMENT_STORAGE },
+    OpStorageInfo { name: "sysml.state", columns: OP_SYSML_STATE_STORAGE },
+    OpStorageInfo { name: "sysml.transition", columns: OP_SYSML_TRANSITION_STORAGE },
+    OpStorageInfo { name: "sysml.usage", columns: OP_SYSML_USAGE_STORAGE },
+    OpStorageInfo { name: "sysml.view", columns: OP_SYSML_VIEW_STORAGE },
+];
+
+#[rustfmt::skip]
+pub fn op_storage(name: &str) -> Option<&'static [StorageColumnInfo]> {
+    OP_STORAGE.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| OP_STORAGE[i].columns)
 }
 
 #[rustfmt::skip]

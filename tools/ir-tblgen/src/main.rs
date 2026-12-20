@@ -947,6 +947,21 @@ pub struct AttrInfo {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, Copy)]
+pub struct StorageColumnInfo {
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub optional: bool,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
+pub struct OpStorageInfo {
+    pub name: &'static str,
+    pub columns: &'static [StorageColumnInfo],
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
 pub struct RegionInfo {
     pub name: &'static str,
     pub kind: &'static str,
@@ -1233,6 +1248,7 @@ pub struct AttrTypeInfo {
     }
     out.push_str("];\n\n#[rustfmt::skip]\npub fn lookup(name: &str) -> Option<&'static OpInfo> {\n    OPS.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| &OPS[i])\n}\n");
     out.push_str("\n#[rustfmt::skip]\npub fn attr_type(kind: &str) -> Option<&'static AttrTypeInfo> {\n    ATTRS.binary_search_by(|a| a.name.cmp(kind)).ok().map(|i| &ATTRS[i])\n}\n");
+    render_storage_schema(&mut out, schema);
     render_interned_ids(&mut out, schema);
     render_op_interfaces(&mut out, schema);
     out
@@ -1386,6 +1402,36 @@ fn render_op_interfaces(out: &mut String, schema: &Schema) {
 /// The numeric value is stable for a given schema hash and is only an interning
 /// handle: output ordering/hashing must still follow the name (GOAL.md I8).
 /// `Unknown = 0` is reserved so `Option`-free wire fields can use 0 as "none".
+
+/// Generated typed-storage column schema per op kind (T-021).
+fn render_storage_schema(out: &mut String, schema: &Schema) {
+    out.push_str("\n#[rustfmt::skip]\n");
+    for op in &schema.ops {
+        let id = ident(&op.name);
+        let _ = writeln!(out, "static OP_{id}_STORAGE: &[StorageColumnInfo] = &[");
+        for attr in &op.attrs {
+            let _ = writeln!(
+                out,
+                "    StorageColumnInfo {{ name: {}, kind: {}, optional: {} }},",
+                rstr(&attr.name),
+                rstr(&attr.kind),
+                attr.optional
+            );
+        }
+        out.push_str("];\n");
+    }
+    out.push_str("\n#[rustfmt::skip]\npub static OP_STORAGE: &[OpStorageInfo] = &[\n");
+    for op in &schema.ops {
+        let id = ident(&op.name);
+        let _ = writeln!(
+            out,
+            "    OpStorageInfo {{ name: {}, columns: OP_{id}_STORAGE }},",
+            rstr(&op.name)
+        );
+    }
+    out.push_str("];\n\n#[rustfmt::skip]\npub fn op_storage(name: &str) -> Option<&'static [StorageColumnInfo]> {\n    OP_STORAGE.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| OP_STORAGE[i].columns)\n}\n");
+}
+
 fn render_interned_ids(out: &mut String, schema: &Schema) {
     let op_names: Vec<&str> = schema.ops.iter().map(|op| op.name.as_str()).collect();
     let type_names: Vec<&str> = schema.types.iter().map(|(name, _)| name.as_str()).collect();
