@@ -1,6 +1,6 @@
 //! T-021: generated typed-storage column schema is closed and complete.
 
-use drawing_ir::schema_gen::{OP_STORAGE, OPS, op_storage};
+use drawing_ir::schema_gen::{OP_STORAGE, OPS, op_attr, op_storage};
 
 #[test]
 fn every_op_has_generated_storage_columns() {
@@ -15,6 +15,14 @@ fn every_op_has_generated_storage_columns() {
         }
     }
     assert!(op_storage("not.an.op").is_none());
+    for op in OPS {
+        for column in op_storage(op.name).unwrap() {
+            let found = op_attr(op.name, column.name).expect("sorted attr lookup");
+            assert_eq!(found.name, column.name);
+            assert_eq!(found.kind, column.kind);
+        }
+        assert!(op_attr(op.name, "not_an_attr").is_none());
+    }
 }
 
 #[test]
