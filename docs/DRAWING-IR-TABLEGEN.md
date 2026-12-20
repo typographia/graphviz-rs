@@ -71,7 +71,7 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
 ```
 
 当前生成规模：**97 ops / 94 named types / 164 named attrs**，schema hash
-`0x3ef3bdbb`（改写 `.td` 后 hash 与生成物都会更新）。
+`0x56b0501b`（改写 `.td` 后 hash 与生成物都会更新）。
 
 ## 3. 方言与 lowering 契约
 
@@ -157,7 +157,7 @@ verifier 校验。verifier 是 fail-closed 的：
   - `plan` 方言字段对齐 design-spec/spec-lock：五类绑定、relationships、
     canvas/theme/typography、image resources、page role/notes/motion；
   - `draw` 方言对齐 canonical SVG 语义：text line/run/frame（tspan 升格）、
-    transform/shape/path/image/metadata（`data-pptx-*` 渲染中立）；
+    transform/shape/path/image/metadata（`metadata.pptx` 嵌套 dict 承载 PPTX 提示）；
   - `pptx` 方言承载 DrawingML/package 契约：`NativeStable/NativeNormalized/
     Approximate/BakeRequired/SidecarPackage/DirectPreservation/Unsupported`
     保真度、native object sidecar opt-in、fallback canonical sha256 新鲜度、

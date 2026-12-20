@@ -43,7 +43,7 @@
 - [ ] T-040 `diagram.node` 去方言泄漏：Mermaid 专属列（gitgraph/packet/ebnf/regex/journey/timeline/note/category/screen…）迁出，成为 `mermaid.*` 方言自己的 op——与 `diagram.*` 同处一个 module 的普通 op，引用用普通 SSA operand（GOAL.md I11）。通用 `diagram.extension`（字符串 kind + 开放 payload）退役：`d2.image`/`d2.sql_table`/`d2.class`/`d2.sequence` 成为 `d2.*` 的正式 op。
 - [ ] T-041 身份与引用：`id` 为 Symbol，verifier 保证同作用域唯一；region-scoped SymbolTable；`diagram.edge` 端点单一表示。
 - [x] T-042 layout 词表合并：`layout.item` 与 `layout.node/edge/cluster` 二选一。已删除 `layout.item` op、`LayoutItemType` 与 `layout.item.kind` 开放枚举，并从 layer/端口类型组中移除；schema 变为 97 ops / 94 types / 164 attrs、hash 0x3ef3bdbb，`--check`/ir-schema 通过，drawing-ir 与默认 graphviz 测试全绿。
-- [ ] T-043 DrawIR 后端中立：`draw.path.d` → 类型化路径段；`draw.text` 行/run typed；`draw.connector.arrows` 类型化；`data-pptx-*` 迁出共享 `MetadataAttr`。
+- [~] T-043 DrawIR 后端中立：`draw.path.d` → 类型化路径段；`draw.text` 行/run typed；`draw.connector.arrows` 类型化；当前进度：`data-pptx-*` 已从共享 `MetadataAttr` 迁出为嵌套 `metadata.pptx` dict（schema hash 0x56b0501b，coverage 更新）；`draw.path.d` 类型化路径段、`draw.text` typed lines/runs、`draw.connector.arrows` 类型化仍待做。
 - [ ] T-044 `GeometryAttr` 拆为几何与样式（去掉 fillcolor/style/rankdir）。
 
 ## A-05 统一布局问题表示与引擎契约

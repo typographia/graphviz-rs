@@ -163,7 +163,7 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 | fill solid/gradient/alpha、stroke/dash/cap/join/arrows、shadow/glow/reflection/blur（含 BakeRequired） | `draw.shape/path/connector` 的 `fill/stroke/effect/gradient/pattern` 属性 |
 | image/crop adaptive/no-crop/shape clip/image scale/fit/poster/media | `draw.image`（crop_policy/shape_clip/image_fit/image_scale/effect）+ `draw.media`（audio/video/notes） |
 | table/grid、chart（bar/line/pie/...）、formula（LaTeX/OMML）、sidecar native object | `draw.table/chart/formula` + `pptx.native_object`（data_ref/replace_with_opt_in/fallback_hash/fidelity） |
-| Master/Layout/placeholder/layer/carrier/binding/page-role/metadata（`data-pptx-*`） | `pptx.master/layout/placeholder/slide` + `metadata/layer`（`draw.*` 元素 metadata 保留渲染中立语义） |
+| Master/Layout/placeholder/layer/carrier/binding/page-role/metadata（`metadata.pptx` 嵌套 dict） | `pptx.master/layout/placeholder/slide` + `metadata/layer`（`draw.*` 元素 metadata 保留渲染中立语义） |
 | notes、hyperlink、transition、animation/motion、narration/media、package 结构 flat/structured/baseline/preserve | `pptx.notes/hyperlink/transition/motion/media/deck`（structure_mode）+ `plan.slide.speaker_notes` |
 | 保真度七级（NativeStable/NativeNormalized/Approximate/BakeRequired/SidecarPackage/DirectPreservation/Unsupported） | `FidelityAttr` 结构化值；renderer 能力/保真度契约 |
 | fallback 新鲜度哈希、trace、质量门 | `fallback_hash`（canonical sha256）+ `metadata`（trace/fidelity/quality）；不通过 verifier 的 IR 被拒绝编码 |

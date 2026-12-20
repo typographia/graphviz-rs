@@ -1521,13 +1521,16 @@ fn ppt_master_drawingml_content_is_encodable() {
             .with_attr("layer", vd(&[("role", Attr::str("layout"))]))
             .with_attr(
                 "metadata",
-                vd(&[
-                    ("data-pptx-master", Attr::str("master-default")),
-                    ("data-pptx-layout", Attr::str("content-two-column")),
-                    ("data-pptx-placeholder", Attr::str("title")),
-                    ("data-pptx-carrier", Attr::bool(true)),
-                    ("data-pptx-role", Attr::str("header")),
-                ]),
+                vd(&[(
+                    "pptx",
+                    vd(&[
+                        ("master", Attr::str("master-default")),
+                        ("layout", Attr::str("content-two-column")),
+                        ("placeholder", Attr::str("title")),
+                        ("carrier", Attr::bool(true)),
+                        ("role", Attr::str("header")),
+                    ]),
+                )]),
             )
             .with_attr("fidelity", vd(&[("level", Attr::str("NativeNormalized"))])),
         "draw.shape",
