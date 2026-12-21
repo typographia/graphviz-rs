@@ -168,6 +168,7 @@ fn verify_op(op: &Operation, scope: &Scope, info: &OpInfo) -> Result<(), Vec<Ver
         }
     }
     check_algorithm_options(op, info, &mut errors);
+    check_layout_metadata_blobs(op, &mut errors);
     // regions: only counts required here (single-block regions); region ops
     // are checked by the caller walk.
     let min_regions = info
@@ -198,6 +199,28 @@ fn verify_op(op: &Operation, scope: &Scope, info: &OpInfo) -> Result<(), Vec<Ver
     } else {
         Err(errors)
     }
+}
+
+fn check_layout_metadata_blobs(op: &Operation, errors: &mut Vec<VerifyError>) {
+    if !op.name.starts_with("layout.") {
+        return;
+    }
+    let Some(Attr::Dict(meta)) = op.attrs.get("metadata") else {
+        return;
+    };
+    for key in meta.keys() {
+        if is_engine_private_blob(key) {
+            errors.push(err(&format!(
+                "layout op metadata must not carry engine-private blob '{key}'"
+            )));
+        }
+    }
+}
+
+fn is_engine_private_blob(key: &str) -> bool {
+    matches!(key, "graphviz_layout_state" | "graphviz_attrs_state")
+        || key.contains("blob")
+        || (key.ends_with("_state") && (key.starts_with("graphviz_") || key.starts_with("engine_")))
 }
 
 fn err(message: &str) -> VerifyError {
