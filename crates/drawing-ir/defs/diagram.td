@@ -1,7 +1,7 @@
 // DiagramIR / GraphIR: semantic drawing model produced by frontends.
 // Frontends: DOT/GV, Mermaid, PlantUML, D2, PPTX/DrawingML import, etc.
 
-def DocumentKindAttr : EnumAttr<"diagram.document.kind", ["dot", "d2", "mermaid", "plantuml"], open = 1> {
+def DocumentKindAttr : EnumAttr<"diagram.document.kind", ["dot", "d2", "mermaid", "plantuml", "paperdraw", "textusm", "generic"]> {
   let summary = "source notation of a diagram document (frontend id; open)";
 }
 
@@ -113,7 +113,7 @@ def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry], [IdentifiedOp, Elemen
   let hasVerifier = 1;
 }
 
-def ExtensionKindAttr : EnumAttr<"diagram.extension.kind", ["d2.image", "d2.sql_table", "d2.class", "d2.sequence"], open = 1> {
+def ExtensionKindAttr : EnumAttr<"diagram.extension.kind", ["d2.class", "d2.image", "d2.metadata", "d2.sequence", "d2.sql_table", "mermaid.architecture", "mermaid.block", "mermaid.c4", "mermaid.class", "mermaid.er", "mermaid.flowchart", "mermaid.gantt", "mermaid.gitgraph", "mermaid.info", "mermaid.ishikawa", "mermaid.journey", "mermaid.kanban", "mermaid.mindmap", "mermaid.packet", "mermaid.pie", "mermaid.quadrant", "mermaid.radar", "mermaid.requirement", "mermaid.sankey", "mermaid.sequence", "mermaid.state", "mermaid.timeline", "mermaid.treemap", "mermaid.venn", "mermaid.wardley", "mermaid.xychart", "mermaid.zenuml", "plantuml.activity", "plantuml.archimate", "plantuml.board", "plantuml.bpm", "plantuml.chart", "plantuml.chronology", "plantuml.class", "plantuml.component", "plantuml.creole", "plantuml.def", "plantuml.ditaa", "plantuml.dot", "plantuml.ebnf", "plantuml.erd", "plantuml.files", "plantuml.flow", "plantuml.gantt", "plantuml.git", "plantuml.hcl", "plantuml.jcckit", "plantuml.json", "plantuml.latex", "plantuml.math", "plantuml.metadata", "plantuml.mindmap", "plantuml.nwdiag", "plantuml.object", "plantuml.packet", "plantuml.pie", "plantuml.project", "plantuml.regex", "plantuml.salt", "plantuml.sequence", "plantuml.sequence.divider", "plantuml.state", "plantuml.state.concurrent", "plantuml.timing", "plantuml.usecase", "plantuml.wbs", "plantuml.wire", "plantuml.yaml", "textusm.er", "textusm.freeform", "textusm.kanban", "textusm.mindmap", "textusm.sequence", "textusm.table", "textusm.userstorymap"]> {
   let summary = "frontend-specific extension kind (open)";
 }
 
@@ -137,7 +137,7 @@ def DiagramTextOp : Op<DiagramDialect, "text", [Geometry], [IdentifiedOp]> {
   let hasVerifier = 1;
 }
 
-def ChartKindAttr : EnumAttr<"diagram.chart.chart_kind", ["pie", "xy", "quadrant", "gantt", "timeline", "sankey", "radar", "treemap", "journey", "git", "bar", "Chronology", "Chart", "Pie"], open = 1> {
+def ChartKindAttr : EnumAttr<"diagram.chart.chart_kind", ["pie", "xy", "quadrant", "gantt", "timeline", "sankey", "radar", "treemap", "journey", "git", "bar", "Chronology", "Chart", "Pie", "venn", "ishikawa", "wardley"]> {
   let summary = "chart kind (open)";
 }
 

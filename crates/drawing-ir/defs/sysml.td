@@ -15,7 +15,7 @@ def SysmlPackageOp : Op<SysmlDialect, "package", [Symbol]> {
   let results = (outs SysmlPackageType:$result);
 }
 
-def DefinitionKindAttr : EnumAttr<"sysml.definition.kind", ["part_def", "item_def", "action_def", "port_def", "attribute_def", "package", "requirement"], open = 1> {
+def DefinitionKindAttr : EnumAttr<"sysml.definition.kind", ["part_def", "item_def", "action_def", "port_def", "attribute_def", "package", "requirement"]> {
   let summary = "SysML definition kind (open)";
 }
 
@@ -43,7 +43,7 @@ def SysmlDefinitionOp : Op<SysmlDialect, "definition", [Symbol]> {
   let results = (outs SysmlDefinitionType:$result);
 }
 
-def UsageKindAttr : EnumAttr<"sysml.usage.kind", ["part_usage", "item_usage", "action_usage", "port_usage", "connection", "allocation"], open = 1> {
+def UsageKindAttr : EnumAttr<"sysml.usage.kind", ["part_usage", "item_usage", "action_usage", "port_usage", "connection", "allocation"]> {
   let summary = "SysML usage kind (open)";
 }
 
@@ -70,7 +70,7 @@ def SysmlUsageOp : Op<SysmlDialect, "usage", [Symbol]> {
   let hasVerifier = 1;
 }
 
-def FeatureKindAttr : EnumAttr<"sysml.feature.kind", ["attribute", "reference", "enumeration", "literal"], open = 1> {
+def FeatureKindAttr : EnumAttr<"sysml.feature.kind", ["attribute", "reference", "enumeration", "literal"]> {
   let summary = "SysML feature kind (open)";
 }
 
@@ -105,7 +105,7 @@ def SysmlPortOp : Op<SysmlDialect, "port"> {
   let hasVerifier = 1;
 }
 
-def ConnectionKindAttr : EnumAttr<"sysml.connection.kind", ["connection", "interface", "flow", "allocation"], open = 1> {
+def ConnectionKindAttr : EnumAttr<"sysml.connection.kind", ["connection", "interface", "flow", "allocation"]> {
   let summary = "SysML connection kind (open)";
 }
 
@@ -195,7 +195,7 @@ def SysmlTransitionOp : Op<SysmlDialect, "transition", [Effectful]> {
   let results = (outs SysmlTransitionType:$result);
 }
 
-def ViewKindAttr : EnumAttr<"sysml.view.view_kind", ["BDD", "IBD", "state", "activity", "requirement", "parametric", "sequence", "use_case", "timing"], open = 1> {
+def ViewKindAttr : EnumAttr<"sysml.view.view_kind", ["BDD", "IBD", "state", "activity", "requirement", "parametric", "sequence", "use_case", "timing"]> {
   let summary = "SysML view kind (open)";
 }
 

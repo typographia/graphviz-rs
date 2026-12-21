@@ -38,7 +38,7 @@ def OpmStateOp : Op<OpmDialect, "state", [Symbol]> {
   let hasVerifier = 1;
 }
 
-def OpmLinkKindAttr : EnumAttr<"opm.link.kind", ["agent", "instrument", "event", "consumption", "result", "effect"], open = 1> {
+def OpmLinkKindAttr : EnumAttr<"opm.link.kind", ["agent", "instrument", "event", "consumption", "result", "effect"]> {
   let summary = "OPM transformation link kind (open)";
 }
 

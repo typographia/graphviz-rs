@@ -43,7 +43,7 @@ def PptxLayoutOp : Op<PptxDialect, "layout", [Presentation]> {
   let hasVerifier = 1;
 }
 
-def PlaceholderKindAttr : EnumAttr<"pptx.placeholder.kind", ["title", "body", "subtitle", "ctrTitle", "pic", "obj"], open = 1> {
+def PlaceholderKindAttr : EnumAttr<"pptx.placeholder.kind", ["title", "body", "subtitle", "ctrTitle", "pic", "obj"]> {
   let summary = "slide placeholder kind (open)";
 }
 
@@ -57,7 +57,7 @@ def PptxPlaceholderOp : Op<PptxDialect, "placeholder", [Presentation]> {
   let results = (outs PptxPlaceholderType:$result);
 }
 
-def NativeObjectKindAttr : EnumAttr<"pptx.native_object.kind", ["chart", "table", "formula"], open = 1> {
+def NativeObjectKindAttr : EnumAttr<"pptx.native_object.kind", ["chart", "table", "formula"]> {
   let summary = "kind of object preserved as native DrawingML (open)";
 }
 

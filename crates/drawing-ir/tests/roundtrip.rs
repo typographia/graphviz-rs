@@ -470,8 +470,10 @@ fn enum_attrs_reject_undeclared_values() {
             .with_result(0, Type::new("pipeline.artifact"))
     };
     verify_module(&Module::new(vec![package("pptx")])).expect("declared package kind");
-    verify_module(&Module::new(vec![package("docx")]))
-        .expect("open enum accepts values beyond the documented ones");
+    rejected(
+        &Module::new(vec![package("docx")]),
+        "attribute 'package_kind' value 'docx' is not a declared package_kind",
+    );
 }
 
 /// An open struct still type-checks the keys it declares while accepting
@@ -519,12 +521,18 @@ fn open_structs_type_known_keys_and_per_op_kinds_are_enums() {
         "attribute 'kind' expects opm.thing.kind (string enum), got Int(1)",
     );
 
-    let usage = Operation::new("sysml.usage")
-        .with_attr("id", Attr::str("u"))
-        .with_attr("name", Attr::str("u"))
-        .with_attr("kind", Attr::str("front-end-specific"))
-        .with_result(0, Type::new("sysml.usage"));
-    verify_module(&Module::new(vec![usage])).expect("open per-op enum");
+    let usage = |kind: &str| {
+        Operation::new("sysml.usage")
+            .with_attr("id", Attr::str("u"))
+            .with_attr("name", Attr::str("u"))
+            .with_attr("kind", Attr::str(kind))
+            .with_result(0, Type::new("sysml.usage"))
+    };
+    verify_module(&Module::new(vec![usage("part_usage")])).expect("declared sysml usage kind");
+    rejected(
+        &Module::new(vec![usage("front-end-specific")]),
+        "attribute 'kind' value 'front-end-specific' is not a declared sysml.usage.kind",
+    );
 
     // A closed record rejects a misspelled key; a required key must be present.
     let crop = |policy: Option<&str>| {
@@ -636,6 +644,7 @@ fn verifier_declarations_are_consistent_and_every_attr_is_classified() {
         "opm_state_marker",
         "packet",
         "path_data",
+        "penrose_labels",
         "penrose_selector",
         "pipeline_stage",
         "qualified_name",
@@ -850,8 +859,10 @@ fn algorithm_enum_option_kinds_are_validated() {
     };
     verify_module(&Module::new(vec![layered_direction("LR")]))
         .expect("documented layout direction");
-    verify_module(&Module::new(vec![layered_direction("diagonal")]))
-        .expect("open enum accepts extra value");
+    rejected(
+        &Module::new(vec![layered_direction("diagonal")]),
+        "algorithm 'layered' option 'direction' value 'diagonal' is not a declared layout_direction",
+    );
 
     // Closed dagre option vocabulary and wrong value type.
     let dagre = |name: &'static str, value: Attr| {

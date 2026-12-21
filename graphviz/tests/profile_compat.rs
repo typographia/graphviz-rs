@@ -444,11 +444,11 @@ fn typed_engine_option_families_are_declared() {
     );
     assert_eq!(kind_of("d2.ports", "direction"), "layout_direction");
     for (kind, expected) in [
-        ("layout_direction", true),
-        ("dagre_rankalign", true),
-        ("elk_direction", true),
-        ("elk_edge_routing", true),
-        ("elk_port_constraints", true),
+        ("layout_direction", false),
+        ("dagre_rankalign", false),
+        ("elk_direction", false),
+        ("elk_edge_routing", false),
+        ("elk_port_constraints", false),
         ("port_constraints", false),
         ("edge_routing", false),
         ("dagre_ranker", false),

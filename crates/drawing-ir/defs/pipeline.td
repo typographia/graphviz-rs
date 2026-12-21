@@ -29,7 +29,7 @@ def PipelineStageOp : Op<PipelineDialect, "stage", [Terminator]> {
   let results = (outs PipelineStageType:$result);
 }
 
-def ArtifactKindAttr : EnumAttr<"pipeline.artifact.artifact_kind", ["parse", "normalize", "lower", "layout", "layerize", "materialize", "render", "package"], open = 1> {
+def ArtifactKindAttr : EnumAttr<"pipeline.artifact.artifact_kind", ["parse", "normalize", "lower", "layout", "layerize", "materialize", "render", "package"]> {
   let summary = "producing pipeline stage (open)";
 }
 

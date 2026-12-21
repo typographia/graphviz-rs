@@ -57,7 +57,7 @@ fn node(b: &mut B, kind: &str, extra: (&str, Attr)) -> u32 {
     b.emit(
         Operation::new("diagram.node")
             .with_attr("id", Attr::str(kind))
-            .with_attr("element_kind", Attr::str(kind))
+            .with_attr("element_kind", Attr::str("task"))
             .with_attr(extra.0, extra.1),
         "diagram.node",
     )
@@ -99,7 +99,7 @@ fn graph_case(kind: &str, extra: (&str, Attr)) -> Module {
             .with_attr("parent_id", Attr::str("cluster"))
             .with_attr("id", Attr::str("a"))
             .with_attr("label", Attr::str("A"))
-            .with_attr("element_kind", Attr::str(kind))
+            .with_attr("element_kind", Attr::str("task"))
             .with_attr(extra.0, extra.1)
             .with_attr(
                 "body",
@@ -129,6 +129,21 @@ fn graph_case(kind: &str, extra: (&str, Attr)) -> Module {
         "diagram.edge",
     );
     b.module()
+}
+
+fn chart_kind_for(kind: &str) -> &str {
+    match kind {
+        "Gantt" => "gantt",
+        "Pie" => "pie",
+        "XYChart" => "xy",
+        "Journey" => "journey",
+        "Timeline" => "timeline",
+        "Quadrant" => "quadrant",
+        "Sankey" => "sankey",
+        "Radar" => "radar",
+        "Treemap" => "treemap",
+        other => other,
+    }
 }
 
 fn chart_attr(kind: &str) -> Attr {
@@ -576,7 +591,7 @@ fn mermaid_all_23_kinds_are_encodable() {
                 b.emit(
                     Operation::new("diagram.chart")
                         .with_attr("id", Attr::str(kind))
-                        .with_attr("chart_kind", Attr::str(kind))
+                        .with_attr("chart_kind", Attr::str(chart_kind_for(kind)))
                         .with_attr("title", Attr::str(kind))
                         .with_attr("chart", chart_attr(kind))
                         .with_attr(
@@ -811,7 +826,7 @@ fn plantuml_all_supported_kinds_are_encodable() {
                 b.emit(
                     Operation::new("diagram.chart")
                         .with_attr("id", Attr::str(kind))
-                        .with_attr("chart_kind", Attr::str(kind))
+                        .with_attr("chart_kind", Attr::str(chart_kind_for(kind)))
                         .with_attr("chart", chart_attr(kind)),
                     "diagram.chart",
                 );

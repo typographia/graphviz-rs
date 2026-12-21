@@ -12,7 +12,7 @@ def PenroseSubstanceOp : Op<PenroseDomainDialect, "substance", [Pure, Symbol]> {
                        (ins Optional<PenroseDomainType>:$domain),
                        arg_id.args,
                        (ins PenroseSubstanceProgramAttr:$program,
-                            OptionalAttr<PenroseLabelAttr>:$labels),
+                            OptionalAttr<PenroseLabelsAttr>:$labels),
                        arg_provenance.args);
   let results = (outs PenroseSubstanceType:$result);
 }
