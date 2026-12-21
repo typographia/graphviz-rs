@@ -6,7 +6,7 @@ def F64Attr : Attr<"f64"> { let summary = "IEEE-754 binary64"; }
 def UnitAttr : Attr<"unit"> { let summary = "unit marker"; }
 
 // Structured drawing/PPT attributes.
-def GeometryAttr : StructAttr<"geometry", [(key "fillcolor", "str", 0), (key "height", "f64", 0), (key "preset", "str", 0), (key "rankdir", "str", 0), (key "record_rects", "list", 0), (key "rects", "list", 0), (key "shape", "str", 0), (key "style", "str", 0), (key "width", "f64", 0), (key "x", "f64", 0), (key "y", "f64", 0)], open = 1> { let summary = "node/item geometry (bbox, shape, record rects, polygon)"; }
+def GeometryAttr : StructAttr<"geometry", [(key "height", "f64", 0), (key "preset", "str", 0), (key "record_rects", "list", 0), (key "rects", "list", 0), (key "shape", "str", 0), (key "width", "f64", 0), (key "x", "f64", 0), (key "y", "f64", 0)], open = 1> { let summary = "node/item geometry (bbox, shape, record rects, polygon)"; }
 def PointAttr : StructAttr<"point", [(key "x", "f64", 1), (key "y", "f64", 1)]> { let summary = "2D point (x,y) in logical units"; }
 def SizeAttr : StructAttr<"size", [(key "width", "f64", 1), (key "height", "f64", 1)]> { let summary = "width/height in logical units"; }
 def BoxAttr : StructAttr<"box", [(key "x", "f64", 1), (key "y", "f64", 1), (key "w", "f64", 1), (key "h", "f64", 1)]> { let summary = "axis-aligned bounding box (x, y, w, h)"; }

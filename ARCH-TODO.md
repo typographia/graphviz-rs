@@ -99,7 +99,7 @@
 
 - [~] **A-04** 去方言泄漏与接口化：前端专属语义成为各自方言的 op，与 `diagram.*` 同处一个 module（I11：所有 IR 过所有 pass）；`diagram.node` 瘦身，通用 `diagram.extension`（字符串 kind + 开放 payload）退役；`id` 作为唯一 Symbol、edge 端点单一表示、layout 词表合并、DrawIR 后端中立（类型化路径段/文本行 run/箭头）、`GeometryAttr` 拆分、`data-pptx-*` 迁出共享 schema — 规模 M
   - 问题：P8、P5（id 唯一性）。
-  - 验收：verifier 拒绝同作用域重复 `id`；`diagram.node` 无 Mermaid/PlantUML 专属属性；`diagram.extension` 退役；`draw.*` 无 SVG 专有字符串；每个 pass 都遍历 module 中的全部 op，对不认识的 op 原样保留（有性质测试）；coverage 测试与 `docs/IR-COVERAGE.md` 同步；进展：T-042 layout 词表合并已完成（删除 layout.item）；T-032 已去掉 DOT 每 op 零信息 provenance（其余属性 typed 待做）、T-040 方言属性迁出、T-041 身份分析（ScopeSymbols）已落地（唯一性规则/端点单一表示待做）、T-043 已迁出 data-pptx（路径/文本/箭头类型化待做）、T-044 GeometryAttr 拆分仍待做。
+  - 验收：verifier 拒绝同作用域重复 `id`；`diagram.node` 无 Mermaid/PlantUML 专属属性；`diagram.extension` 退役；`draw.*` 无 SVG 专有字符串；每个 pass 都遍历 module 中的全部 op，对不认识的 op 原样保留（有性质测试）；coverage 测试与 `docs/IR-COVERAGE.md` 同步；进展：T-042 layout 词表合并已完成（删除 layout.item）；T-032 已去掉 DOT 每 op 零信息 provenance（其余属性 typed 待做）、T-040 方言属性迁出、T-041 身份分析（ScopeSymbols）已落地（唯一性规则/端点单一表示待做）、T-043 已迁出 data-pptx（路径/文本/箭头类型化待做）、T-044 GeometryAttr 拆分已完成（样式迁到 layout.node.style / draw.shape.fill）。
   - 依赖：A-02（可与 A-03 并行）。
 
 ## A-05 统一布局问题表示与引擎契约

@@ -1152,11 +1152,31 @@ fn build_layout_module(
         geometry.insert("width".to_string(), ir_float(width));
         geometry.insert("height".to_string(), ir_float(height));
         geometry.insert("shape".to_string(), Attr::str(shape.clone()));
-        if let Some(fillcolor) = node.attrs.get("fillcolor") {
-            geometry.insert("fillcolor".to_string(), Attr::str(fillcolor));
+        let mut style_map = BTreeMap::new();
+        if let Some(fillcolor) = node
+            .attrs
+            .get("fillcolor")
+            .or_else(|| node.attrs.get("bgcolor"))
+        {
+            style_map.insert("fill".to_string(), Attr::str(fillcolor));
         }
-        if let Some(style) = node.attrs.get("style") {
-            geometry.insert("style".to_string(), Attr::str(style));
+        if let Some(color) = node
+            .attrs
+            .get("color")
+            .or_else(|| node.attrs.get("pencolor"))
+        {
+            style_map.insert("stroke".to_string(), Attr::str(color));
+        }
+        if let Some(font) = node.attrs.get("fontname") {
+            style_map.insert("font".to_string(), Attr::str(font));
+        }
+        if let Some(opacity) = node
+            .attrs
+            .get("opacity")
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+        {
+            style_map.insert("opacity".to_string(), Attr::float(opacity));
         }
         if let Some(rects) = graph.layout.record_rects.get(id).and_then(|r| r.as_ref()) {
             geometry.insert(
@@ -1200,6 +1220,9 @@ fn build_layout_module(
             .with_attr("shape", Attr::str(shape))
             .with_attr("geometry", Attr::Dict(geometry))
             .with_attr("metadata", Attr::Dict(metadata));
+        if !style_map.is_empty() {
+            op = op.with_attr("style", Attr::Dict(style_map));
+        }
         if let Some(pos) = graph.layout.node_xlabel_pos.get(id).copied().flatten() {
             op = op.with_attr("xlabel_pos", point_attr(pos));
         }
@@ -1565,12 +1588,6 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
             geometry.insert("width".to_string(), ir_float(width));
             geometry.insert("height".to_string(), ir_float(height));
             geometry.insert("shape".to_string(), Attr::str(draw_shape));
-            if let Some(color) = fillcolor {
-                geometry.insert("fillcolor".to_string(), Attr::str(color));
-            }
-            if let Some(style) = style {
-                geometry.insert("style".to_string(), Attr::str(style));
-            }
             let mut meta = BTreeMap::new();
             meta.insert("semantic_role".to_string(), Attr::str("node"));
             meta.insert("element_id".to_string(), Attr::str(diagram_id.clone()));

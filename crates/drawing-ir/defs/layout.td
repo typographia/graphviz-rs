@@ -23,7 +23,8 @@ def LayoutNodeOp : Op<LayoutDialect, "node", [Geometry], [IdentifiedOp, ElementO
                             OptionalAttr<GeometryAttr>:$geometry,
                             OptionalAttr<BoxAttr>:$bbox,
                             OptionalAttr<PointAttr>:$xlabel_pos,
-                            OptionalAttr<StrAttr>:$shape),
+                            OptionalAttr<StrAttr>:$shape,
+                            OptionalAttr<StyleAttr>:$style),
                        arg_metadata.args);
   let results = (outs LayoutNodeType:$result);
 }
