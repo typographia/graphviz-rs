@@ -125,7 +125,7 @@ def StateMachineAttr : StructAttr<"state_machine", [(key "final", "str", 0), (ke
 
 def OpmAttributesAttr : Attr<"opm_attributes"> { let summary = "OPM essence/affiliation/perseverance/valueType/statesOpen/duration"; }
 def OpmStateMarkerAttr : Attr<"opm_state_marker"> { let summary = "OPM state markers (initial/final/default/successive/partial)"; }
-def OpmLinkModifiersAttr : StructAttr<"opm_link_modifiers", [(key "probability", "str", 0)], open = 1> { let summary = "OPM link modifiers (card/label/blabel/prob/where/path/cond/evt/not/bi/logic/duration)"; }
+def OpmLinkModifiersAttr : StructAttr<"opm_link_modifiers", [(key "condition", "str", 0), (key "probability", "str", 0)]> { let summary = "OPM link modifiers (card/label/blabel/prob/where/path/cond/evt/not/bi/logic/duration)"; }
 def OpmDurationAttr : StructAttr<"opm_duration", [(key "max", "f64", 0), (key "min", "f64", 0), (key "nominal", "f64", 0), (key "unit", "str", 0)]> { let summary = "OPM duration bounds min/nominal/max/unit"; }
 def OpmZoomAttr : StructAttr<"opm_zoom", [(key "in_zoom", "str", 0), (key "unfold", "str", 0)]> { let summary = "OPM OPD zoom/unfold/fold/visible configuration"; }
 def OpmSentenceAttr : Attr<"opm_sentence"> { let summary = "OPM OPL sentence projection"; }
@@ -133,12 +133,12 @@ def OpmSentenceAttr : Attr<"opm_sentence"> { let summary = "OPM OPL sentence pro
 // Penrose attributes.
 def PenroseDomainProgramAttr : StructAttr<"penrose_domain_program", [(key "functions", "list", 0), (key "predicates", "list", 0), (key "types", "list", 0)]> { let summary = "Penrose domain DSL: types/predicates/functions"; }
 def PenroseSubstanceProgramAttr : StructAttr<"penrose_substance_program", [(key "autolabel", "str", 0), (key "declarations", "list", 0), (key "predicates", "list", 0)]> { let summary = "Penrose substance DSL: declarations/predicates/autolabel"; }
-def PenroseStyleProgramAttr : StructAttr<"penrose_style_program", [(key "canvas", "dict", 0), (key "selectors", "list", 0), (key "shape_kinds", "list", 0)], open = 1> { let summary = "Penrose style DSL: canvas/forall/where/shape assignments"; }
+def PenroseStyleProgramAttr : StructAttr<"penrose_style_program", [(key "assignments", "list", 0), (key "canvas", "dict", 0), (key "namespace_assignments", "dict", 0), (key "namespaces", "list", 0), (key "raw", "str", 0), (key "selectors", "list", 0), (key "shape_kinds", "list", 0), (key "unsupported", "list", 0), (key "warnings", "list", 0)]> { let summary = "Penrose style DSL: canvas/forall/where/shape assignments"; }
 def PenroseSelectorAttr : Attr<"penrose_selector"> { let summary = "Penrose style selector forall/where clause"; }
-def PenroseBlockAttr : StructAttr<"penrose_block", [(key "ensure", "list", 0), (key "layer", "str", 0)], open = 1> { let summary = "Penrose style block: shape assignments/constraints/objectives/layering"; }
+def PenroseBlockAttr : StructAttr<"penrose_block", [(key "assignments", "list", 0), (key "encourage", "list", 0), (key "ensure", "list", 0), (key "layer", "str", 0), (key "layers", "list", 0), (key "path_assignments", "list", 0), (key "shape_assignments", "list", 0), (key "unsupported", "list", 0), (key "warnings", "list", 0)]> { let summary = "Penrose style block: shape assignments/constraints/objectives/layering"; }
 def PenroseOptimizationAttr : StructAttr<"penrose_optimization", [(key "constraints", "list", 0), (key "method", "str", 0), (key "objectives", "list", 0)]> { let summary = "Penrose ensure/encourage objective and optimizer state"; }
 def PenroseVariationAttr : StructAttr<"penrose_variation", [(key "name", "str", 0), (key "seed", "i64", 0)]> { let summary = "Penrose deterministic variation seed/name"; }
-def PenroseShapeAttr : StructAttr<"penrose_shape", [(key "center", "list", 0), (key "kind", "str", 0), (key "r", "f64", 0)], open = 1> { let summary = "Penrose rendered shape properties (circle/rectangle/path/equation/group/image)"; }
+def PenroseShapeAttr : StructAttr<"penrose_shape", [(key "center", "list", 0), (key "kind", "str", 0), (key "r", "f64", 0)]> { let summary = "Penrose rendered shape properties (circle/rectangle/path/equation/group/image)"; }
 def PenroseLabelAttr : StructAttr<"penrose_label", [(key "A", "str", 0), (key "B", "str", 0), (key "fontSize", "str", 0), (key "kind", "str", 0), (key "string", "str", 0)], open = 1> { let summary = "Penrose equation/text label and LaTeX/MathJax metadata"; }
 
 // PaperDraw attributes.
@@ -163,7 +163,7 @@ def BytesAttr : Attr<"bytes"> { let summary = "raw bytes payload (non-UTF-8 text
 
 // Layer management attributes.
 def LayerStackAttr : StructAttr<"layer_stack", [(key "order", "str", 1), (key "default_visibility", "str", 0)]> { let summary = "layer stack order (comma-separated bottom-to-top) and default visibility"; }
-def LayerGroupAttr : StructAttr<"layer_group", [(key "expanded", "bool", 0)], open = 1> { let summary = "layer group tree metadata"; }
+def LayerGroupAttr : StructAttr<"layer_group", [(key "expanded", "bool", 0), (key "label", "str", 0)]> { let summary = "layer group tree metadata"; }
 def LayerItemAttr : StructAttr<"layer_item", [(key "element", "str", 1), (key "kind", "str", 1)]> { let summary = "layer item binding to a DrawIR/diagram element (element id and op kind)"; }
 def LayerRefAttr : StructAttr<"layer_ref", [(key "target", "str", 1), (key "instance", "str", 0)]> { let summary = "shared layer reference: target layer id and instance id"; }
 def BlendAttr : StructAttr<"blend", [(key "mode", "str", 1), (key "opacity", "f64", 0)]> { let summary = "blend mode and opacity"; }
