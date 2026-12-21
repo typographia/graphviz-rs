@@ -156,8 +156,6 @@ fn non_svg_formats_read_ir_storage() {
 }
 
 #[test]
-#[ignore = "T-003: render_svg_through_ir reconstructs a Graph from verified \
-            IR artifacts; zero-copy rendering waits for the T-014 Graph façade"]
 fn svg_render_does_not_construct_a_second_graph() {
     let mut graph = laid_out();
     ir_path::reset();
