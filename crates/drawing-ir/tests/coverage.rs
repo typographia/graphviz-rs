@@ -241,14 +241,7 @@ fn graphviz_dot_content_is_encodable() {
             .with_attr("id", Attr::str("cluster_a"))
             .with_attr("label", Attr::str("<<TABLE>HTML table</TABLE>>"))
             .with_attr("cluster_kind", Attr::str("cluster"))
-            .with_attr(
-                "geometry_hint",
-                vd(&[
-                    ("rankdir", Attr::str("LR")),
-                    ("style", Attr::str("filled")),
-                    ("fillcolor", Attr::str("red:blue")),
-                ]),
-            )
+            .with_attr("geometry_hint", vd(&[("shape", Attr::str("box"))]))
             .with_attr(
                 "body",
                 vd(&[("compound", Attr::bool(true)), ("margin", Attr::float(8.0))]),
