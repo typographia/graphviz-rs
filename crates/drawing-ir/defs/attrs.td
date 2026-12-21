@@ -25,9 +25,9 @@ def StyleAttr : StructAttr<"style", [(key "fill", "str", 0), (key "font", "str",
 def MetadataAttr : StructAttr<"metadata", [(key "URL", "str", 0), (key "bbox", "dict", 0), (key "diagram_type", "str", 0), (key "fidelity", "str", 0), (key "headlabel", "str", 0), (key "native_data_ref", "str", 0), (key "pptx", "dict", 0), (key "page_role", "str", 0), (key "pts", "list", 0), (key "semantic_role", "str", 0), (key "taillabel", "str", 0), (key "text_policy", "str", 0), (key "tooltip", "str", 0), (key "variation", "str", 0), (key "xlabel", "str", 0)], open = 1> { let summary = "rendering-neutral semantic metadata; PPTX-specific hints live in the nested pptx dict"; }
 def ProvenanceAttr : StructAttr<"provenance", [(key "file", "str", 0), (key "line", "i64", 0), (key "col", "i64", 0), (key "frontend", "str", 0), (key "input", "str", 0), (key "command", "str", 0), (key "tool", "str", 0)], open = 1> { let summary = "where a value came from: source file/line/col and frontend id for parsed content; input artifact, command and tool version for pipeline stages (open: dialects may add keys)"; }
 def BindingAttr : StructAttr<"binding", [(key "kind", "str", 0), (key "required", "bool", 0), (key "target", "str", 0)]> { let summary = "PlanIR binding kind/target/required"; }
-def RelationshipsAttr : StructAttr<"relationships", [(key "order", "str", 0), (key "parent", "str", 0), (key "satisfy", "str", 0), (key "verify", "str", 0)], open = 1> { let summary = "semantic relationships: order/link/parent/membership/contrast/overlap"; }
-def ThemeAttr : StructAttr<"theme", [(key "colors", "str", 0), (key "roles", "str", 0)], open = 1> { let summary = "theme color roles + typography/spacing anchors"; }
-def TypographyAttr : StructAttr<"typography", [(key "body", "str", 0), (key "roles", "str", 0), (key "title", "str", 0)], open = 1> { let summary = "font stack + size hierarchy anchors"; }
+def RelationshipsAttr : StructAttr<"relationships", [(key "order", "str", 0), (key "parent", "str", 0), (key "satisfy", "str", 0), (key "verify", "str", 0)]> { let summary = "semantic relationships: order/link/parent/membership/contrast/overlap"; }
+def ThemeAttr : StructAttr<"theme", [(key "colors", "str", 0), (key "roles", "str", 0)]> { let summary = "theme color roles + typography/spacing anchors"; }
+def TypographyAttr : StructAttr<"typography", [(key "body", "str", 0), (key "roles", "str", 0), (key "title", "str", 0)]> { let summary = "font stack + size hierarchy anchors"; }
 def CropPolicyAttr : StructAttr<"crop_policy", [(key "policy", "str", 1)]> { let summary = "adaptive | no-crop"; }
 def FidelityLevelAttr : EnumAttr<"fidelity_level", ["NativeStable", "NativeNormalized", "Approximate", "BakeRequired", "SidecarPackage", "DirectPreservation", "Unsupported"]> { let summary = "ppt-master fidelity vocabulary (closed)"; }
 def FidelityAttr : StructAttr<"fidelity", [(key "level", "fidelity_level", 1)]> { let summary = "render fidelity of an element; level is a closed fidelity_level"; }
@@ -117,11 +117,11 @@ def MultiplicityAttr : StructAttr<"multiplicity", [(key "lower", "i64", 0), (key
 def ExpressionAttr : StructAttr<"expression", [(key "kind", "str", 0), (key "source", "str", 0), (key "unit", "str", 0)]> { let summary = "expression/calculation/constraint source and evaluation metadata"; }
 def VisibilityAttr : EnumAttr<"visibility", ["public", "protected", "private", "package"]> { let summary = "public/protected/private/package visibility"; }
 def DirectionAttr : EnumAttr<"direction", ["in", "out", "inout"]> { let summary = "in/out/inout direction for ports/flows"; }
-def UnitMeasureAttr : StructAttr<"unit_measure", [(key "unit", "str", 0)], open = 1> { let summary = "measurement unit and unit dimension"; }
+def UnitMeasureAttr : StructAttr<"unit_measure", [(key "dimension", "str", 0), (key "unit", "str", 0)]> { let summary = "measurement unit and unit dimension"; }
 def RangeAttr : StructAttr<"range", [(key "expr", "str", 0), (key "lower", "str", 0), (key "unit", "str", 0), (key "upper", "str", 0)]> { let summary = "value/quantity range and oneOf/productOverParts expression metadata"; }
-def ViewAttr : StructAttr<"view", [(key "filters", "list", 0), (key "kind", "str", 0)], open = 1> { let summary = "SysML view/diagram kind (BDD/IBD/state/activity/requirement/parametric/sequence/use_case/timing) and projection rules"; }
-def ConnectionAttr : StructAttr<"connection", [(key "flow", "str", 0), (key "kind", "str", 0)], open = 1> { let summary = "connection/interface/flow/allocation endpoints, ports and payload"; }
-def StateMachineAttr : StructAttr<"state_machine", [(key "final", "str", 0), (key "initial", "str", 0), (key "owner", "str", 0)], open = 1> { let summary = "state machine/transition entry/do/exit/trigger/guard/effect"; }
+def ViewAttr : StructAttr<"view", [(key "filters", "list", 0), (key "kind", "str", 0)]> { let summary = "SysML view/diagram kind (BDD/IBD/state/activity/requirement/parametric/sequence/use_case/timing) and projection rules"; }
+def ConnectionAttr : StructAttr<"connection", [(key "flow", "str", 0), (key "kind", "str", 0)]> { let summary = "connection/interface/flow/allocation endpoints, ports and payload"; }
+def StateMachineAttr : StructAttr<"state_machine", [(key "final", "str", 0), (key "initial", "str", 0), (key "owner", "str", 0)]> { let summary = "state machine/transition entry/do/exit/trigger/guard/effect"; }
 
 def OpmAttributesAttr : Attr<"opm_attributes"> { let summary = "OPM essence/affiliation/perseverance/valueType/statesOpen/duration"; }
 def OpmStateMarkerAttr : Attr<"opm_state_marker"> { let summary = "OPM state markers (initial/final/default/successive/partial)"; }
