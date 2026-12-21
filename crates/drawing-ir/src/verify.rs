@@ -35,7 +35,7 @@ pub fn verify_module(module: &Module) -> Result<(), Vec<VerifyError>> {
 
 /// Values visible in a block: their type and, when the defining op has an
 /// `id` attr, that id (used to cross-check id references against operands).
-type Scope = BTreeMap<ValueId, (Type, Option<String>)>;
+pub(crate) type Scope = BTreeMap<ValueId, (Type, Option<String>)>;
 
 fn verify_block(
     ops: &[Operation],
@@ -49,15 +49,8 @@ fn verify_block(
     // cloning the whole scope for every nested region.
     let mut introduced: Vec<ValueId> = Vec::new();
     for op in ops {
-        if let Some(info) = schema_gen::lookup(&op.name) {
-            if let Err(mut errs) = verify_op(op, scope, info) {
-                for e in &mut errs {
-                    if e.op.is_empty() {
-                        e.op = op.name.clone();
-                    }
-                }
-                errors.append(&mut errs);
-            }
+        if let Some((info, verifier)) = schema_gen::op_schema(&op.name) {
+            verifier(op, scope, errors);
             let mut errs = Vec::new();
             verify_op_hooks(op, info, scope, &mut errs);
             errors.append(&mut errs);
@@ -94,7 +87,29 @@ fn verify_block(
     }
 }
 
-fn verify_op(op: &Operation, scope: &Scope, info: &OpInfo) -> Result<(), Vec<VerifyError>> {
+pub(crate) fn verify_op_with_schema(
+    op: &Operation,
+    scope: &Scope,
+    info: &'static OpInfo,
+    storage: &'static [schema_gen::AttrInfo],
+    errors: &mut Vec<VerifyError>,
+) {
+    if let Err(mut errs) = verify_op(op, scope, info, Some(storage)) {
+        for e in &mut errs {
+            if e.op.is_empty() {
+                e.op = op.name.clone();
+            }
+        }
+        errors.append(&mut errs);
+    }
+}
+
+fn verify_op(
+    op: &Operation,
+    scope: &Scope,
+    info: &OpInfo,
+    storage: Option<&'static [schema_gen::AttrInfo]>,
+) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
     // operand ids + types
     if op.operands.len() != op.operand_types.len() {
@@ -135,7 +150,6 @@ fn verify_op(op: &Operation, scope: &Scope, info: &OpInfo) -> Result<(), Vec<Ver
     // Attributes: required present, no unknown unless discardable.  The
     // generated storage columns are the closed key/kind table; info.attrs is
     // kept as a fallback for legacy schemas without a generated storage row.
-    let storage = schema_gen::op_storage(&op.name);
     if let Some(columns) = storage {
         for column in columns {
             if !column.optional && !op.attrs.contains_key(column.name) {

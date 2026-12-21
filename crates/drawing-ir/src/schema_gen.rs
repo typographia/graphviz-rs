@@ -3962,6 +3962,505 @@ pub fn lookup(name: &str) -> Option<&'static OpInfo> {
 }
 
 #[rustfmt::skip]
+pub type OpVerifier = fn(&crate::model::Operation, &crate::verify::Scope, &mut Vec<crate::verify::VerifyError>);
+#[rustfmt::skip]
+fn verify_op_0(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[0], OP_DIAGRAM_BOARD_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_1(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[1], OP_DIAGRAM_CHART_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_2(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[2], OP_DIAGRAM_CLUSTER_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_3(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[3], OP_DIAGRAM_DOCUMENT_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_4(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[4], OP_DIAGRAM_EDGE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_5(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[5], OP_DIAGRAM_EXTENSION_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_6(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[6], OP_DIAGRAM_FORMULA_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_7(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[7], OP_DIAGRAM_NODE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_8(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[8], OP_DIAGRAM_PAGE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_9(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[9], OP_DIAGRAM_TABLE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_10(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[10], OP_DIAGRAM_TEXT_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_11(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[11], OP_DIAGRAM_UI_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_12(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[12], OP_DRAW_CHART_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_13(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[13], OP_DRAW_CONNECTOR_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_14(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[14], OP_DRAW_FORMULA_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_15(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[15], OP_DRAW_GROUP_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_16(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[16], OP_DRAW_IMAGE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_17(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[17], OP_DRAW_MEDIA_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_18(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[18], OP_DRAW_METADATA_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_19(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[19], OP_DRAW_PAGE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_20(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[20], OP_DRAW_PATH_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_21(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[21], OP_DRAW_SCENE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_22(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[22], OP_DRAW_SHAPE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_23(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[23], OP_DRAW_TABLE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_24(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[24], OP_DRAW_TEXT_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_25(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[25], OP_LAYER_GROUP_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_26(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[26], OP_LAYER_ITEM_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_27(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[27], OP_LAYER_ORDER_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_28(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[28], OP_LAYER_REF_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_29(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[29], OP_LAYER_STACK_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_30(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[30], OP_LAYOUT_CLUSTER_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_31(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[31], OP_LAYOUT_DIAGNOSTIC_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_32(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[32], OP_LAYOUT_EDGE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_33(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[33], OP_LAYOUT_GRAPH_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_34(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[34], OP_LAYOUT_NODE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_35(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[35], OP_LAYOUT_PAGE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_36(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[36], OP_OPM_LINK_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_37(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[37], OP_OPM_OPD_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_38(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[38], OP_OPM_OPL_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_39(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[39], OP_OPM_STATE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_40(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[40], OP_OPM_THING_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_41(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[41], OP_PAPERDRAW_ARTIST_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_42(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[42], OP_PAPERDRAW_FIGURE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_43(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[43], OP_PAPERDRAW_INSTALL_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_44(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[44], OP_PAPERDRAW_LATEX_SOURCE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_45(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[45], OP_PAPERDRAW_PLAN_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_46(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[46], OP_PAPERDRAW_PREFERENCE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_47(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[47], OP_PAPERDRAW_PROOFREAD_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_48(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[48], OP_PAPERDRAW_REFERENCE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_49(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[49], OP_PAPERDRAW_TABLE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_50(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[50], OP_PENROSE_DOMAIN_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_51(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[51], OP_PENROSE_LABEL_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_52(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[52], OP_PENROSE_OPTIMIZE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_53(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[53], OP_PENROSE_RENDER_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_54(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[54], OP_PENROSE_SHAPE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_55(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[55], OP_PENROSE_STYLE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_56(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[56], OP_PENROSE_STYLE_RULE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_57(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[57], OP_PENROSE_SUBSTANCE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_58(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[58], OP_PIPELINE_ARTIFACT_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_59(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[59], OP_PIPELINE_DOCUMENT_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_60(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[60], OP_PIPELINE_LAYERIZE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_61(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[61], OP_PIPELINE_LAYOUT_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_62(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[62], OP_PIPELINE_LOWER_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_63(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[63], OP_PIPELINE_MATERIALIZE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_64(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[64], OP_PIPELINE_NORMALIZE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_65(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[65], OP_PIPELINE_PACKAGE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_66(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[66], OP_PIPELINE_RENDER_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_67(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[67], OP_PIPELINE_STAGE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_68(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[68], OP_PLAN_BINDING_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_69(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[69], OP_PLAN_DECK_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_70(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[70], OP_PLAN_RESOURCE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_71(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[71], OP_PLAN_SLIDE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_72(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[72], OP_PLAN_THEME_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_73(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[73], OP_PPTX_DECK_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_74(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[74], OP_PPTX_HYPERLINK_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_75(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[75], OP_PPTX_LAYOUT_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_76(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[76], OP_PPTX_MASTER_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_77(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[77], OP_PPTX_MEDIA_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_78(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[78], OP_PPTX_MOTION_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_79(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[79], OP_PPTX_NATIVE_OBJECT_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_80(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[80], OP_PPTX_NOTES_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_81(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[81], OP_PPTX_PLACEHOLDER_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_82(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[82], OP_PPTX_SLIDE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_83(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[83], OP_PPTX_THEME_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_84(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[84], OP_PPTX_TRANSITION_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_85(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[85], OP_SYSML_CALCULATION_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_86(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[86], OP_SYSML_CONNECTION_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_87(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[87], OP_SYSML_CONSTRAINT_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_88(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[88], OP_SYSML_DEFINITION_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_89(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[89], OP_SYSML_FEATURE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_90(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[90], OP_SYSML_PACKAGE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_91(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[91], OP_SYSML_PORT_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_92(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[92], OP_SYSML_REQUIREMENT_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_93(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[93], OP_SYSML_STATE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_94(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[94], OP_SYSML_TRANSITION_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_95(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[95], OP_SYSML_USAGE_ATTRS, errors);
+}
+#[rustfmt::skip]
+fn verify_op_96(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {
+    crate::verify::verify_op_with_schema(op, scope, &OPS[96], OP_SYSML_VIEW_ATTRS, errors);
+}
+
+#[rustfmt::skip]
+pub static OP_VERIFIERS: &[OpVerifier] = &[
+    verify_op_0,
+    verify_op_1,
+    verify_op_2,
+    verify_op_3,
+    verify_op_4,
+    verify_op_5,
+    verify_op_6,
+    verify_op_7,
+    verify_op_8,
+    verify_op_9,
+    verify_op_10,
+    verify_op_11,
+    verify_op_12,
+    verify_op_13,
+    verify_op_14,
+    verify_op_15,
+    verify_op_16,
+    verify_op_17,
+    verify_op_18,
+    verify_op_19,
+    verify_op_20,
+    verify_op_21,
+    verify_op_22,
+    verify_op_23,
+    verify_op_24,
+    verify_op_25,
+    verify_op_26,
+    verify_op_27,
+    verify_op_28,
+    verify_op_29,
+    verify_op_30,
+    verify_op_31,
+    verify_op_32,
+    verify_op_33,
+    verify_op_34,
+    verify_op_35,
+    verify_op_36,
+    verify_op_37,
+    verify_op_38,
+    verify_op_39,
+    verify_op_40,
+    verify_op_41,
+    verify_op_42,
+    verify_op_43,
+    verify_op_44,
+    verify_op_45,
+    verify_op_46,
+    verify_op_47,
+    verify_op_48,
+    verify_op_49,
+    verify_op_50,
+    verify_op_51,
+    verify_op_52,
+    verify_op_53,
+    verify_op_54,
+    verify_op_55,
+    verify_op_56,
+    verify_op_57,
+    verify_op_58,
+    verify_op_59,
+    verify_op_60,
+    verify_op_61,
+    verify_op_62,
+    verify_op_63,
+    verify_op_64,
+    verify_op_65,
+    verify_op_66,
+    verify_op_67,
+    verify_op_68,
+    verify_op_69,
+    verify_op_70,
+    verify_op_71,
+    verify_op_72,
+    verify_op_73,
+    verify_op_74,
+    verify_op_75,
+    verify_op_76,
+    verify_op_77,
+    verify_op_78,
+    verify_op_79,
+    verify_op_80,
+    verify_op_81,
+    verify_op_82,
+    verify_op_83,
+    verify_op_84,
+    verify_op_85,
+    verify_op_86,
+    verify_op_87,
+    verify_op_88,
+    verify_op_89,
+    verify_op_90,
+    verify_op_91,
+    verify_op_92,
+    verify_op_93,
+    verify_op_94,
+    verify_op_95,
+    verify_op_96,
+];
+
+#[rustfmt::skip]
+pub fn op_schema(name: &str) -> Option<(&'static OpInfo, OpVerifier)> {
+    let id = OpKindId::from_name(name)?;
+    let index = id.as_u16() as usize - 1;
+    Some((&OPS[index], OP_VERIFIERS[index]))
+}
+
+#[rustfmt::skip]
 pub fn attr_type(kind: &str) -> Option<&'static AttrTypeInfo> {
     ATTRS.binary_search_by(|a| a.name.cmp(kind)).ok().map(|i| &ATTRS[i])
 }
