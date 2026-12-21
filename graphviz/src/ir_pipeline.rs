@@ -1571,7 +1571,6 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
         let height = geom.bb.1.1 - geom.bb.0.1;
         let shape = node.attrs.get("shape").unwrap_or("ellipse");
         let fillcolor = node.attrs.get("fillcolor");
-        let style = node.attrs.get("style");
         let shape_lower = shape.to_ascii_lowercase();
         let draw_shape = match shape_lower.as_str() {
             // Graphviz text-only shapes have no DrawIR outline primitive.
