@@ -776,15 +776,16 @@ fn layout_algorithms_are_registered_and_options_checked() {
         )]),
         "algorithm 'forceatlas2' option 'iterations' expects i64, got Str(\"300\")",
     );
-    // Open algorithms (graphviz / ELK / dagre) accept options beyond the
-    // documented ones.
-    verify_module(&Module::new(vec![layout(
-        "dot",
-        vec![("weight_of_everything", Attr::int(7))],
-    )]))
-    .expect("open algorithm accepts undeclared options");
-    // ELK's dotted option names pass through the open layout_options struct
-    // only because layout_options is itself open.
+    // LayoutOptionsAttr is closed: undeclared option keys are rejected even
+    // for algorithms whose per-algorithm table is marked open.
+    rejected(
+        &Module::new(vec![layout(
+            "dot",
+            vec![("weight_of_everything", Attr::int(7))],
+        )]),
+        "attribute 'options' has undeclared key 'weight_of_everything'",
+    );
+    // Declared dotted ELK option names are typed fields in layout_options.
     verify_module(&Module::new(vec![layout(
         "elk.layered",
         vec![("elk.spacing.nodeNode", Attr::float(10.0))],
