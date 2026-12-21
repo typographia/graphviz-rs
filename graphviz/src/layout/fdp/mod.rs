@@ -232,9 +232,11 @@ pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailur
         .edges
         .iter()
         .map_collect(|e| (e.tail, e.head, e.key.clone()));
-    g.layout.clust_compound = edges
-        .iter()
-        .map_collect(|k| st.pending_compound.contains(k));
+    g.layout.clust_compound.assign_vec(
+        edges
+            .iter()
+            .map_collect(|k| st.pending_compound.contains(k)),
+    );
     let n = g.iter_nodes().map(|(id, _)| id).max().unwrap_or(0) + 1;
     if g.layout.clust_node.len() < n {
         g.layout.clust_node.resize(n, false);

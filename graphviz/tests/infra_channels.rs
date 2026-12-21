@@ -52,16 +52,40 @@ fn default_channels_render_byte_identically() {
         "default svg has no opacity attrs"
     );
     let mut explicit = layout("digraph G { a -> b }", engine);
-    explicit.layout.node_channel = vec![None; explicit.iter_nodes().count()];
-    explicit.layout.edge_channel = vec![None; explicit.edges.len()];
-    explicit.layout.node_label_channel = vec![None; explicit.iter_nodes().count()];
-    explicit.layout.edge_label_channel = vec![None; explicit.edges.len()];
+    explicit
+        .layout
+        .node_channel
+        .assign_filled(explicit.iter_nodes().count(), None);
+    explicit
+        .layout
+        .edge_channel
+        .assign_filled(explicit.edges.len(), None);
+    explicit
+        .layout
+        .node_label_channel
+        .assign_filled(explicit.iter_nodes().count(), None);
+    explicit
+        .layout
+        .edge_label_channel
+        .assign_filled(explicit.edges.len(), None);
     explicit.layout.root_label_channel = None;
     explicit.layout.root_label_anchor = None;
-    explicit.layout.cluster_label_channels = vec![None; explicit.layout.cluster_paths.len()];
-    explicit.layout.cluster_label_anchors = vec![None; explicit.layout.cluster_paths.len()];
-    explicit.layout.node_label_anchor = vec![None; explicit.iter_nodes().count()];
-    explicit.layout.edge_label_anchor = vec![None; explicit.edges.len()];
+    explicit
+        .layout
+        .cluster_label_channels
+        .assign_filled(explicit.layout.cluster_paths.len(), None);
+    explicit
+        .layout
+        .cluster_label_anchors
+        .assign_filled(explicit.layout.cluster_paths.len(), None);
+    explicit
+        .layout
+        .node_label_anchor
+        .assign_filled(explicit.iter_nodes().count(), None);
+    explicit
+        .layout
+        .edge_label_anchor
+        .assign_filled(explicit.edges.len(), None);
     assert_eq!(
         first,
         svg(&explicit),
@@ -97,7 +121,9 @@ fn rich_renderer_fixed_and_percent_anchors_resolve_and_prefer_fixed() {
     // Fixed wins over percent when both are present on an edge label.
     g.layout.edge_label_pos[0] = None;
     g.layout.edge_label_set[0] = false;
-    g.layout.edge_label_anchor = vec![Some(LabelAnchor::both(0.25, (111.0, 222.0)))];
+    g.layout
+        .edge_label_anchor
+        .assign_vec(vec![Some(LabelAnchor::both(0.25, (111.0, 222.0)))]);
     let fixed = svg(&g);
     let line = text_line(&fixed, "cap");
     assert!((line_attr(line, "x") - 111.0).abs() < 1e-3, "{line}");
@@ -107,7 +133,9 @@ fn rich_renderer_fixed_and_percent_anchors_resolve_and_prefer_fixed() {
     );
 
     // Percent-only anchors resolve along the routed spline.
-    g.layout.edge_label_anchor = vec![Some(LabelAnchor::percent(0.25))];
+    g.layout
+        .edge_label_anchor
+        .assign_vec(vec![Some(LabelAnchor::percent(0.25))]);
     let pct = svg(&g);
     let line = text_line(&pct, "cap");
     let expect_x = first.0 + 0.25 * (last.0 - first.0);
@@ -118,11 +146,21 @@ fn rich_renderer_fixed_and_percent_anchors_resolve_and_prefer_fixed() {
     );
 
     // Fixed/percent anchors on the extra edge labels and node/root labels.
-    g.layout.edge_xlabel_anchor = vec![Some(LabelAnchor::both(0.75, (133.0, 44.0)))];
-    g.layout.head_label_anchor = vec![Some(LabelAnchor::fixed((150.0, 55.0)))];
-    g.layout.tail_label_anchor = vec![Some(LabelAnchor::fixed((90.0, 66.0)))];
-    g.layout.node_label_anchor = vec![Some(LabelAnchor::both(0.5, (77.0, 21.0))), None];
-    g.layout.node_xlabel_anchor = vec![Some(LabelAnchor::fixed((60.0, 30.0))), None];
+    g.layout
+        .edge_xlabel_anchor
+        .assign_vec(vec![Some(LabelAnchor::both(0.75, (133.0, 44.0)))]);
+    g.layout
+        .head_label_anchor
+        .assign_vec(vec![Some(LabelAnchor::fixed((150.0, 55.0)))]);
+    g.layout
+        .tail_label_anchor
+        .assign_vec(vec![Some(LabelAnchor::fixed((90.0, 66.0)))]);
+    g.layout
+        .node_label_anchor
+        .assign_vec(vec![Some(LabelAnchor::both(0.5, (77.0, 21.0))), None]);
+    g.layout
+        .node_xlabel_anchor
+        .assign_vec(vec![Some(LabelAnchor::fixed((60.0, 30.0))), None]);
     let anchored = svg(&g);
     for (text, x) in [
         ("exl", 133.0),
@@ -139,7 +177,9 @@ fn rich_renderer_fixed_and_percent_anchors_resolve_and_prefer_fixed() {
     }
 
     // Non-finite anchors must not leak NaN/inf into SVG geometry.
-    g.layout.edge_label_anchor = vec![Some(LabelAnchor::fixed((f64::NAN, f64::INFINITY)))];
+    g.layout
+        .edge_label_anchor
+        .assign_vec(vec![Some(LabelAnchor::fixed((f64::NAN, f64::INFINITY)))]);
     g.layout.node_label_anchor[0] = Some(LabelAnchor::fixed((f64::NAN, 10.0)));
     let finite = svg(&g);
     assert!(
@@ -171,10 +211,10 @@ fn rich_renderer_honors_manual_opacity_visibility_and_anchor_channels() {
         visible: None,
     });
     g.layout.node_label_channel[1] = Some(RenderChannel::hidden());
-    g.layout.edge_channel = vec![Some(RenderChannel {
+    g.layout.edge_channel.assign_vec(vec![Some(RenderChannel {
         opacity: Some(0.25),
         visible: None,
-    })];
+    })]);
     let rendered = svg(&g);
     assert!(
         rendered.contains("opacity=\"0.5\""),
@@ -197,7 +237,10 @@ fn rich_renderer_honors_manual_opacity_visibility_and_anchor_channels() {
         anchored.layout.splines[0] = Some(sp);
         anchored.layout.edge_label_pos[0] = None;
         anchored.layout.edge_label_set[0] = false;
-        anchored.layout.edge_label_anchor = vec![Some(LabelAnchor::percent(0.25))];
+        anchored
+            .layout
+            .edge_label_anchor
+            .assign_vec(vec![Some(LabelAnchor::percent(0.25))]);
         let out = svg(&anchored);
         assert!(
             out.contains(">cap<"),
@@ -365,8 +408,8 @@ mod tala_channels {
             }"#,
             Engine::Tala,
         );
-        none.layout.cluster_label_channels = vec![None; nc];
-        none.layout.cluster_label_anchors = vec![None; nc];
+        none.layout.cluster_label_channels.assign_filled(nc, None);
+        none.layout.cluster_label_anchors.assign_filled(nc, None);
         assert_eq!(
             baseline,
             svg(&none),
@@ -374,11 +417,11 @@ mod tala_channels {
         );
 
         // Fixed anchor overrides the layout-published cluster label position.
-        g.layout.cluster_label_anchors = {
+        g.layout.cluster_label_anchors.assign_vec({
             let mut v = vec![None; nc];
             v[ci] = Some(LabelAnchor::both(0.25, (123.0, 77.0)));
             v
-        };
+        });
         let anchored = svg(&g);
         let line = text_line(&anchored, "group box");
         assert_ne!(line, base_line, "anchor should move the cluster label");
@@ -388,11 +431,11 @@ mod tala_channels {
         );
 
         // Opacity channel wraps the cluster label prims.
-        g.layout.cluster_label_channels = {
+        g.layout.cluster_label_channels.assign_vec({
             let mut v = vec![None; nc];
             v[ci] = Some(RenderChannel::opacity(0.4));
             v
-        };
+        });
         let faded = svg(&g);
         assert!(faded.contains(">group box<"), "opacity keeps label");
         assert!(

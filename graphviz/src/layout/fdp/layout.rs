@@ -1268,7 +1268,7 @@ pub(crate) fn neato_set_aspect_fdp(g: &mut Graph, st: &mut Fdp) -> Result<(), La
             crate::common::shape::POINTS_PER_INCH * st.pos[id][1],
         ));
     }
-    g.layout.pos = pos;
+    g.layout.pos.assign_vec(pos);
     Ok(())
 }
 use crate::common::iter::IteratorExt as _;

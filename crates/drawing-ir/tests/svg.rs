@@ -786,7 +786,7 @@ fn verifier_fail_closed_and_invalid_geometry_errors() {
         Err(SvgRenderError::Verify(_))
     ));
 
-    // Non-finite typed path coordinates are rejected by the verifier.
+    // Non-finite typed path coordinates are rejected at render time.
     let bad_path = Module::new(vec![with_result(
         Operation::new("draw.path")
             .with_attr("id", Attr::str("p"))
@@ -799,10 +799,12 @@ fn verifier_fail_closed_and_invalid_geometry_errors() {
             ),
         &mut 0,
     )]);
-    assert!(matches!(
-        render_svg_str(&bad_path),
-        Err(SvgRenderError::Verify(_))
-    ));
+    match render_svg_str(&bad_path) {
+        Err(e @ SvgRenderError::InvalidGeometry { .. }) => {
+            assert!(e.to_string().contains("path"), "{e}");
+        }
+        other => panic!("expected InvalidGeometry, got {other:?}"),
+    }
 
     let mut next = 0u32;
     let scene = with_result(

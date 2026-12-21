@@ -97,7 +97,7 @@ pub fn dot_init_node_edge_at(
     let n = g.iter_nodes().count();
     st.node = vec![NodeInfo::default(); n];
     st.n_real_nodes = n;
-    g.layout.node_geom = vec![None; n];
+    g.layout.node_geom.assign_filled(n, None);
     let members: Vec<NodeId> = g.iter_local_nodes(scope).map_collect(|(id, _)| id);
     for &id in &members {
         dot_init_node(g, st, id, diag);
@@ -961,21 +961,21 @@ pub(crate) fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), Lay
     use crate::cgraph::model::{Bezier, Spline};
     let n_nodes = st.n_real_nodes;
     let n_edges = st.n_real_edges;
-    g.layout.pos = vec![None; n_nodes];
-    g.layout.node_xlabel_pos = vec![None; n_nodes];
-    g.layout.splines = vec![None; n_edges];
-    g.layout.edge_label_pos = vec![None; n_edges];
-    g.layout.head_label_pos = vec![None; n_edges];
-    g.layout.tail_label_pos = vec![None; n_edges];
-    g.layout.edge_label_set = vec![false; n_edges];
-    g.layout.head_label_set = vec![false; n_edges];
-    g.layout.tail_label_set = vec![false; n_edges];
-    g.layout.edge_xlabel_pos = vec![None; n_edges];
+    g.layout.pos.assign_filled(n_nodes, None);
+    g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
+    g.layout.splines.assign_filled(n_edges, None);
+    g.layout.edge_label_pos.assign_filled(n_edges, None);
+    g.layout.head_label_pos.assign_filled(n_edges, None);
+    g.layout.tail_label_pos.assign_filled(n_edges, None);
+    g.layout.edge_label_set.assign_filled(n_edges, false);
+    g.layout.head_label_set.assign_filled(n_edges, false);
+    g.layout.tail_label_set.assign_filled(n_edges, false);
+    g.layout.edge_xlabel_pos.assign_filled(n_edges, None);
     g.layout.bb = st.graph(DOT_ROOT).bb;
     g.layout.has_labels = st.root_has_labels;
-    g.layout.record_rects = vec![None; n_nodes];
+    g.layout.record_rects.assign_filled(n_nodes, None);
     let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
-    g.layout.polygon = vec![None; n_nodes];
+    g.layout.polygon.assign_filled(n_nodes, None);
     for id in 0..n_nodes {
         g.layout.pos[id] = Some(st.node[id].coord);
         g.layout.node_xlabel_pos[id] = st.node[id].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos);
@@ -1128,15 +1128,17 @@ pub(crate) fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), Lay
     }
     let mut order: Vec<GraphIx> = Vec::new();
     collect_clusters(st, DOT_ROOT, &mut order);
-    g.layout.clusters = order.iter().map_collect(|&c| {
+    g.layout.clusters.assign_vec(order.iter().map_collect(|&c| {
         let label = st.graph(c).label.as_ref().filter(|l| !l.text.is_empty());
         crate::cgraph::model::ClusterGeom {
             bb: st.graph(c).bb,
             label_pos: label.map(|l| l.pos),
             label_dimen: label.map(|l| l.dimen),
         }
-    });
-    g.layout.cluster_paths = order.iter().map_collect(|&c| st.graph(c).path.clone());
+    }));
+    g.layout
+        .cluster_paths
+        .assign_vec(order.iter().map_collect(|&c| st.graph(c).path.clone()));
     g.layout.cluster_label_side = st.graph(DOT_ROOT).label_pos;
     Ok(())
 }

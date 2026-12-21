@@ -448,19 +448,19 @@ pub(crate) fn build_post_state(
 pub(crate) fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &SplineOut) {
     let n_nodes = rows.nodes.len();
     let n_edges = rows.edges.len();
-    g.layout.pos = vec![None; n_nodes];
-    g.layout.node_geom = vec![None; n_nodes];
-    g.layout.polygon = vec![None; n_nodes];
-    g.layout.node_xlabel_pos = vec![None; n_nodes];
-    g.layout.splines = vec![None; n_edges];
-    g.layout.edge_label_pos = vec![None; n_edges];
-    g.layout.head_label_pos = vec![None; n_edges];
-    g.layout.tail_label_pos = vec![None; n_edges];
-    g.layout.edge_label_set = vec![false; n_edges];
-    g.layout.head_label_set = vec![false; n_edges];
-    g.layout.tail_label_set = vec![false; n_edges];
-    g.layout.edge_xlabel_pos = vec![None; n_edges];
-    g.layout.record_rects = vec![None; n_nodes];
+    g.layout.pos.assign_filled(n_nodes, None);
+    g.layout.node_geom.assign_filled(n_nodes, None);
+    g.layout.polygon.assign_filled(n_nodes, None);
+    g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
+    g.layout.splines.assign_filled(n_edges, None);
+    g.layout.edge_label_pos.assign_filled(n_edges, None);
+    g.layout.head_label_pos.assign_filled(n_edges, None);
+    g.layout.tail_label_pos.assign_filled(n_edges, None);
+    g.layout.edge_label_set.assign_filled(n_edges, false);
+    g.layout.head_label_set.assign_filled(n_edges, false);
+    g.layout.tail_label_set.assign_filled(n_edges, false);
+    g.layout.edge_xlabel_pos.assign_filled(n_edges, None);
+    g.layout.record_rects.assign_filled(n_nodes, None);
     g.layout.bb = st.graphs[0].bb;
     g.layout.has_labels = st.has_labels;
     if let Some(l) = &st.graphs[0].label {

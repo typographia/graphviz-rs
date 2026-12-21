@@ -619,6 +619,7 @@ fn verifier_declarations_are_consistent_and_every_attr_is_classified() {
         "opm_sentence",
         "opm_state_marker",
         "packet",
+        "path_data",
         "penrose_selector",
         "pipeline_stage",
         "qualified_name",

@@ -966,30 +966,34 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
     use crate::cgraph::model::{ClusterGeom, NodeGeom, PolyEmit, Spline};
     let n_nodes = st.node.len();
     let n_edges = st.edge.len();
-    g.layout.pos = vec![None; n_nodes];
-    g.layout.node_geom = vec![None; n_nodes];
-    g.layout.polygon = vec![None; n_nodes];
-    g.layout.record_rects = vec![None; n_nodes];
-    g.layout.node_xlabel_pos = vec![None; n_nodes];
-    g.layout.splines = vec![None; n_edges];
-    g.layout.edge_label_pos = vec![None; n_edges];
-    g.layout.head_label_pos = vec![None; n_edges];
-    g.layout.tail_label_pos = vec![None; n_edges];
-    g.layout.edge_label_set = vec![false; n_edges];
-    g.layout.head_label_set = vec![false; n_edges];
-    g.layout.tail_label_set = vec![false; n_edges];
-    g.layout.edge_xlabel_pos = vec![None; n_edges];
+    g.layout.pos.assign_filled(n_nodes, None);
+    g.layout.node_geom.assign_filled(n_nodes, None);
+    g.layout.polygon.assign_filled(n_nodes, None);
+    g.layout.record_rects.assign_filled(n_nodes, None);
+    g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
+    g.layout.splines.assign_filled(n_edges, None);
+    g.layout.edge_label_pos.assign_filled(n_edges, None);
+    g.layout.head_label_pos.assign_filled(n_edges, None);
+    g.layout.tail_label_pos.assign_filled(n_edges, None);
+    g.layout.edge_label_set.assign_filled(n_edges, false);
+    g.layout.head_label_set.assign_filled(n_edges, false);
+    g.layout.tail_label_set.assign_filled(n_edges, false);
+    g.layout.edge_xlabel_pos.assign_filled(n_edges, None);
     g.layout.bb = post.graphs[0].bb;
     g.layout.has_labels = post.has_labels;
-    g.layout.cluster_paths = st.graphs[1..].iter().map_collect(|r| r.path.clone());
-    g.layout.clusters = st.graphs[1..]
-        .iter()
-        .zip(post.graphs[1..].iter())
-        .map_collect(|(_row, posted)| ClusterGeom {
-            bb: posted.bb,
-            label_pos: posted.label.as_ref().map(|l| l.pos),
-            label_dimen: posted.label.as_ref().map(|l| l.dimen),
-        });
+    g.layout
+        .cluster_paths
+        .assign_vec(st.graphs[1..].iter().map_collect(|r| r.path.clone()));
+    g.layout.clusters.assign_vec(
+        st.graphs[1..]
+            .iter()
+            .zip(post.graphs[1..].iter())
+            .map_collect(|(_row, posted)| ClusterGeom {
+                bb: posted.bb,
+                label_pos: posted.label.as_ref().map(|l| l.pos),
+                label_dimen: posted.label.as_ref().map(|l| l.dimen),
+            }),
+    );
     if st.graphs[0]
         .label
         .as_ref()

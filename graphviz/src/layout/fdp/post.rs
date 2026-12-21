@@ -163,18 +163,18 @@ fn preorder_clusters(
 fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostState) {
     let n_nodes = post.nodes.len();
     let n_edges = post.edges.len();
-    g.layout.pos = vec![None; n_nodes];
-    g.layout.node_geom = vec![None; n_nodes];
-    g.layout.polygon = vec![None; n_nodes];
-    g.layout.node_xlabel_pos = vec![None; n_nodes];
-    g.layout.record_rects = vec![None; n_nodes];
-    g.layout.edge_label_pos = vec![None; n_edges];
-    g.layout.head_label_pos = vec![None; n_edges];
-    g.layout.tail_label_pos = vec![None; n_edges];
-    g.layout.edge_label_set = vec![false; n_edges];
-    g.layout.head_label_set = vec![false; n_edges];
-    g.layout.tail_label_set = vec![false; n_edges];
-    g.layout.edge_xlabel_pos = vec![None; n_edges];
+    g.layout.pos.assign_filled(n_nodes, None);
+    g.layout.node_geom.assign_filled(n_nodes, None);
+    g.layout.polygon.assign_filled(n_nodes, None);
+    g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
+    g.layout.record_rects.assign_filled(n_nodes, None);
+    g.layout.edge_label_pos.assign_filled(n_edges, None);
+    g.layout.head_label_pos.assign_filled(n_edges, None);
+    g.layout.tail_label_pos.assign_filled(n_edges, None);
+    g.layout.edge_label_set.assign_filled(n_edges, false);
+    g.layout.head_label_set.assign_filled(n_edges, false);
+    g.layout.tail_label_set.assign_filled(n_edges, false);
+    g.layout.edge_xlabel_pos.assign_filled(n_edges, None);
     if g.layout.splines.len() < n_edges {
         g.layout.splines.resize(n_edges, None);
     }
@@ -186,12 +186,11 @@ fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostSt
     }
     let mut paths: Vec<Vec<usize>> = Vec::new();
     preorder_paths(st, &[], &mut paths);
-    g.layout.cluster_paths = paths;
-    g.layout.clusters =
-        post.graphs
-            .iter()
-            .skip(1)
-            .map_collect(|gr| crate::cgraph::model::ClusterGeom {
+    g.layout.cluster_paths.assign_vec(paths);
+    g.layout
+        .clusters
+        .assign_vec(post.graphs.iter().skip(1).map_collect(|gr| {
+            crate::cgraph::model::ClusterGeom {
                 bb: gr.bb,
                 label_pos: gr
                     .label
@@ -199,7 +198,8 @@ fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostSt
                     .filter(|l| !l.text.is_empty())
                     .map(|l| l.pos),
                 label_dimen: gr.label.as_ref().map(|l| l.dimen),
-            });
+            }
+        }));
     for i in 0..n_edges {
         g.layout.edge_label_pos[i] = post.edges[i].label.as_ref().map(|l| l.pos);
         g.layout.head_label_pos[i] = post.edges[i].head_label.as_ref().map(|l| l.pos);
@@ -264,17 +264,19 @@ fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostSt
 }
 pub(crate) fn publish_failed_layout(g: &mut Graph, st: &Fdp) {
     let n_nodes = st.pos.len();
-    g.layout.pos = vec![Some((0.0, 0.0)); n_nodes];
-    g.layout.node_geom = (0..n_nodes).map_collect(|id| {
-        let (lw, rw, ht) = (st.lw[id], st.rw[id], st.ht[id]);
-        Some(crate::cgraph::model::NodeGeom {
-            bb: ((-lw, -ht / 2.0), (rw, ht / 2.0)),
-            ht,
-            lw,
-            rw,
-        })
-    });
-    g.layout.polygon = (0..n_nodes).map_collect(|id| {
+    g.layout.pos.assign_filled(n_nodes, Some((0.0, 0.0)));
+    g.layout
+        .node_geom
+        .assign_vec((0..n_nodes).map_collect(|id| {
+            let (lw, rw, ht) = (st.lw[id], st.rw[id], st.ht[id]);
+            Some(crate::cgraph::model::NodeGeom {
+                bb: ((-lw, -ht / 2.0), (rw, ht / 2.0)),
+                ht,
+                lw,
+                rw,
+            })
+        }));
+    g.layout.polygon.assign_vec((0..n_nodes).map_collect(|id| {
         st.poly
             .get(id)
             .and_then(|p| p.as_ref())
@@ -284,22 +286,27 @@ pub(crate) fn publish_failed_layout(g: &mut Graph, st: &Fdp) {
                 width: st.width[id],
                 height: st.height[id],
             })
-    });
-    g.layout.record_rects = (0..n_nodes).map_collect(|id| {
-        st.record.get(id).and_then(|f| f.as_ref()).map(|f| {
-            fn collect(f: &crate::common::shape::Field, out: &mut Vec<((f64, f64), (f64, f64))>) {
-                if f.n_flds == 0 {
-                    out.push(f.b);
+    }));
+    g.layout
+        .record_rects
+        .assign_vec((0..n_nodes).map_collect(|id| {
+            st.record.get(id).and_then(|f| f.as_ref()).map(|f| {
+                fn collect(
+                    f: &crate::common::shape::Field,
+                    out: &mut Vec<((f64, f64), (f64, f64))>,
+                ) {
+                    if f.n_flds == 0 {
+                        out.push(f.b);
+                    }
+                    for i in 0..f.n_flds {
+                        collect(&f.fld[i], out);
+                    }
                 }
-                for i in 0..f.n_flds {
-                    collect(&f.fld[i], out);
-                }
-            }
-            let mut leaves: Vec<((f64, f64), (f64, f64))> = Vec::new();
-            collect(f, &mut leaves);
-            leaves
-        })
-    });
+                let mut leaves: Vec<((f64, f64), (f64, f64))> = Vec::new();
+                collect(f, &mut leaves);
+                leaves
+            })
+        }));
     g.layout.bb = ((0.0, 0.0), (0.0, 0.0));
     if let Some(l) = &st.root_label {
         g.layout.root_label_pos = Some((0.0, 0.0));
@@ -307,15 +314,15 @@ pub(crate) fn publish_failed_layout(g: &mut Graph, st: &Fdp) {
     }
     let mut paths: Vec<Vec<usize>> = Vec::new();
     preorder_paths(st, &[], &mut paths);
-    g.layout.clusters = paths.iter().map_collect(|p| {
+    g.layout.clusters.assign_vec(paths.iter().map_collect(|p| {
         let label = st.clust_label.get(p).and_then(|(l, _)| l.as_ref());
         crate::cgraph::model::ClusterGeom {
             bb: ((0.0, 0.0), (0.0, 0.0)),
             label_pos: label.map(|_| (0.0, 0.0)),
             label_dimen: label.map(|l| l.dimen),
         }
-    });
-    g.layout.cluster_paths = paths;
+    }));
+    g.layout.cluster_paths.assign_vec(paths);
 }
 fn preorder_paths(st: &Fdp, path: &[usize], paths: &mut Vec<Vec<usize>>) {
     for k in st.clust_list.get(path).into_iter().flatten() {

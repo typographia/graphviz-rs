@@ -503,12 +503,12 @@ pub(crate) fn spline_edges1(
     for (i, s) in outcome.splines.into_iter().enumerate() {
         g.layout.splines[i] = s;
     }
-    g.layout.head_label_pos = outcome.head_label_pos;
-    g.layout.tail_label_pos = outcome.tail_label_pos;
-    g.layout.head_label_set = outcome.head_label_set;
-    g.layout.tail_label_set = outcome.tail_label_set;
-    g.layout.edge_label_pos = outcome.label_pos;
-    g.layout.edge_label_set = outcome.label_set;
+    g.layout.head_label_pos.assign_vec(outcome.head_label_pos);
+    g.layout.tail_label_pos.assign_vec(outcome.tail_label_pos);
+    g.layout.head_label_set.assign_vec(outcome.head_label_set);
+    g.layout.tail_label_set.assign_vec(outcome.tail_label_set);
+    g.layout.edge_label_pos.assign_vec(outcome.label_pos);
+    g.layout.edge_label_set.assign_vec(outcome.label_set);
     g.layout.state_gvsplines = true;
     Ok(())
 }

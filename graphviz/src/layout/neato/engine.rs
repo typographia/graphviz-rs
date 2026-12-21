@@ -2638,35 +2638,41 @@ fn postprocess(
     for (level, text) in sink {
         record_diag(ctx, level, text);
     }
-    g.layout.pos = (0..n_nodes).map_collect(|id| Some(st.nodes[id].coord));
-    g.layout.node_xlabel_pos = (0..n_nodes).map_collect(|id| {
-        st.nodes[id]
-            .xlabel
-            .as_ref()
-            .filter(|l| l.set)
-            .map(|l| l.pos)
-    });
-    g.layout.node_geom = (0..n_nodes).map_collect(|id| {
-        let info = &tables.nodes[id];
-        Some(crate::cgraph::model::NodeGeom {
-            bb: (
-                (
-                    st.nodes[id].coord.0 - info.lw,
-                    st.nodes[id].coord.1 - info.ht / 2.0,
+    g.layout
+        .pos
+        .assign_vec((0..n_nodes).map_collect(|id| Some(st.nodes[id].coord)));
+    g.layout
+        .node_xlabel_pos
+        .assign_vec((0..n_nodes).map_collect(|id| {
+            st.nodes[id]
+                .xlabel
+                .as_ref()
+                .filter(|l| l.set)
+                .map(|l| l.pos)
+        }));
+    g.layout
+        .node_geom
+        .assign_vec((0..n_nodes).map_collect(|id| {
+            let info = &tables.nodes[id];
+            Some(crate::cgraph::model::NodeGeom {
+                bb: (
+                    (
+                        st.nodes[id].coord.0 - info.lw,
+                        st.nodes[id].coord.1 - info.ht / 2.0,
+                    ),
+                    (
+                        st.nodes[id].coord.0 + info.rw,
+                        st.nodes[id].coord.1 + info.ht / 2.0,
+                    ),
                 ),
-                (
-                    st.nodes[id].coord.0 + info.rw,
-                    st.nodes[id].coord.1 + info.ht / 2.0,
-                ),
-            ),
-            ht: info.ht,
-            lw: info.lw,
-            rw: info.rw,
-        })
-    });
+                ht: info.ht,
+                lw: info.lw,
+                rw: info.rw,
+            })
+        }));
     #[cfg(feature = "layout-d2-ports")]
     crate::layout::neato::ports::apply_host_geometry(g);
-    g.layout.splines = (0..n_edges).map_collect(|i| {
+    g.layout.splines.assign_vec((0..n_edges).map_collect(|i| {
         st.edges[i]
             .spl
             .as_ref()
@@ -2674,24 +2680,31 @@ fn postprocess(
                 list: list.clone(),
                 bb: ((0.0, 0.0), (0.0, 0.0)),
             })
-    });
-    g.layout.edge_label_pos =
-        (0..n_edges).map_collect(|i| st.edges[i].label.as_ref().map(|l| l.pos));
-    g.layout.edge_label_set =
-        (0..n_edges).map_collect(|i| st.edges[i].label.as_ref().is_some_and(|l| l.set));
-    g.layout.edge_xlabel_pos =
-        (0..n_edges).map_collect(|i| st.edges[i].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos));
-    g.layout.head_label_pos =
-        (0..n_edges).map_collect(|i| st.edges[i].head_label.as_ref().map(|l| l.pos));
-    g.layout.head_label_set =
-        (0..n_edges).map_collect(|i| st.edges[i].head_label.as_ref().is_some_and(|l| l.set));
-    g.layout.tail_label_pos =
-        (0..n_edges).map_collect(|i| st.edges[i].tail_label.as_ref().map(|l| l.pos));
-    g.layout.tail_label_set =
-        (0..n_edges).map_collect(|i| st.edges[i].tail_label.as_ref().is_some_and(|l| l.set));
+    }));
+    g.layout
+        .edge_label_pos
+        .assign_vec((0..n_edges).map_collect(|i| st.edges[i].label.as_ref().map(|l| l.pos)));
+    g.layout.edge_label_set.assign_vec(
+        (0..n_edges).map_collect(|i| st.edges[i].label.as_ref().is_some_and(|l| l.set)),
+    );
+    g.layout.edge_xlabel_pos.assign_vec(
+        (0..n_edges).map_collect(|i| st.edges[i].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos)),
+    );
+    g.layout
+        .head_label_pos
+        .assign_vec((0..n_edges).map_collect(|i| st.edges[i].head_label.as_ref().map(|l| l.pos)));
+    g.layout.head_label_set.assign_vec(
+        (0..n_edges).map_collect(|i| st.edges[i].head_label.as_ref().is_some_and(|l| l.set)),
+    );
+    g.layout
+        .tail_label_pos
+        .assign_vec((0..n_edges).map_collect(|i| st.edges[i].tail_label.as_ref().map(|l| l.pos)));
+    g.layout.tail_label_set.assign_vec(
+        (0..n_edges).map_collect(|i| st.edges[i].tail_label.as_ref().is_some_and(|l| l.set)),
+    );
     let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
-    g.layout.record_rects = vec![None; n_nodes];
-    g.layout.polygon = vec![None; n_nodes];
+    g.layout.record_rects.assign_filled(n_nodes, None);
+    g.layout.polygon.assign_filled(n_nodes, None);
     for id in 0..n_nodes {
         let info = &tables.nodes[id];
         if let Some(root) = &info.record {
@@ -2739,19 +2752,25 @@ fn postprocess(
         g.layout.root_label_pos = Some(l.pos);
         g.layout.root_label_dimen = Some(l.dimen);
     }
-    g.layout.cluster_paths.clone_from(&effective_cluster_paths);
-    g.layout.clusters = effective_cluster_paths
-        .iter()
-        .enumerate()
-        .map_collect(|(i, _)| {
-            let slot = cluster_slots[i].0;
-            let placed = st.graphs[slot].label.as_ref().filter(|l| l.set);
-            crate::cgraph::model::ClusterGeom {
-                bb: st.graphs[slot].bb,
-                label_pos: placed.map(|l| l.pos),
-                label_dimen: placed.map(|l| l.dimen),
-            }
-        });
+    g.layout
+        .cluster_paths
+        .assign_vec(effective_cluster_paths.clone());
+    g.layout
+        .clusters
+        .assign_vec(
+            effective_cluster_paths
+                .iter()
+                .enumerate()
+                .map_collect(|(i, _)| {
+                    let slot = cluster_slots[i].0;
+                    let placed = st.graphs[slot].label.as_ref().filter(|l| l.set);
+                    crate::cgraph::model::ClusterGeom {
+                        bb: st.graphs[slot].bb,
+                        label_pos: placed.map(|l| l.pos),
+                        label_dimen: placed.map(|l| l.dimen),
+                    }
+                }),
+        );
     g.layout.has_labels = st.has_labels;
     Ok(())
 }
@@ -3014,25 +3033,31 @@ pub(crate) fn geometry_stage(
                 fixed: a.fixed.map(mk),
             };
         if let Some(v) = sup.node_channels {
-            g.layout.node_channel = v;
+            g.layout.node_channel.assign_vec(v);
         }
         if let Some(v) = sup.edge_channels {
-            g.layout.edge_channel = v;
+            g.layout.edge_channel.assign_vec(v);
         }
         if let Some(v) = sup.node_label_channels {
-            g.layout.node_label_channel = v;
+            g.layout.node_label_channel.assign_vec(v);
         }
         if let Some(v) = sup.edge_label_channels {
-            g.layout.edge_label_channel = v;
+            g.layout.edge_label_channel.assign_vec(v);
         }
         if let Some(v) = sup.node_label_anchors {
-            g.layout.node_label_anchor = v.into_iter().map(|a| a.map(translate_anchor)).collect();
+            g.layout
+                .node_label_anchor
+                .assign_vec(v.into_iter().map(|a| a.map(translate_anchor)).collect());
         }
         if let Some(v) = sup.node_xlabel_anchors {
-            g.layout.node_xlabel_anchor = v.into_iter().map(|a| a.map(translate_anchor)).collect();
+            g.layout
+                .node_xlabel_anchor
+                .assign_vec(v.into_iter().map(|a| a.map(translate_anchor)).collect());
         }
         if let Some(v) = sup.edge_label_anchors {
-            g.layout.edge_label_anchor = v.iter().map(|a| a.map(translate_anchor)).collect();
+            g.layout
+                .edge_label_anchor
+                .assign_vec(v.iter().map(|a| a.map(translate_anchor)).collect());
             apply_supplied_label_anchors(
                 v,
                 &outcome.splines,
@@ -3050,7 +3075,9 @@ pub(crate) fn geometry_stage(
             );
         }
         if let Some(v) = sup.edge_xlabel_anchors {
-            g.layout.edge_xlabel_anchor = v.iter().map(|a| a.map(translate_anchor)).collect();
+            g.layout
+                .edge_xlabel_anchor
+                .assign_vec(v.iter().map(|a| a.map(translate_anchor)).collect());
             apply_supplied_label_anchors(
                 v,
                 &outcome.splines,
@@ -3068,7 +3095,9 @@ pub(crate) fn geometry_stage(
             );
         }
         if let Some(v) = sup.head_label_anchors {
-            g.layout.head_label_anchor = v.iter().map(|a| a.map(translate_anchor)).collect();
+            g.layout
+                .head_label_anchor
+                .assign_vec(v.iter().map(|a| a.map(translate_anchor)).collect());
             apply_supplied_label_anchors(
                 v,
                 &outcome.splines,
@@ -3086,7 +3115,9 @@ pub(crate) fn geometry_stage(
             );
         }
         if let Some(v) = sup.tail_label_anchors {
-            g.layout.tail_label_anchor = v.iter().map(|a| a.map(translate_anchor)).collect();
+            g.layout
+                .tail_label_anchor
+                .assign_vec(v.iter().map(|a| a.map(translate_anchor)).collect());
             apply_supplied_label_anchors(
                 v,
                 &outcome.splines,
@@ -3110,10 +3141,12 @@ pub(crate) fn geometry_stage(
             g.layout.root_label_channel = Some(ch);
         }
         if let Some(v) = sup.cluster_label_anchors {
-            g.layout.cluster_label_anchors = v.iter().map(|a| a.map(translate_anchor)).collect();
+            g.layout
+                .cluster_label_anchors
+                .assign_vec(v.iter().map(|a| a.map(translate_anchor)).collect());
         }
         if let Some(v) = sup.cluster_label_channels {
-            g.layout.cluster_label_channels = v;
+            g.layout.cluster_label_channels.assign_vec(v);
         }
     }
     #[cfg(feature = "layout-d2-ports")]

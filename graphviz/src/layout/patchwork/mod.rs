@@ -251,26 +251,32 @@ fn attach_rows(
 ) -> Result<(), LayoutFailure> {
     let n_nodes = st.nodes.len();
     let n_edges = st.edges.len();
-    g.layout.pos = vec![None; n_nodes];
-    g.layout.node_geom = vec![None; n_nodes];
-    g.layout.polygon = vec![None; n_nodes];
-    g.layout.node_xlabel_pos = vec![None; n_nodes];
-    g.layout.splines = vec![None; n_edges];
-    g.layout.edge_label_pos = vec![None; n_edges];
-    g.layout.head_label_pos = vec![None; n_edges];
-    g.layout.tail_label_pos = vec![None; n_edges];
-    g.layout.edge_label_set = vec![false; n_edges];
-    g.layout.head_label_set = vec![false; n_edges];
-    g.layout.tail_label_set = vec![false; n_edges];
-    g.layout.edge_xlabel_pos = vec![None; n_edges];
+    g.layout.pos.assign_filled(n_nodes, None);
+    g.layout.node_geom.assign_filled(n_nodes, None);
+    g.layout.polygon.assign_filled(n_nodes, None);
+    g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
+    g.layout.splines.assign_filled(n_edges, None);
+    g.layout.edge_label_pos.assign_filled(n_edges, None);
+    g.layout.head_label_pos.assign_filled(n_edges, None);
+    g.layout.tail_label_pos.assign_filled(n_edges, None);
+    g.layout.edge_label_set.assign_filled(n_edges, false);
+    g.layout.head_label_set.assign_filled(n_edges, false);
+    g.layout.tail_label_set.assign_filled(n_edges, false);
+    g.layout.edge_xlabel_pos.assign_filled(n_edges, None);
     g.layout.bb = st.graphs[0].bb;
     g.layout.has_labels = st.has_labels;
-    g.layout.cluster_paths = graphs.paths[1..].to_vec();
-    g.layout.clusters = (1..st.graphs.len()).map_collect(|gi| crate::cgraph::model::ClusterGeom {
-        bb: st.graphs[gi].bb,
-        label_pos: st.graphs[gi].label.as_ref().map(|l| l.pos),
-        label_dimen: st.graphs[gi].label.as_ref().map(|l| l.dimen),
-    });
+    g.layout
+        .cluster_paths
+        .assign_vec(graphs.paths[1..].to_vec());
+    g.layout
+        .clusters
+        .assign_vec(
+            (1..st.graphs.len()).map_collect(|gi| crate::cgraph::model::ClusterGeom {
+                bb: st.graphs[gi].bb,
+                label_pos: st.graphs[gi].label.as_ref().map(|l| l.pos),
+                label_dimen: st.graphs[gi].label.as_ref().map(|l| l.dimen),
+            }),
+        );
     if let Some(l) = &st.graphs[0].label {
         g.layout.root_label_pos = Some(l.pos);
         g.layout.root_label_dimen = Some(l.dimen);

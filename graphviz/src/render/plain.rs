@@ -3068,94 +3068,118 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
         return Ok(());
     }
     let model = build(g)?;
-    g.layout.pos = model
-        .nodes
-        .iter()
-        .map_collect(|n| Some((n.coord.x, n.coord.y)));
-    g.layout.node_geom = model.nodes.iter().map_collect(|n| {
-        Some(m::NodeGeom {
-            bb: (
-                (n.coord.x - n.lw, n.coord.y - n.ht / 2.0),
-                (n.coord.x + n.rw, n.coord.y + n.ht / 2.0),
-            ),
-            ht: n.ht,
-            lw: n.lw,
-            rw: n.rw,
-        })
-    });
+    g.layout.pos.assign_vec(
+        model
+            .nodes
+            .iter()
+            .map_collect(|n| Some((n.coord.x, n.coord.y))),
+    );
+    g.layout
+        .node_geom
+        .assign_vec(model.nodes.iter().map_collect(|n| {
+            Some(m::NodeGeom {
+                bb: (
+                    (n.coord.x - n.lw, n.coord.y - n.ht / 2.0),
+                    (n.coord.x + n.rw, n.coord.y + n.ht / 2.0),
+                ),
+                ht: n.ht,
+                lw: n.lw,
+                rw: n.rw,
+            })
+        }));
     g.layout.bb = (
         (model.bb_ll.x, model.bb_ll.y),
         (model.bb_ur.x, model.bb_ur.y),
     );
-    g.layout.splines = model.edges.iter().map_collect(|e| {
-        e.spl.as_ref().map(|spl| m::Spline {
-            list: spl
-                .iter()
-                .map(|b| m::Bezier {
-                    list: b.list.iter().map(|p| (p.x, p.y)).collect_vec(),
-                    sflag: b.sflag as u32,
-                    eflag: b.eflag as u32,
-                    sp: (b.sp.x, b.sp.y),
-                    ep: (b.ep.x, b.ep.y),
-                })
-                .collect_vec(),
-            bb: ((0.0, 0.0), (0.0, 0.0)),
-        })
-    });
-    g.layout.edge_label_pos = model
-        .edges
-        .iter()
-        .map_collect(|e| e.label.as_ref().map(|l| (l.pos.x, l.pos.y)));
-    g.layout.edge_label_set = model
-        .edges
-        .iter()
-        .map_collect(|e| e.label.as_ref().is_some_and(|l| l.set));
-    g.layout.head_label_pos = model
-        .edges
-        .iter()
-        .map_collect(|e| e.head_label.as_ref().map(|l| (l.pos.x, l.pos.y)));
-    g.layout.head_label_set = model
-        .edges
-        .iter()
-        .map_collect(|e| e.head_label.as_ref().is_some_and(|l| l.set));
-    g.layout.tail_label_pos = model
-        .edges
-        .iter()
-        .map_collect(|e| e.tail_label.as_ref().map(|l| (l.pos.x, l.pos.y)));
-    g.layout.tail_label_set = model
-        .edges
-        .iter()
-        .map_collect(|e| e.tail_label.as_ref().is_some_and(|l| l.set));
-    g.layout.edge_xlabel_pos = model.edges.iter().map_collect(|e| {
-        e.xlabel
-            .as_ref()
-            .filter(|l| l.set)
-            .map(|l| (l.pos.x, l.pos.y))
-    });
-    g.layout.node_xlabel_pos = model.nodes.iter().map_collect(|n| {
-        n.xlabel
-            .as_ref()
-            .filter(|l| l.set)
-            .map(|l| (l.pos.x, l.pos.y))
-    });
+    g.layout
+        .splines
+        .assign_vec(model.edges.iter().map_collect(|e| {
+            e.spl.as_ref().map(|spl| m::Spline {
+                list: spl
+                    .iter()
+                    .map(|b| m::Bezier {
+                        list: b.list.iter().map(|p| (p.x, p.y)).collect_vec(),
+                        sflag: b.sflag as u32,
+                        eflag: b.eflag as u32,
+                        sp: (b.sp.x, b.sp.y),
+                        ep: (b.ep.x, b.ep.y),
+                    })
+                    .collect_vec(),
+                bb: ((0.0, 0.0), (0.0, 0.0)),
+            })
+        }));
+    g.layout.edge_label_pos.assign_vec(
+        model
+            .edges
+            .iter()
+            .map_collect(|e| e.label.as_ref().map(|l| (l.pos.x, l.pos.y))),
+    );
+    g.layout.edge_label_set.assign_vec(
+        model
+            .edges
+            .iter()
+            .map_collect(|e| e.label.as_ref().is_some_and(|l| l.set)),
+    );
+    g.layout.head_label_pos.assign_vec(
+        model
+            .edges
+            .iter()
+            .map_collect(|e| e.head_label.as_ref().map(|l| (l.pos.x, l.pos.y))),
+    );
+    g.layout.head_label_set.assign_vec(
+        model
+            .edges
+            .iter()
+            .map_collect(|e| e.head_label.as_ref().is_some_and(|l| l.set)),
+    );
+    g.layout.tail_label_pos.assign_vec(
+        model
+            .edges
+            .iter()
+            .map_collect(|e| e.tail_label.as_ref().map(|l| (l.pos.x, l.pos.y))),
+    );
+    g.layout.tail_label_set.assign_vec(
+        model
+            .edges
+            .iter()
+            .map_collect(|e| e.tail_label.as_ref().is_some_and(|l| l.set)),
+    );
+    g.layout
+        .edge_xlabel_pos
+        .assign_vec(model.edges.iter().map_collect(|e| {
+            e.xlabel
+                .as_ref()
+                .filter(|l| l.set)
+                .map(|l| (l.pos.x, l.pos.y))
+        }));
+    g.layout
+        .node_xlabel_pos
+        .assign_vec(model.nodes.iter().map_collect(|n| {
+            n.xlabel
+                .as_ref()
+                .filter(|l| l.set)
+                .map(|l| (l.pos.x, l.pos.y))
+        }));
     g.layout.root_label_pos = model.glabel.map(|(pos, _)| (pos.x, pos.y));
     g.layout.root_label_dimen = model.glabel.map(|(_, dimen)| (dimen.x, dimen.y));
-    g.layout.record_rects = model.nodes.iter().map_collect(|n| match &n.info {
-        Some(ShapeInfo::Record(f)) => {
-            fn collect(f: &crate::common::shape::Field, out: &mut Vec<m::Boxf>) {
-                if f.n_flds == 0 {
-                    out.push((f.b.0, f.b.1));
+    g.layout
+        .record_rects
+        .assign_vec(model.nodes.iter().map_collect(|n| match &n.info {
+            Some(ShapeInfo::Record(f)) => {
+                fn collect(f: &crate::common::shape::Field, out: &mut Vec<m::Boxf>) {
+                    if f.n_flds == 0 {
+                        out.push((f.b.0, f.b.1));
+                    }
+                    for i in 0..f.n_flds {
+                        collect(&f.fld[i], out);
+                    }
                 }
-                for i in 0..f.n_flds {
-                    collect(&f.fld[i], out);
-                }
+                let mut leaves = Vec::new();
+                collect(f, &mut leaves);
+                Some(leaves)
             }
-            let mut leaves = Vec::new();
-            collect(f, &mut leaves);
-            Some(leaves)
-        }
-        _ => None,
-    });
+            _ => None,
+        }));
     let mut has = g.layout.has_labels;
     for n in &model.nodes {
         if n.xlabel.is_some() {
@@ -3181,22 +3205,26 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
     }
     g.layout.has_labels = has;
     g.layout.geometry_published = true;
-    g.layout.cluster_paths = model.clusters.iter().map_collect(|(p, _)| p.clone());
-    g.layout.clusters = model
-        .clusters
-        .iter()
-        .enumerate()
-        .map_collect(|(i, (_, bb))| {
-            let label = model.cluster_labels[i]
-                .as_ref()
-                .filter(|(l, _)| l.set)
-                .map(|(l, _)| (l.pos, l.dimen));
-            m::ClusterGeom {
-                bb: ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)),
-                label_pos: label.map(|(p, _)| (p.x, p.y)),
-                label_dimen: label.map(|(_, d)| (d.x, d.y)),
-            }
-        });
+    g.layout
+        .cluster_paths
+        .assign_vec(model.clusters.iter().map_collect(|(p, _)| p.clone()));
+    g.layout.clusters.assign_vec(
+        model
+            .clusters
+            .iter()
+            .enumerate()
+            .map_collect(|(i, (_, bb))| {
+                let label = model.cluster_labels[i]
+                    .as_ref()
+                    .filter(|(l, _)| l.set)
+                    .map(|(l, _)| (l.pos, l.dimen));
+                m::ClusterGeom {
+                    bb: ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)),
+                    label_pos: label.map(|(p, _)| (p.x, p.y)),
+                    label_dimen: label.map(|(_, d)| (d.x, d.y)),
+                }
+            }),
+    );
     Ok(())
 }
 pub fn attach_attrs(g: &mut Graph, y_invert: bool) {

@@ -5,7 +5,6 @@
 //! canonical `d` attribute.
 
 use crate::model::Attr;
-use std::collections::BTreeMap;
 
 /// One path command with its numeric arguments.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,65 +31,47 @@ fn arg_count(cmd: char) -> Option<usize> {
     }
 }
 
-/// Encode typed segments into the schema `path_data` dictionary.
-pub fn encode(segments: &[PathSegment]) -> Attr {
-    let items = segments
-        .iter()
-        .map(|segment| {
-            let mut map = BTreeMap::new();
-            map.insert("cmd".to_string(), Attr::str(segment.cmd.to_string()));
-            map.insert(
-                "args".to_string(),
-                Attr::Array(segment.args.iter().map(|&v| Attr::float(v)).collect()),
-            );
-            Attr::Dict(map)
-        })
-        .collect();
-    let mut map = BTreeMap::new();
-    map.insert("segments".to_string(), Attr::Array(items));
-    Attr::Dict(map)
+fn format_segments(segments: &[PathSegment]) -> String {
+    let mut out = String::new();
+    for segment in segments {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push(segment.cmd);
+        for &arg in &segment.args {
+            out.push(' ');
+            out.push_str(&format!("{arg}"));
+        }
+    }
+    out
 }
 
-/// Decode a `path_data` dictionary into typed segments.
+/// Encode typed segments into the compact `path_data` byte representation.
+pub fn encode(segments: &[PathSegment]) -> Attr {
+    Attr::Bytes(format_segments(segments).into_bytes())
+}
+
+/// Decode a `path_data` byte payload into typed segments.
 pub fn decode(attr: &Attr) -> Result<Vec<PathSegment>, String> {
-    let Attr::Dict(map) = attr else {
-        return Err("path data expects a path_data dictionary".to_string());
+    let Attr::Bytes(bytes) = attr else {
+        return Err("path data expects bytes".to_string());
     };
-    if map.len() != 1 {
-        return Err("path data has undeclared keys".to_string());
-    }
-    let Some(Attr::Array(items)) = map.get("segments") else {
-        return Err("path data requires a segments list".to_string());
-    };
-    let mut segments = Vec::with_capacity(items.len());
-    for item in items {
-        let Attr::Dict(segment) = item else {
-            return Err("path segment expects a dictionary".to_string());
-        };
-        if segment.len() != 2 {
-            return Err("path segment has undeclared keys".to_string());
-        }
-        let Some(Attr::Str(cmd)) = segment.get("cmd") else {
-            return Err("path segment requires a cmd string".to_string());
-        };
-        let mut chars = cmd.chars();
-        let Some(c) = chars.next() else {
-            return Err("path segment cmd is empty".to_string());
-        };
-        if chars.next().is_some() {
-            return Err("path segment cmd must be one character".to_string());
-        }
-        let Some(Attr::Array(args)) = segment.get("args") else {
-            return Err("path segment requires an args list".to_string());
-        };
-        let mut values = Vec::with_capacity(args.len());
-        for arg in args {
-            let Attr::Float(v) = arg else {
-                return Err("path segment args must be numbers".to_string());
+    let text = std::str::from_utf8(bytes).map_err(|_| "path data is not UTF-8".to_string())?;
+    let mut segments: Vec<PathSegment> = Vec::new();
+    for token in text.split_whitespace() {
+        let mut chars = token.chars();
+        let first = chars.next().unwrap();
+        if first.is_ascii_alphabetic() && chars.next().is_none() {
+            segments.push(PathSegment::new(first, Vec::new()));
+        } else {
+            let Some(segment) = segments.last_mut() else {
+                return Err("path data number before command".to_string());
             };
-            values.push(*v);
+            let value: f64 = token
+                .parse()
+                .map_err(|_| format!("invalid path number '{token}'"))?;
+            segment.args.push(value);
         }
-        segments.push(PathSegment::new(c, values));
     }
     Ok(segments)
 }
@@ -127,16 +108,5 @@ pub fn validate(segments: &[PathSegment]) -> Result<(), String> {
 /// Format typed segments as the canonical SVG `d` attribute.
 pub fn to_svg_d(segments: &[PathSegment]) -> Result<String, String> {
     validate(segments)?;
-    let mut out = String::new();
-    for segment in segments {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push(segment.cmd);
-        for &arg in &segment.args {
-            out.push(' ');
-            out.push_str(&format!("{arg}"));
-        }
-    }
-    Ok(out)
+    Ok(format_segments(segments))
 }
