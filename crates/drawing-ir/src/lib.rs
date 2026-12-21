@@ -33,6 +33,7 @@ pub mod layout_engine;
 pub mod layout_problem;
 pub mod model;
 pub mod op_storage;
+pub mod pages;
 pub mod pass;
 pub mod pipeline;
 pub mod schema_gen;
@@ -80,6 +81,7 @@ pub use op_storage::{
     StorageError, decode_operation, decode_operations, encode_operation, encode_operations,
     op_column_spec,
 };
+pub use pages::{PageEntry, PageError, PageKind, PageSize, PagedContainer, encode_paged};
 pub use pass::{
     AnalysisManager, Anchor, AnchorKind, AtomicPass, ChangeLog, Entry, ExecutionScope, IRMapping,
     IrModulePass, IrPassManager, LayoutPass, LayoutPassManager, LayoutProblem, LayoutScope,

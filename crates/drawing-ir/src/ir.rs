@@ -16,6 +16,7 @@
 //! Chunk memory can therefore live in an `Arc<[u8]>`, an mmap, a `Bytes`
 //! buffer or wasm linear memory: the read path only borrows.
 
+use crate::pages::{PageError, PageSize, PagedContainer};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -1848,6 +1849,13 @@ impl StorageModule {
     /// Serialize to the chunk container format (T-016).
     pub fn to_container(&self) -> Vec<u8> {
         encode_container(self)
+    }
+
+    /// Serialize to the paged container (code pages + resource/symbol pages
+    /// behind a page table).  Default page size is 16 KiB (Apple Silicon VM
+    /// page size); 32/64 KiB are evaluated in `examples/paged_sizes.rs`.
+    pub fn to_paged_container(&self, page_size: PageSize) -> Result<PagedContainer, PageError> {
+        crate::pages::encode_paged(&self.to_container(), page_size)
     }
 }
 

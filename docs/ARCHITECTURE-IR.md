@@ -326,3 +326,30 @@ nodes, edges (rerouted when spline points change; moved when label anchors
 move) and clusters. Output order is deterministic (cluster, edge, node, then
 id).  Producing the delta as an append-only `layout.delta` chunk and wiring it
 into the session API is still open.
+
+### Paged container: code pages vs resource pages (2026-12-20)
+
+`drawing-ir::pages` wraps the flat chunk container in fixed-size pages behind
+a page table so code (ops/attrs/SSA records) and resources (the interned
+symbol/string blob) live in separate page classes.  Each page table entry
+records `PageKind::{Code,Resources}`, page index, stored offset, length and
+original offset; code pages are stored first, resource pages after, and
+`PagedContainer::read_original(offset, len)` reads any byte range touching
+only its pages (e.g. symbol lookup touches resource pages without mapping the
+code pages).  `assemble()` is the exact inverse for full materialization and
+`StorageModule::to_paged_container(PageSize)` is the public entry.
+
+`PageSize` supports 16 KiB / 32 KiB / 64 KiB.  Measured on a 4000-node module
+(698,597 B flat container, 8,005 symbols), min of 10 runs:
+
+| page | pages | resource pages | paged bytes | encode | assemble |
+|---|---|---|---|---|---|
+| 16 KiB | 43 | 6 | 699,489 | 120 us | 167 us |
+| 32 KiB | 22 | 3 | 699,069 | 138 us | 165 us |
+| 64 KiB | 11 | 2 | 698,849 | 141 us | 164 us |
+
+Default is **16 KiB**: the overhead versus 64 KiB is only ~640 B / ~2 us
+assemble, while 16 KiB matches Apple Silicon's 16 KiB VM page size and keeps
+string/resource lookups from faulting a 64 KiB page into cache.  Large
+resource-only archives can opt into 64 KiB explicitly via the header's page
+size; the choice is always recorded in the file, never inferred.
