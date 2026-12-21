@@ -105,6 +105,7 @@ pub enum LayoutChunkError {
     BadString(u32),
     NonUtf8String,
     InvalidSplineKind(u8),
+    BadGeometry,
 }
 
 impl fmt::Display for LayoutChunkError {
@@ -119,6 +120,7 @@ impl fmt::Display for LayoutChunkError {
             LayoutChunkError::BadString(id) => write!(f, "unknown layout string {id}"),
             LayoutChunkError::NonUtf8String => write!(f, "layout string is not valid UTF-8"),
             LayoutChunkError::InvalidSplineKind(kind) => write!(f, "unknown spline kind {kind}"),
+            LayoutChunkError::BadGeometry => write!(f, "layout geometry is malformed"),
         }
     }
 }

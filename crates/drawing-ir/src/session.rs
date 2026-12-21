@@ -24,9 +24,10 @@
 //! bytes hash so tests can compare "same content reached differently" without
 //! depending on the revision log itself.
 
+use crate::delta::LayoutDelta;
 use crate::diff::chunk_content_hash;
 use crate::ir::{ChunkError, StorageModule};
-use crate::layout_chunk::LayoutChunk;
+use crate::layout_chunk::{LayoutChunk, LayoutChunkError};
 use crate::model::Module as ModelModule;
 use crate::text::semantic_hash;
 
@@ -168,6 +169,21 @@ impl Session {
     /// Replace or clear the retained continuity layout chunk.
     pub fn set_layout_chunk(&mut self, layout: Option<LayoutChunk>) {
         self.layout = layout;
+    }
+
+    /// Compute the delta from the retained layout chunk to `after`.
+    ///
+    /// Returns `None` when the session has no retained layout yet; otherwise
+    /// the delta is computed directly from the chunk pair (identical chunks
+    /// skip decoding the second layout).
+    pub fn layout_delta(
+        &self,
+        after: &LayoutChunk,
+    ) -> Result<Option<LayoutDelta>, LayoutChunkError> {
+        self.layout
+            .as_ref()
+            .map(|before| before.delta(after))
+            .transpose()
     }
 
     /// The current document model.
@@ -455,6 +471,19 @@ mod tests {
             one_shot_fingerprint(&target_b).semantic_hash
         );
         assert_ne!(a.fingerprint(), b.fingerprint());
+    }
+
+    #[test]
+    fn layout_delta_uses_retained_layout_chunk() {
+        use crate::layout_bridge::LayoutResult;
+        let before = LayoutChunk::encode(&LayoutResult::default()).unwrap();
+        let mut session = Session::new();
+        assert!(session.layout_delta(&before).unwrap().is_none());
+        session.set_layout_chunk(Some(before.clone()));
+        let delta = session.layout_delta(&before).unwrap().expect("delta");
+        assert!(delta.is_empty());
+        let chunk = delta.to_chunk().unwrap();
+        assert_eq!(chunk.decode().unwrap(), delta);
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub mod bitcode;
 pub mod cache;
 pub mod continuity;
 pub mod delta;
+pub mod delta_chunk;
 pub mod dense;
 pub mod diff;
 pub mod emit;
@@ -55,6 +56,7 @@ pub use cache::{
 };
 pub use continuity::{ContinuityOutput, ContinuityRequest, layout_with_continuity};
 pub use delta::{ElementDelta, ElementGeometry, ElementKind, LayoutDelta};
+pub use delta_chunk::LayoutDeltaChunk;
 pub use dense::{DenseBytes, DenseF64, DenseI64, DenseU32};
 pub use diff::{
     ChunkDiff, OpLocation, PathStep, StructuralChange, StructuralDiff, chunk_content_hash,

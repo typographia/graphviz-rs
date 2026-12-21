@@ -48,6 +48,7 @@ pub enum ChunkKind {
     Layout = 4,
     Draw = 5,
     Extension = 6,
+    LayoutDelta = 7,
 }
 
 impl ChunkKind {
@@ -59,6 +60,7 @@ impl ChunkKind {
             4 => ChunkKind::Layout,
             5 => ChunkKind::Draw,
             6 => ChunkKind::Extension,
+            7 => ChunkKind::LayoutDelta,
             other => return Err(ChunkError::UnknownKind(other)),
         })
     }
