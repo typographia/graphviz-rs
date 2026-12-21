@@ -36,7 +36,7 @@
 - [~] T-031 删除 `graphviz_attrs_state`：布局后的属性表就是 diagram storage 本身，不再 encode/apply。并入纵向切片 T-003。 【当前进度：已从 `layout.page` metadata 删除 `graphviz_attrs_state` 及其 extract 函数；布局后属性表暂存 `GraphState.attrs` sidecar，待并入 diagram storage。】
 - [~] T-032 DOT：`body.attributes` 与 23 个 `dot_*` key → 属性表 + 少量 `dot.*` 头部语义（kind/strict/name/seq/parse_events/cmd attrs）；`label/shape/size/constraints` 改为派生 accessor；删除每个 op 上零信息的 `provenance`。 【当前进度：已删除每 op 零信息 `provenance`、metadata 中重复 `dot_name/dot_html/dot_index` 并省略空 metadata；IR 时间 11.9%→~9%（8.9–9.1%）、分配 1.489x→1.353x；body.attributes/23 个 dot_* 转 typed 属性仍待做。】
 - [ ] T-033 非 DOT 前端：`d2_*`(15) / `mermaid_*`(35) / `plantuml_*`(5) / `textusm-*`(15) → typed 属性，或该方言自己声明的 op；`semantics.rs` 与下游不再按字符串字面量读 key。
-- [~] T-034 schema 收口：取消 `open = 1` 的开放结构——需要新语义就声明 typed 字段，或成为该方言自己的 op（GOAL.md I11）；`PayloadAttr` 去掉内嵌 `payload` 键；新增 verifier 规则"`layout.*` op 的 metadata 禁止引擎私有 blob"。 【当前进度：`PayloadAttr` 内嵌 `payload` 键已移除（Mermaid raw source 改 typed `raw_body`，schema hash 0xb47307d9）；verifier 已拒绝 `layout.*` metadata 中的引擎私有 blob 键（新增 `layout_metadata` 测试）；`GeometryAttr` 已闭合（新增 typed `d`/`points` 键，schema hash 0x67e79a3d）；其余 `open = 1` 结构仍待做。】
+- [~] T-034 schema 收口：取消 `open = 1` 的开放结构——需要新语义就声明 typed 字段，或成为该方言自己的 op（GOAL.md I11）；`PayloadAttr` 去掉内嵌 `payload` 键；新增 verifier 规则"`layout.*` op 的 metadata 禁止引擎私有 blob"。 【当前进度：`PayloadAttr` 内嵌 `payload` 键已移除（Mermaid raw source 改 typed `raw_body`，schema hash 0xb47307d9）；verifier 已拒绝 `layout.*` metadata 中的引擎私有 blob 键（新增 `layout_metadata` 测试）；`GeometryAttr` 已闭合（新增 typed `d`/`points` 键，schema hash 0x7dec3e46）；其余 `open = 1` 结构仍待做。】
 
 ## A-04 方言整理
 
