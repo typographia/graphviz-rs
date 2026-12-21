@@ -1200,8 +1200,6 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
             .with_operand(tail, Type::new("diagram.node"))
             .with_operand(head, Type::new("diagram.node"))
             .with_attr("id", Attr::str(format!("edge:{idx}")))
-            .with_attr("source_id", Attr::str(format!("node:{}", edge.from)))
-            .with_attr("target_id", Attr::str(format!("node:{}", edge.to)))
             .with_attr("edge_kind", Attr::str(edge.edge_kind.clone()))
             .with_attr("relation_kind", Attr::str(edge.relation_kind.clone()))
             .with_attr("body", Attr::Dict(body))
@@ -1344,6 +1342,7 @@ fn collect_preview_ops(
     ops: &[Operation],
     nodes: &mut Vec<(String, String)>,
     edges: &mut Vec<(String, String)>,
+    ids: &std::collections::BTreeMap<u32, String>,
 ) {
     for op in ops {
         match op.name.as_str() {
@@ -1355,8 +1354,8 @@ fn collect_preview_ops(
             }
             "diagram.edge" => {
                 if let (Some(from), Some(to)) = (
-                    attr_str(op.attrs.get("source_id")),
-                    attr_str(op.attrs.get("target_id")),
+                    drawing_ir::semantics::edge_endpoint_id(op, 0, ids),
+                    drawing_ir::semantics::edge_endpoint_id(op, 1, ids),
                 ) {
                     edges.push((from.to_string(), to.to_string()));
                 }
@@ -1364,7 +1363,7 @@ fn collect_preview_ops(
             _ => {}
         }
         for region in &op.regions {
-            collect_preview_ops(&region.ops, nodes, edges);
+            collect_preview_ops(&region.ops, nodes, edges, ids);
         }
     }
 }
@@ -1454,7 +1453,9 @@ fn preview_connector(id: &str, x1: f64, y1: f64, x2: f64, y2: f64) -> Operation 
 pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
-    collect_preview_ops(&module.ops, &mut nodes, &mut edges);
+    let mut ids = std::collections::BTreeMap::new();
+    drawing_ir::semantics::collect_value_ids(&module.ops, &mut ids);
+    collect_preview_ops(&module.ops, &mut nodes, &mut edges, &ids);
     if nodes.is_empty() {
         return Err(FrontendError::new(
             FRONTEND_ID,

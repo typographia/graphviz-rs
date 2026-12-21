@@ -2154,10 +2154,10 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
     }
 
     for (idx, edge) in d.edges.iter().enumerate() {
-        let Some((from_id, from_ssa)) = node_ssa.get(&edge.from) else {
+        let Some((_, from_ssa)) = node_ssa.get(&edge.from) else {
             continue;
         };
-        let Some((to_id, to_ssa)) = node_ssa.get(&edge.to) else {
+        let Some((_, to_ssa)) = node_ssa.get(&edge.to) else {
             continue;
         };
         let id = format!("edge:{idx}");
@@ -2178,8 +2178,6 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
             .with_operand(*from_ssa, Type::new("diagram.node"))
             .with_operand(*to_ssa, Type::new("diagram.node"))
             .with_attr("id", Attr::str(id))
-            .with_attr("source_id", Attr::str(from_id.clone()))
-            .with_attr("target_id", Attr::str(to_id.clone()))
             .with_attr("edge_kind", Attr::str(edge.edge_kind.clone()))
             .with_attr("body", Attr::Dict(body))
             .with_attr("provenance", provenance(edge.line, edge.col));
@@ -2338,6 +2336,8 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
         ));
     }
     let body = doc.regions.first().map(|r| r.ops.as_slice()).unwrap_or(&[]);
+    let mut ids = std::collections::BTreeMap::new();
+    drawing_ir::semantics::collect_value_ids(&module.ops, &mut ids);
 
     let mut nodes: Vec<(String, Vec<String>)> = Vec::new();
     let mut edges: Vec<VisualEdge> = Vec::new();
@@ -2357,10 +2357,10 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
                 nodes.push((id, lines));
             }
             "diagram.edge" => {
-                let from = attr_str(op.attrs.get("source_id"))
+                let from = drawing_ir::semantics::edge_endpoint_id(op, 0, &ids)
                     .unwrap_or("")
                     .to_string();
-                let to = attr_str(op.attrs.get("target_id"))
+                let to = drawing_ir::semantics::edge_endpoint_id(op, 1, &ids)
                     .unwrap_or("")
                     .to_string();
                 let label = attr_str(op.attrs.get("label")).map(str::to_string);

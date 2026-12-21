@@ -22,6 +22,11 @@ fn parse_ok(src: &str) -> Module {
     }
 }
 
+fn endpoint_id(module: &Module, op: &Operation, index: usize) -> Option<String> {
+    let ids = drawing_ir::semantics::value_id_map(module);
+    drawing_ir::semantics::edge_endpoint_id(op, index, &ids).map(str::to_string)
+}
+
 fn document(module: &Module) -> &Operation {
     module
         .ops
@@ -220,8 +225,8 @@ Dog --> Food : eats
     let gen_edge = edges
         .iter()
         .find(|op| {
-            op_str(op, "source_id") == Some(node_id(&module, "Dog"))
-                && op_str(op, "target_id") == Some(node_id(&module, "Animal"))
+            endpoint_id(&module, op, 0).as_deref() == Some(node_id(&module, "Dog"))
+                && endpoint_id(&module, op, 1).as_deref() == Some(node_id(&module, "Animal"))
         })
         .expect("Dog -> Animal generalization (arrow points at Animal)");
     assert_eq!(op_str(gen_edge, "relation_kind"), Some("generalization"));
@@ -236,8 +241,14 @@ Dog --> Food : eats
         .find(|op| op_str(op, "label") == Some("eats"))
         .expect("eats edge");
     assert_eq!(op_str(eats, "relation_kind"), Some("association"));
-    assert_eq!(op_str(eats, "source_id"), Some(node_id(&module, "Dog")));
-    assert_eq!(op_str(eats, "target_id"), Some(node_id(&module, "Food")));
+    assert_eq!(
+        endpoint_id(&module, eats, 0).as_deref(),
+        Some(node_id(&module, "Dog"))
+    );
+    assert_eq!(
+        endpoint_id(&module, eats, 1).as_deref(),
+        Some(node_id(&module, "Food"))
+    );
 }
 
 #[test]
@@ -485,11 +496,11 @@ Run --> [*] : finish
         .find(|e| op_str(e, "label") == Some("start"))
         .expect("Idle -> Run transition");
     assert_eq!(
-        op_str(start_edge, "source_id"),
+        endpoint_id(&module, start_edge, 0).as_deref(),
         Some(op_str(idle, "id").unwrap())
     );
     assert_eq!(
-        op_str(start_edge, "target_id"),
+        endpoint_id(&module, start_edge, 1).as_deref(),
         Some(op_str(run, "id").unwrap())
     );
     assert_eq!(
@@ -537,19 +548,25 @@ Proxy ..> rest : exposes
         .find(|e| op_str(e, "label") == Some("jdbc"))
         .unwrap();
     assert_eq!(op_str(jdbc, "relation_kind"), Some("association"));
-    assert_eq!(op_str(jdbc, "source_id"), Some(op_str(web, "id").unwrap()));
-    assert_eq!(op_str(jdbc, "target_id"), Some(op_str(db, "id").unwrap()));
+    assert_eq!(
+        endpoint_id(&module, jdbc, 0).as_deref(),
+        Some(op_str(web, "id").unwrap())
+    );
+    assert_eq!(
+        endpoint_id(&module, jdbc, 1).as_deref(),
+        Some(op_str(db, "id").unwrap())
+    );
     let exposes = edges
         .iter()
         .find(|e| op_str(e, "label") == Some("exposes"))
         .unwrap();
     assert_eq!(op_str(exposes, "relation_kind"), Some("dependency"));
     assert_eq!(
-        op_str(exposes, "source_id"),
+        endpoint_id(&module, exposes, 0).as_deref(),
         Some(op_str(proxy, "id").unwrap())
     );
     assert_eq!(
-        op_str(exposes, "target_id"),
+        endpoint_id(&module, exposes, 1).as_deref(),
         Some(op_str(rest, "id").unwrap())
     );
 }
@@ -601,17 +618,17 @@ Customer --> UC3
         .expect("include dependency");
     assert_eq!(op_str(include, "label"), Some("<<include>>"));
     assert_eq!(
-        op_str(include, "source_id"),
+        endpoint_id(&module, include, 0).as_deref(),
         Some(op_str(login, "id").unwrap())
     );
     let manage = find_label(&module, "Manage Users");
     assert_eq!(
-        op_str(include, "target_id"),
+        endpoint_id(&module, include, 1).as_deref(),
         Some(op_str(manage, "id").unwrap())
     );
     let assoc = edges
         .iter()
-        .find(|e| op_str(e, "source_id") == Some(op_str(customer, "id").unwrap()))
+        .find(|e| endpoint_id(&module, e, 0).as_deref() == Some(op_str(customer, "id").unwrap()))
         .expect("Customer association");
     assert_eq!(op_str(assoc, "relation_kind"), Some("association"));
 }
@@ -665,9 +682,12 @@ User o-- "4" errors : has
     let edge = edges[0];
     assert_eq!(op_str(edge, "relation_kind"), Some("aggregation"));
     assert_eq!(op_str(edge, "label"), Some("has"));
-    assert_eq!(op_str(edge, "source_id"), Some(op_str(user, "id").unwrap()));
     assert_eq!(
-        op_str(edge, "target_id"),
+        endpoint_id(&module, edge, 0).as_deref(),
+        Some(op_str(user, "id").unwrap())
+    );
+    assert_eq!(
+        endpoint_id(&module, edge, 1).as_deref(),
         Some(op_str(errors, "id").unwrap())
     );
     assert_eq!(

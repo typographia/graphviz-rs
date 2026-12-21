@@ -23,7 +23,7 @@
 //!   labels after colon and modifier blocks (style/source-arrowhead/
 //!   target-arrowhead/...): diagram.edge with edge_kind/relation_kind,
 //!   label, body d2_arrow/d2_props, operands for node endpoints and
-//!   source_id/target_id for every endpoint (container endpoints omit the
+//!   operand endpoints for every edge (container endpoints use diagram.cluster
 //!   operand because diagram.edge operands are element types only)
 //! - sequence diagrams: root or nested shape=sequence_diagram; actors become
 //!   diagram.node element_kind=actor, messages become diagram.edge
@@ -64,7 +64,7 @@
 //!   restriction).
 //! - The cgraph bridge skips edges whose endpoint is a container cluster
 //!   because cgraph edges require node endpoints; such edges remain fully
-//!   preserved in the Drawing IR (source_id/target_id without operand).
+//!   preserved in the Drawing IR (cluster endpoints carry cluster operands).
 //! - D2 layout semantics beyond direction/grid/layout props are not
 //!   replicated by the grid DrawIR smoke materializer; use the cgraph
 //!   bridge with a compiled layout engine for engine-backed layout.
@@ -2574,6 +2574,7 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
     );
     em.push(page, "diagram.page");
 
+    let mut cluster_ssa: BTreeMap<String, ValueId> = BTreeMap::new();
     for cluster in &lower.clusters {
         let mut body = BTreeMap::new();
         body.insert("d2_key".to_string(), Attr::str(cluster.key.clone()));
@@ -2601,7 +2602,8 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
             op = op.with_attr("layout_options", lo);
         }
         let op = with_span(op, cluster.line, cluster.col);
-        em.push(op, "diagram.cluster");
+        let ssa = em.push(op, "diagram.cluster");
+        cluster_ssa.insert(cluster.id.clone(), ssa);
     }
 
     let mut node_ssa: Vec<ValueId> = Vec::with_capacity(lower.nodes.len());
@@ -2695,19 +2697,33 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
             ),
         );
         body.insert("d2_props".to_string(), attr_map_from_strings(&edge.props));
+        let (tail, tail_ty) = match edge.from_node {
+            Some(index) => (node_ssa[index], "diagram.node"),
+            None => (
+                *cluster_ssa
+                    .get(&edge.from_id)
+                    .expect("d2 edge source cluster has an emitted op"),
+                "diagram.cluster",
+            ),
+        };
+        let (head, head_ty) = match edge.to_node {
+            Some(index) => (node_ssa[index], "diagram.node"),
+            None => (
+                *cluster_ssa
+                    .get(&edge.to_id)
+                    .expect("d2 edge target cluster has an emitted op"),
+                "diagram.cluster",
+            ),
+        };
         let mut op = Operation::new("diagram.edge")
             .with_attr("page_id", Attr::str(page_id))
             .with_attr("id", Attr::str(edge.id.clone()))
-            .with_attr("source_id", Attr::str(edge.from_id.clone()))
-            .with_attr("target_id", Attr::str(edge.to_id.clone()))
+            .with_operand(tail, Type::new(tail_ty))
+            .with_operand(head, Type::new(head_ty))
             .with_attr("edge_kind", Attr::str(edge.edge_kind.clone()))
             .with_attr("relation_kind", Attr::str(edge.relation_kind.clone()))
             .with_attr("body", Attr::Dict(body))
             .with_attr("provenance", provenance(edge.line, edge.col));
-        if let (Some(from_idx), Some(to_idx)) = (edge.from_node, edge.to_node) {
-            op = op.with_operand(node_ssa[from_idx], Type::new("diagram.node"));
-            op = op.with_operand(node_ssa[to_idx], Type::new("diagram.node"));
-        }
         if let Some(label) = &edge.label {
             op = op.with_attr("label", Attr::str(label.clone()));
         }
@@ -3251,6 +3267,8 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
         }
     }
     let body = doc.regions.first().map(|r| r.ops.as_slice()).unwrap_or(&[]);
+    let mut ids = std::collections::BTreeMap::new();
+    drawing_ir::semantics::collect_value_ids(&module.ops, &mut ids);
     let mut nodes: Vec<(String, Vec<String>, Option<String>)> = Vec::new();
     let mut edges: Vec<VisualEdge> = Vec::new();
     let mut extras: Vec<Vec<String>> = Vec::new();
@@ -3271,10 +3289,10 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
                 nodes.push((id, node_lines(op), parent));
             }
             "diagram.edge" => {
-                let from = attr_str(op.attrs.get("source_id"))
+                let from = drawing_ir::semantics::edge_endpoint_id(op, 0, &ids)
                     .unwrap_or("")
                     .to_string();
-                let to = attr_str(op.attrs.get("target_id"))
+                let to = drawing_ir::semantics::edge_endpoint_id(op, 1, &ids)
                     .unwrap_or("")
                     .to_string();
                 let label = attr_str(op.attrs.get("label")).map(str::to_string);
@@ -4000,13 +4018,14 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         apply_style_to_graph_attrs(&mut node.attrs, &props);
     }
 
+    let value_ids = drawing_ir::semantics::value_id_map(module);
     for (idx, op) in body
         .iter()
         .filter(|op| op.name == "diagram.edge")
         .enumerate()
     {
-        let source = attr_str(op.attrs.get("source_id")).unwrap_or("");
-        let target = attr_str(op.attrs.get("target_id")).unwrap_or("");
+        let source = drawing_ir::semantics::edge_endpoint_id(op, 0, &value_ids).unwrap_or("");
+        let target = drawing_ir::semantics::edge_endpoint_id(op, 1, &value_ids).unwrap_or("");
         let (Some(&tail), Some(&head)) = (node_ids.get(source), node_ids.get(target)) else {
             continue;
         };

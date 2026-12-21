@@ -89,12 +89,10 @@ def DiagramNodeOp : Op<DiagramDialect, "node", [Geometry], [IdentifiedOp, Elemen
 def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry], [IdentifiedOp, ElementOp, GeometricOp]> {
   let arguments = !con(
                        arg_page_id.args,
-                       (ins Optional<AnyOf<DiagramElementTypes.types>>:$tail,
-                            Optional<AnyOf<DiagramElementTypes.types>>:$head),
+                       (ins AnyOf<DiagramEdgeEndpointTypes.types>:$tail,
+                            AnyOf<DiagramEdgeEndpointTypes.types>:$head),
                        arg_id.args,
-                       (ins OptionalAttr<StrAttr>:$source_id,
-                            OptionalAttr<StrAttr>:$target_id,
-                            OptionalAttr<StrAttr>:$name,
+                       (ins OptionalAttr<StrAttr>:$name,
                             OptionalAttr<StrAttr>:$source_port,
                             OptionalAttr<StrAttr>:$target_port,
                             OptionalAttr<StrAttr>:$label,

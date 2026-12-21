@@ -2512,10 +2512,10 @@ pub fn lower_paperdraw_to_diagram(module: &Module) -> Result<Module, FrontendErr
                         node_vids.insert(node.id.clone(), (vid, full_id));
                     }
                     for (idx, edge) in fig.edges.iter().enumerate() {
-                        let Some((from_vid, from_id)) = node_vids.get(&edge.from) else {
+                        let Some((from_vid, _)) = node_vids.get(&edge.from) else {
                             continue;
                         };
-                        let Some((to_vid, to_id)) = node_vids.get(&edge.to) else {
+                        let Some((to_vid, _)) = node_vids.get(&edge.to) else {
                             continue;
                         };
                         let mut body = BTreeMap::new();
@@ -2524,8 +2524,6 @@ pub fn lower_paperdraw_to_diagram(module: &Module) -> Result<Module, FrontendErr
                         let mut edge_op = Operation::new("diagram.edge")
                             .with_attr("page_id", Attr::str("page:0"))
                             .with_attr("id", Attr::str(format!("{}:edge:{idx}", fig.id)))
-                            .with_attr("source_id", Attr::str(from_id.clone()))
-                            .with_attr("target_id", Attr::str(to_id.clone()))
                             .with_attr("body", Attr::Dict(body))
                             .with_operand(*from_vid, Type::new("diagram.node"))
                             .with_operand(*to_vid, Type::new("diagram.node"));

@@ -16,6 +16,17 @@ fn parse(src: &str) -> Module {
     module
 }
 
+fn endpoint_id(module: &Module, op: &Operation, index: usize) -> Option<String> {
+    let ids = drawing_ir::semantics::value_id_map(module);
+    drawing_ir::semantics::edge_endpoint_id(op, index, &ids).map(str::to_string)
+}
+
+fn endpoint_id_in(ops: &[Operation], op: &Operation, index: usize) -> Option<String> {
+    let mut ids = BTreeMap::new();
+    drawing_ir::semantics::collect_value_ids(ops, &mut ids);
+    drawing_ir::semantics::edge_endpoint_id(op, index, &ids).map(str::to_string)
+}
+
 fn flatten_ops(ops: &[Operation], out: &mut Vec<Operation>) {
     for op in ops {
         out.push(op.clone());
@@ -126,16 +137,16 @@ fn flowchart_semantics_and_directives() {
     assert_eq!(edges.len(), 3);
     let ab = edges
         .iter()
-        .find(|e| attr_str(e, "source_id") == Some("node:A"))
+        .find(|e| endpoint_id(&module, e, 0).as_deref() == Some("node:A"))
         .expect("A->B");
-    assert_eq!(attr_str(ab, "target_id"), Some("node:B"));
+    assert_eq!(endpoint_id(&module, ab, 1).as_deref(), Some("node:B"));
     assert_eq!(attr_str(ab, "label"), Some("yes"));
     assert_eq!(attr_str(ab, "edge_kind"), Some("directed"));
-    assert_eq!(attr_str(ab, "source_id"), Some("node:A"));
+    assert_eq!(endpoint_id(&module, ab, 0).as_deref(), Some("node:A"));
     assert!(ab.operands.len() == 2);
     let bc = edges
         .iter()
-        .find(|e| attr_str(e, "source_id") == Some("node:B"))
+        .find(|e| endpoint_id(&module, e, 0).as_deref() == Some("node:B"))
         .expect("B->C");
     assert_eq!(attr_str(bc, "edge_kind"), Some("directed"));
     assert_eq!(
@@ -236,15 +247,27 @@ fn class_diagram_semantics() {
         .find(|e| attr_str(e, "label") == Some("inherits"))
         .expect("inherits");
     assert_eq!(attr_str(inherits, "relation_kind"), Some("generalization"));
-    assert_eq!(attr_str(inherits, "source_id"), Some("node:Duck"));
-    assert_eq!(attr_str(inherits, "target_id"), Some("node:Animal"));
+    assert_eq!(
+        endpoint_id(&module, inherits, 0).as_deref(),
+        Some("node:Duck")
+    );
+    assert_eq!(
+        endpoint_id(&module, inherits, 1).as_deref(),
+        Some("node:Animal")
+    );
     let implements = edges
         .iter()
         .find(|e| attr_str(e, "label") == Some("implements"))
         .expect("implements");
     assert_eq!(attr_str(implements, "relation_kind"), Some("realize"));
-    assert_eq!(attr_str(implements, "source_id"), Some("node:Duck"));
-    assert_eq!(attr_str(implements, "target_id"), Some("node:Flyable"));
+    assert_eq!(
+        endpoint_id(&module, implements, 0).as_deref(),
+        Some("node:Duck")
+    );
+    assert_eq!(
+        endpoint_id(&module, implements, 1).as_deref(),
+        Some("node:Flyable")
+    );
     let note = nodes
         .iter()
         .find(|n| attr_str(n, "element_kind") == Some("note"))
@@ -306,14 +329,21 @@ fn state_diagram_semantics() {
         .iter()
         .find(|e| attr_str(e, "label") == Some("start"))
         .expect("labeled transition");
-    assert_eq!(attr_str(start, "source_id"), Some("node:Idle"));
-    assert_eq!(attr_str(start, "target_id"), Some("node:Running"));
+    assert_eq!(endpoint_id(&module, start, 0).as_deref(), Some("node:Idle"));
+    assert_eq!(
+        endpoint_id(&module, start, 1).as_deref(),
+        Some("node:Running")
+    );
     assert!(
         matches!(start.attrs.get("state"), Some(Attr::Dict(m)) if m.get("kind") == Some(&Attr::str("transition")))
     );
     let to_final = edges
         .iter()
-        .filter(|e| attr_str(e, "target_id").is_some_and(|t| t.contains("final")))
+        .filter(|e| {
+            endpoint_id(&module, e, 1)
+                .as_deref()
+                .is_some_and(|t| t.contains("final"))
+        })
         .count();
     assert_eq!(to_final, 2);
     let payload = extension_payload(&ops);
@@ -378,8 +408,8 @@ fn sequence_diagram_semantics() {
         .iter()
         .find(|e| attr_str(e, "label") == Some("Hello"))
         .expect("Hello");
-    assert_eq!(attr_str(hello, "source_id"), Some("node:A"));
-    assert_eq!(attr_str(hello, "target_id"), Some("node:B"));
+    assert_eq!(endpoint_id(&module, hello, 0).as_deref(), Some("node:A"));
+    assert_eq!(endpoint_id(&module, hello, 1).as_deref(), Some("node:B"));
     assert_eq!(attr_str(hello, "edge_kind"), Some("message"));
     let seq = attr_dict(hello, "sequence").expect("sequence attr");
     assert_eq!(seq.get("kind"), Some(&Attr::str("message")));
@@ -455,8 +485,14 @@ fn er_diagram_semantics() {
         .find(|e| attr_str(e, "label") == Some("places"))
         .expect("places");
     assert_eq!(attr_str(places, "relation_kind"), Some("association"));
-    assert_eq!(attr_str(places, "source_id"), Some("node:CUSTOMER"));
-    assert_eq!(attr_str(places, "target_id"), Some("node:ORDER"));
+    assert_eq!(
+        endpoint_id(&module, places, 0).as_deref(),
+        Some("node:CUSTOMER")
+    );
+    assert_eq!(
+        endpoint_id(&module, places, 1).as_deref(),
+        Some("node:ORDER")
+    );
     let body = body_dict(places);
     assert_eq!(
         body.get("cardinality_from"),
@@ -470,7 +506,7 @@ fn er_diagram_semantics() {
         .expect("receives");
     assert_eq!(attr_str(receives, "relation_kind"), Some("dependency"));
     assert_eq!(
-        attr_str(receives, "target_id"),
+        endpoint_id(&module, receives, 1).as_deref(),
         Some("node:DELIVERY-ADDRESS")
     );
     assert_eq!(
@@ -614,8 +650,14 @@ fn mindmap_gitgraph_requirement_semantics() {
     assert_eq!(attr_str(element, "element_kind"), Some("element"));
     let redges = ops_named(&rops, "diagram.edge");
     assert_eq!(redges.len(), 1);
-    assert_eq!(attr_str(redges[0], "source_id"), Some("node:test_entity"));
-    assert_eq!(attr_str(redges[0], "target_id"), Some("node:test_req"));
+    assert_eq!(
+        endpoint_id_in(&rops, redges[0], 0).as_deref(),
+        Some("node:test_entity")
+    );
+    assert_eq!(
+        endpoint_id_in(&rops, redges[0], 1).as_deref(),
+        Some("node:test_req")
+    );
     assert_eq!(attr_str(redges[0], "relation_kind"), Some("verifies"));
 }
 
@@ -895,8 +937,14 @@ fn extended_kinds_semantic_details() {
     assert_eq!(attr_str(c4clusters[0], "cluster_kind"), Some("container"));
     let c4edges = ops_named(&c4ops, "diagram.edge");
     assert_eq!(c4edges.len(), 1);
-    assert_eq!(attr_str(c4edges[0], "source_id"), Some("node:customer"));
-    assert_eq!(attr_str(c4edges[0], "target_id"), Some("node:web"));
+    assert_eq!(
+        endpoint_id_in(&c4ops, c4edges[0], 0).as_deref(),
+        Some("node:customer")
+    );
+    assert_eq!(
+        endpoint_id_in(&c4ops, c4edges[0], 1).as_deref(),
+        Some("node:web")
+    );
     assert_eq!(attr_str(c4edges[0], "label"), Some("Uses"));
 
     let sankey = parse("sankey-beta\nA,B,10\nB,C,5\n");
@@ -967,8 +1015,8 @@ fn extended_kinds_semantic_details() {
         .expect("db");
     assert_eq!(attr_str(adb, "parent_id"), Some("cluster:arch-group:api"));
     let aedge = ops_named(&aops, "diagram.edge")[0];
-    assert_eq!(attr_str(aedge, "source_id"), Some("node:db"));
-    assert_eq!(attr_str(aedge, "target_id"), Some("node:srv"));
+    assert_eq!(endpoint_id_in(&aops, aedge, 0).as_deref(), Some("node:db"));
+    assert_eq!(endpoint_id_in(&aops, aedge, 1).as_deref(), Some("node:srv"));
     assert_eq!(attr_str(aedge, "source_port"), Some("R"));
     assert_eq!(attr_str(aedge, "target_port"), Some("L"));
 

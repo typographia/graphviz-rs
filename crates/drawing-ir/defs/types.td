@@ -123,6 +123,7 @@ def LayerOrderType : Type<"layer.order">;
 // (pipeline stage sources, edge endpoints, lowering inputs) cannot drift.
 class TypeGroup<list<Type> ts> { list<Type> types = ts; }
 def DiagramElementTypes : TypeGroup<[DiagramNodeType, DiagramExtensionType, DiagramTextType, DiagramTableType, DiagramChartType, DiagramFormulaType, DiagramBoardType, DiagramUiType]>;
+def DiagramEdgeEndpointTypes : TypeGroup<!listconcat([DiagramClusterType], DiagramElementTypes.types)>;
 def DiagramContentTypes : TypeGroup<!listconcat([DiagramDocumentType, DiagramPageType, DiagramEdgeType, DiagramClusterType], DiagramElementTypes.types)>;
 def LayoutContentTypes : TypeGroup<[LayoutGraphType, LayoutPageType, LayoutNodeType, LayoutEdgeType, LayoutClusterType, LayoutDiagnosticType]>;
 def DrawContentTypes : TypeGroup<[DrawSceneType, DrawPageType, DrawGroupType, DrawShapeType, DrawPathType, DrawTextType, DrawImageType, DrawConnectorType, DrawTableType, DrawChartType, DrawFormulaType, DrawMediaType, DrawMetadataType]>;

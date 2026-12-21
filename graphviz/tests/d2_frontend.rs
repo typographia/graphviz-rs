@@ -54,6 +54,11 @@ fn op_str<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
     }
 }
 
+fn endpoint_id(module: &Module, edge: &Operation, index: usize) -> Option<String> {
+    let ids = drawing_ir::semantics::value_id_map(module);
+    drawing_ir::semantics::edge_endpoint_id(edge, index, &ids).map(str::to_string)
+}
+
 fn dict_str<'a>(map: &'a BTreeMap<String, Attr>, key: &str) -> Option<&'a str> {
     match map.get(key) {
         Some(Attr::Str(s)) => Some(s.as_str()),
@@ -211,8 +216,8 @@ a -> b: go {style.stroke-dash: 3; style.stroke: "#ff0000"}
     assert_eq!(op_str(edge, "label"), Some("go"));
     assert_eq!(op_str(edge, "edge_kind"), Some("directed"));
     assert_eq!(op_str(edge, "relation_kind"), Some("dependency"));
-    assert_eq!(op_str(edge, "source_id"), op_str(a, "id"));
-    assert_eq!(op_str(edge, "target_id"), op_str(b, "id"));
+    assert_eq!(endpoint_id(&module, edge, 0).as_deref(), op_str(a, "id"));
+    assert_eq!(endpoint_id(&module, edge, 1).as_deref(), op_str(b, "id"));
     assert_eq!(edge.operands.len(), 2, "node endpoints carry operands");
     assert!(
         op_str(edge, "style")
@@ -279,14 +284,14 @@ x.y: Leaf
         .iter()
         .find(|e| op_str(e, "label") == Some("inside"))
         .expect("inside edge");
-    assert_eq!(op_str(inside, "source_id"), op_str(a, "id"));
-    assert_eq!(op_str(inside, "target_id"), op_str(b, "id"));
+    assert_eq!(endpoint_id(&module, inside, 0).as_deref(), op_str(a, "id"));
+    assert_eq!(endpoint_id(&module, inside, 1).as_deref(), op_str(b, "id"));
     let cross = edges
         .iter()
         .find(|e| op_str(e, "label") == Some("cross"))
         .expect("cross edge");
-    assert_eq!(op_str(cross, "source_id"), op_str(a, "id"));
-    assert_eq!(op_str(cross, "target_id"), op_str(c, "id"));
+    assert_eq!(endpoint_id(&module, cross, 0).as_deref(), op_str(a, "id"));
+    assert_eq!(endpoint_id(&module, cross, 1).as_deref(), op_str(c, "id"));
     assert_eq!(cross.operands.len(), 2);
 }
 
@@ -321,14 +326,32 @@ a -> b: second
     assert_eq!(op_str(edges[1], "relation_kind"), Some("association"));
     let a = node_by_key(&module, "a");
     let b = node_by_key(&module, "b");
-    assert_eq!(op_str(edges[2], "source_id"), op_str(a, "id"));
-    assert_eq!(op_str(edges[2], "target_id"), op_str(a, "id"));
+    assert_eq!(
+        endpoint_id(&module, edges[2], 0).as_deref(),
+        op_str(a, "id")
+    );
+    assert_eq!(
+        endpoint_id(&module, edges[2], 1).as_deref(),
+        op_str(a, "id")
+    );
     assert_eq!(op_str(edges[3], "label"), Some("first"));
     assert_eq!(op_str(edges[4], "label"), Some("second"));
-    assert_eq!(op_str(edges[3], "source_id"), op_str(a, "id"));
-    assert_eq!(op_str(edges[3], "target_id"), op_str(b, "id"));
-    assert_eq!(op_str(edges[4], "source_id"), op_str(a, "id"));
-    assert_eq!(op_str(edges[4], "target_id"), op_str(b, "id"));
+    assert_eq!(
+        endpoint_id(&module, edges[3], 0).as_deref(),
+        op_str(a, "id")
+    );
+    assert_eq!(
+        endpoint_id(&module, edges[3], 1).as_deref(),
+        op_str(b, "id")
+    );
+    assert_eq!(
+        endpoint_id(&module, edges[4], 0).as_deref(),
+        op_str(a, "id")
+    );
+    assert_eq!(
+        endpoint_id(&module, edges[4], 1).as_deref(),
+        op_str(b, "id")
+    );
 }
 
 #[test]
@@ -499,8 +522,14 @@ users -> orders: owns
     let edge = named(&module, "diagram.edge")[0];
     assert_eq!(op_str(edge, "label"), Some("owns"));
     let orders = node_by_key(&module, "orders");
-    assert_eq!(op_str(edge, "source_id"), op_str(users, "id"));
-    assert_eq!(op_str(edge, "target_id"), op_str(orders, "id"));
+    assert_eq!(
+        endpoint_id(&module, edge, 0).as_deref(),
+        op_str(users, "id")
+    );
+    assert_eq!(
+        endpoint_id(&module, edge, 1).as_deref(),
+        op_str(orders, "id")
+    );
 }
 
 #[test]

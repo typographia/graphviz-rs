@@ -973,30 +973,24 @@ impl LayoutGraph {
                 continue;
             }
             let id = required_str(op, "id")?;
-            let source = match optional_str(op, "source_id")? {
-                Some(id) => id,
-                None => op
-                    .operands
-                    .first()
-                    .and_then(|value| value_ids.get(value))
-                    .cloned()
-                    .ok_or_else(|| LayoutBridgeError::MissingAttribute {
-                        op: op.name.clone(),
-                        attr: "source_id".to_string(),
-                    })?,
-            };
-            let target = match optional_str(op, "target_id")? {
-                Some(id) => id,
-                None => op
-                    .operands
-                    .get(1)
-                    .and_then(|value| value_ids.get(value))
-                    .cloned()
-                    .ok_or_else(|| LayoutBridgeError::MissingAttribute {
-                        op: op.name.clone(),
-                        attr: "target_id".to_string(),
-                    })?,
-            };
+            let source = op
+                .operands
+                .first()
+                .and_then(|value| value_ids.get(value))
+                .cloned()
+                .ok_or_else(|| LayoutBridgeError::MissingAttribute {
+                    op: op.name.clone(),
+                    attr: "tail".to_string(),
+                })?;
+            let target = op
+                .operands
+                .get(1)
+                .and_then(|value| value_ids.get(value))
+                .cloned()
+                .ok_or_else(|| LayoutBridgeError::MissingAttribute {
+                    op: op.name.clone(),
+                    attr: "head".to_string(),
+                })?;
             let name = optional_str(op, "name")?;
             let source_port = optional_str(op, "source_port")?;
             let target_port = optional_str(op, "target_port")?;
@@ -1074,8 +1068,10 @@ impl LayoutGraph {
         );
 
         let mut node_values: BTreeMap<String, ValueId> = BTreeMap::new();
+        let mut cluster_values: BTreeMap<String, ValueId> = BTreeMap::new();
         for cluster in &self.clusters {
             let ssa = alloc();
+            cluster_values.insert(cluster.id.clone(), ssa);
             let mut op = Operation::new(OpKind::DiagramCluster.name())
                 .with_attr("page_id", Attr::str("page"))
                 .with_attr("id", Attr::str(cluster.id.clone()));
@@ -1110,21 +1106,26 @@ impl LayoutGraph {
         }
         for edge in &self.edges {
             let ssa = alloc();
+            let endpoint =
+                |id: &str, attr: &str| -> Result<(ValueId, &'static str), LayoutBridgeError> {
+                    if let Some(value) = node_values.get(id) {
+                        return Ok((*value, OpKind::DiagramNode.name()));
+                    }
+                    if let Some(value) = cluster_values.get(id) {
+                        return Ok((*value, OpKind::DiagramCluster.name()));
+                    }
+                    Err(LayoutBridgeError::DanglingEndpoint {
+                        edge: edge.id.clone(),
+                        endpoint: format!("{attr}:{id}"),
+                    })
+                };
+            let (tail, tail_ty) = endpoint(&edge.source, "source")?;
+            let (head, head_ty) = endpoint(&edge.target, "target")?;
             let mut op = Operation::new(OpKind::DiagramEdge.name())
                 .with_attr("page_id", Attr::str("page"))
                 .with_attr("id", Attr::str(edge.id.clone()))
-                .with_attr("source_id", Attr::str(edge.source.clone()))
-                .with_attr("target_id", Attr::str(edge.target.clone()));
-            // Operands are emitted as a pair only when both endpoints are
-            // diagram nodes (diagram.edge ports accept element types, not
-            // clusters); weak source_id/target_id attrs always carry endpoints.
-            if let (Some(&tail), Some(&head)) =
-                (node_values.get(&edge.source), node_values.get(&edge.target))
-            {
-                op = op
-                    .with_operand(tail, Type::new(OpKind::DiagramNode.name()))
-                    .with_operand(head, Type::new(OpKind::DiagramNode.name()));
-            }
+                .with_operand(tail, Type::new(tail_ty))
+                .with_operand(head, Type::new(head_ty));
             if let Some(name) = &edge.name {
                 op = op.with_attr("name", Attr::str(name.clone()));
             }

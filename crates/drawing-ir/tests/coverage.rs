@@ -802,6 +802,7 @@ fn plantuml_all_supported_kinds_are_encodable() {
                 b.emit(
                     Operation::new("diagram.edge")
                         .with_operand(p, Type::new("diagram.node"))
+                        .with_operand(p, Type::new("diagram.node"))
                         .with_attr("id", Attr::str("m"))
                         .with_attr("edge_kind", Attr::str("message"))
                         .with_attr(

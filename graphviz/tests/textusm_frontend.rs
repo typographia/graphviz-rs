@@ -12,6 +12,11 @@ use graphviz::frontends::textusm::{
 use graphviz::text2ir::{Text2IrOptions, parse_text_with_registry};
 use std::collections::BTreeMap;
 
+fn endpoint_id(module: &Module, op: &Operation, index: usize) -> Option<String> {
+    let ids = drawing_ir::semantics::value_id_map(module);
+    drawing_ir::semantics::edge_endpoint_id(op, index, &ids).map(str::to_string)
+}
+
 const USER_STORY_MAP: &str = r#"#userstorymap
 # title: Checkout Story Map
 TextUSM
@@ -330,8 +335,8 @@ fn user_story_map_tree_clusters_nodes_edges_and_metadata() {
     let edges = document_ops(&module, "diagram.edge");
     assert_eq!(edges.len(), 6);
     let first = find_op(&module, "diagram.edge", "edge:0");
-    assert_eq!(attr_str(first, "source_id"), Some("node:0"));
-    assert_eq!(attr_str(first, "target_id"), Some("node:0.0"));
+    assert_eq!(endpoint_id(&module, first, 0).as_deref(), Some("node:0"));
+    assert_eq!(endpoint_id(&module, first, 1).as_deref(), Some("node:0.0"));
     assert_eq!(attr_str(first, "relation_kind"), Some("parent_child"));
     assert_eq!(attr_str(first, "edge_kind"), Some("directed"));
     assert_eq!(first.operands.len(), 2);
@@ -372,9 +377,9 @@ fn mindmap_attributes_and_branch_clusters() {
     assert_eq!(edges.len(), 4);
     let edge = edges
         .iter()
-        .find(|edge| attr_str(edge, "source_id") == Some("node:0.0"))
+        .find(|edge| endpoint_id(&module, edge, 0).as_deref() == Some("node:0.0"))
         .expect("topic child edge");
-    assert_eq!(attr_str(edge, "target_id"), Some(leaf_id));
+    assert_eq!(endpoint_id(&module, edge, 1).as_deref(), Some(leaf_id));
     let payload = extension_payload(&module);
     let properties = payload
         .get("properties")
@@ -431,8 +436,14 @@ fn sequence_diagram_messages_fragments_and_external_lifeline() {
     let edges = document_ops(&module, "diagram.edge");
     assert_eq!(edges.len(), 8);
     let sync = find_op(&module, "diagram.edge", "edge:0");
-    assert_eq!(attr_str(sync, "source_id"), Some("node:participant-0"));
-    assert_eq!(attr_str(sync, "target_id"), Some("node:participant-1"));
+    assert_eq!(
+        endpoint_id(&module, sync, 0).as_deref(),
+        Some("node:participant-0")
+    );
+    assert_eq!(
+        endpoint_id(&module, sync, 1).as_deref(),
+        Some("node:participant-1")
+    );
     assert_eq!(attr_str(sync, "edge_kind"), Some("message"));
     assert_eq!(attr_str(sync, "label"), Some("Sync Message"));
     let seq = attr_dict(sync, "sequence");
@@ -454,18 +465,36 @@ fn sequence_diagram_messages_fragments_and_external_lifeline() {
         attr_dict(reply, "sequence").get("reply"),
         Some(&Attr::bool(true))
     );
-    assert_eq!(attr_str(reply, "source_id"), Some("node:participant-1"));
-    assert_eq!(attr_str(reply, "target_id"), Some("node:participant-0"));
+    assert_eq!(
+        endpoint_id(&module, reply, 0).as_deref(),
+        Some("node:participant-1")
+    );
+    assert_eq!(
+        endpoint_id(&module, reply, 1).as_deref(),
+        Some("node:participant-0")
+    );
     let found = find_op(&module, "diagram.edge", "edge:3");
-    assert_eq!(attr_str(found, "source_id"), Some("node:external"));
-    assert_eq!(attr_str(found, "target_id"), Some("node:participant-0"));
+    assert_eq!(
+        endpoint_id(&module, found, 0).as_deref(),
+        Some("node:external")
+    );
+    assert_eq!(
+        endpoint_id(&module, found, 1).as_deref(),
+        Some("node:participant-0")
+    );
     assert_eq!(
         dict_str(attr_dict(found, "sequence"), "kind"),
         Some("found")
     );
     let lost = find_op(&module, "diagram.edge", "edge:4");
-    assert_eq!(attr_str(lost, "source_id"), Some("node:participant-0"));
-    assert_eq!(attr_str(lost, "target_id"), Some("node:external"));
+    assert_eq!(
+        endpoint_id(&module, lost, 0).as_deref(),
+        Some("node:participant-0")
+    );
+    assert_eq!(
+        endpoint_id(&module, lost, 1).as_deref(),
+        Some("node:external")
+    );
     assert_eq!(dict_str(attr_dict(lost, "sequence"), "kind"), Some("lost"));
     let loop_msg = find_op(&module, "diagram.edge", "edge:5");
     assert_eq!(
@@ -575,8 +604,8 @@ fn er_tables_columns_relations_and_sections() {
     let one_to_many = edges
         .iter()
         .find(|edge| {
-            attr_str(edge, "source_id") == Some("node:table-2")
-                && attr_str(edge, "target_id") == Some("node:table-1")
+            endpoint_id(&module, edge, 0).as_deref() == Some("node:table-2")
+                && endpoint_id(&module, edge, 1).as_deref() == Some("node:table-1")
         })
         .expect("User < Comment relation");
     assert_eq!(attr_str(one_to_many, "relation_kind"), Some("one_to_many"));

@@ -579,7 +579,11 @@ fn normalize_message_kind(
     }
 }
 
-fn sequence_message(edge: &Operation, fragment_ids: &BTreeSet<String>) -> Option<SequenceMessage> {
+fn sequence_message(
+    edge: &Operation,
+    fragment_ids: &BTreeSet<String>,
+    value_ids: &BTreeMap<u32, String>,
+) -> Option<SequenceMessage> {
     let seq = edge.attrs.get("sequence").and_then(as_dict)?;
     let body = dict_at(&edge.attrs, "body");
     let arrow = str_at(seq, "arrow").map(str::to_string);
@@ -595,8 +599,16 @@ fn sequence_message(edge: &Operation, fragment_ids: &BTreeSet<String>) -> Option
         });
     Some(SequenceMessage {
         id: str_at(&edge.attrs, "id").unwrap_or("").to_string(),
-        source_id: str_at(&edge.attrs, "source_id").map(str::to_string),
-        target_id: str_at(&edge.attrs, "target_id").map(str::to_string),
+        source_id: edge
+            .operands
+            .first()
+            .and_then(|value| value_ids.get(value))
+            .cloned(),
+        target_id: edge
+            .operands
+            .get(1)
+            .and_then(|value| value_ids.get(value))
+            .cloned(),
         label: str_at(&edge.attrs, "label").map(str::to_string),
         kind: normalize_message_kind(raw_kind.as_deref(), reply, arrow.as_deref()),
         kind_raw: raw_kind,
@@ -624,6 +636,39 @@ fn sequence_fragment(cluster: &Operation) -> Option<SequenceFragment> {
     })
 }
 
+/// Map SSA result values to the `id` attribute of their defining op.
+pub fn value_id_map(module: &Module) -> BTreeMap<u32, String> {
+    let mut map = BTreeMap::new();
+    collect_value_ids(&module.ops, &mut map);
+    map
+}
+
+/// Recursive helper for [`value_id_map`].
+pub fn collect_value_ids(ops: &[Operation], map: &mut BTreeMap<u32, String>) {
+    for op in ops {
+        if let Some(Attr::Str(id)) = op.attrs.get("id") {
+            for (value, _) in &op.results {
+                map.insert(*value, id.clone());
+            }
+        }
+        for region in &op.regions {
+            collect_value_ids(&region.ops, map);
+        }
+    }
+}
+
+/// Resolve an edge operand endpoint to the defining op's `id`.
+pub fn edge_endpoint_id<'a>(
+    op: &Operation,
+    index: usize,
+    value_ids: &'a BTreeMap<u32, String>,
+) -> Option<&'a str> {
+    op.operands
+        .get(index)
+        .and_then(|value| value_ids.get(value))
+        .map(String::as_str)
+}
+
 fn collect_ops<'a>(ops: &'a [Operation], out: &mut Vec<&'a Operation>) {
     for op in ops {
         out.push(op);
@@ -649,6 +694,14 @@ pub fn sequence_model(module: &Module) -> SequenceModel {
         }
     }
     let fragment_ids: BTreeSet<String> = fragments.iter().map(|f| f.id.clone()).collect();
+    let mut value_ids: BTreeMap<u32, String> = BTreeMap::new();
+    for op in &ops {
+        if let Some(Attr::Str(id)) = op.attrs.get("id") {
+            for (value, _) in &op.results {
+                value_ids.insert(*value, id.clone());
+            }
+        }
+    }
     let mut participants = Vec::new();
     let mut messages = Vec::new();
     for op in &ops {
@@ -662,7 +715,7 @@ pub fn sequence_model(module: &Module) -> SequenceModel {
                 }
             }
             Some(OpKind::DiagramEdge) => {
-                if let Some(message) = sequence_message(op, &fragment_ids) {
+                if let Some(message) = sequence_message(op, &fragment_ids, &value_ids) {
                     messages.push(message);
                 }
             }

@@ -1220,8 +1220,6 @@ fn emit_tree_kind(
             .with_operand(tail, Type::new("diagram.node"))
             .with_operand(head, Type::new("diagram.node"))
             .with_attr("id", Attr::str(format!("edge:{index}")))
-            .with_attr("source_id", Attr::str(format!("node:{}", edge.from_path)))
-            .with_attr("target_id", Attr::str(format!("node:{}", edge.to_path)))
             .with_attr("edge_kind", Attr::str("directed"))
             .with_attr("relation_kind", Attr::str("parent_child"))
             .with_attr("body", Attr::Dict(edge.body))
@@ -1653,16 +1651,6 @@ fn emit_er(
                 format!("internal error: missing ER table '{}'", relation.right),
             ));
         };
-        let left_id = table_index
-            .get(&relation.left)
-            .and_then(|idx| tables.get(*idx))
-            .map(|table| table.id.clone())
-            .unwrap_or_default();
-        let right_id = table_index
-            .get(&relation.right)
-            .and_then(|idx| tables.get(*idx))
-            .map(|table| table.id.clone())
-            .unwrap_or_default();
         let mut body = BTreeMap::new();
         body.insert("kind".to_string(), Attr::str("textusm-er-relation"));
         body.insert("textusm_kind".to_string(), Attr::str("er"));
@@ -1683,8 +1671,6 @@ fn emit_er(
             .with_operand(tail, Type::new("diagram.node"))
             .with_operand(head, Type::new("diagram.node"))
             .with_attr("id", Attr::str(format!("edge:{index}")))
-            .with_attr("source_id", Attr::str(left_id))
-            .with_attr("target_id", Attr::str(right_id))
             .with_attr("edge_kind", Attr::str("relation"))
             .with_attr("relation_kind", Attr::str(relation.relation))
             .with_attr("body", Attr::Dict(body))
@@ -2178,7 +2164,7 @@ fn emit_sequence(
             Some(name) => participant_ssa.get(name).cloned(),
             None => external.clone(),
         };
-        let (Some((source_id, tail)), Some((target_id, head))) = (from, to) else {
+        let (Some((_, tail)), Some((_, head))) = (from, to) else {
             return Err(FrontendError::new(
                 FRONTEND_ID,
                 "internal error: sequence message endpoint is missing",
@@ -2217,8 +2203,6 @@ fn emit_sequence(
             .with_operand(tail, Type::new("diagram.node"))
             .with_operand(head, Type::new("diagram.node"))
             .with_attr("id", Attr::str(format!("edge:{index}")))
-            .with_attr("source_id", Attr::str(source_id))
-            .with_attr("target_id", Attr::str(target_id))
             .with_attr("edge_kind", Attr::str("message"))
             .with_attr("relation_kind", Attr::str("message"))
             .with_attr("sequence", Attr::Dict(sequence))
@@ -2277,6 +2261,7 @@ fn collect_preview_ops(
     nodes: &mut Vec<PreviewNode>,
     edges: &mut Vec<PreviewEdge>,
     tables: &mut Vec<PreviewTable>,
+    ids: &std::collections::BTreeMap<u32, String>,
 ) {
     for op in ops {
         match op.name.as_str() {
@@ -2293,8 +2278,8 @@ fn collect_preview_ops(
             }
             "diagram.edge" => {
                 if let (Some(from), Some(to)) = (
-                    attr_str_value(op.attrs.get("source_id")),
-                    attr_str_value(op.attrs.get("target_id")),
+                    drawing_ir::semantics::edge_endpoint_id(op, 0, ids),
+                    drawing_ir::semantics::edge_endpoint_id(op, 1, ids),
                 ) {
                     edges.push(PreviewEdge {
                         from: from.to_string(),
@@ -2328,7 +2313,7 @@ fn collect_preview_ops(
             _ => {}
         }
         for region in &op.regions {
-            collect_preview_ops(&region.ops, nodes, edges, tables);
+            collect_preview_ops(&region.ops, nodes, edges, tables, ids);
         }
     }
 }
@@ -2419,7 +2404,9 @@ fn build_scene_module(module: &Module) -> Result<Module, FrontendError> {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     let mut tables = Vec::new();
-    collect_preview_ops(&module.ops, &mut nodes, &mut edges, &mut tables);
+    let mut ids = std::collections::BTreeMap::new();
+    drawing_ir::semantics::collect_value_ids(&module.ops, &mut ids);
+    collect_preview_ops(&module.ops, &mut nodes, &mut edges, &mut tables, &ids);
     let label_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
     let label_font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
         .expect("textusm preview label font spec is valid");

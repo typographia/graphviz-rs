@@ -197,15 +197,32 @@ fn verifier_checks_port_types_positionally() {
         "operand type !layout.node not allowed at #0 (port 'source'",
     );
     // Same operand in the `tail` slot (after the diagram.edge source) is fine.
+    let diagram_a = Operation::new("diagram.node")
+        .with_attr("id", Attr::str("a"))
+        .with_result(0, Type::new("diagram.node"));
+    let diagram_b = Operation::new("diagram.node")
+        .with_attr("id", Attr::str("b"))
+        .with_result(1, Type::new("diagram.node"));
     let diagram_edge = Operation::new("diagram.edge")
         .with_attr("id", Attr::str("de"))
-        .with_result(0, Type::new("diagram.edge"));
+        .with_operand(0, Type::new("diagram.node"))
+        .with_operand(1, Type::new("diagram.node"))
+        .with_result(2, Type::new("diagram.edge"));
     let ok = Operation::new("layout.edge")
         .with_attr("id", Attr::str("e"))
-        .with_operand(0, Type::new("diagram.edge"))
-        .with_operand(1, Type::new("layout.node"))
-        .with_result(2, Type::new("layout.edge"));
-    verify_module(&Module::new(vec![diagram_edge, layout_node(1), ok])).expect("positional ok");
+        .with_operand(2, Type::new("diagram.edge"))
+        .with_operand(3, Type::new("layout.node"))
+        .with_operand(4, Type::new("layout.node"))
+        .with_result(5, Type::new("layout.edge"));
+    verify_module(&Module::new(vec![
+        diagram_a,
+        diagram_b,
+        diagram_edge,
+        layout_node(3),
+        layout_node(4),
+        ok,
+    ]))
+    .expect("positional ok");
 }
 
 #[test]
@@ -529,7 +546,7 @@ fn open_structs_type_known_keys_and_per_op_kinds_are_enums() {
 }
 
 /// Ops with `hasVerifier` run op-level checks: no id reference may point at
-/// the op itself, and diagram.edge's two endpoint representations must agree.
+/// the op itself, and diagram.edge endpoints are operand-only.
 #[test]
 fn op_verifiers_reject_self_reference_and_endpoint_disagreement() {
     let node = |id: &str, parent: Option<&str>| {
@@ -552,33 +569,23 @@ fn op_verifiers_reject_self_reference_and_endpoint_disagreement() {
         "attribute 'parent_id' references the op's own id 'b'",
     );
 
-    let edge = |tail: Option<u32>, source_id: Option<&str>| {
+    let edge = |operands: &[u32]| {
         let mut op = Operation::new("diagram.edge").with_attr("id", Attr::str("e"));
-        if let Some(t) = tail {
-            op = op.with_operand(t, Type::new("diagram.node"));
-        }
-        if let Some(s) = source_id {
-            op = op.with_attr("source_id", Attr::str(s));
+        for operand in operands {
+            op = op.with_operand(*operand, Type::new("diagram.node"));
         }
         op.with_result(2, Type::new("diagram.edge"))
     };
     verify_module(&Module::new(vec![
         node("a", None),
         node("b", Some("a")),
-        edge(Some(0), Some("a")),
+        edge(&[0, 1]),
     ]))
-    .expect("operand and id name the same element");
+    .expect("edge operands name both endpoints");
     rejected(
-        &Module::new(vec![
-            node("a", None),
-            node("b", Some("a")),
-            edge(Some(0), Some("b")),
-        ]),
-        "operand %0 is defined by element 'a' but source_id = 'b'",
+        &Module::new(vec![node("a", None), edge(&[0])]),
+        "operand count 1 outside schema range 2..=2",
     );
-    // Either representation alone is fine.
-    verify_module(&Module::new(vec![node("a", None), edge(Some(0), None)])).expect("operand only");
-    verify_module(&Module::new(vec![node("a", None), edge(None, Some("zzz"))])).expect("id only");
 }
 
 /// Every op with an id-reference attr declares `hasVerifier` (so the

@@ -217,8 +217,15 @@ fn minimal_graph_projects_document_page_node_edge() {
     let edge = edges[0];
     assert_eq!(attr_str(edge, "edge_kind"), Some("directed"));
     assert_eq!(edge.operands.len(), 2);
-    assert_eq!(attr_str(edge, "source_id"), Some("node:0"));
-    assert_eq!(attr_str(edge, "target_id"), Some("node:1"));
+    let ids = drawing_ir::semantics::value_id_map(&module);
+    assert_eq!(
+        drawing_ir::semantics::edge_endpoint_id(edge, 0, &ids),
+        Some("node:0")
+    );
+    assert_eq!(
+        drawing_ir::semantics::edge_endpoint_id(edge, 1, &ids),
+        Some("node:1")
+    );
     assert_eq!(attr_str(edge, "name"), Some("%1"));
     let a = node_by_name(&module, "a");
     assert_eq!(attr_str(a, "label"), Some("\\N"));

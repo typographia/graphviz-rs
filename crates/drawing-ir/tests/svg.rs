@@ -631,7 +631,7 @@ fn image_href_embedded_placeholder_and_clip() {
 fn id_sanitization_escaping_and_determinism() {
     let mut next = 0u32;
     let mut children = Vec::new();
-    for id in ["a b", "a_b", "1shape", "dup", "dup", "sh\"ape"] {
+    for id in ["a b", "a_b", "1shape", "dup", "dup-2", "sh\"ape"] {
         children.push(with_result(
             shape(id, rect_geom(0.0, 0.0, 1.0, 1.0)),
             &mut next,

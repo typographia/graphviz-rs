@@ -22,7 +22,7 @@
 //!   `style` (best-effort fill/stroke/font/opacity tokens), `metadata`
 //!   (`tooltip`, `URL`, `xlabel` plus `dot_*` keys), `body`, `provenance`.
 //! - `diagram.edge`: `id`, `page_id`, tail/head operands typed
-//!   `diagram.node`, matching `source_id`/`target_id`, `name` (cgraph edge
+//!   `diagram.node` operands, `name` (cgraph edge
 //!   key, preserving named keys and generated `%N` identities), `source_port`
 //!   /`target_port` (from `tailport`/`headport`), `label`, `style` (raw DOT
 //!   `style`), `edge_kind` (`directed`/`undirected`), `constraints`
@@ -633,8 +633,6 @@ pub fn graph_to_module(graph: &Graph) -> Module {
                 .with_operand(tail_ssa, Type::new("diagram.node"))
                 .with_operand(head_ssa, Type::new("diagram.node"))
                 .with_attr("id", Attr::str(format!("edge:{scope}:{order}")))
-                .with_attr("source_id", Attr::str(node_attr_id(edge.tail)))
-                .with_attr("target_id", Attr::str(node_attr_id(edge.head)))
                 .with_attr("name", Attr::str(edge.key.clone()))
                 .with_attr("edge_kind", Attr::str(edge_kind))
                 .with_attr("body", attr_dict(body));
@@ -995,7 +993,6 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
     node_ops.sort_by_key(|(_, _, index)| *index);
     let mut recorded_to_node: BTreeMap<usize, NodeId> = BTreeMap::new();
     let mut ssa_to_node: BTreeMap<ValueId, NodeId> = BTreeMap::new();
-    let mut id_attr_to_node: BTreeMap<String, NodeId> = BTreeMap::new();
     let mut pending_attrs: Vec<(NodeId, AttrList)> = Vec::new();
     for (op, body, index) in node_ops {
         let name = get_str(&body, "dot_name")?.to_string();
@@ -1007,9 +1004,6 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         recorded_to_node.insert(index as usize, node_id);
         if let Some((ssa, _)) = op.results.first() {
             ssa_to_node.insert(*ssa, node_id);
-        }
-        if let Some(Attr::Str(id)) = op.attrs.get("id") {
-            id_attr_to_node.insert(id.clone(), node_id);
         }
         let attrs = attrlist_from_attr(body.get("attributes"), "attributes")?;
         pending_attrs.push((node_id, attrs));
@@ -1046,8 +1040,8 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
             .ok_or_else(|| fe(format!("edge references unknown scope '{scope_id}'")))?
             .clone();
         let order = get_int(body, "dot_order")?;
-        let tail = resolve_edge_endpoint(op, 0, "source_id", &ssa_to_node, &id_attr_to_node)?;
-        let head = resolve_edge_endpoint(op, 1, "target_id", &ssa_to_node, &id_attr_to_node)?;
+        let tail = resolve_edge_endpoint(op, 0, &ssa_to_node)?;
+        let head = resolve_edge_endpoint(op, 1, &ssa_to_node)?;
         let key = match op.attrs.get("name") {
             Some(Attr::Str(name)) => name.clone(),
             _ => "%0".to_string(),
@@ -1078,22 +1072,15 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
 fn resolve_edge_endpoint(
     op: &Operation,
     operand_index: usize,
-    id_attr: &str,
     ssa_to_node: &BTreeMap<ValueId, NodeId>,
-    id_attr_to_node: &BTreeMap<String, NodeId>,
 ) -> Result<NodeId, FrontendError> {
     if let Some(ssa) = op.operands.get(operand_index)
         && let Some(node_id) = ssa_to_node.get(ssa)
     {
         return Ok(*node_id);
     }
-    if let Some(Attr::Str(id)) = op.attrs.get(id_attr)
-        && let Some(node_id) = id_attr_to_node.get(id)
-    {
-        return Ok(*node_id);
-    }
     Err(fe(format!(
-        "{} edge endpoint #{operand_index} ({id_attr}) cannot be resolved",
+        "{} edge endpoint #{operand_index} cannot be resolved",
         op.name
     )))
 }

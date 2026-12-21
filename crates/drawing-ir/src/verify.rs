@@ -1,7 +1,7 @@
 //! Structural + TableGen-schema verifier for Drawing IR.
 
 use crate::model::{Attr, Module, Operation, Type, ValueId};
-use crate::schema_gen::{self, AttrTypeInfo, KeyInfo, OpInfo, OpKind, PortInfo, Shape, op_kind};
+use crate::schema_gen::{self, AttrTypeInfo, KeyInfo, OpInfo, PortInfo, Shape};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -540,7 +540,7 @@ fn option_kind_ok(kind: &str, value: &Attr) -> bool {
 ///
 /// Generic rule for every such op: an id reference never points at the op
 /// itself (a node cannot be its own parent, a slide cannot sit on itself).
-fn verify_op_hooks(op: &Operation, info: &OpInfo, scope: &Scope, errors: &mut Vec<VerifyError>) {
+fn verify_op_hooks(op: &Operation, info: &OpInfo, _scope: &Scope, errors: &mut Vec<VerifyError>) {
     if !info.has_verifier {
         return;
     }
@@ -552,31 +552,6 @@ fn verify_op_hooks(op: &Operation, info: &OpInfo, scope: &Scope, errors: &mut Ve
                     message: format!("attribute '{k}' references the op's own id '{own}'"),
                 });
             }
-        }
-    }
-    if matches!(op_kind(&op.name), Some(OpKind::DiagramEdge)) {
-        verify_edge_endpoints(op, scope, errors);
-    }
-}
-
-/// diagram.edge carries each endpoint twice (operand use-def and id weak
-/// reference); when both are present they must name the same element.
-fn verify_edge_endpoints(op: &Operation, scope: &Scope, errors: &mut Vec<VerifyError>) {
-    for (index, id_attr) in [(0usize, "source_id"), (1, "target_id")] {
-        let (Some(&operand), Some(Attr::Str(declared)), Some((_, Some(defining_id)))) = (
-            op.operands.get(index),
-            op.attrs.get(id_attr),
-            op.operands.get(index).and_then(|o| scope.get(o)),
-        ) else {
-            continue;
-        };
-        if defining_id != declared {
-            errors.push(VerifyError {
-                op: op.name.clone(),
-                message: format!(
-                    "operand %{operand} is defined by element '{defining_id}' but {id_attr} = '{declared}'"
-                ),
-            });
         }
     }
 }
