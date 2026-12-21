@@ -88,7 +88,7 @@ fn graph_case(kind: &str, extra: (&str, Attr)) -> Module {
                 "body",
                 vd(&[
                     ("kind", Attr::str(kind)),
-                    ("payload", Attr::str("semantic payload")),
+                    ("raw_body", Attr::str("semantic payload")),
                 ]),
             ),
         "diagram.cluster",
@@ -105,7 +105,7 @@ fn graph_case(kind: &str, extra: (&str, Attr)) -> Module {
                 "body",
                 vd(&[
                     ("fields", Attr::Array(vec![Attr::str("id")])),
-                    ("payload", Attr::str("details")),
+                    ("raw_body", Attr::str("details")),
                 ]),
             ),
         "diagram.node",
@@ -931,7 +931,10 @@ fn plantuml_all_supported_kinds_are_encodable() {
                 kind,
                 (
                     "body",
-                    vd(&[("kind", Attr::str(kind)), ("payload", Attr::str("content"))]),
+                    vd(&[
+                        ("kind", Attr::str(kind)),
+                        ("raw_body", Attr::str("content")),
+                    ]),
                 ),
             ),
             _ => graph_case(kind, ("category", vd(&[("kind", Attr::str(kind))]))),

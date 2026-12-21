@@ -1265,7 +1265,7 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
         "kind".to_string(),
         Attr::str(diagram.kind.extension_token()),
     );
-    payload.insert("payload".to_string(), Attr::str(raw_body));
+    payload.insert("raw_body".to_string(), Attr::str(raw_body));
     if let Some(title) = &diagram.title {
         payload.insert("title".to_string(), Attr::str(title.clone()));
     }

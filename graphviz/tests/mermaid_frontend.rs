@@ -160,7 +160,7 @@ fn flowchart_semantics_and_directives() {
     );
     assert!(
         payload
-            .get("payload")
+            .get("raw_body")
             .and_then(|p| match p {
                 Attr::Str(s) => Some(s.as_str()),
                 _ => None,
@@ -722,7 +722,7 @@ fn all_23_kinds_parse_to_verified_ir() {
         );
         assert!(
             payload
-                .get("payload")
+                .get("raw_body")
                 .is_some_and(|p| matches!(p, Attr::Str(_))),
             "{name}: raw payload"
         );

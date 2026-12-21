@@ -36,14 +36,14 @@
 - [~] T-031 删除 `graphviz_attrs_state`：布局后的属性表就是 diagram storage 本身，不再 encode/apply。并入纵向切片 T-003。 【当前进度：已从 `layout.page` metadata 删除 `graphviz_attrs_state` 及其 extract 函数；布局后属性表暂存 `GraphState.attrs` sidecar，待并入 diagram storage。】
 - [~] T-032 DOT：`body.attributes` 与 23 个 `dot_*` key → 属性表 + 少量 `dot.*` 头部语义（kind/strict/name/seq/parse_events/cmd attrs）；`label/shape/size/constraints` 改为派生 accessor；删除每个 op 上零信息的 `provenance`。 【当前进度：已删除每 op 零信息 `provenance`、metadata 中重复 `dot_name/dot_html/dot_index` 并省略空 metadata；IR 时间 11.9%→~9%（8.9–9.1%）、分配 1.489x→1.353x；body.attributes/23 个 dot_* 转 typed 属性仍待做。】
 - [ ] T-033 非 DOT 前端：`d2_*`(15) / `mermaid_*`(35) / `plantuml_*`(5) / `textusm-*`(15) → typed 属性，或该方言自己声明的 op；`semantics.rs` 与下游不再按字符串字面量读 key。
-- [ ] T-034 schema 收口：取消 `open = 1` 的开放结构——需要新语义就声明 typed 字段，或成为该方言自己的 op（GOAL.md I11）；`PayloadAttr` 去掉内嵌 `payload` 键；新增 verifier 规则"`layout.*` op 的 metadata 禁止引擎私有 blob"。
+- [~] T-034 schema 收口：取消 `open = 1` 的开放结构——需要新语义就声明 typed 字段，或成为该方言自己的 op（GOAL.md I11）；`PayloadAttr` 去掉内嵌 `payload` 键；新增 verifier 规则"`layout.*` op 的 metadata 禁止引擎私有 blob"。 【当前进度：`PayloadAttr` 内嵌 `payload` 键已移除（Mermaid raw source 改 typed `raw_body`，schema hash 0xb47307d9）；`open = 1` 结构与 verifier metadata 规则仍待做。】
 
 ## A-04 方言整理
 
 - [ ] T-040 `diagram.node` 去方言泄漏：Mermaid 专属列（gitgraph/packet/ebnf/regex/journey/timeline/note/category/screen…）迁出，成为 `mermaid.*` 方言自己的 op——与 `diagram.*` 同处一个 module 的普通 op，引用用普通 SSA operand（GOAL.md I11）。通用 `diagram.extension`（字符串 kind + 开放 payload）退役：`d2.image`/`d2.sql_table`/`d2.class`/`d2.sequence` 成为 `d2.*` 的正式 op。
 - [~] T-041 身份与引用：`id` 为 Symbol，verifier 保证同作用域唯一；region-scoped SymbolTable；当前进度：新增 `drawing-ir::symbols::ScopeSymbols`（按 region scope 记录 `(op,id)->OpPath`、O(log n) lookup、重复身份报告但不拒绝；测试覆盖根/嵌套/跨 scope）；verifier 的“同 scope id 唯一”规则因真实 IR 合法重复（layout 镜像 diagram、Mermaid lifeline）仍需身份重设计，`diagram.edge` 端点单一表示待做。
 - [x] T-042 layout 词表合并：`layout.item` 与 `layout.node/edge/cluster` 二选一。已删除 `layout.item` op、`LayoutItemType` 与 `layout.item.kind` 开放枚举，并从 layer/端口类型组中移除；schema 变为 97 ops / 94 types / 164 attrs、hash 0x3ef3bdbb，`--check`/ir-schema 通过，drawing-ir 与默认 graphviz 测试全绿。
-- [~] T-043 DrawIR 后端中立：`draw.path.d` → 类型化路径段；`draw.text` 行/run typed；`draw.connector.arrows` 类型化；当前进度：`data-pptx-*` 已从共享 `MetadataAttr` 迁出为嵌套 `metadata.pptx` dict；`draw.connector.arrows` 已改为 typed `ArrowsAttr`（start/end，schema 97 ops / 94 types / 165 attrs、hash 0x1a6f997b，coverage 更新）；`draw.path.d` 类型化路径段、`draw.text` typed lines/runs 仍待做。
+- [~] T-043 DrawIR 后端中立：`draw.path.d` → 类型化路径段；`draw.text` 行/run typed；`draw.connector.arrows` 类型化；当前进度：`data-pptx-*` 已从共享 `MetadataAttr` 迁出为嵌套 `metadata.pptx` dict；`draw.connector.arrows` 已改为 typed `ArrowsAttr`（start/end，schema 97 ops / 94 types / 165 attrs、hash 0xb47307d9，coverage 更新）；`draw.path.d` 类型化路径段、`draw.text` typed lines/runs 仍待做。
 - [x] T-044 `GeometryAttr` 拆为几何与样式（去掉 fillcolor/style/rankdir）。
 
 ## A-05 统一布局问题表示与引擎契约
