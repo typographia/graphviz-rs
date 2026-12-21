@@ -444,11 +444,13 @@ fn draw_ir_scene_contains_expected_primitives() {
     assert!(shapes.len() >= graph.iter_nodes().count() + graph.layout.clusters.len());
     assert_eq!(paths.len(), graph.edges.len());
     assert!(texts.len() >= graph.iter_nodes().count());
-    assert!(
-        paths
-            .iter()
-            .any(|p| { attr_str(p, "d").is_some_and(|d| d.starts_with('M') && d.contains('C')) })
-    );
+    assert!(paths.iter().any(|p| {
+        p.attrs
+            .get("d")
+            .and_then(|attr| drawing_ir::path::decode(attr).ok())
+            .and_then(|segments| drawing_ir::path::to_svg_d(&segments).ok())
+            .is_some_and(|d| d.starts_with('M') && d.contains('C'))
+    }));
     assert!(texts.iter().any(|t| {
         let Attr::Dict(layout) = t.attrs.get("text_layout").expect("text_layout") else {
             panic!("text_layout not dict");

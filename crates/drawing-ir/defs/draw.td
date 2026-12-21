@@ -52,7 +52,7 @@ def DrawShapeOp : Op<DrawDialect, "shape", [Scene], [IdentifiedOp, GeometricOp, 
 def DrawPathOp : Op<DrawDialect, "path", [Scene], [IdentifiedOp, LayeredOp]> {
   let arguments = !con(
                        arg_id.args,
-                       (ins StrAttr:$d,
+                       (ins PathDataAttr:$d,
                             OptionalAttr<FillAttr>:$fill,
                             OptionalAttr<StrokeAttr>:$stroke),
                        arg_transform.args,

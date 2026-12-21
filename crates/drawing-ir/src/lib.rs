@@ -35,6 +35,7 @@ pub mod model;
 pub mod op_storage;
 pub mod pages;
 pub mod pass;
+pub mod path;
 pub mod pipeline;
 pub mod schema_gen;
 pub mod semantics;

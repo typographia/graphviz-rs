@@ -69,7 +69,6 @@ use drawing_ir::{
 };
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fmt::Write as _;
 
 /// Time one IR-only phase when the `ir-stats` feature is enabled; expand to
 /// the expression unchanged otherwise (zero default-path overhead).
@@ -1315,11 +1314,11 @@ fn style_stroke(color: Option<&str>, width: Option<&str>, default_color: &str) -
     Attr::dict([("color", Attr::str(color)), ("width", ir_float(width))])
 }
 
-fn path_data(spline: Option<&Spline>) -> String {
+fn path_segments(spline: Option<&Spline>) -> Vec<drawing_ir::path::PathSegment> {
     let Some(spline) = spline else {
-        return String::new();
+        return Vec::new();
     };
-    let mut d = String::new();
+    let mut segments = Vec::new();
     let mut started = false;
     for bezier in &spline.list {
         let list = &bezier.list;
@@ -1327,35 +1326,45 @@ fn path_data(spline: Option<&Spline>) -> String {
             continue;
         }
         if !started {
-            let _ = write!(d, "M {} {}", list[0].0, list[0].1);
+            segments.push(drawing_ir::path::PathSegment::new(
+                'M',
+                vec![list[0].0, list[0].1],
+            ));
             started = true;
             if list.len() == 4 {
-                let _ = write!(
-                    d,
-                    " C {} {} {} {} {} {}",
-                    list[1].0, list[1].1, list[2].0, list[2].1, list[3].0, list[3].1
-                );
+                segments.push(drawing_ir::path::PathSegment::new(
+                    'C',
+                    vec![
+                        list[1].0, list[1].1, list[2].0, list[2].1, list[3].0, list[3].1,
+                    ],
+                ));
                 continue;
             }
             for &point in list.iter().skip(1) {
-                let _ = write!(d, " L {} {}", point.0, point.1);
+                segments.push(drawing_ir::path::PathSegment::new(
+                    'L',
+                    vec![point.0, point.1],
+                ));
             }
             continue;
         }
         for &point in list {
-            let _ = write!(d, " L {} {}", point.0, point.1);
+            segments.push(drawing_ir::path::PathSegment::new(
+                'L',
+                vec![point.0, point.1],
+            ));
         }
     }
     if !started {
         for (i, &p) in flatten_spline_points(spline).iter().enumerate() {
             if i == 0 {
-                let _ = write!(d, "M {} {}", p.0, p.1);
+                segments.push(drawing_ir::path::PathSegment::new('M', vec![p.0, p.1]));
             } else {
-                let _ = write!(d, " L {} {}", p.0, p.1);
+                segments.push(drawing_ir::path::PathSegment::new('L', vec![p.0, p.1]));
             }
         }
     }
-    d
+    segments
 }
 
 #[allow(
@@ -1474,7 +1483,7 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
     for (index, edge) in graph.edges.iter().enumerate() {
         let id = diagram_edge_id("graph:root", index);
         let spline = graph.layout.splines.get(index).and_then(|s| s.as_ref());
-        let d = path_data(spline);
+        let d = drawing_ir::path::encode(&path_segments(spline));
         let stroke_color = edge.attrs.get("color");
         let stroke_width = edge.attrs.get("penwidth");
         let mut meta = BTreeMap::new();
@@ -1499,7 +1508,7 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
         }
         let op = Operation::new(schema_gen::OpKind::DrawPath.name())
             .with_attr("id", Attr::str(format!("edge-path:{id}")))
-            .with_attr("d", Attr::str(d))
+            .with_attr("d", d)
             .with_attr(
                 "stroke",
                 style_stroke(stroke_color, stroke_width, "#000000"),

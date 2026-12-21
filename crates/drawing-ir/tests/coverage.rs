@@ -1568,7 +1568,13 @@ fn ppt_master_drawingml_content_is_encodable() {
     let path = b.emit(
         Operation::new("draw.path")
             .with_attr("id", Attr::str("rule"))
-            .with_attr("d", Attr::str("M72 132H1208"))
+            .with_attr(
+                "d",
+                drawing_ir::path::encode(&[
+                    drawing_ir::path::PathSegment::new('M', vec![72.0, 132.0]),
+                    drawing_ir::path::PathSegment::new('H', vec![1208.0]),
+                ]),
+            )
             .with_attr(
                 "stroke",
                 vd(&[("color", Attr::str("#CBD5E1")), ("width", Attr::float(1.0))]),
@@ -2809,7 +2815,13 @@ fn draw_ops_carry_layer_attribution() {
                     ("height", Attr::float(10.0)),
                 ]),
             )],
-            "draw.path" => vec![("d", Attr::str("M0 0L10 10"))],
+            "draw.path" => vec![(
+                "d",
+                drawing_ir::path::encode(&[
+                    drawing_ir::path::PathSegment::new('M', vec![0.0, 0.0]),
+                    drawing_ir::path::PathSegment::new('L', vec![10.0, 10.0]),
+                ]),
+            )],
             "draw.text" => vec![(
                 "text_layout",
                 vd(&[("lines", Attr::Array(vec![Attr::str("t")]))]),

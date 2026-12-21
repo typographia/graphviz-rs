@@ -2226,15 +2226,16 @@ impl Renderer {
     ) -> Result<(), SvgRenderError> {
         let raw_id = op_id(op)?.to_string();
         let elem_id = self.ids.fresh(&raw_id);
-        let d = match op.attrs.get("d") {
-            Some(Attr::Str(s)) => s.clone(),
-            Some(_) => return Err(err_attr(op, &raw_id, "d", "expected string")),
+        let segments = match op.attrs.get("d") {
+            Some(attr) => crate::path::decode(attr)
+                .map_err(|msg| err_geom(op, &raw_id, format!("path data: {msg}")))?,
             None => return Err(err_missing_geom(op, &raw_id, "draw.path requires d")),
         };
-        if d.trim().is_empty() {
+        if segments.is_empty() {
             return Err(err_missing_geom(op, &raw_id, "draw.path d is empty"));
         }
-        validate_path_data(&d, op, &raw_id)?;
+        let d = crate::path::to_svg_d(&segments)
+            .map_err(|msg| err_geom(op, &raw_id, format!("path data: {msg}")))?;
         let mut attrs = vec![
             ("id".into(), elem_id.clone()),
             ("class".into(), "draw-path".into()),

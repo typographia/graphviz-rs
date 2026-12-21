@@ -249,7 +249,13 @@ fn shapes_paths_fill_stroke_and_gradient() {
 
     let path = Operation::new("draw.path")
         .with_attr("id", Attr::str("p1"))
-        .with_attr("d", Attr::str("M0 0 L10 10"))
+        .with_attr(
+            "d",
+            drawing_ir::path::encode(&[
+                drawing_ir::path::PathSegment::new('M', vec![0.0, 0.0]),
+                drawing_ir::path::PathSegment::new('L', vec![10.0, 10.0]),
+            ]),
+        )
         .with_attr("stroke", stroke("#000000", 1.5));
 
     let module = scene_with(
@@ -297,7 +303,7 @@ fn shapes_paths_fill_stroke_and_gradient() {
     assert!(svg.contains("fill=\"url(#g1-fill)\""), "{svg}");
     assert!(
         svg.contains(
-            "<path id=\"p1\" class=\"draw-path\" d=\"M0 0 L10 10\" fill=\"none\" stroke=\"#000000\" stroke-width=\"1.5\"/>"
+            "<path id=\"p1\" class=\"draw-path\" d=\"M 0 0 L 10 10\" fill=\"none\" stroke=\"#000000\" stroke-width=\"1.5\"/>"
         ),
         "{svg}"
     );
@@ -780,19 +786,23 @@ fn verifier_fail_closed_and_invalid_geometry_errors() {
         Err(SvgRenderError::Verify(_))
     ));
 
-    // Non-finite text in path data / viewBox is rejected at render time.
+    // Non-finite typed path coordinates are rejected by the verifier.
     let bad_path = Module::new(vec![with_result(
         Operation::new("draw.path")
             .with_attr("id", Attr::str("p"))
-            .with_attr("d", Attr::str("M0 0 LNaN 10")),
+            .with_attr(
+                "d",
+                drawing_ir::path::encode(&[
+                    drawing_ir::path::PathSegment::new('M', vec![0.0, 0.0]),
+                    drawing_ir::path::PathSegment::new('L', vec![f64::NAN, 10.0]),
+                ]),
+            ),
         &mut 0,
     )]);
-    match render_svg_str(&bad_path) {
-        Err(e @ SvgRenderError::InvalidGeometry { .. }) => {
-            assert!(e.to_string().contains("path"), "{e}");
-        }
-        other => panic!("expected InvalidGeometry, got {other:?}"),
-    }
+    assert!(matches!(
+        render_svg_str(&bad_path),
+        Err(SvgRenderError::Verify(_))
+    ));
 
     let mut next = 0u32;
     let scene = with_result(
@@ -880,7 +890,7 @@ fn unsupported_and_missing_geometry_errors() {
     let empty_path = Module::new(vec![with_result(
         Operation::new("draw.path")
             .with_attr("id", Attr::str("p"))
-            .with_attr("d", Attr::str("   ")),
+            .with_attr("d", drawing_ir::path::encode(&[])),
         &mut 0,
     )]);
     assert!(matches!(

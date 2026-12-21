@@ -2527,20 +2527,23 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
         let y1 = fy + box_h / 2.0;
         let x2 = tx + box_w / 2.0;
         let y2 = ty + box_h / 2.0;
-        let d = if edge.from == edge.to {
-            format!(
-                "M {x1:.2} {y1:.2} C {:.2} {:.2} {:.2} {:.2} {x1:.2} {y1:.2}",
-                x1 + 48.0,
-                y1 - 48.0,
-                x1 + 70.0,
-                y1 + 24.0
-            )
+        let segments = if edge.from == edge.to {
+            vec![
+                drawing_ir::path::PathSegment::new('M', vec![x1, y1]),
+                drawing_ir::path::PathSegment::new(
+                    'C',
+                    vec![x1 + 48.0, y1 - 48.0, x1 + 70.0, y1 + 24.0, x1, y1],
+                ),
+            ]
         } else {
-            format!("M {x1:.2} {y1:.2} L {x2:.2} {y2:.2}")
+            vec![
+                drawing_ir::path::PathSegment::new('M', vec![x1, y1]),
+                drawing_ir::path::PathSegment::new('L', vec![x2, y2]),
+            ]
         };
         let path = Operation::new("draw.path")
             .with_attr("id", Attr::str(format!("edge-{idx}")))
-            .with_attr("d", Attr::str(d))
+            .with_attr("d", drawing_ir::path::encode(&segments))
             .with_attr(
                 "stroke",
                 Attr::dict([("color", Attr::str("#555555")), ("width", Attr::float(1.5))]),

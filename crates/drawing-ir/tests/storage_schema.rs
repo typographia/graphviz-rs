@@ -32,5 +32,5 @@ fn storage_columns_cover_scalar_and_dense_kinds() {
     let geom = op_storage("layout.node").expect("layout.node");
     assert!(geom.iter().any(|c| c.kind == "f64"));
     let draw = op_storage("draw.path").expect("draw.path");
-    assert!(draw.iter().any(|c| c.name == "d" && c.kind == "str"));
+    assert!(draw.iter().any(|c| c.name == "d" && c.kind == "path_data"));
 }
