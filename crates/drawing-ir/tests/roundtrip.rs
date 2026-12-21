@@ -485,9 +485,15 @@ fn open_structs_type_known_keys_and_per_op_kinds_are_enums() {
     verify_module(&Module::new(vec![styled(Attr::dict([
         ("opacity", Attr::float(0.5)),
         ("stroke", Attr::str("#111")),
-        ("data-dialect-flag", Attr::int(1)),
     ]))]))
-    .expect("open struct: declared keys typed, unknown key accepted");
+    .expect("closed struct: declared keys typed");
+    rejected(
+        &Module::new(vec![styled(Attr::dict([
+            ("opacity", Attr::float(0.5)),
+            ("data-dialect-flag", Attr::int(1)),
+        ]))]),
+        "attribute 'style' has undeclared key 'data-dialect-flag'",
+    );
     rejected(
         &Module::new(vec![styled(Attr::dict([("opacity", Attr::str("50%"))]))]),
         "attribute 'style' key 'opacity' expects f64, got Str(\"50%\")",
