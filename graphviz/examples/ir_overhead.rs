@@ -131,6 +131,7 @@ struct FileReport {
     name: String,
     total_ns: u64,
     ir_ns: u64,
+    phases_ns: [u64; graphviz::ir_stats::PHASE_COUNT],
     direct_ns: u64,
     alloc_default: u64,
     alloc_direct: u64,
@@ -149,6 +150,7 @@ fn measure_file(path: &Path, rounds: usize) -> Result<FileReport, String> {
 
     let mut best_total = u64::MAX;
     let mut best_ir = u64::MAX;
+    let mut best_phases = [0u64; graphviz::ir_stats::PHASE_COUNT];
     let mut best_direct = u64::MAX;
     let mut last_graph: Option<Graph> = None;
     for _ in 0..rounds {
@@ -162,6 +164,9 @@ fn measure_file(path: &Path, rounds: usize) -> Result<FileReport, String> {
         let ir_ns = graphviz::ir_stats::total_ns();
         black_box(render_ns);
         best_total = best_total.min(total_ns);
+        if ir_ns < best_ir {
+            best_phases = graphviz::ir_stats::snapshot_ns();
+        }
         best_ir = best_ir.min(ir_ns);
         last_graph = Some(graph);
 
@@ -208,6 +213,7 @@ fn measure_file(path: &Path, rounds: usize) -> Result<FileReport, String> {
         name,
         total_ns: best_total,
         ir_ns: best_ir,
+        phases_ns: best_phases,
         direct_ns: best_direct,
         alloc_default,
         alloc_direct,
@@ -373,12 +379,18 @@ fn print_json(
         let _ = writeln!(
             out,
             "    \"{}\": {{\"total_ms\": {:.3}, \"ir_ms\": {:.3}, \"ir_ratio\": {:.4}, \
+             \"phases_ns\": [{},{},{},{},{}], \
              \"direct_ms\": {:.3}, \"alloc_default\": {}, \"alloc_direct\": {}, \
              \"alloc_ratio\": {:.4}, \"roundtrip\": {}, \"roundtrip_failed\": {}}}{comma}",
             json_escape(&report.name),
             report.total_ns as f64 / 1.0e6,
             report.ir_ns as f64 / 1.0e6,
             ratio(report.ir_ns, report.total_ns),
+            report.phases_ns[0],
+            report.phases_ns[1],
+            report.phases_ns[2],
+            report.phases_ns[3],
+            report.phases_ns[4],
             report.direct_ns as f64 / 1.0e6,
             report.alloc_default,
             report.alloc_direct,

@@ -49,18 +49,23 @@ fn verify_block(
     // cloning the whole scope for every nested region.
     let mut introduced: Vec<ValueId> = Vec::new();
     for op in ops {
-        if let Err(mut errs) = verify_op(op, scope) {
-            for e in &mut errs {
-                if e.op.is_empty() {
-                    e.op = op.name.clone();
-                }
-            }
-            errors.append(&mut errs);
-        }
         if let Some(info) = schema_gen::lookup(&op.name) {
+            if let Err(mut errs) = verify_op(op, scope, info) {
+                for e in &mut errs {
+                    if e.op.is_empty() {
+                        e.op = op.name.clone();
+                    }
+                }
+                errors.append(&mut errs);
+            }
             let mut errs = Vec::new();
             verify_op_hooks(op, info, scope, &mut errs);
             errors.append(&mut errs);
+        } else {
+            errors.push(VerifyError {
+                op: op.name.clone(),
+                message: "unknown op (not in TableGen schema)".to_string(),
+            });
         }
         // Results become visible only after the op itself has been checked:
         // an op cannot consume its own results.
@@ -89,14 +94,8 @@ fn verify_block(
     }
 }
 
-fn verify_op(op: &Operation, scope: &Scope) -> Result<(), Vec<VerifyError>> {
+fn verify_op(op: &Operation, scope: &Scope, info: &OpInfo) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
-    let Some(info) = schema_gen::lookup(&op.name) else {
-        return Err(vec![VerifyError {
-            op: op.name.clone(),
-            message: "unknown op (not in TableGen schema)".to_string(),
-        }]);
-    };
     // operand ids + types
     if op.operands.len() != op.operand_types.len() {
         errors.push(err("operand/types length mismatch"));
@@ -119,9 +118,20 @@ fn verify_op(op: &Operation, scope: &Scope) -> Result<(), Vec<VerifyError>> {
             }
         }
     }
-    check_ports(info.operands, &op.operand_types, "operand", &mut errors);
-    let result_types: Vec<Type> = op.results.iter().map(|(_, t)| t.clone()).collect();
-    check_ports(info.results, &result_types, "result", &mut errors);
+    check_ports(
+        info.operands,
+        op.operand_types.iter(),
+        op.operand_types.len(),
+        "operand",
+        &mut errors,
+    );
+    check_ports(
+        info.results,
+        op.results.iter().map(|(_, ty)| ty),
+        op.results.len(),
+        "result",
+        &mut errors,
+    );
     // Attributes: required present, no unknown unless discardable.  The
     // generated storage columns are the closed key/kind table; info.attrs is
     // kept as a fallback for legacy schemas without a generated storage row.
@@ -200,19 +210,19 @@ fn err(message: &str) -> VerifyError {
 /// Port checks are positional: the i-th actual type must satisfy the i-th
 /// schema port, not merely belong to the union of all ports (which would let
 /// e.g. a parent-typed operand pass where a primitive is required).
-fn check_ports(
+fn check_ports<'a>(
     specs: &[PortInfo],
-    actual_types: &[Type],
+    actual_types: impl Iterator<Item = &'a Type>,
+    actual_count: usize,
     what: &str,
     errors: &mut Vec<VerifyError>,
 ) {
     let unbounded = specs.iter().any(|p| p.variadic);
     let min = specs.iter().filter(|p| !p.optional && !p.variadic).count();
     let max = if unbounded { usize::MAX } else { specs.len() };
-    if actual_types.len() < min || actual_types.len() > max {
+    if actual_count < min || actual_count > max {
         errors.push(err(&format!(
-            "{what} count {} outside schema range {min}..={}",
-            actual_types.len(),
+            "{what} count {actual_count} outside schema range {min}..={}",
             if max == usize::MAX {
                 "inf".to_string()
             } else {
@@ -235,7 +245,7 @@ fn check_ports(
     } else {
         Vec::new()
     };
-    for (i, ty) in actual_types.iter().enumerate() {
+    for (i, ty) in actual_types.enumerate() {
         let (allowed, port) = match specs.get(i) {
             Some(p) if !unbounded => (p.types, p.name),
             _ => (union.as_slice(), "variadic"),
