@@ -48,7 +48,22 @@ fn verify_block(
     // enclosing block" semantics as cloning the scope per region — without
     // cloning the whole scope for every nested region.
     let mut introduced: Vec<ValueId> = Vec::new();
+    let mut identities: BTreeMap<(String, String), ()> = BTreeMap::new();
     for op in ops {
+        let own_id = match op.attrs.get("id") {
+            Some(Attr::Str(s)) => Some(s.clone()),
+            _ => None,
+        };
+        if let Some(id) = &own_id
+            && identities
+                .insert((op.name.clone(), id.clone()), ())
+                .is_some()
+        {
+            errors.push(VerifyError {
+                op: op.name.clone(),
+                message: format!("duplicate identity id '{id}' in the same scope"),
+            });
+        }
         if let Some((info, verifier)) = schema_gen::op_schema(&op.name) {
             verifier(op, scope, errors);
             let mut errs = Vec::new();
@@ -62,10 +77,6 @@ fn verify_block(
         }
         // Results become visible only after the op itself has been checked:
         // an op cannot consume its own results.
-        let own_id = match op.attrs.get("id") {
-            Some(Attr::Str(s)) => Some(s.clone()),
-            _ => None,
-        };
         for (id, ty) in &op.results {
             if defined.insert(*id, ty.clone()).is_some() {
                 errors.push(VerifyError {

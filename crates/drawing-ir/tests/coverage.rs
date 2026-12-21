@@ -524,7 +524,13 @@ fn mermaid_all_23_kinds_are_encodable() {
                         ]),
                     ),
                 );
-                let q = node(&mut b, "lifeline", ("category", Attr::str("participant")));
+                let q = b.emit(
+                    Operation::new("diagram.node")
+                        .with_attr("id", Attr::str("lifeline:2"))
+                        .with_attr("element_kind", Attr::str("lifeline"))
+                        .with_attr("category", Attr::str("participant")),
+                    "diagram.node",
+                );
                 let _frag = b.emit(
                     Operation::new("diagram.cluster")
                         .with_attr("id", Attr::str("alt"))

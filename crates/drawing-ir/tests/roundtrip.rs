@@ -872,3 +872,30 @@ fn algorithm_enum_option_kinds_are_validated() {
         "attribute 'layout_options' key 'profile' value 'night' is not a declared profile (declared: graphviz, d2)",
     );
 }
+
+#[test]
+fn duplicate_identity_rejected_in_same_scope() {
+    let node = |id: &str, result: u32| {
+        Operation::new("diagram.node")
+            .with_attr("id", Attr::str(id))
+            .with_attr("page_id", Attr::str("page"))
+            .with_attr("label", Attr::str("n"))
+            .with_result(result, Type::new("diagram.node"))
+    };
+    let errors = verify_module(&Module::new(vec![node("a", 1), node("a", 2)]))
+        .expect_err("same-scope duplicate identity must be rejected");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("duplicate identity id 'a'")),
+        "{errors:?}"
+    );
+    let document = |id: &str, result: u32, child: u32| {
+        Operation::new("diagram.document")
+            .with_attr("kind", Attr::str("dot"))
+            .with_region(vec![node(id, child)])
+            .with_result(result, Type::new("diagram.document"))
+    };
+    verify_module(&Module::new(vec![document("a", 3, 4), document("a", 5, 6)]))
+        .expect("identities are scoped per region");
+}
