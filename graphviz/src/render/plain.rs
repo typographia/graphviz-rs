@@ -2891,6 +2891,55 @@ fn format_plain_node(n: &NodeGeom, y_dir: &(impl Fn(f64) -> f64 + Sync)) -> Stri
     s
 }
 
+fn format_plain_edge(
+    e: &EdgeGeom,
+    nodes: &[NodeGeom],
+    tail_port: Option<&str>,
+    head_port: Option<&str>,
+    y_dir: &(impl Fn(f64) -> f64 + Sync),
+) -> String {
+    let mut s = String::new();
+    if let Some(spl) = &e.spl {
+        let spline_points: usize = spl.iter().map(|b| b.list.len()).sum();
+        s.push_str("edge ");
+        s.push_str(&canon_name(&nodes[e.tail].name, nodes[e.tail].name_html));
+        if let Some(port) = tail_port {
+            s.push(':');
+            s.push_str(port);
+        }
+        s.push(' ');
+        s.push_str(&canon_name(&nodes[e.head].name, nodes[e.head].name_html));
+        if let Some(port) = head_port {
+            s.push(':');
+            s.push_str(port);
+        }
+        s.push(' ');
+        s.push_str(&printint(spline_points));
+        for bz in spl {
+            for p in &bz.list {
+                s.push(' ');
+                s.push_str(&printdouble(ps2inch(p.x)));
+                s.push(' ');
+                s.push_str(&printdouble(ps2inch(y_dir(p.y))));
+            }
+        }
+    }
+    if let Some(l) = &e.label {
+        s.push(' ');
+        s.push_str(&agstrcanon(&l.text));
+        s.push(' ');
+        s.push_str(&printdouble(ps2inch(l.pos.x)));
+        s.push(' ');
+        s.push_str(&printdouble(ps2inch(y_dir(l.pos.y))));
+    }
+    s.push(' ');
+    s.push_str(&e.style);
+    s.push(' ');
+    s.push_str(&e.color);
+    s.push('\n');
+    s
+}
+
 fn write_plain(
     model: &Model,
     g: &Graph,
@@ -2929,61 +2978,59 @@ fn write_plain(
         let e = &model.edges[i];
         (e.tail, e.head, e.index)
     });
+    let tail_ports: Vec<Option<String>> = if ext {
+        model
+            .edges
+            .iter()
+            .map(|e| {
+                g.edge_attr(&[], e.index, "tailport")
+                    .filter(|p| !p.is_empty())
+                    .map(agstrcanon)
+            })
+            .collect()
+    } else {
+        vec![None; model.edges.len()]
+    };
+    let head_ports: Vec<Option<String>> = if ext {
+        model
+            .edges
+            .iter()
+            .map(|e| {
+                g.edge_attr(&[], e.index, "headport")
+                    .filter(|p| !p.is_empty())
+                    .map(agstrcanon)
+            })
+            .collect()
+    } else {
+        vec![None; model.edges.len()]
+    };
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    {
+        let lines = crate::common::datapar::par_map_exact(&walk, |_, &i| {
+            format_plain_edge(
+                &model.edges[i],
+                &model.nodes,
+                tail_ports[i].as_deref(),
+                head_ports[i].as_deref(),
+                &y_dir,
+            )
+        });
+        for line in lines {
+            put(w, &line)?;
+        }
+    }
+    #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
     for &i in &walk {
-        let e = &model.edges[i];
-        if let Some(spl) = &e.spl {
-            let spline_points: usize = spl.iter().map(|b| b.list.len()).sum();
-            put(w, "edge")?;
-            put(w, " ")?;
-            put(
-                w,
-                &canon_name(&model.nodes[e.tail].name, model.nodes[e.tail].name_html),
-            )?;
-            if ext
-                && let Some(port) = g
-                    .edge_attr(&[], e.index, "tailport")
-                    .filter(|p| !p.is_empty())
-            {
-                put(w, ":")?;
-                put(w, &agstrcanon(port))?;
-            }
-            put(w, " ")?;
-            put(
-                w,
-                &canon_name(&model.nodes[e.head].name, model.nodes[e.head].name_html),
-            )?;
-            if ext
-                && let Some(port) = g
-                    .edge_attr(&[], e.index, "headport")
-                    .filter(|p| !p.is_empty())
-            {
-                put(w, ":")?;
-                put(w, &agstrcanon(port))?;
-            }
-            put(w, " ")?;
-            put(w, &printint(spline_points))?;
-            for bz in spl {
-                for p in &bz.list {
-                    put(w, " ")?;
-                    put(w, &printdouble(ps2inch(p.x)))?;
-                    put(w, " ")?;
-                    put(w, &printdouble(ps2inch(y_dir(p.y))))?;
-                }
-            }
-        }
-        if let Some(l) = &e.label {
-            put(w, " ")?;
-            put(w, &agstrcanon(&l.text))?;
-            put(w, " ")?;
-            put(w, &printdouble(ps2inch(l.pos.x)))?;
-            put(w, " ")?;
-            put(w, &printdouble(ps2inch(y_dir(l.pos.y))))?;
-        }
-        put(w, " ")?;
-        put(w, &e.style)?;
-        put(w, " ")?;
-        put(w, &e.color)?;
-        put(w, "\n")?;
+        put(
+            w,
+            &format_plain_edge(
+                &model.edges[i],
+                &model.nodes,
+                tail_ports[i].as_deref(),
+                head_ports[i].as_deref(),
+                &y_dir,
+            ),
+        )?;
     }
     put(w, "stop\n")?;
     Ok(())
