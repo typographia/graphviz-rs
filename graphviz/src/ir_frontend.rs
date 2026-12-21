@@ -372,7 +372,7 @@ fn edge_constraints(attrs: &AttrList) -> Option<Attr> {
     (!map.is_empty()).then_some(Attr::Dict(map))
 }
 
-fn node_metadata(node: &crate::cgraph::model::Node, index: NodeId) -> Attr {
+fn node_metadata(node: &crate::cgraph::model::Node) -> Attr {
     let mut map = BTreeMap::new();
     if let Some(value) = node.attrs.get("URL").or_else(|| node.attrs.get("href")) {
         map.insert("URL".to_string(), Attr::str(value));
@@ -383,9 +383,6 @@ fn node_metadata(node: &crate::cgraph::model::Node, index: NodeId) -> Attr {
     if let Some(value) = node.attrs.get("xlabel") {
         map.insert("xlabel".to_string(), Attr::str(value));
     }
-    map.insert("dot_name".to_string(), Attr::str(node.name.clone()));
-    map.insert("dot_html".to_string(), Attr::bool(node.html));
-    map.insert("dot_index".to_string(), Attr::int(index as i64));
     if let Some(kind) = label_kind(&node.attrs) {
         map.insert("dot_label_kind".to_string(), Attr::str(kind));
     }
@@ -585,7 +582,7 @@ pub fn graph_to_module(graph: &Graph) -> Module {
             .with_attr("parent_id", Attr::str(parent))
             .with_attr("id", Attr::str(node_attr_id(id)))
             .with_attr("body", attr_dict(body))
-            .with_attr("metadata", node_metadata(node, id));
+            .with_attr("metadata", node_metadata(node));
         if let Some(label) = label {
             op = op.with_attr("label", Attr::str(label));
         }
