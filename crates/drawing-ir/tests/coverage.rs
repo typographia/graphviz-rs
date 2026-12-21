@@ -1582,7 +1582,10 @@ fn ppt_master_drawingml_content_is_encodable() {
                 "stroke",
                 vd(&[("color", Attr::str("#CBD5E1")), ("width", Attr::float(1.0))]),
             )
-            .with_attr("metadata", vd(&[("data-pptx-layer", Attr::str("layout"))])),
+            .with_attr(
+                "metadata",
+                vd(&[("pptx", vd(&[("layer", Attr::str("layout"))]))]),
+            ),
         "draw.path",
     );
     let image = b.emit(
@@ -1605,7 +1608,7 @@ fn ppt_master_drawingml_content_is_encodable() {
             .with_attr("effect", vd(&[("blur", Attr::str("BakeRequired"))]))
             .with_attr(
                 "metadata",
-                vd(&[("data-pptx-role", Attr::str("background"))]),
+                vd(&[("pptx", vd(&[("role", Attr::str("background"))]))]),
             )
             .with_attr("fidelity", vd(&[("level", Attr::str("NativeStable"))])),
         "draw.image",
@@ -1653,7 +1656,7 @@ fn ppt_master_drawingml_content_is_encodable() {
             )
             .with_attr(
                 "metadata",
-                vd(&[("data-pptx-replace-with", Attr::str("table"))]),
+                vd(&[("pptx", vd(&[("replace-with", Attr::str("table"))]))]),
             )
             .with_attr("fidelity", vd(&[("level", Attr::str("NativeStable"))])),
         "draw.table",
@@ -1741,10 +1744,13 @@ fn ppt_master_drawingml_content_is_encodable() {
             .with_attr("clip", vd(&[("bounds", Attr::str("72 48 1136 72"))]))
             .with_attr(
                 "metadata",
-                vd(&[
-                    ("data-pptx-placeholder", Attr::str("title")),
-                    ("data-pptx-bounds", Attr::str("72 48 1136 72")),
-                ]),
+                vd(&[(
+                    "pptx",
+                    vd(&[
+                        ("placeholder", Attr::str("title")),
+                        ("bounds", Attr::str("72 48 1136 72")),
+                    ]),
+                )]),
             )
             .with_region(vec![]),
         "draw.group",
@@ -1754,11 +1760,14 @@ fn ppt_master_drawingml_content_is_encodable() {
             .with_attr("id", Attr::str("meta1"))
             .with_attr(
                 "metadata",
-                vd(&[
-                    ("data-pptx-master", Attr::str("m1")),
-                    ("data-pptx-layout", Attr::str("l1")),
-                    ("data-pptx-carrier", Attr::bool(true)),
-                ]),
+                vd(&[(
+                    "pptx",
+                    vd(&[
+                        ("master", Attr::str("m1")),
+                        ("layout", Attr::str("l1")),
+                        ("carrier", Attr::bool(true)),
+                    ]),
+                )]),
             ),
         "draw.metadata",
     );

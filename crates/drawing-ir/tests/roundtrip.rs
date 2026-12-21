@@ -400,12 +400,15 @@ fn structured_attrs_enforce_their_key_schema() {
         &Module::new(vec![not_a_dict]),
         "attribute 'frontend' expects a dictionary with keys of frontend (id, aliases), got Str(\"dot\")",
     );
-    // Open struct: provenance documents its keys but accepts others.
-    let open = normalize(Attr::dict([("deterministic", Attr::Bool(true))])).with_attr(
+    // Closed struct: provenance rejects keys outside its declared schema.
+    let closed = normalize(Attr::dict([("deterministic", Attr::Bool(true))])).with_attr(
         "provenance",
         Attr::dict([("tool", Attr::str("x")), ("dialect_note", Attr::int(1))]),
     );
-    verify_module(&Module::new(vec![open])).expect("open struct accepts extra keys");
+    rejected(
+        &Module::new(vec![closed]),
+        "attribute 'provenance' has undeclared key 'dialect_note'",
+    );
     // A key typed as an EnumAttr: fidelity.level is a closed vocabulary.
     let shape = |level: &str| {
         Operation::new("draw.shape")
