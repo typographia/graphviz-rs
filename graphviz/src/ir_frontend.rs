@@ -372,7 +372,7 @@ fn edge_constraints(attrs: &AttrList) -> Option<Attr> {
     (!map.is_empty()).then_some(Attr::Dict(map))
 }
 
-fn node_metadata(node: &crate::cgraph::model::Node) -> Attr {
+fn node_metadata(node: &crate::cgraph::model::Node) -> Option<Attr> {
     let mut map = BTreeMap::new();
     if let Some(value) = node.attrs.get("URL").or_else(|| node.attrs.get("href")) {
         map.insert("URL".to_string(), Attr::str(value));
@@ -386,10 +386,10 @@ fn node_metadata(node: &crate::cgraph::model::Node) -> Attr {
     if let Some(kind) = label_kind(&node.attrs) {
         map.insert("dot_label_kind".to_string(), Attr::str(kind));
     }
-    map_attr(map)
+    (!map.is_empty()).then(|| map_attr(map))
 }
 
-fn edge_metadata(attrs: &AttrList) -> Attr {
+fn edge_metadata(attrs: &AttrList) -> Option<Attr> {
     let mut map = BTreeMap::new();
     if let Some(value) = attrs.get("URL").or_else(|| attrs.get("href")) {
         map.insert("URL".to_string(), Attr::str(value));
@@ -402,7 +402,7 @@ fn edge_metadata(attrs: &AttrList) -> Attr {
     if let Some(kind) = label_kind(attrs) {
         map.insert("dot_label_kind".to_string(), Attr::str(kind));
     }
-    map_attr(map)
+    (!map.is_empty()).then(|| map_attr(map))
 }
 
 fn attrs_list_body_entries(graph: &Graph) -> Vec<(&'static str, Attr)> {
@@ -581,8 +581,10 @@ pub fn graph_to_module(graph: &Graph) -> Module {
             .with_attr("page_id", Attr::str(page_id))
             .with_attr("parent_id", Attr::str(parent))
             .with_attr("id", Attr::str(node_attr_id(id)))
-            .with_attr("body", attr_dict(body))
-            .with_attr("metadata", node_metadata(node));
+            .with_attr("body", attr_dict(body));
+        if let Some(metadata) = node_metadata(node) {
+            op = op.with_attr("metadata", metadata);
+        }
         if let Some(label) = label {
             op = op.with_attr("label", Attr::str(label));
         }
@@ -635,8 +637,10 @@ pub fn graph_to_module(graph: &Graph) -> Module {
                 .with_attr("target_id", Attr::str(node_attr_id(edge.head)))
                 .with_attr("name", Attr::str(edge.key.clone()))
                 .with_attr("edge_kind", Attr::str(edge_kind))
-                .with_attr("body", attr_dict(body))
-                .with_attr("metadata", edge_metadata(attrs));
+                .with_attr("body", attr_dict(body));
+            if let Some(metadata) = edge_metadata(attrs) {
+                op = op.with_attr("metadata", metadata);
+            }
             if let Some(label) = attrs.get("label") {
                 op = op.with_attr("label", Attr::str(label));
             }
