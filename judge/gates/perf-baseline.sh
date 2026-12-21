@@ -75,9 +75,16 @@ if [ "$SKIP_WASM" = 0 ]; then
       echo "perf-baseline: missing wasm artifact $WASM_FILE" >&2
       exit 1
     fi
+    WASM_RAW_SIZE="$(stat -c %s "$WASM_FILE")"
+    if command -v wasm-opt >/dev/null 2>&1; then
+      WASM_OPT_FILE="$TMP/graphviz_rs_web.opt.wasm"
+      wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int \
+        "$WASM_FILE" -o "$WASM_OPT_FILE"
+      WASM_FILE="$WASM_OPT_FILE"
+    fi
     WASM_SIZE="$(stat -c %s "$WASM_FILE")"
-    echo "perf-baseline: release wasm $WASM_SIZE bytes"
-    echo "- wasm size: $WASM_SIZE bytes" >>"$TMP/report.md"
+    echo "perf-baseline: release wasm $WASM_SIZE bytes (raw $WASM_RAW_SIZE)"
+    echo "- wasm size: $WASM_SIZE bytes (raw $WASM_RAW_SIZE)" >>"$TMP/report.md"
   fi
 fi
 

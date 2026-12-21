@@ -108,7 +108,7 @@
 ## A-12 门禁与预算
 
 - [x] T-120 IR 开销预算门禁：新增 `graphviz/examples/ir_overhead.rs`（`ir-stats` feature：`src/ir_stats.rs` 阶段计时 + alloc-probe 计数）与 `judge/gates/ir-overhead.sh`，基线 `ir-overhead-baseline.json`，接入 `ci.yml` cpu-time push job。当前 TOTAL IR 相关时间 31.9%、分配 2.685x 直连 rich（SC-A1 目标 5% / 1.1x）；wideflat-m text/layout/draw 编码 1.83/22.10/2.30 ms、解码 40.18/15.03/52.89 ms、体积 1.356x/3.043x/1.149x bitcode（SC-A12 目标 20ms/10ms/1/3）。绝对目标未达成（T-003、T-016/T-021），门禁逐项打印 TARGET MISS 并按基线 ratchet 防回归，`--strict-targets` 可硬失败；corpus 容器全量往返绿、增量修订不改写已有 chunk。
-- [~] T-121 wasm 体积预算回归 2,300,000 B（当前 3.5 MB，基线 2.61 MB）；`feature-matrix.sh` 同步。 【当前进度：raw wasm 2,671,731 B（perf-baseline 门禁内）；`wasm-opt -Oz` 后 2,306,015 B，距 2,300,000 B 目标约 6 KB（若按 2.3 MiB 已满足）；尚未改构建链默认接入 wasm-opt。】
+- [x] T-121 wasm 体积预算回归 2,300,000 B；`feature-matrix.sh` 同步。已把 `wasm-opt -Oz` 接入 `perf-baseline.sh` 与 `web/Cargo.toml` 的 wasm-pack 元数据：release wasm raw 2,602,202 B，优化后 2,250,823 B ≤ 2,300,000 B 预算（baseline 2,250,823 B，tolerance 65,536 B），门禁通过。
 - [x] T-122 `perf-clusters-l` 热点定位（已登记为已知图型特征，非簇专属超线性路径）：`perf record` 显示热点与 `layered-l` 同源——mincross transpose/cross_slices ~15%、ns::rank2 ~9.6%、ncross/rcross ~5.8%、pathplan/routespl ~12%、malloc ~5%；簇语料 2500 节点/3025 边/336 rank（7.4 节点/rank），`layered-l` 3840/5907/3271 rank（1.17 节点/rank），长边与簇内稠密 rank 产生更多 vnode 与交叉计算，单位边成本随图型而非簇代码路径增长。未发现可单独修复的簇相关超线性入口。
 
 ## A-13 像素 parity profile 落地
