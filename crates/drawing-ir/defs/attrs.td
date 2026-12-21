@@ -79,7 +79,7 @@ def ElkBoxPackingModeAttr : EnumAttr<"elk_box_packing_mode", ["SIMPLE", "GROUP_D
 // Unified semantic/coverage attributes (all structured values are Attr::Dict).
 def ElementKindAttr : EnumAttr<"element_kind", ["actor", "class", "state", "entity", "lifeline", "note", "task", "cluster", "container", "group", "combined_fragment", "connection", "message", "relation", "packet"], open = 1> { let summary = "semantic element kind (actor/class/state/entity/lifeline/note/task/...)" ; }
 def PayloadAttr : StructAttr<"payload", [(key "arrowhead", "str", 0), (key "attributes", "list", 0), (key "compound", "bool", 0), (key "direction", "str", 0), (key "features", "list", 0), (key "fields", "list", 0), (key "gradient", "str", 0), (key "height", "i64", 0), (key "href", "str", 0), (key "icon", "str", 0), (key "in_zoom", "str", 0), (key "kind", "str", 0), (key "label", "str", 0), (key "latex_source", "str", 0), (key "margin", "f64", 0), (key "multiplicity", "str", 0), (key "ports", "any", 0), (key "raw_body", "str", 0), (key "record_fields", "list", 0), (key "role", "str", 0), (key "tooltip", "str", 0), (key "variant_count", "i64", 0), (key "width", "i64", 0)], open = 1> { let summary = "structured semantic payload (fields/methods/actions/notes/attrs)" ; }
-def SequenceAttr : StructAttr<"sequence", [(key "activation", "any", 0), (key "arrow", "str", 0), (key "destroy", "any", 0), (key "kind", "str", 0), (key "number", "i64", 0), (key "participant", "any", 0), (key "reply", "bool", 0)], open = 1> { let summary = "sequence message metadata (kind/arrow/activation/number/participant refs)" ; }
+def SequenceAttr : StructAttr<"sequence", [(key "activation", "any", 0), (key "arrow", "str", 0), (key "destroy", "any", 0), (key "kind", "str", 0), (key "number", "i64", 0), (key "participant", "any", 0), (key "reply", "bool", 0)]> { let summary = "sequence message metadata (kind/arrow/activation/number/participant refs)" ; }
 def FragmentAttr : StructAttr<"fragment", [(key "guards", "list", 0), (key "kind", "str", 0), (key "operands", "i64", 0)]> { let summary = "combined fragment (alt/opt/loop/par/ref/critical/break/rect) guards/operands" ; }
 def ActivityAttr : Attr<"activity"> { let summary = "activity/BPM node metadata (action/decision/fork/join/event/gateway/partition)" ; }
 def StateAttr : Attr<"state"> { let summary = "state/transition metadata (entry/exit/do/guard/effect/history/choice)" ; }
@@ -87,12 +87,12 @@ def ClassMemberAttr : Attr<"class_member"> { let summary = "class/object/entity 
 def RelationKindAttr : EnumAttr<"relation_kind", ["association", "aggregation", "composition", "generalization", "include", "extend", "realize", "dependency"], open = 1> { let summary = "relation kind (association/aggregation/composition/generalization/include/extend/...)"; }
 def ChartAttr : StructAttr<"chart", [(key "categories", "list", 0), (key "kind", "str", 0), (key "series", "list", 0)], open = 1> { let summary = "chart data/style (pie/xy/quadrant/gantt/timeline/sankey/radar/treemap/journey/git/...)"; }
 def TableAttr : StructAttr<"table", [(key "columns", "list", 0), (key "header", "bool", 0), (key "rows", "list", 0)], open = 1> { let summary = "table/grid/erd/strip/table-like UI data (columns/rows/cells/spans/styles)"; }
-def UiAttr : StructAttr<"ui", [(key "kind", "str", 0), (key "tree", "list", 0)], open = 1> { let summary = "salt/wireframe UI mockup tree (fields/buttons/tabs/trees/scroll/scrollable)"; }
-def BoardAttr : StructAttr<"board", [(key "columns", "list", 0)], open = 1> { let summary = "kanban/board columns/cards/actions"; }
+def UiAttr : StructAttr<"ui", [(key "kind", "str", 0), (key "tree", "list", 0)]> { let summary = "salt/wireframe UI mockup tree (fields/buttons/tabs/trees/scroll/scrollable)"; }
+def BoardAttr : StructAttr<"board", [(key "columns", "list", 1)]> { let summary = "kanban/board columns/cards/actions"; }
 def FormulaAttr : StructAttr<"formula", [(key "display", "bool", 0), (key "engine", "str", 0), (key "omml", "str", 0), (key "source", "str", 0)]> { let summary = "math/LaTeX/formula source and display mode"; }
 def TextKindAttr : EnumAttr<"text_kind", ["json", "yaml", "ebnf", "regex", "creole", "hcl", "code", "markdown", "plain", "JSON", "YAML", "EBNF", "Regex", "HCL", "Creole", "Def", "DITAA", "JCCKit", "Project"], open = 1> { let summary = "text/structured content kind (json/yaml/ebnf/regex/creole/hcl/code/markdown/plain)"; }
-def EffectAttr : StructAttr<"effect", [(key "blur", "str", 0), (key "reflection", "str", 0), (key "shadow", "str", 0), (key "text_bake", "str", 0)], open = 1> { let summary = "shadow/glow/reflection/blur/filter/mask effects + BakeRequired policy"; }
-def HyperlinkAttr : StructAttr<"hyperlink", [(key "target", "str", 1), (key "text", "str", 0)], open = 1> { let summary = "hyperlink target (slide ref or URI) + label/anchor"; }
+def EffectAttr : StructAttr<"effect", [(key "blur", "str", 0), (key "reflection", "str", 0), (key "shadow", "str", 0), (key "text_bake", "str", 0)]> { let summary = "shadow/glow/reflection/blur/filter/mask effects + BakeRequired policy"; }
+def HyperlinkAttr : StructAttr<"hyperlink", [(key "target", "str", 1), (key "text", "str", 0)]> { let summary = "hyperlink target (slide ref or URI) + label/anchor"; }
 def ClipAttr : StructAttr<"clip", [(key "bounds", "str", 0), (key "shape", "str", 0)]> { let summary = "clip path/region and shape clip"; }
 def PatternAttr : StructAttr<"pattern", [(key "kind", "str", 1)]> { let summary = "pattern/hatch/tile fill"; }
 def LayerAttr : StructAttr<"layer", [(key "stack", "str", 0), (key "group", "str", 0), (key "role", "str", 0), (key "z", "i64", 0)]> { let summary = "per-primitive layer attribution; stack/group are id references into the LayerIR tree (weak symbol refs, no SSA operand edge); role is a soft fallback when no LayerIR tree exists"; }
@@ -127,7 +127,7 @@ def OpmAttributesAttr : Attr<"opm_attributes"> { let summary = "OPM essence/affi
 def OpmStateMarkerAttr : Attr<"opm_state_marker"> { let summary = "OPM state markers (initial/final/default/successive/partial)"; }
 def OpmLinkModifiersAttr : StructAttr<"opm_link_modifiers", [(key "probability", "str", 0)], open = 1> { let summary = "OPM link modifiers (card/label/blabel/prob/where/path/cond/evt/not/bi/logic/duration)"; }
 def OpmDurationAttr : StructAttr<"opm_duration", [(key "max", "f64", 0), (key "min", "f64", 0), (key "nominal", "f64", 0), (key "unit", "str", 0)]> { let summary = "OPM duration bounds min/nominal/max/unit"; }
-def OpmZoomAttr : StructAttr<"opm_zoom", [(key "in_zoom", "str", 0), (key "unfold", "str", 0)], open = 1> { let summary = "OPM OPD zoom/unfold/fold/visible configuration"; }
+def OpmZoomAttr : StructAttr<"opm_zoom", [(key "in_zoom", "str", 0), (key "unfold", "str", 0)]> { let summary = "OPM OPD zoom/unfold/fold/visible configuration"; }
 def OpmSentenceAttr : Attr<"opm_sentence"> { let summary = "OPM OPL sentence projection"; }
 
 // Penrose attributes.
