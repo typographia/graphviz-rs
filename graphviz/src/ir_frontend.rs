@@ -185,10 +185,6 @@ fn map_attr(map: BTreeMap<String, Attr>) -> Attr {
     Attr::Dict(map)
 }
 
-fn provenance() -> Attr {
-    attr_dict(vec![("frontend", Attr::str(FRONTEND_ID))])
-}
-
 fn attrlist_to_attr(list: &AttrList) -> Attr {
     Attr::Array(
         list.iter()
@@ -462,9 +458,7 @@ pub fn graph_to_module(graph: &Graph) -> Module {
     let page_id = "page:0";
     let mut builder = BodyBuilder::new(1);
     builder.emit(
-        Operation::new("diagram.page")
-            .with_attr("id", Attr::str(page_id))
-            .with_attr("provenance", provenance()),
+        Operation::new("diagram.page").with_attr("id", Attr::str(page_id)),
         "diagram.page",
     );
 
@@ -520,8 +514,7 @@ pub fn graph_to_module(graph: &Graph) -> Module {
             .with_attr("page_id", Attr::str(page_id))
             .with_attr("id", Attr::str(id))
             .with_attr("cluster_kind", Attr::str("group"))
-            .with_attr("body", attr_dict(body))
-            .with_attr("provenance", provenance());
+            .with_attr("body", attr_dict(body));
         if let Some(parent) = parent {
             op = op.with_attr("parent_id", Attr::str(parent));
         }
@@ -592,8 +585,7 @@ pub fn graph_to_module(graph: &Graph) -> Module {
             .with_attr("parent_id", Attr::str(parent))
             .with_attr("id", Attr::str(node_attr_id(id)))
             .with_attr("body", attr_dict(body))
-            .with_attr("metadata", node_metadata(node, id))
-            .with_attr("provenance", provenance());
+            .with_attr("metadata", node_metadata(node, id));
         if let Some(label) = label {
             op = op.with_attr("label", Attr::str(label));
         }
@@ -647,8 +639,7 @@ pub fn graph_to_module(graph: &Graph) -> Module {
                 .with_attr("name", Attr::str(edge.key.clone()))
                 .with_attr("edge_kind", Attr::str(edge_kind))
                 .with_attr("body", attr_dict(body))
-                .with_attr("metadata", edge_metadata(attrs))
-                .with_attr("provenance", provenance());
+                .with_attr("metadata", edge_metadata(attrs));
             if let Some(label) = attrs.get("label") {
                 op = op.with_attr("label", Attr::str(label));
             }
@@ -673,7 +664,6 @@ pub fn graph_to_module(graph: &Graph) -> Module {
         .with_attr("kind", Attr::str("dot"))
         .with_attr("name", Attr::str(graph.name.clone()))
         .with_attr("source_frontend", Attr::str(FRONTEND_ID))
-        .with_attr("provenance", provenance())
         .with_region(builder.ops)
         .with_result(doc_result, Type::new("diagram.document"));
     Module::new(vec![document])
