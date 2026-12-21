@@ -8,11 +8,11 @@ use graphviz::cgraph::model::Graph;
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::gvc::{self, Engine, Format, Job};
 use graphviz::ir_pipeline::{
-    DOT_FRONTEND, DotIrOptions, IrPipelineError, META_LAYOUT_STATE, SvgRenderBackend,
-    default_svg_ir_projection_count, layout_dot_via_ir, project_layered_graph_through_ir,
-    reconstruct_graph, render_dot_via_ir, render_dot_via_ir_with_artifacts,
-    render_dot_via_ir_with_options, render_from_artifacts, render_from_artifacts_with_backend,
-    run_dot_pipeline, run_dot_pipeline_with_callback, run_dot_pipeline_with_options,
+    DOT_FRONTEND, DotIrOptions, IrPipelineError, SvgRenderBackend, default_svg_ir_projection_count,
+    layout_dot_via_ir, project_layered_graph_through_ir, reconstruct_graph, render_dot_via_ir,
+    render_dot_via_ir_with_artifacts, render_dot_via_ir_with_options, render_from_artifacts,
+    render_from_artifacts_with_backend, run_dot_pipeline, run_dot_pipeline_with_callback,
+    run_dot_pipeline_with_options,
 };
 use graphviz::render::svg::render_svg;
 use std::cell::RefCell;
@@ -381,8 +381,12 @@ fn layout_ir_matches_graph_layout() {
             other => panic!("{name}: page metadata: {other:?}"),
         };
         assert!(
-            meta.contains_key(META_LAYOUT_STATE),
-            "{name}: layout state key"
+            meta.contains_key("graphviz_engine"),
+            "{name}: engine metadata key"
+        );
+        assert!(
+            !meta.contains_key("graphviz_layout_state"),
+            "{name}: layout state must live in the sidecar, not IR metadata"
         );
         let bbox = match page.attrs.get("bbox") {
             Some(Attr::Dict(map)) => map,
@@ -411,8 +415,12 @@ fn layout_ir_matches_graph_layout() {
         );
 
         // Reconstructing the graph from IR restores the exact layout.
-        let reconstructed =
-            reconstruct_graph(&artifacts.text_module, &artifacts.layout_module).expect("graph");
+        let reconstructed = reconstruct_graph(
+            &artifacts.text_module,
+            &artifacts.layout_module,
+            &artifacts.graph_state,
+        )
+        .expect("graph");
         assert_eq!(
             reconstructed.layout, graph.layout,
             "{name}: reconstructed layout differs"
@@ -584,26 +592,16 @@ fn invalid_engine_and_options_fail_closed() {
 }
 
 #[test]
-fn malformed_layout_ir_is_rejected() {
+fn malformed_graph_state_is_rejected() {
     let mut artifacts = layout_dot_via_ir(MINIMAL, "dot").expect("layout");
-    // Strip the lossless layout state from layout.page metadata.
-    for op in &mut artifacts.layout_module.ops {
-        fn strip(ops: &mut [Operation]) {
-            for op in ops {
-                if op.name == "layout.page" {
-                    if let Some(Attr::Dict(meta)) = op.attrs.get_mut("metadata") {
-                        meta.remove(META_LAYOUT_STATE);
-                    }
-                }
-                for region in &mut op.regions {
-                    strip(&mut region.ops);
-                }
-            }
-        }
-        strip(&mut op.regions[0].ops);
-    }
-    let err = match reconstruct_graph(&artifacts.text_module, &artifacts.layout_module) {
-        Ok(_) => panic!("missing layout state must fail"),
+    // The sidecar attribute state must decode as the expected dict shape.
+    artifacts.graph_state.attrs = Attr::Unit;
+    let err = match reconstruct_graph(
+        &artifacts.text_module,
+        &artifacts.layout_module,
+        &artifacts.graph_state,
+    ) {
+        Ok(_) => panic!("malformed graph state must fail"),
         Err(err) => err,
     };
     assert!(matches!(err, IrPipelineError::InvalidIr { .. }), "{err:?}");

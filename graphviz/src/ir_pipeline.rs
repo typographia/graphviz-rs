@@ -55,10 +55,7 @@
     reason = "structured DOT IR frontend/pipeline errors carry rich spans and context; the cold error path is not hot"
 )]
 
-use crate::cgraph::model::{
-    AttrDef, AttrList, Bezier, Boxf, Charset, ClusterGeom, Graph, LabelAnchor, Layout, NodeGeom,
-    PolyEmit, Pt, RenderChannel, Spline,
-};
+use crate::cgraph::model::{AttrDef, AttrList, Bezier, Boxf, Graph, Layout, NodeGeom, Pt, Spline};
 use crate::gvc::{self, Engine};
 use crate::ir_frontend::{graph_to_module, module_to_graph, register_dot_frontend};
 use crate::render::svg::render_svg_raw;
@@ -97,12 +94,10 @@ macro_rules! timed_phase {
 pub const DOT_FRONTEND: &str = "dot";
 
 /// Open metadata key carrying the lossless cgraph layout state on layout.page.
-pub const META_LAYOUT_STATE: &str = "graphviz_layout_state";
 
 /// Open metadata key carrying the post-layout graph attributes (layout engines
 /// may mutate node/edge/graph attribute tables; restoring them preserves the
 /// render baseline).
-pub const META_ATTRS_STATE: &str = "graphviz_attrs_state";
 
 /// Metadata key naming the engine used for a layout/draw artifact.
 pub const META_ENGINE: &str = "graphviz_engine";
@@ -323,6 +318,19 @@ pub struct DotPipelineArtifacts {
     pub layout: LayoutResult,
     /// Stage artifact metadata reported by the pipeline driver.
     pub stages: Vec<ArtifactMetadata>,
+    /// Out-of-IR state for exact Graph reconstruction (layout columns +
+    /// post-layout attribute tables).
+    pub graph_state: GraphState,
+}
+
+/// Sidecar state needed to reconstruct a cgraph Graph from verified IR
+/// artifacts.  It lives outside IR (T-030/T-031): layout working columns are
+/// published as a layout chunk, and post-layout attribute tables are carried
+/// here rather than encoded into `layout.page` metadata blobs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphState {
+    pub layout: Layout,
+    pub attrs: Attr,
 }
 
 /// SVG output plus every intermediate artifact from the IR pipeline.
@@ -491,8 +499,11 @@ pub fn render_from_artifacts_with_backend(
             // The artifacts come from the verified pipeline (`run_dot_pipeline*`
             // / `project_layered_graph_through_ir`); do not re-verify an
             // immutable module on the hot render path (T-002).
-            let graph =
-                reconstruct_graph_verified(&artifacts.text_module, &artifacts.layout_module)?;
+            let graph = reconstruct_graph_verified(
+                &artifacts.text_module,
+                &artifacts.layout_module,
+                &artifacts.graph_state,
+            )?;
             let mut bytes = Vec::new();
             render_svg_raw(&graph, &mut bytes, inline_svg)?;
             String::from_utf8(bytes).map_err(|err| IrPipelineError::Render {
@@ -545,6 +556,8 @@ pub struct GraphIrProjection {
     pub trace: ChangeLog,
     /// Stage artifact metadata reported by the pipeline driver.
     pub stages: Vec<ArtifactMetadata>,
+    /// Out-of-IR state for exact Graph reconstruction.
+    pub graph_state: GraphState,
 }
 
 impl GraphIrProjection {
@@ -553,7 +566,7 @@ impl GraphIrProjection {
     pub fn reconstruct_graph(&self) -> Result<Graph, IrPipelineError> {
         // `project_layered_graph_through_ir` verified both modules before
         // returning this projection; skip the duplicate verification.
-        reconstruct_graph_verified(&self.text_module, &self.layout_module)
+        reconstruct_graph_verified(&self.text_module, &self.layout_module, &self.graph_state)
     }
 }
 
@@ -599,7 +612,7 @@ pub fn project_layered_graph_through_ir(
     verify_stage(&text_module)?;
 
     // Stage 2: post-layout geometry/state -> verified LayoutIR.
-    let layout_module =
+    let (layout_module, graph_state) =
         build_layout_module(graph, &text_module, &options.layout_options, &algorithm)?;
     verify_stage(&layout_module)?;
 
@@ -619,6 +632,7 @@ pub fn project_layered_graph_through_ir(
         schedule,
         trace,
         stages,
+        graph_state,
     })
 }
 
@@ -669,10 +683,11 @@ pub fn render_svg_through_ir(
 pub fn reconstruct_graph(
     text_module: &Module,
     layout_module: &Module,
+    state: &GraphState,
 ) -> Result<Graph, IrPipelineError> {
     verify_stage(text_module)?;
     verify_stage(layout_module)?;
-    reconstruct_graph_verified(text_module, layout_module)
+    reconstruct_graph_verified(text_module, layout_module, state)
 }
 
 /// Reconstruct a Graph from modules that the caller already verified (or that
@@ -680,12 +695,12 @@ pub fn reconstruct_graph(
 /// boundary (`reconstruct_graph`) remains fail-closed for external callers.
 fn reconstruct_graph_verified(
     text_module: &Module,
-    layout_module: &Module,
+    _layout_module: &Module,
+    state: &GraphState,
 ) -> Result<Graph, IrPipelineError> {
     let mut graph = module_to_graph(text_module).map_err(IrPipelineError::Frontend)?;
-    graph.layout = extract_layout_state(layout_module)?;
-    let attrs_state = extract_attrs_state(layout_module)?;
-    apply_attrs_state(&mut graph, &attrs_state)?;
+    graph.layout = state.layout.clone();
+    apply_attrs_state(&mut graph, &state.attrs)?;
     Ok(graph)
 }
 
@@ -727,7 +742,7 @@ fn run_pipeline_impl(
     }
 
     // Stage 3: LayoutIR.
-    let layout_module = build_layout_module(
+    let (layout_module, graph_state) = build_layout_module(
         &graph,
         &text_module,
         &options.layout_options,
@@ -766,6 +781,7 @@ fn run_pipeline_impl(
         trace,
         layout,
         stages,
+        graph_state,
     })
 }
 
@@ -1035,7 +1051,7 @@ fn build_layout_module(
     text_module: &Module,
     layout_options: &LayoutOptions,
     algorithm: &str,
-) -> Result<Module, IrPipelineError> {
+) -> Result<(Module, GraphState), IrPipelineError> {
     let mut next_ssa: ValueId = 2;
     let mut alloc = || {
         let id = next_ssa;
@@ -1044,13 +1060,9 @@ fn build_layout_module(
     };
     let mut children: Vec<Operation> = Vec::new();
 
-    // layout.page carries canvas/bbox and the lossless layout state.
+    // layout.page carries canvas/bbox and engine metadata; the lossless
+    // layout/attribute state is a sidecar (GraphState), not an IR blob.
     let mut page_meta = BTreeMap::new();
-    page_meta.insert(
-        META_LAYOUT_STATE.to_string(),
-        encode_layout_state(&graph.layout),
-    );
-    page_meta.insert(META_ATTRS_STATE.to_string(), encode_attrs_state(graph));
     page_meta.insert(META_ENGINE.to_string(), Attr::str(algorithm));
     page_meta.insert(META_ENGINE_VERSION.to_string(), Attr::str(crate::VERSION));
     let page = Operation::new(schema_gen::OpKind::LayoutPage.name())
@@ -1239,7 +1251,11 @@ fn build_layout_module(
         .with_result(0, Type::new(schema_gen::OpKind::LayoutGraph.name()));
     let module = Module::new(vec![graph_op]);
     verify_stage(&module)?;
-    Ok(module)
+    let state = GraphState {
+        layout: graph.layout.clone(),
+        attrs: encode_attrs_state(graph),
+    };
+    Ok((module, state))
 }
 
 fn edge_metadata_attr(edge: &crate::cgraph::model::Edge, index: usize) -> Attr {
@@ -1659,300 +1675,6 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
 // Lossless layout state encoding (open metadata payload)
 // ---------------------------------------------------------------------------
 
-fn enc_opt<T>(value: &Option<T>, f: impl Fn(&T) -> Attr) -> Attr {
-    match value {
-        Some(inner) => f(inner),
-        None => Attr::Unit,
-    }
-}
-
-const NONFINITE_F64_PREFIX: &str = "nonfinite-f64:";
-
-fn enc_f64(value: f64) -> Attr {
-    if value.is_finite() {
-        Attr::float(value)
-    } else {
-        Attr::str(format!("{NONFINITE_F64_PREFIX}{:016x}", value.to_bits()))
-    }
-}
-
-fn enc_f64_opt(value: Option<f64>) -> Attr {
-    enc_opt(&value, |v| enc_f64(*v))
-}
-
-fn enc_bool_opt(value: Option<bool>) -> Attr {
-    enc_opt(&value, |v| Attr::bool(*v))
-}
-
-fn enc_point(p: Pt) -> Attr {
-    Attr::Array(vec![enc_f64(p.0), enc_f64(p.1)])
-}
-
-fn enc_point2(p: [f64; 2]) -> Attr {
-    Attr::Array(vec![enc_f64(p[0]), enc_f64(p[1])])
-}
-
-fn enc_boxf(bb: &Boxf) -> Attr {
-    Attr::Array(vec![enc_point(bb.0), enc_point(bb.1)])
-}
-
-fn enc_state_bezier(b: &Bezier) -> Attr {
-    Attr::Dict(BTreeMap::from([
-        (
-            "list".to_string(),
-            Attr::Array(b.list.iter().copied().map(enc_point).collect()),
-        ),
-        ("sflag".to_string(), Attr::int(i64::from(b.sflag))),
-        ("eflag".to_string(), Attr::int(i64::from(b.eflag))),
-        ("sp".to_string(), enc_point(b.sp)),
-        ("ep".to_string(), enc_point(b.ep)),
-    ]))
-}
-
-fn enc_state_spline(s: &Spline) -> Attr {
-    Attr::Dict(BTreeMap::from([
-        (
-            "list".to_string(),
-            Attr::Array(s.list.iter().map(enc_state_bezier).collect()),
-        ),
-        ("bb".to_string(), enc_boxf(&s.bb)),
-    ]))
-}
-
-fn enc_cluster_geom(c: &ClusterGeom) -> Attr {
-    Attr::Dict(BTreeMap::from([
-        ("bb".to_string(), enc_boxf(&c.bb)),
-        (
-            "label_pos".to_string(),
-            enc_opt(&c.label_pos, |p| enc_point(*p)),
-        ),
-        (
-            "label_dimen".to_string(),
-            enc_opt(&c.label_dimen, |p| enc_point(*p)),
-        ),
-    ]))
-}
-
-fn enc_node_geom(n: &NodeGeom) -> Attr {
-    Attr::Dict(BTreeMap::from([
-        ("bb".to_string(), enc_boxf(&n.bb)),
-        ("ht".to_string(), enc_f64(n.ht)),
-        ("lw".to_string(), enc_f64(n.lw)),
-        ("rw".to_string(), enc_f64(n.rw)),
-    ]))
-}
-
-fn enc_poly(p: &PolyEmit) -> Attr {
-    Attr::Dict(BTreeMap::from([
-        (
-            "vertices".to_string(),
-            Attr::Array(p.vertices.iter().copied().map(enc_point).collect()),
-        ),
-        ("sides".to_string(), Attr::int(p.sides as i64)),
-        ("width".to_string(), enc_f64(p.width)),
-        ("height".to_string(), enc_f64(p.height)),
-    ]))
-}
-
-fn enc_channel(c: &RenderChannel) -> Attr {
-    Attr::Dict(BTreeMap::from([
-        ("opacity".to_string(), enc_f64_opt(c.opacity)),
-        ("visible".to_string(), enc_bool_opt(c.visible)),
-    ]))
-}
-
-fn enc_anchor(a: &LabelAnchor) -> Attr {
-    Attr::Dict(BTreeMap::from([
-        ("percent".to_string(), enc_f64_opt(a.percent)),
-        ("fixed".to_string(), enc_opt(&a.fixed, |p| enc_point(*p))),
-    ]))
-}
-
-fn enc_opt_vec<T>(items: &[Option<T>], f: &impl Fn(&T) -> Attr) -> Attr {
-    Attr::Array(items.iter().map(|o| enc_opt(o, f)).collect())
-}
-
-fn enc_bool_vec(items: &[bool]) -> Attr {
-    Attr::Array(items.iter().map(|v| Attr::bool(*v)).collect())
-}
-
-fn encode_layout_state(layout: &Layout) -> Attr {
-    let mut map = BTreeMap::new();
-    map.insert(
-        "pos_attr".to_string(),
-        enc_opt_vec(&layout.pos_attr, &|p: &[f64; 2]| enc_point2(*p)),
-    );
-    map.insert(
-        "pos".to_string(),
-        enc_opt_vec(&layout.pos, &|p: &Pt| enc_point(*p)),
-    );
-    map.insert("ndim".to_string(), Attr::int(layout.ndim as i64));
-    map.insert(
-        "nop_level".to_string(),
-        Attr::int(i64::from(layout.nop_level)),
-    );
-    map.insert(
-        "splines".to_string(),
-        enc_opt_vec(&layout.splines, &enc_state_spline),
-    );
-    map.insert(
-        "user_splines".to_string(),
-        enc_opt_vec(&layout.user_splines, &enc_state_spline),
-    );
-    map.insert(
-        "geometry_published".to_string(),
-        Attr::bool(layout.geometry_published),
-    );
-    map.insert(
-        "edge_label_pos".to_string(),
-        enc_opt_vec(&layout.edge_label_pos, &|p: &Pt| enc_point(*p)),
-    );
-    map.insert(
-        "edge_label_set".to_string(),
-        enc_bool_vec(&layout.edge_label_set),
-    );
-    map.insert(
-        "head_label_set".to_string(),
-        enc_bool_vec(&layout.head_label_set),
-    );
-    map.insert(
-        "tail_label_set".to_string(),
-        enc_bool_vec(&layout.tail_label_set),
-    );
-    map.insert(
-        "head_label_pos".to_string(),
-        enc_opt_vec(&layout.head_label_pos, &|p: &Pt| enc_point(*p)),
-    );
-    map.insert(
-        "tail_label_pos".to_string(),
-        enc_opt_vec(&layout.tail_label_pos, &|p: &Pt| enc_point(*p)),
-    );
-    map.insert(
-        "node_xlabel_pos".to_string(),
-        enc_opt_vec(&layout.node_xlabel_pos, &|p: &Pt| enc_point(*p)),
-    );
-    map.insert(
-        "edge_xlabel_pos".to_string(),
-        enc_opt_vec(&layout.edge_xlabel_pos, &|p: &Pt| enc_point(*p)),
-    );
-    map.insert("bb".to_string(), enc_boxf(&layout.bb));
-    map.insert(
-        "clusters".to_string(),
-        Attr::Array(layout.clusters.iter().map(enc_cluster_geom).collect()),
-    );
-    map.insert(
-        "root_label_pos".to_string(),
-        enc_opt(&layout.root_label_pos, |p| enc_point(*p)),
-    );
-    map.insert(
-        "root_label_dimen".to_string(),
-        enc_opt(&layout.root_label_dimen, |p| enc_point(*p)),
-    );
-    map.insert(
-        "cluster_label_side".to_string(),
-        Attr::int(i64::from(layout.cluster_label_side)),
-    );
-    map.insert(
-        "has_labels".to_string(),
-        Attr::int(i64::from(layout.has_labels)),
-    );
-    map.insert(
-        "node_geom".to_string(),
-        enc_opt_vec(&layout.node_geom, &enc_node_geom),
-    );
-    map.insert(
-        "record_rects".to_string(),
-        enc_opt_vec(&layout.record_rects, &|rects: &Vec<Boxf>| {
-            Attr::Array(rects.iter().map(enc_boxf).collect())
-        }),
-    );
-    map.insert(
-        "polygon".to_string(),
-        enc_opt_vec(&layout.polygon, &enc_poly),
-    );
-    map.insert(
-        "cluster_paths".to_string(),
-        Attr::Array(
-            layout
-                .cluster_paths
-                .iter()
-                .map(|path| Attr::Array(path.iter().map(|v| Attr::int(*v as i64)).collect()))
-                .collect(),
-        ),
-    );
-    map.insert("charset".to_string(), Attr::int(layout.charset as i64));
-    map.insert(
-        "state_gvsplines".to_string(),
-        Attr::bool(layout.state_gvsplines),
-    );
-    map.insert("clust_node".to_string(), enc_bool_vec(&layout.clust_node));
-    map.insert(
-        "has_clust_edge".to_string(),
-        Attr::bool(layout.has_clust_edge),
-    );
-    map.insert(
-        "clust_compound".to_string(),
-        enc_bool_vec(&layout.clust_compound),
-    );
-    map.insert(
-        "node_channel".to_string(),
-        enc_opt_vec(&layout.node_channel, &enc_channel),
-    );
-    map.insert(
-        "edge_channel".to_string(),
-        enc_opt_vec(&layout.edge_channel, &enc_channel),
-    );
-    map.insert(
-        "node_label_channel".to_string(),
-        enc_opt_vec(&layout.node_label_channel, &enc_channel),
-    );
-    map.insert(
-        "edge_label_channel".to_string(),
-        enc_opt_vec(&layout.edge_label_channel, &enc_channel),
-    );
-    map.insert(
-        "root_label_channel".to_string(),
-        enc_opt(&layout.root_label_channel, enc_channel),
-    );
-    map.insert(
-        "cluster_label_channels".to_string(),
-        enc_opt_vec(&layout.cluster_label_channels, &enc_channel),
-    );
-    map.insert(
-        "node_label_anchor".to_string(),
-        enc_opt_vec(&layout.node_label_anchor, &enc_anchor),
-    );
-    map.insert(
-        "node_xlabel_anchor".to_string(),
-        enc_opt_vec(&layout.node_xlabel_anchor, &enc_anchor),
-    );
-    map.insert(
-        "edge_label_anchor".to_string(),
-        enc_opt_vec(&layout.edge_label_anchor, &enc_anchor),
-    );
-    map.insert(
-        "edge_xlabel_anchor".to_string(),
-        enc_opt_vec(&layout.edge_xlabel_anchor, &enc_anchor),
-    );
-    map.insert(
-        "head_label_anchor".to_string(),
-        enc_opt_vec(&layout.head_label_anchor, &enc_anchor),
-    );
-    map.insert(
-        "tail_label_anchor".to_string(),
-        enc_opt_vec(&layout.tail_label_anchor, &enc_anchor),
-    );
-    map.insert(
-        "root_label_anchor".to_string(),
-        enc_opt(&layout.root_label_anchor, enc_anchor),
-    );
-    map.insert(
-        "cluster_label_anchors".to_string(),
-        enc_opt_vec(&layout.cluster_label_anchors, &enc_anchor),
-    );
-    Attr::Dict(map)
-}
-
 // -- decoding ---------------------------------------------------------------
 
 fn dec_dict<'a>(
@@ -1972,27 +1694,6 @@ fn dec_array<'a>(value: &'a Attr, what: &str) -> Result<&'a [Attr], IrPipelineEr
     }
 }
 
-fn dec_f64(value: &Attr, what: &str) -> Result<f64, IrPipelineError> {
-    match value {
-        Attr::Float(v) if v.is_finite() => Ok(*v),
-        Attr::Int(v) => Ok(*v as f64),
-        Attr::Str(s) => {
-            if let Some(bits) = s.strip_prefix(NONFINITE_F64_PREFIX)
-                && bits.len() == 16
-                && let Ok(bits) = u64::from_str_radix(bits, 16)
-            {
-                return Ok(f64::from_bits(bits));
-            }
-            Err(invalid_ir(format!(
-                "{what}: expected finite float, got {value:?}"
-            )))
-        }
-        other => Err(invalid_ir(format!(
-            "{what}: expected finite float, got {other:?}"
-        ))),
-    }
-}
-
 fn dec_usize(value: &Attr, what: &str) -> Result<usize, IrPipelineError> {
     match value {
         Attr::Int(v) if *v >= 0 => Ok(*v as usize),
@@ -2009,16 +1710,6 @@ fn dec_bool(value: &Attr, what: &str) -> Result<bool, IrPipelineError> {
     }
 }
 
-fn dec_u32(value: &Attr, what: &str) -> Result<u32, IrPipelineError> {
-    let v = dec_usize(value, what)?;
-    u32::try_from(v).map_err(|_| invalid_ir(format!("{what}: u32 out of range")))
-}
-
-fn dec_small_u8(value: &Attr, what: &str) -> Result<u8, IrPipelineError> {
-    let v = dec_usize(value, what)?;
-    u8::try_from(v).map_err(|_| invalid_ir(format!("{what}: u8 out of range")))
-}
-
 fn field<'a>(
     map: &'a BTreeMap<String, Attr>,
     key: &str,
@@ -2026,136 +1717,6 @@ fn field<'a>(
 ) -> Result<&'a Attr, IrPipelineError> {
     map.get(key)
         .ok_or_else(|| invalid_ir(format!("{what}: missing key '{key}'")))
-}
-
-fn dec_point(value: &Attr, what: &str) -> Result<Pt, IrPipelineError> {
-    let items = dec_array(value, what)?;
-    if items.len() != 2 {
-        return Err(invalid_ir(format!("{what}: expected 2 coordinates")));
-    }
-    Ok((
-        dec_f64(&items[0], &format!("{what}.x"))?,
-        dec_f64(&items[1], &format!("{what}.y"))?,
-    ))
-}
-
-fn dec_point2(value: &Attr, what: &str) -> Result<[f64; 2], IrPipelineError> {
-    let (x, y) = dec_point(value, what)?;
-    Ok([x, y])
-}
-
-fn dec_boxf(value: &Attr, what: &str) -> Result<Boxf, IrPipelineError> {
-    let items = dec_array(value, what)?;
-    if items.len() != 2 {
-        return Err(invalid_ir(format!("{what}: expected two corner points")));
-    }
-    Ok((
-        dec_point(&items[0], &format!("{what}.0"))?,
-        dec_point(&items[1], &format!("{what}.1"))?,
-    ))
-}
-
-fn dec_opt<T>(
-    value: &Attr,
-    what: &str,
-    f: impl FnOnce(&Attr, &str) -> Result<T, IrPipelineError>,
-) -> Result<Option<T>, IrPipelineError> {
-    match value {
-        Attr::Unit => Ok(None),
-        other => Ok(Some(f(other, what)?)),
-    }
-}
-
-fn dec_f64_opt(value: &Attr, what: &str) -> Result<Option<f64>, IrPipelineError> {
-    dec_opt(value, what, dec_f64)
-}
-
-fn dec_bool_opt(value: &Attr, what: &str) -> Result<Option<bool>, IrPipelineError> {
-    dec_opt(value, what, dec_bool)
-}
-
-fn dec_point_opt(value: &Attr, what: &str) -> Result<Option<Pt>, IrPipelineError> {
-    dec_opt(value, what, dec_point)
-}
-
-fn dec_state_bezier(value: &Attr, what: &str) -> Result<Bezier, IrPipelineError> {
-    let map = dec_dict(value, what)?;
-    let list = dec_array(field(map, "list", what)?, &format!("{what}.list"))?
-        .iter()
-        .enumerate()
-        .map(|(i, item)| dec_point(item, &format!("{what}.list[{i}]")))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Bezier {
-        list,
-        sflag: dec_u32(field(map, "sflag", what)?, &format!("{what}.sflag"))?,
-        eflag: dec_u32(field(map, "eflag", what)?, &format!("{what}.eflag"))?,
-        sp: dec_point(field(map, "sp", what)?, &format!("{what}.sp"))?,
-        ep: dec_point(field(map, "ep", what)?, &format!("{what}.ep"))?,
-    })
-}
-
-fn dec_state_spline(value: &Attr, what: &str) -> Result<Spline, IrPipelineError> {
-    let map = dec_dict(value, what)?;
-    let list = dec_array(field(map, "list", what)?, &format!("{what}.list"))?
-        .iter()
-        .enumerate()
-        .map(|(i, item)| dec_state_bezier(item, &format!("{what}.list[{i}]")))
-        .collect::<Result<Vec<_>, _>>()?;
-    let bb = dec_boxf(field(map, "bb", what)?, &format!("{what}.bb"))?;
-    Ok(Spline { list, bb })
-}
-
-fn dec_cluster_geom(value: &Attr, what: &str) -> Result<ClusterGeom, IrPipelineError> {
-    let map = dec_dict(value, what)?;
-    Ok(ClusterGeom {
-        bb: dec_boxf(field(map, "bb", what)?, &format!("{what}.bb"))?,
-        label_pos: dec_point_opt(field(map, "label_pos", what)?, &format!("{what}.label_pos"))?,
-        label_dimen: dec_point_opt(
-            field(map, "label_dimen", what)?,
-            &format!("{what}.label_dimen"),
-        )?,
-    })
-}
-
-fn dec_node_geom(value: &Attr, what: &str) -> Result<NodeGeom, IrPipelineError> {
-    let map = dec_dict(value, what)?;
-    Ok(NodeGeom {
-        bb: dec_boxf(field(map, "bb", what)?, &format!("{what}.bb"))?,
-        ht: dec_f64(field(map, "ht", what)?, &format!("{what}.ht"))?,
-        lw: dec_f64(field(map, "lw", what)?, &format!("{what}.lw"))?,
-        rw: dec_f64(field(map, "rw", what)?, &format!("{what}.rw"))?,
-    })
-}
-
-fn dec_poly(value: &Attr, what: &str) -> Result<PolyEmit, IrPipelineError> {
-    let map = dec_dict(value, what)?;
-    let vertices = dec_array(field(map, "vertices", what)?, &format!("{what}.vertices"))?
-        .iter()
-        .enumerate()
-        .map(|(i, item)| dec_point(item, &format!("{what}.vertices[{i}]")))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(PolyEmit {
-        vertices,
-        sides: dec_usize(field(map, "sides", what)?, &format!("{what}.sides"))?,
-        width: dec_f64(field(map, "width", what)?, &format!("{what}.width"))?,
-        height: dec_f64(field(map, "height", what)?, &format!("{what}.height"))?,
-    })
-}
-
-fn dec_channel(value: &Attr, what: &str) -> Result<RenderChannel, IrPipelineError> {
-    let map = dec_dict(value, what)?;
-    Ok(RenderChannel {
-        opacity: dec_f64_opt(field(map, "opacity", what)?, &format!("{what}.opacity"))?,
-        visible: dec_bool_opt(field(map, "visible", what)?, &format!("{what}.visible"))?,
-    })
-}
-
-fn dec_anchor(value: &Attr, what: &str) -> Result<LabelAnchor, IrPipelineError> {
-    let map = dec_dict(value, what)?;
-    Ok(LabelAnchor {
-        percent: dec_f64_opt(field(map, "percent", what)?, &format!("{what}.percent"))?,
-        fixed: dec_point_opt(field(map, "fixed", what)?, &format!("{what}.fixed"))?,
-    })
 }
 
 fn dec_vec<T>(
@@ -2168,253 +1729,6 @@ fn dec_vec<T>(
         .enumerate()
         .map(|(i, item)| f(item, &format!("{what}[{i}]")))
         .collect()
-}
-
-fn dec_opt_vec<T>(
-    value: &Attr,
-    what: &str,
-    f: impl Fn(&Attr, &str) -> Result<T, IrPipelineError>,
-) -> Result<Vec<Option<T>>, IrPipelineError> {
-    dec_array(value, what)?
-        .iter()
-        .enumerate()
-        .map(|(i, item)| dec_opt(item, &format!("{what}[{i}]"), &f))
-        .collect()
-}
-
-fn dec_bool_vec(value: &Attr, what: &str) -> Result<Vec<bool>, IrPipelineError> {
-    dec_vec(value, what, dec_bool)
-}
-
-fn dec_layout_state(value: &Attr) -> Result<Layout, IrPipelineError> {
-    let map = dec_dict(value, "layout_state")?;
-    let charset = match dec_usize(field(map, "charset", "layout_state")?, "charset")? {
-        0 => Charset::Utf8,
-        1 => Charset::Latin1,
-        2 => Charset::Big5,
-        other => {
-            return Err(invalid_ir(format!(
-                "layout_state.charset: invalid value {other}"
-            )));
-        }
-    };
-    let cluster_paths = dec_array(
-        field(map, "cluster_paths", "layout_state")?,
-        "cluster_paths",
-    )?
-    .iter()
-    .enumerate()
-    .map(|(i, item)| dec_vec(item, &format!("cluster_paths[{i}]"), dec_usize))
-    .collect::<Result<Vec<_>, _>>()?;
-    Ok(Layout {
-        pos_attr: dec_opt_vec(
-            field(map, "pos_attr", "layout_state")?,
-            "pos_attr",
-            dec_point2,
-        )?,
-        pos: dec_opt_vec(field(map, "pos", "layout_state")?, "pos", dec_point)?,
-        ndim: dec_usize(field(map, "ndim", "layout_state")?, "ndim")?,
-        nop_level: dec_small_u8(field(map, "nop_level", "layout_state")?, "nop_level")?,
-        splines: dec_opt_vec(
-            field(map, "splines", "layout_state")?,
-            "splines",
-            dec_state_spline,
-        )?,
-        user_splines: dec_opt_vec(
-            field(map, "user_splines", "layout_state")?,
-            "user_splines",
-            dec_state_spline,
-        )?,
-        geometry_published: dec_bool(
-            field(map, "geometry_published", "layout_state")?,
-            "geometry_published",
-        )?,
-        edge_label_pos: dec_opt_vec(
-            field(map, "edge_label_pos", "layout_state")?,
-            "edge_label_pos",
-            dec_point,
-        )?,
-        edge_label_set: dec_bool_vec(
-            field(map, "edge_label_set", "layout_state")?,
-            "edge_label_set",
-        )?,
-        head_label_set: dec_bool_vec(
-            field(map, "head_label_set", "layout_state")?,
-            "head_label_set",
-        )?,
-        tail_label_set: dec_bool_vec(
-            field(map, "tail_label_set", "layout_state")?,
-            "tail_label_set",
-        )?,
-        head_label_pos: dec_opt_vec(
-            field(map, "head_label_pos", "layout_state")?,
-            "head_label_pos",
-            dec_point,
-        )?,
-        tail_label_pos: dec_opt_vec(
-            field(map, "tail_label_pos", "layout_state")?,
-            "tail_label_pos",
-            dec_point,
-        )?,
-        node_xlabel_pos: dec_opt_vec(
-            field(map, "node_xlabel_pos", "layout_state")?,
-            "node_xlabel_pos",
-            dec_point,
-        )?,
-        edge_xlabel_pos: dec_opt_vec(
-            field(map, "edge_xlabel_pos", "layout_state")?,
-            "edge_xlabel_pos",
-            dec_point,
-        )?,
-        bb: dec_boxf(field(map, "bb", "layout_state")?, "bb")?,
-        clusters: dec_vec(
-            field(map, "clusters", "layout_state")?,
-            "clusters",
-            dec_cluster_geom,
-        )?,
-        root_label_pos: dec_point_opt(
-            field(map, "root_label_pos", "layout_state")?,
-            "root_label_pos",
-        )?,
-        root_label_dimen: dec_point_opt(
-            field(map, "root_label_dimen", "layout_state")?,
-            "root_label_dimen",
-        )?,
-        cluster_label_side: dec_small_u8(
-            field(map, "cluster_label_side", "layout_state")?,
-            "cluster_label_side",
-        )?,
-        has_labels: dec_small_u8(field(map, "has_labels", "layout_state")?, "has_labels")?,
-        node_geom: dec_opt_vec(
-            field(map, "node_geom", "layout_state")?,
-            "node_geom",
-            dec_node_geom,
-        )?,
-        record_rects: {
-            let value = field(map, "record_rects", "layout_state")?;
-            let items = dec_array(value, "record_rects")?;
-            items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| {
-                    dec_opt(item, &format!("record_rects[{i}]"), |v, w| {
-                        dec_vec(v, w, dec_boxf)
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        },
-        polygon: dec_opt_vec(field(map, "polygon", "layout_state")?, "polygon", dec_poly)?,
-        cluster_paths,
-        charset,
-        state_gvsplines: dec_bool(
-            field(map, "state_gvsplines", "layout_state")?,
-            "state_gvsplines",
-        )?,
-        clust_node: dec_bool_vec(field(map, "clust_node", "layout_state")?, "clust_node")?,
-        has_clust_edge: dec_bool(
-            field(map, "has_clust_edge", "layout_state")?,
-            "has_clust_edge",
-        )?,
-        clust_compound: dec_bool_vec(
-            field(map, "clust_compound", "layout_state")?,
-            "clust_compound",
-        )?,
-        node_channel: dec_opt_vec(
-            field(map, "node_channel", "layout_state")?,
-            "node_channel",
-            dec_channel,
-        )?,
-        edge_channel: dec_opt_vec(
-            field(map, "edge_channel", "layout_state")?,
-            "edge_channel",
-            dec_channel,
-        )?,
-        node_label_channel: dec_opt_vec(
-            field(map, "node_label_channel", "layout_state")?,
-            "node_label_channel",
-            dec_channel,
-        )?,
-        edge_label_channel: dec_opt_vec(
-            field(map, "edge_label_channel", "layout_state")?,
-            "edge_label_channel",
-            dec_channel,
-        )?,
-        root_label_channel: dec_opt(
-            field(map, "root_label_channel", "layout_state")?,
-            "root_label_channel",
-            dec_channel,
-        )?,
-        cluster_label_channels: dec_opt_vec(
-            field(map, "cluster_label_channels", "layout_state")?,
-            "cluster_label_channels",
-            dec_channel,
-        )?,
-        node_label_anchor: dec_opt_vec(
-            field(map, "node_label_anchor", "layout_state")?,
-            "node_label_anchor",
-            dec_anchor,
-        )?,
-        node_xlabel_anchor: dec_opt_vec(
-            field(map, "node_xlabel_anchor", "layout_state")?,
-            "node_xlabel_anchor",
-            dec_anchor,
-        )?,
-        edge_label_anchor: dec_opt_vec(
-            field(map, "edge_label_anchor", "layout_state")?,
-            "edge_label_anchor",
-            dec_anchor,
-        )?,
-        edge_xlabel_anchor: dec_opt_vec(
-            field(map, "edge_xlabel_anchor", "layout_state")?,
-            "edge_xlabel_anchor",
-            dec_anchor,
-        )?,
-        head_label_anchor: dec_opt_vec(
-            field(map, "head_label_anchor", "layout_state")?,
-            "head_label_anchor",
-            dec_anchor,
-        )?,
-        tail_label_anchor: dec_opt_vec(
-            field(map, "tail_label_anchor", "layout_state")?,
-            "tail_label_anchor",
-            dec_anchor,
-        )?,
-        root_label_anchor: dec_opt(
-            field(map, "root_label_anchor", "layout_state")?,
-            "root_label_anchor",
-            dec_anchor,
-        )?,
-        cluster_label_anchors: dec_opt_vec(
-            field(map, "cluster_label_anchors", "layout_state")?,
-            "cluster_label_anchors",
-            dec_anchor,
-        )?,
-    })
-}
-
-fn extract_layout_state(layout_module: &Module) -> Result<Layout, IrPipelineError> {
-    let mut found: Option<Attr> = None;
-    layout_module.visit(|op| {
-        if found.is_some()
-            || !matches!(
-                schema_gen::op_kind(&op.name),
-                Some(schema_gen::OpKind::LayoutPage)
-            )
-        {
-            return;
-        }
-        if let Some(Attr::Dict(meta)) = op.attrs.get("metadata")
-            && let Some(state) = meta.get(META_LAYOUT_STATE)
-        {
-            found = Some(state.clone());
-        }
-    });
-    let state = found.ok_or_else(|| {
-        invalid_ir(format!(
-            "layout module has no layout.page metadata.{META_LAYOUT_STATE}"
-        ))
-    })?;
-    dec_layout_state(&state)
 }
 
 // ---------------------------------------------------------------------------
@@ -2554,28 +1868,4 @@ fn apply_attrs_state(graph: &mut Graph, value: &Attr) -> Result<(), IrPipelineEr
         graph.node_mut(node_ids[index]).attrs = attrs;
     }
     Ok(())
-}
-
-fn extract_attrs_state(layout_module: &Module) -> Result<Attr, IrPipelineError> {
-    let mut found: Option<Attr> = None;
-    layout_module.visit(|op| {
-        if found.is_some()
-            || !matches!(
-                schema_gen::op_kind(&op.name),
-                Some(schema_gen::OpKind::LayoutPage)
-            )
-        {
-            return;
-        }
-        if let Some(Attr::Dict(meta)) = op.attrs.get("metadata")
-            && let Some(state) = meta.get(META_ATTRS_STATE)
-        {
-            found = Some(state.clone());
-        }
-    });
-    found.ok_or_else(|| {
-        invalid_ir(format!(
-            "layout module has no layout.page metadata.{META_ATTRS_STATE}"
-        ))
-    })
 }
