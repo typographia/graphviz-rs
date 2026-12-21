@@ -2859,11 +2859,43 @@ fn apply_job_zoom(g: &Graph, model: &mut Model) {
         model.zoom = zoom;
     }
 }
+fn format_plain_node(n: &NodeGeom, y_dir: &(impl Fn(f64) -> f64 + Sync)) -> String {
+    let mut s = String::new();
+    s.push_str("node ");
+    s.push_str(&canon_name(&n.name, n.name_html));
+    s.push(' ');
+    s.push_str(&printdouble(ps2inch(n.coord.x)));
+    s.push(' ');
+    s.push_str(&printdouble(ps2inch(y_dir(n.coord.y))));
+    s.push(' ');
+    s.push_str(&printdouble(n.width));
+    s.push(' ');
+    s.push_str(&printdouble(n.height));
+    s.push(' ');
+    if n.label_html {
+        s.push('<');
+        s.push_str(&n.label.text);
+        s.push('>');
+    } else {
+        s.push_str(&agstrcanon(&n.label.text));
+    }
+    s.push(' ');
+    s.push_str(&n.style);
+    s.push(' ');
+    s.push_str(&n.shape.name);
+    s.push(' ');
+    s.push_str(&n.pencolor);
+    s.push(' ');
+    s.push_str(&n.fillcolor);
+    s.push('\n');
+    s
+}
+
 fn write_plain(
     model: &Model,
     g: &Graph,
     w: &mut dyn io::Write,
-    y_dir: impl Fn(f64) -> f64,
+    y_dir: impl Fn(f64) -> f64 + Sync,
     ext: bool,
 ) -> io::Result<()> {
     put(w, "graph ")?;
@@ -2873,37 +2905,24 @@ fn write_plain(
     put(w, " ")?;
     put(w, &printdouble(ps2inch(model.bb_ur.y)))?;
     put(w, "\n")?;
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    {
+        let lines = crate::common::datapar::par_map_exact(&model.nodes, |id, n| {
+            if !model.node_live.get(id).copied().unwrap_or(true) {
+                return None;
+            }
+            Some(format_plain_node(n, &y_dir))
+        });
+        for line in lines.into_iter().flatten() {
+            put(w, &line)?;
+        }
+    }
+    #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
     for (id, n) in model.nodes.iter().enumerate() {
         if !model.node_live.get(id).copied().unwrap_or(true) {
             continue;
         }
-        put(w, "node ")?;
-        put(w, &canon_name(&n.name, n.name_html))?;
-        put(w, " ")?;
-        put(w, &printdouble(ps2inch(n.coord.x)))?;
-        put(w, " ")?;
-        put(w, &printdouble(ps2inch(y_dir(n.coord.y))))?;
-        put(w, " ")?;
-        put(w, &printdouble(n.width))?;
-        put(w, " ")?;
-        put(w, &printdouble(n.height))?;
-        put(w, " ")?;
-        if n.label_html {
-            put(w, "<")?;
-            put(w, &n.label.text)?;
-            put(w, ">")?;
-        } else {
-            put(w, &agstrcanon(&n.label.text))?;
-        }
-        put(w, " ")?;
-        put(w, &n.style)?;
-        put(w, " ")?;
-        put(w, &n.shape.name)?;
-        put(w, " ")?;
-        put(w, &n.pencolor)?;
-        put(w, " ")?;
-        put(w, &n.fillcolor)?;
-        put(w, "\n")?;
+        put(w, &format_plain_node(n, &y_dir))?;
     }
     let mut walk: Vec<usize> = (0..model.edges.len()).collect_vec();
     crate::common::sort::sort_by_key(&mut walk, &mut |&i| {

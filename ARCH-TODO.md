@@ -170,4 +170,4 @@
 - [~] **A-14** 确定性的数据并行框架与可并行性分类：只在结果逐位不变的地方并行；前置条件是清除并行路径上的 thread_local / 全局可变状态 — 规模 M
   - 问题：P17。D-05 用户同意并要求考虑数据并行。
   - 验收：并行与串行输出逐字节相同，且与线程数无关（gate：同一输入在 1 / 2 / 4 线程下的三份输出比对）；首批并行点（标签度量、非 ortho 样条路由、按连通分量布局、SVG 发射、IR 校验与 chunk 编码）在 ≥4 核上有可测加速；wasm 与未开 feature 时走串行路径。
-  - 依赖：T-054（跨引擎 thread_local 传参清理）；进展：T-140 `par_map_exact` + T-143 `parallel-parity.sh`/CI、T-141 `docs/PARALLEL-AUDIT.md` 全量审计并清除 neato ports/elk_layered 两个跨引擎 thread_local（改 `LayoutCtx::port_ends`）已落地；T-142 首批真实并行点仍待做。
+  - 依赖：T-054（跨引擎 thread_local 传参清理）；进展：T-140 `par_map_exact` + T-143 `parallel-parity.sh`/CI、T-141 `docs/PARALLEL-AUDIT.md` 全量审计并清除 neato ports/elk_layered 两个跨引擎 thread_local（改 `LayoutCtx::port_ends`）已落地；T-142 首批真实并行点已落地 plain 渲染节点行并加入 1/2/4 线程字节 parity gate；其余并行点待做。

@@ -8,7 +8,10 @@
 //! cargo run -q -p graphviz-rs --example datapar_parity --features datapar
 //! ```
 
+use graphviz::cgraph::parser::parse_dot;
 use graphviz::common::datapar::par_map_exact;
+use graphviz::gvc::{self, Engine};
+use graphviz::render::plain::render_plain;
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -39,4 +42,23 @@ fn main() {
         }
     }
     println!("items={} hash={hash:016x}", results.len());
+
+    // Renderer-level parity: plain text output must not depend on thread count.
+    let mut source = String::from("digraph par {\n");
+    for i in 0..300 {
+        source.push_str(&format!("  n{i} [label=\"node {i}\"];\n"));
+        if i > 0 {
+            source.push_str(&format!("  n{} -> n{i};\n", i - 1));
+        }
+    }
+    source.push_str("}\n");
+    let mut graph = parse_dot(&source).expect("parse parity graph");
+    gvc::layout(&mut graph, Engine::Dot).expect("layout parity graph");
+    let mut plain = Vec::new();
+    render_plain(&graph, &mut plain, false, false).expect("plain");
+    let mut plain_hash = FNV_OFFSET;
+    for byte in &plain {
+        plain_hash = (plain_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+    }
+    println!("plain bytes={} hash={plain_hash:016x}", plain.len());
 }
