@@ -1616,7 +1616,10 @@ fn ppt_master_drawingml_content_is_encodable() {
                 "target_anchor",
                 vd(&[("x", Attr::float(3.0)), ("y", Attr::float(4.0))]),
             )
-            .with_attr("arrows", Attr::str("triangle,oval")),
+            .with_attr(
+                "arrows",
+                Attr::dict([("start", Attr::str("oval")), ("end", Attr::str("triangle"))]),
+            ),
         "draw.connector",
     );
     let table = b.emit(

@@ -71,7 +71,7 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
 ```
 
 当前生成规模：**97 ops / 94 named types / 164 named attrs**，schema hash
-`0x8ad8aff8`（改写 `.td` 后 hash 与生成物都会更新）。
+`0x60e2d649`（改写 `.td` 后 hash 与生成物都会更新）。
 
 ## 3. 方言与 lowering 契约
 

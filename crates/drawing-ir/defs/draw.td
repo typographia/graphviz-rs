@@ -107,7 +107,7 @@ def DrawConnectorOp : Op<DrawDialect, "connector", [Scene], [IdentifiedOp, Layer
                        (ins OptionalAttr<SplineAttr>:$spline,
                             OptionalAttr<PointAttr>:$source_anchor,
                             OptionalAttr<PointAttr>:$target_anchor,
-                            OptionalAttr<StrAttr>:$arrows,
+                            OptionalAttr<ArrowsAttr>:$arrows,
                             OptionalAttr<StrokeAttr>:$stroke),
                        arg_layer.args,
                        arg_metadata.args);

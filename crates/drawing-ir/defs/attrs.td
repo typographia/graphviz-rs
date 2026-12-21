@@ -15,6 +15,7 @@ def CanvasAttr : StructAttr<"canvas", [(key "emu_per_px", "i64", 0), (key "heigh
 def FillAttr : StructAttr<"fill", [(key "kind", "str", 0), (key "stops", "list", 0)], open = 1> { let summary = "solid/gradient/pattern fill"; }
 def StrokeAttr : StructAttr<"stroke", [(key "color", "str", 0), (key "width", "f64", 0)], open = 1> { let summary = "stroke paint/width/dash/cap/join/arrows"; }
 def FontAttr : StructAttr<"font", [(key "fallback", "str", 0), (key "family", "str", 0)], open = 1> { let summary = "font stack/roles/sizes/fallback"; }
+def ArrowsAttr : StructAttr<"arrows", [(key "end", "str", 0), (key "start", "str", 0)], open = 0> { let summary = "connector arrowheads at start and end"; }
 def TextRunAttr : Attr<"text_run"> { let summary = "single text run: text + style + x/y baseline"; }
 def TextLayoutAttr : StructAttr<"text_layout", [(key "lines", "list", 0), (key "overflow", "str", 0), (key "text_flow", "str", 0)], open = 1> { let summary = "text lines/frames + text_flow"; }
 def SplineAttr : StructAttr<"spline", [(key "beziers", "list", 0), (key "eflag", "bool", 0), (key "kind", "spline_kind", 0), (key "points", "list", 0), (key "sflag", "bool", 0)], open = 1> { let summary = "Bezier spline list + arrow endpoints"; }
