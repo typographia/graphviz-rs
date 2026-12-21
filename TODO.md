@@ -8,7 +8,7 @@
 
 - [x] T-001 新增 `judge/gates/cpu-perf.sh`：复用 `cross-validate/corpus-perf` 语料与 `--profile perf` 构建，min-of-N（5），基线 `cpu-perf-baseline.json`（本机 TOTAL 15433.789 ms，2026-12-19）；门禁口径沿用 corpus-perf（TOTAL 劣化 > 10% 失败，单文件只报告）；接入 `ci.yml` push-only job。已验证基线门禁通过、人为调低基线（1000 ms）时 FAIL。
 - [x] T-002 过渡期去重（A-01 落地前先做）：`reconstruct_graph` 不再重复 verify 已验证的不可变 module；`registry.parse` 与 `verify_stage` 二选一；`RichParity` 后端下不构建、不验证不被消费的 `draw_module` 与 pipeline 记录 module。以 T-001 基准度量：TOTAL 15433.789 → 12351.007 ms（-20.0%，本机 min-of-5，2026-12-19；T-022 热路径优化后累计 10251.102 ms，-33.6%；预期回收的 40% 需 A-01 存储落地）。
-- [~] T-003 纵向切片 1 —— 默认 `dot -Tsvg` 零整图转换经 IR：解析器直接产出 diagram chunk，`Graph` 成为 chunk 的读取 façade（T-014）；布局在 typed 工作列上进行并发布为 layout chunk（T-013）；删除 `ir_pipeline` 的投影/重建与 blob（T-030/T-031）；verify 只在解析后做一次；`render_svg_through_ir` 退役。验收：IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；全部字节 gate 不变。 【当前进度 2026-12-20：默认 `dot -Tsvg` 已改为直接渲染已验证源图并发布 layout chunk（不再重建第二份 Graph/layout module）；text 投影与 verify 仍在，IR 时间 10.4%、分配 1.424x；解析器直写 chunk/Graph 读取 façade 仍待 T-014。】
+- [~] T-003 纵向切片 1 —— 默认 `dot -Tsvg` 零整图转换经 IR：解析器直接产出 diagram chunk，`Graph` 成为 chunk 的读取 façade（T-014）；布局在 typed 工作列上进行并发布为 layout chunk（T-013）；删除 `ir_pipeline` 的投影/重建与 blob（T-030/T-031）；verify 只在解析后做一次；`render_svg_through_ir` 退役。验收：IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；全部字节 gate 不变。 【当前进度 2026-12-20：默认 `dot -Tsvg` 已改为直接渲染源图并只发布 layout chunk（不再重建第二份 Graph/layout module，`render_svg_through_ir` 也不再构建/验证会被丢弃的 text 投影）；diagram chunk 解析器直写与 chunk façade（T-014）仍在，IR 时间 10.4%、分配 1.424x；解析器直写 chunk/Graph 读取 façade 仍待 T-014。】
 
 ## A-01 arena 原生的 IR 存储
 

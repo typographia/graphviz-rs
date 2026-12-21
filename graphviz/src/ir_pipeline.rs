@@ -574,8 +574,8 @@ thread_local! {
         const { std::cell::Cell::new(0) };
 }
 
-/// Number of default SVG render calls that were routed through the verified
-/// Drawing IR / LayoutIR / DrawIR projection on the current thread.
+/// Number of default SVG render calls that published a verified layout chunk
+/// on the current thread.
 ///
 /// This is diagnostics-only instrumentation used by tests to prove the
 /// default `Job::render` / `render_svg` path passes through the IR pipeline.
@@ -644,21 +644,11 @@ pub fn render_svg_through_ir(
     inline_svg: bool,
     _engine: &str,
 ) -> Result<bool, IrPipelineError> {
-    // RichParity consumes only the DrawIR-free text/layout artifacts, so do
-    // not build (or verify) DrawIR/SceneIR and the pipeline-log module here
-    // (T-002).  Both modules are verified exactly once, right after they are
-    // produced; the reconstruction below trusts them.
-    let text_module = timed_phase!(
-        crate::ir_stats::Phase::GraphToModule,
-        graph_to_module(graph)
-    );
-    timed_phase!(
-        crate::ir_stats::Phase::VerifyText,
-        verify_stage(&text_module)
-    )?;
-    // Layout is published as a chunk (T-013) instead of rebuilding the old
-    // `layout.*` + blob module: the rich backend consumes the verified source
-    // graph, and the chunk is the IR storage of the completed geometry.
+    // The rich backend consumes the laid-out source graph directly until the
+    // T-014 chunk façade becomes authoritative.  Building and verifying a
+    // whole-graph text projection only to discard it was pure overhead
+    // (T-003): publish the completed geometry as a layout chunk (T-013) and
+    // render the source graph without a second graph copy (SC-A11).
     let _layout_chunk = timed_phase!(
         crate::ir_stats::Phase::BuildLayout,
         graph.layout.publish_layout_chunk(graph).map_err(|err| {
@@ -668,11 +658,6 @@ pub fn render_svg_through_ir(
         })
     )?;
 
-    // The projection above is built from (and verified against) this exact
-    // graph, so reconstructing a second `Graph` only duplicates work.  Render
-    // the verified source until the T-014 façade makes the chunk-backed view
-    // authoritative; this removes one whole-graph reconstruction per render
-    // (SC-A11: no second graph copy on the default path).
     DEFAULT_SVG_IR_PROJECTIONS.with(|count| count.set(count.get() + 1));
     render_svg_raw(graph, w, inline_svg).map_err(IrPipelineError::from)
 }
