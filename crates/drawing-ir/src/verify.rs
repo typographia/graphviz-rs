@@ -336,7 +336,11 @@ fn check_struct(key: &str, value: &Attr, t: &AttrTypeInfo, errors: &mut Vec<Veri
     for (k, v) in map {
         match t.keys.iter().find(|ki| ki.name == k.as_str()) {
             Some(ki) => check_key_value(key, k, v, ki, errors),
-            None if t.open => check_finite(&format!("{key}.{k}"), v, errors),
+            None if t.open => {
+                if contains_non_finite(v) {
+                    check_finite(&format!("{key}.{k}"), v, errors);
+                }
+            }
             None => errors.push(err(&format!(
                 "attribute '{key}' has undeclared key '{k}' (declared keys of {}: {})",
                 t.name,
@@ -398,7 +402,9 @@ fn check_key_value(
             ki.kind
         )));
     }
-    check_finite(&format!("{attr}.{key}"), value, errors);
+    if contains_non_finite(value) {
+        check_finite(&format!("{attr}.{key}"), value, errors);
+    }
 }
 
 /// Ops that name a layout algorithm (`engine`, an AlgorithmRefAttr) and
@@ -424,12 +430,6 @@ fn check_algorithm_options(op: &Operation, info: &OpInfo, errors: &mut Vec<Verif
     let Some(alg) = schema_gen::algorithm(engine) else {
         return;
     };
-    let declared = alg
-        .options
-        .iter()
-        .map(|o| o.name)
-        .collect::<Vec<_>>()
-        .join(", ");
     for (k, v) in map {
         match alg.options.iter().find(|o| o.name == k.as_str()) {
             Some(o) => {
@@ -459,10 +459,18 @@ fn check_algorithm_options(op: &Operation, info: &OpInfo, errors: &mut Vec<Verif
                 }
             }
             None if alg.open => {}
-            None => errors.push(err(&format!(
-                "algorithm '{}' has no option '{k}' (declared: {declared})",
-                alg.name
-            ))),
+            None => {
+                let declared = alg
+                    .options
+                    .iter()
+                    .map(|o| o.name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                errors.push(err(&format!(
+                    "algorithm '{}' has no option '{k}' (declared: {declared})",
+                    alg.name
+                )));
+            }
         }
     }
 }
