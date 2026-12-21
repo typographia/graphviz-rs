@@ -25,11 +25,10 @@
 //! full Bezier control points, label anchors and cluster boxes.  The rich SVG
 //! backend also consumes cgraph layout channels (record rects, polygons,
 //! anchors, opacity/visibility channels) that have no first-class layout op;
-//! those additive fields are carried losslessly in the open
-//! 'metadata.graphviz_layout_state' dictionary of the 'layout.page' op (the
-//! metadata struct is open by schema).  Reconstructing the graph from
-//! Text IR + LayoutIR therefore restores 'Graph::layout' exactly and yields
-//! byte-identical SVG to parse_dot + gvc::layout + render_svg.
+//! those additive fields live in the out-of-IR `GraphState` sidecar (T-030/
+//! T-031), not in IR metadata blobs.  Reconstructing the graph from Text IR
+//! + LayoutIR + GraphState therefore restores 'Graph::layout' exactly and
+//! yields byte-identical SVG to parse_dot + gvc::layout + render_svg.
 //!
 //! ## Render backends
 //!
