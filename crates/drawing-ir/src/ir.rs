@@ -1853,6 +1853,14 @@ impl StorageModule {
         encode_container(self)
     }
 
+    /// Export in canonical order: decode the live revision, then encode it
+    /// from scratch so an incrementally reached state writes the same bytes
+    /// as a one-shot build (T-016/T-017).
+    pub fn to_canonical_container(&self) -> Result<Vec<u8>, ChunkError> {
+        let model = self.to_model()?;
+        Ok(StorageModule::from_model(&model)?.to_container())
+    }
+
     /// Serialize to the paged container (code pages + resource/symbol pages
     /// behind a page table).  Default page size is 16 KiB (Apple Silicon VM
     /// page size); 32/64 KiB are evaluated in `examples/paged_sizes.rs`.
@@ -2120,6 +2128,24 @@ mod tests {
             stored.to_container(),
             StorageModule::from_model(&second).unwrap().to_container()
         );
+    }
+
+    #[test]
+    fn canonical_export_matches_from_scratch_before_regeneration() {
+        let first = sample_model();
+        let mut second = first.clone();
+        second.ops.push(
+            crate::model::Operation::new("diagram.document").with_attr("id", Attr::str("second")),
+        );
+        let mut stored = StorageModule::from_model(&first).unwrap();
+        stored.append_model(&second).unwrap();
+        assert_ne!(stored.appended_bytes, 0);
+        assert_eq!(
+            stored.to_canonical_container().unwrap(),
+            StorageModule::from_model(&second).unwrap().to_container(),
+            "canonical export must match a one-shot build without mutating storage"
+        );
+        assert_ne!(stored.appended_bytes, 0);
     }
 
     #[test]
