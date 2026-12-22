@@ -2079,20 +2079,6 @@ fn emit_sequence(
         let mut body = BTreeMap::new();
         body.insert("kind".to_string(), Attr::str("textusm-sequence-fragment"));
         body.insert("textusm_kind".to_string(), Attr::str("sequence"));
-        body.insert(
-            "fragment_kind".to_string(),
-            Attr::str(fragment.kind.clone()),
-        );
-        body.insert(
-            "branches".to_string(),
-            Attr::Array(
-                fragment
-                    .branches
-                    .iter()
-                    .map(|b| Attr::str(b.clone()))
-                    .collect(),
-            ),
-        );
         body.insert("line".to_string(), Attr::int(fragment.node.no as i64));
         body.insert("raw".to_string(), Attr::str(fragment.node.raw.clone()));
         let label = if fragment.guards.len() == 1 && !fragment.guards[0].is_empty() {
@@ -2100,21 +2086,10 @@ fn emit_sequence(
         } else {
             fragment.kind.clone()
         };
-        let mut fragment_attr = BTreeMap::new();
-        fragment_attr.insert("kind".to_string(), Attr::str(fragment.kind.clone()));
-        fragment_attr.insert(
-            "guards".to_string(),
-            Attr::Array(
-                fragment
-                    .guards
-                    .iter()
-                    .map(|g| Attr::str(g.clone()))
-                    .collect(),
-            ),
-        );
-        fragment_attr.insert(
-            "operands".to_string(),
-            Attr::int(fragment.branches.len() as i64),
+        let fragment_attr = drawing_ir::features::fragment(
+            fragment.kind.clone(),
+            fragment.guards.clone(),
+            fragment.branches.len() as i64,
         );
         let mut op = Operation::new("diagram.cluster")
             .with_attr("page_id", Attr::str(PAGE_ID))
@@ -2124,7 +2099,7 @@ fn emit_sequence(
             )
             .with_attr("label", Attr::str(label))
             .with_attr("cluster_kind", Attr::str("combined_fragment"))
-            .with_attr("fragment", Attr::Dict(fragment_attr))
+            .with_attr("fragment", fragment_attr)
             .with_attr("body", Attr::Dict(body))
             .with_attr(
                 "provenance",
