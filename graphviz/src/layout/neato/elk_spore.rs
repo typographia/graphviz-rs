@@ -3,6 +3,7 @@
 //! Faithful port of the reference ELK provider structure: Delaunay
 //! triangulation, spanning tree construction with selectable cost functions,
 //! scanline overlap detection, tree-based growth and depth-first compaction.
+#![cfg_attr(not(feature = "layout-elk-pack"), allow(dead_code, unused_imports))]
 use crate::cgraph::model::Graph;
 use crate::layout::LayoutFailure;
 use crate::layout::neato::elk_common::{

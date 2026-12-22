@@ -184,6 +184,18 @@ pub(crate) struct SuppliedCluster {
 thread_local! {
     static SUPPLIED_ROUTES: RefCell<Option<SuppliedRoutes>> = const { RefCell::new(None) };
 }
+#[cfg_attr(
+    not(any(
+        feature = "layout-structured",
+        feature = "layout-sequence2",
+        feature = "layout-tala",
+        feature = "layout-d2-ports",
+        feature = "layout-elk-layered",
+        feature = "layout-elk-graph",
+        feature = "layout-elk-pack"
+    )),
+    allow(dead_code, reason = "only opt-in layout engines supply routes")
+)]
 pub(crate) fn supply_routes(routes: SuppliedRoutes) {
     SUPPLIED_ROUTES.with(|slot| *slot.borrow_mut() = Some(routes));
 }

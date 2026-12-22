@@ -23,6 +23,7 @@
 //! message labels sit on the wire midpoint; self messages loop right.  Routes
 //! and label positions are handed to the neato geometry stage via
 //! \`supply_routes\`.
+#![cfg_attr(not(feature = "layout-structured"), allow(dead_code, unused_imports))]
 use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
 use crate::layout::neato::router::RouterTables;
 use crate::layout::{LayoutFailure, SuppliedCluster, SuppliedRoutes};

@@ -10,10 +10,13 @@ use crate::layout::neato::adjust::{
 use crate::layout::neato::elk_graph;
 #[cfg(feature = "layout-elk-layered")]
 use crate::layout::neato::elk_layered;
+#[cfg(feature = "layout-elk-pack")]
 use crate::layout::neato::elk_pack;
 #[cfg(feature = "layout-fm3")]
 use crate::layout::neato::fm3;
+#[cfg(feature = "layout-force")]
 use crate::layout::neato::force;
+#[cfg(feature = "layout-structured")]
 use crate::layout::neato::grid;
 use crate::layout::neato::kk::{self, KkTables};
 #[cfg(feature = "layout-stress-extra")]
@@ -24,9 +27,11 @@ use crate::layout::neato::near;
 use crate::layout::neato::pivot_mds;
 #[cfg(feature = "layout-d2-ports")]
 use crate::layout::neato::ports;
+#[cfg(feature = "layout-elk-graph")]
 use crate::layout::neato::radial;
 #[cfg(feature = "layout-tree-extra")]
 use crate::layout::neato::radial_tree;
+#[cfg(feature = "layout-structured")]
 use crate::layout::neato::sequence;
 #[cfg(feature = "layout-sequence2")]
 use crate::layout::neato::sequence2;
@@ -45,6 +50,7 @@ use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization
 use crate::layout::neato::strip_treemap;
 #[cfg(feature = "layout-tala")]
 use crate::layout::neato::tala;
+#[cfg(feature = "layout-tree")]
 use crate::layout::neato::tree;
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 type Pt = (f64, f64);
@@ -544,7 +550,6 @@ pub(crate) fn fm3_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layou
     streams.store();
     r
 }
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct NeatoLayoutData {
     pub no_translate: bool,
     pub ndim: usize,
@@ -562,7 +567,6 @@ pub(crate) struct NeatoLayoutData {
     pub cluster_paths: Vec<Vec<usize>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn neato_prepare(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -661,7 +665,6 @@ pub(crate) fn neato_prepare(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn neato_layout_core(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -726,7 +729,6 @@ pub(crate) fn neato_layout_core(
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn neato_postprocess_phase(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -747,7 +749,6 @@ pub(crate) fn neato_postprocess_phase(
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn neato_publish(g: &mut Graph, data: &NeatoLayoutData, post: &NeatoPostState) {
     publish_post_state(g, &data.router_tables, post);
     #[cfg(feature = "layout-d2-ports")]
@@ -762,154 +763,19 @@ fn neato_layout_inner(
     overlap_default: Option<&'static str>,
     force_notranslate: bool,
 ) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let mut data = neato_prepare(
-            g,
-            ctx,
-            streams,
-            forced_mode,
-            overlap_default,
-            force_notranslate,
-        )?;
-        neato_layout_core(g, ctx, streams, &mut data)?;
-        let post = neato_postprocess_phase(g, ctx, &data)?;
-        neato_publish(g, &data, &post);
-        let _ = &data.outcomes;
-        Ok(())
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        crate::common::shape::text::note_graph_label_metrics(g);
-        let no_translate = force_notranslate
-            || match g.attr(&[], AttrCat::Graph, "notranslate") {
-                Some(v) => crate::common::map_bool(v),
-                None => false,
-            };
-        let psi = state::get_inputscale(g);
-        let (ndim, _odim, edge_type) = state::neato_init_graph(g);
-        g.layout.ndim = ndim;
-        let (st0, bad_pos) = init_node_edge(g, ndim, psi, streams);
-        let mut router_tables =
-            crate::layout::neato::router::RouterTables::build(g, &mut ctx.diagnostics);
-        for (name, raw) in bad_pos {
-            record_diag(
-                ctx,
-                DiagLevel::Err,
-                format!("node {name}, position {raw}, expected two doubles\n"),
-            );
-        }
-        router_tables.init_edge_records(g, &mut ctx.diagnostics);
-        let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map_collect(|_| (0.0, 0.0));
-        // A stale hand-off from an aborted previous layout must not leak in.
-        let _ = crate::layout::take_supplied_routes();
-        let layout_mode = forced_mode.unwrap_or_else(|| neato_mode(g, ctx));
-        let mut sink: Vec<(DiagLevel, String)> = Vec::new();
-        let am = graph_adjust_mode(
-            g,
-            g.attr(&[], AttrCat::Graph, "overlap"),
-            overlap_default,
-            &mut sink,
-        );
-        for (level, text) in sink {
-            record_diag(ctx, level, text);
-        }
-        let model = neato_model(g, ctx);
-        let mut pinfo = crate::layout::support::pack::PackInfo::default();
-        let pmode = get_pack_mode_info(g, &mut pinfo);
-        let mut pack = get_pack(g);
-        if pmode == crate::layout::support::pack::PackMode::Undef {
-            // Grid layout arranges the graph's children as one grid; splitting
-            // into connected components (and packing them) would break it.
-            if pack < 0
-                && layout_mode != MODE_KK
-                && !matches!(
-                    layout_mode,
-                    MODE_GRID
-                        | MODE_SEQUENCE
-                        | MODE_SEQUENCE2
-                        | MODE_TALA
-                        | MODE_ELK_LAYERED
-                        | MODE_DAGRE
-                        | MODE_D2_PORTS
-                        | MODE_NEAR
-                        | MODE_ELK_MRTREE
-                        | MODE_ELK_FORCE
-                        | MODE_ELK_STRESS
-                        | MODE_ELK_RADIAL
-                        | MODE_ELK_BOX
-                        | MODE_ELK_FIXED
-                        | MODE_ELK_RANDOM
-                        | MODE_ELK_SPORE_OVERLAP
-                        | MODE_ELK_SPORE_COMPACTION
-                        | MODE_ELK_RECTANGLE_PACKING
-                        | MODE_STRIP_TREEMAP
-                )
-            {
-                pack = CL_OFFSET;
-            }
-            pinfo.mode = crate::layout::support::pack::PackMode::Node;
-        } else if pack < 0 {
-            pack = CL_OFFSET;
-        }
-        let mut outcomes: Vec<GeometryOutcome> = Vec::new();
-        let mut pos_inches: Vec<Vec<f64>> = Vec::new();
-        let cluster_paths: Vec<Vec<usize>> = if pack >= 0 {
-            pack_path(
-                g,
-                ctx,
-                streams,
-                layout_mode,
-                model,
-                &am,
-                &mut pinfo,
-                pack,
-                no_translate,
-                ndim,
-                st0,
-                &mut router_tables,
-                &mut coords,
-                edge_type,
-                &mut outcomes,
-                &mut pos_inches,
-            )?
-        } else {
-            single_path(
-                g,
-                ctx,
-                streams,
-                layout_mode,
-                model,
-                &am,
-                no_translate,
-                ndim,
-                st0,
-                &mut router_tables,
-                &mut coords,
-                edge_type,
-                &mut outcomes,
-            )?;
-            Vec::new()
-        };
-        let single_outcome = outcomes.first().cloned();
-        let post = postprocess_state(
-            g,
-            ctx,
-            !no_translate,
-            edge_type,
-            single_outcome.as_ref(),
-            &coords,
-            &router_tables,
-            &outcomes,
-            &cluster_paths,
-            &pos_inches,
-        )?;
-        publish_post_state(g, &router_tables, &post);
-        #[cfg(feature = "layout-d2-ports")]
-        crate::layout::neato::ports::clear_paint_hidden_layout(g);
-        let _ = &outcomes;
-        Ok(())
-    }
+    let mut data = neato_prepare(
+        g,
+        ctx,
+        streams,
+        forced_mode,
+        overlap_default,
+        force_notranslate,
+    )?;
+    neato_layout_core(g, ctx, streams, &mut data)?;
+    let post = neato_postprocess_phase(g, ctx, &data)?;
+    neato_publish(g, &data, &post);
+    let _ = &data.outcomes;
+    Ok(())
 }
 pub(crate) struct NodeInit {
     pub pos: Vec<Vec<f64>>,
@@ -1183,6 +1049,10 @@ pub(crate) fn neato_layout_component(
     ndim: usize,
     st0: &mut NodeInit,
     st: &mut NeatoState,
+    #[allow(
+        unused_variables,
+        reason = "only opt-in structured/ELK modes use the router tables"
+    )]
     tables: &crate::layout::neato::router::RouterTables,
 ) -> Result<(), LayoutFailure> {
     let maxiter = match g.attr(&[], AttrCat::Graph, "maxiter") {
@@ -1299,8 +1169,11 @@ pub(crate) fn neato_layout_component(
             &mut pins_by_id,
             st,
         )?,
+        #[cfg(feature = "layout-tree")]
         MODE_TREE => tree::tidy_tree(g, &scope, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-structured")]
         MODE_GRID => grid::grid_solve(g, tables, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-structured")]
         MODE_SEQUENCE => sequence::sequence_solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-sequence2")]
         MODE_SEQUENCE2 => sequence2::sequence2_solve(g, tables, &nlist, &mut pos_by_id)?,
@@ -1318,6 +1191,7 @@ pub(crate) fn neato_layout_component(
         }
         #[cfg(feature = "layout-near")]
         MODE_NEAR => near::near_solve(g, tables, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-elk-pack")]
         MODE_ELK_BOX
         | MODE_ELK_FIXED
         | MODE_ELK_RANDOM
@@ -1326,7 +1200,9 @@ pub(crate) fn neato_layout_component(
         | MODE_ELK_RECTANGLE_PACKING => {
             elk_pack::solve(g, &scope, layout_mode, &nlist, &mut pos_by_id)?
         }
+        #[cfg(feature = "layout-elk-graph")]
         MODE_ELK_RADIAL => radial::radial_layout(g, &scope, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-elk-graph")]
         MODE_ELK_MRTREE => crate::layout::neato::elk_mrtree::solve(g, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-elk-graph")]
         MODE_ELK_FORCE => elk_graph::solve_force(g, &nlist, &mut pos_by_id)?,
@@ -1346,6 +1222,7 @@ pub(crate) fn neato_layout_component(
         }
         #[cfg(feature = "layout-fm3")]
         MODE_FM3 => fm3::fm3_solve(g, &scope, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-force")]
         MODE_FORCEATLAS2 | MODE_LINLOG => force::solve(
             g,
             ctx,

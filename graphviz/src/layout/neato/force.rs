@@ -22,6 +22,7 @@
 //! quadtree partitions the current positions each iteration and sums each
 //! well-separated cell as one point mass at its centre of mass, which keeps
 //! large-graph force iterations deterministic and `O(n log n)`.
+#![cfg_attr(not(feature = "layout-force"), allow(dead_code, unused_imports))]
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::strconv::c_strtod;
 use crate::layout::neato::engine::ProcessStreams;

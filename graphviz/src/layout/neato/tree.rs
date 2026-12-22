@@ -19,6 +19,7 @@
 //!
 //! Coordinates are written in the neato `pos_by_id` unit (inches, y up):
 //! `direction` TB puts children below the root, BT above, LR right, RL left.
+#![cfg_attr(not(feature = "layout-tree"), allow(dead_code, unused_imports))]
 use crate::cgraph::model::{AttrCat, Graph, GraphKind};
 use crate::common::shape;
 use crate::common::shape::text;

@@ -2,6 +2,7 @@
 //!
 //! Faithful port of the width approximation, initial placement and
 //! row-filling/compaction phase of ELK's RectPacking provider.
+#![cfg_attr(not(feature = "layout-elk-pack"), allow(dead_code, unused_imports))]
 use crate::cgraph::model::Graph;
 use crate::layout::LayoutFailure;
 use crate::layout::neato::elk_common::{

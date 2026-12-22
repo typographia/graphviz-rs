@@ -69,6 +69,7 @@
 //! `SuppliedRoutes.clusters`; routes are computed after all nested placement
 //! so cross-panel edges use their real endpoint boxes.  As in d2, node sizes
 //! stay natural rather than being stretched to their track.
+#![cfg_attr(not(feature = "layout-structured"), allow(dead_code, unused_imports))]
 use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
 use crate::common::shape::POINTS_PER_INCH;
 use crate::common::shape::text::late_double_node;
