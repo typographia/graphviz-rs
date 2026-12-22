@@ -1,52 +1,21 @@
-//! Layout compatibility profiles ("graphviz" or "d2").
+//! Layout compatibility profiles ("graphviz" or "d2") as a table-driven
+//! algorithm composition selector (T-052).
 //!
-//! Every engine has a default profile:
+//! Every engine has a default profile and a table row describing the
+//! counterpart algorithm for each profile in the other family:
 //! - Graphviz-native engines (dot, neato, fdp, sfdp, twopi, circo, osage,
 //!   patchwork, nop1/nop2) default to `graphviz` (the exact existing,
 //!   byte-compatible Graphviz behavior).
 //! - d2 / ELK / TALA-derived engines and the graphviz-rs extras default to
-//!   `d2` (their existing behavior).
+//!   `d2`.
 //!
 //! Setting the graph attribute `profile` to the opposite value redirects the
-//! layout to the counterpart engine in one step.  The redirect happens at the
-//! public dispatch boundary (gvc::layout / Job::layout / subgraph overrides)
-//! and calls the target plugin directly, so profiles never recurse.
-//!
-//! Family mappings:
-//! - layered: dot <-> tala (preferred) or layered; layered/elk-layered/dagre/
-//!   tala + graphviz -> dot
-//! - force: fdp <-> elk-force; forceatlas2/linlog + graphviz -> fdp
-//! - stress: neato <-> elk-stress
-//! - radial: twopi <-> elk-radial
-//! - tree: elk-mrtree + graphviz -> tree; tree + graphviz -> dot
-//! - packing: osage <-> elk-box; other elk pack engines + graphviz -> osage
-//! - missing counterparts (sfdp/circo/patchwork/nop + d2; grid/sequence/
-//!   sequence2/near/d2.ports + graphviz) fail closed with an Aborted message.
-//!
-//! Code-level profile matrix (G-PROF-01):
-//!
-//! | engine family / engine                         | default  | d2 target                         | graphviz target |
-//! |------------------------------------------------|----------|-----------------------------------|-----------------|
-//! | layered: dot                                   | graphviz | tala (else layered)               | dot             |
-//! | layered: layered/elk-layered/dagre/tala        | d2       | same engine                       | dot             |
-//! | force: fdp                                     | graphviz | elk.force                         | fdp             |
-//! | force: elk.force/forceatlas2/linlog            | d2       | same engine                       | fdp             |
-//! | stress: neato / elk.stress                     | gv / d2  | elk.stress                        | neato           |
-//! | radial: twopi / elk.radial                     | gv / d2  | elk.radial                        | twopi           |
-//! | tree: tree / elk.mrtree                        | d2       | same engine                       | dot             |
-//! | packing: osage / elk.box..elk.rectangle-packing| gv / d2  | elk.box                           | osage           |
-//! | sfdp/circo/patchwork/nop1/nop2                 | graphviz | unsupported (Aborted)             | same engine     |
-//! | grid/sequence/sequence2/near/d2.ports          | d2       | same engine                       | unsupported     |
-//!
-//! Option interactions under a redirected profile: options are read from the
-//! target engine's attribute vocabulary after dispatch.  Shared layered-family
-//! engines map direction/rankdir and spacing_node_node/ranksep/nodesep onto dot
-//! canonical attributes (set only when absent), so explicit canonical dot attrs
-//! win and graphviz-profile output matches direct dot.  Port-constrained
-//! layered layouts use tailport/headport/ports under the d2 profile; redirecting
-//! to graphviz runs dot's own port handling.  Invalid profile values are
-//! rejected before dispatch (gvc graph attr path) and typed as the closed
-//! ProfileAttr enum in Drawing IR algorithm options/layout_options (attr path).
+//! layout to the table's target algorithm in one step.  The redirect happens
+//! at the public dispatch boundary (gvc::layout / Job::layout / subgraph
+//! overrides) and calls the target plugin directly, so profiles never recurse.
+//! Missing counterparts fail closed with an Aborted message; a counterpart
+//! whose feature is compiled out reports the missing feature instead of
+//! silently degrading.
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::gvc::Engine;
 use crate::layout::{LayoutCtx, LayoutFailure};
@@ -74,28 +43,287 @@ impl Profile {
     }
 }
 
-pub(crate) fn is_graphviz_native(engine: Engine) -> bool {
-    matches!(
-        engine,
-        Engine::Dot
-            | Engine::Neato
-            | Engine::Fdp
-            | Engine::Sfdp
-            | Engine::Twopi
-            | Engine::Circo
-            | Engine::Osage
-            | Engine::Patchwork
-            | Engine::Nop1
-            | Engine::Nop2
-    )
+/// One candidate target algorithm in the composition table.  `feature` is
+/// the graphviz-rs feature that compiles the target engine in.
+#[derive(Clone, Copy, Debug)]
+struct ProfileCandidate {
+    engine: &'static str,
+    feature: &'static str,
+}
+
+impl ProfileCandidate {
+    const fn new(engine: &'static str, feature: &'static str) -> Self {
+        ProfileCandidate { engine, feature }
+    }
+}
+
+/// One row of the table-driven algorithm composition selector.
+#[derive(Clone, Copy, Debug)]
+struct ProfileRoute {
+    engine: &'static str,
+    default: Profile,
+    /// Target algorithm(s) to compose when `profile=d2` is requested on a
+    /// graphviz-default engine (ordered preference).
+    d2: &'static [ProfileCandidate],
+    /// Target algorithm(s) to compose when `profile=graphviz` is requested on
+    /// a d2-default engine (ordered preference).
+    graphviz: &'static [ProfileCandidate],
+}
+
+const DOT_D2: &[ProfileCandidate] = &[
+    ProfileCandidate::new("tala", "layout-tala"),
+    ProfileCandidate::new("layered", "layout-layered"),
+];
+const NEATO_D2: &[ProfileCandidate] = &[ProfileCandidate::new("elk-stress", "layout-elk-graph")];
+const FDP_D2: &[ProfileCandidate] = &[ProfileCandidate::new("elk-force", "layout-elk-graph")];
+const TWOPI_D2: &[ProfileCandidate] = &[ProfileCandidate::new("elk-radial", "layout-elk-graph")];
+const OSAGE_D2: &[ProfileCandidate] = &[ProfileCandidate::new("elk-box", "layout-elk-pack")];
+const DOT_TARGET: &[ProfileCandidate] = &[ProfileCandidate::new("dot", "layout-dot")];
+const FDP_TARGET: &[ProfileCandidate] = &[ProfileCandidate::new("fdp", "layout-fdp")];
+const NEATO_TARGET: &[ProfileCandidate] = &[ProfileCandidate::new("neato", "layout-neato")];
+const TWOPI_TARGET: &[ProfileCandidate] = &[ProfileCandidate::new("twopi", "layout-twopi")];
+const OSAGE_TARGET: &[ProfileCandidate] = &[ProfileCandidate::new("osage", "layout-osage")];
+const TREE_TARGET: &[ProfileCandidate] = &[ProfileCandidate::new("tree", "layout-tree")];
+
+/// Table-driven algorithm composition selector (T-052).
+///
+/// Rows are keyed by the canonical engine name (`Engine::name()`), so the
+/// table stays independent of which opt-in features are compiled: a target
+/// candidate is resolved through `Engine::parse`, which returns `None` when
+/// its feature is absent and the resolver reports the missing feature.
+const PROFILE_COMPOSITIONS: &[ProfileRoute] = &[
+    ProfileRoute {
+        engine: "dot",
+        default: Profile::Graphviz,
+        d2: DOT_D2,
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "neato",
+        default: Profile::Graphviz,
+        d2: NEATO_D2,
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "fdp",
+        default: Profile::Graphviz,
+        d2: FDP_D2,
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "sfdp",
+        default: Profile::Graphviz,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "twopi",
+        default: Profile::Graphviz,
+        d2: TWOPI_D2,
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "circo",
+        default: Profile::Graphviz,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "osage",
+        default: Profile::Graphviz,
+        d2: OSAGE_D2,
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "patchwork",
+        default: Profile::Graphviz,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "nop1",
+        default: Profile::Graphviz,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "nop2",
+        default: Profile::Graphviz,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "layered",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: DOT_TARGET,
+    },
+    ProfileRoute {
+        engine: "elk-layered",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: DOT_TARGET,
+    },
+    ProfileRoute {
+        engine: "dagre",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: DOT_TARGET,
+    },
+    ProfileRoute {
+        engine: "tala",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: DOT_TARGET,
+    },
+    ProfileRoute {
+        engine: "elk-force",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: FDP_TARGET,
+    },
+    ProfileRoute {
+        engine: "elk-stress",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: NEATO_TARGET,
+    },
+    ProfileRoute {
+        engine: "elk-radial",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: TWOPI_TARGET,
+    },
+    ProfileRoute {
+        engine: "elk-mrtree",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: TREE_TARGET,
+    },
+    ProfileRoute {
+        engine: "forceatlas2",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: FDP_TARGET,
+    },
+    ProfileRoute {
+        engine: "linlog",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: FDP_TARGET,
+    },
+    ProfileRoute {
+        engine: "tree",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: DOT_TARGET,
+    },
+    ProfileRoute {
+        engine: "elk-box",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: OSAGE_TARGET,
+    },
+    ProfileRoute {
+        engine: "elk-fixed",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: OSAGE_TARGET,
+    },
+    ProfileRoute {
+        engine: "elk-random",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: OSAGE_TARGET,
+    },
+    ProfileRoute {
+        engine: "elk-spore-overlap",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: OSAGE_TARGET,
+    },
+    ProfileRoute {
+        engine: "elk-spore-compaction",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: OSAGE_TARGET,
+    },
+    ProfileRoute {
+        engine: "elk-rectangle-packing",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: OSAGE_TARGET,
+    },
+    ProfileRoute {
+        engine: "grid",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "sequence",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "sequence2",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "near",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "d2-ports",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "pivot-mds",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "maxent-stress",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "radial-tree",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "strip-treemap",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: &[],
+    },
+    ProfileRoute {
+        engine: "fm3",
+        default: Profile::D2,
+        d2: &[],
+        graphviz: &[],
+    },
+];
+
+fn route_for(engine: Engine) -> Option<&'static ProfileRoute> {
+    PROFILE_COMPOSITIONS
+        .iter()
+        .find(|route| route.engine == engine.name())
 }
 
 pub(crate) fn default_profile(engine: Engine) -> Profile {
-    if is_graphviz_native(engine) {
-        Profile::Graphviz
-    } else {
-        Profile::D2
-    }
+    route_for(engine).map_or(Profile::D2, |route| route.default)
 }
 
 pub(crate) fn requested_profile(g: &Graph, engine: Engine) -> Result<Profile, LayoutFailure> {
@@ -114,13 +342,33 @@ pub(crate) fn requested_profile(g: &Graph, engine: Engine) -> Result<Profile, La
 
 pub(crate) fn effective_engine(g: &Graph, engine: Engine) -> Result<Engine, LayoutFailure> {
     let requested = requested_profile(g, engine)?;
-    if requested == default_profile(engine) {
+    let Some(route) = route_for(engine) else {
+        return Err(unsupported(engine, requested));
+    };
+    if requested == route.default {
         return Ok(engine);
     }
-    match requested {
-        Profile::D2 => graphviz_to_d2(engine),
-        Profile::Graphviz => d2_to_graphviz(engine),
+    let candidates = match requested {
+        Profile::D2 => route.d2,
+        Profile::Graphviz => route.graphviz,
+    };
+    resolve_candidate(engine, requested, candidates)
+}
+
+fn resolve_candidate(
+    engine: Engine,
+    profile: Profile,
+    candidates: &'static [ProfileCandidate],
+) -> Result<Engine, LayoutFailure> {
+    if candidates.is_empty() {
+        return Err(unsupported(engine, profile));
     }
+    for candidate in candidates {
+        if let Some(target) = Engine::parse(candidate.engine) {
+            return Ok(target);
+        }
+    }
+    Err(missing_feature(engine, profile, candidates))
 }
 
 pub(crate) fn layout_with_profile(
@@ -148,16 +396,21 @@ fn unsupported(engine: Engine, profile: Profile) -> LayoutFailure {
     }
 }
 
-#[allow(
-    dead_code,
-    reason = "only reached when a counterpart engine feature is disabled"
-)]
 fn missing_feature(
     engine: Engine,
     profile: Profile,
-    target: &str,
-    features: &str,
+    candidates: &'static [ProfileCandidate],
 ) -> LayoutFailure {
+    let target = candidates
+        .iter()
+        .map(|candidate| candidate.engine)
+        .collect::<Vec<_>>()
+        .join("/");
+    let features = candidates
+        .iter()
+        .map(|candidate| format!("\"{}\"", candidate.feature))
+        .collect::<Vec<_>>()
+        .join(" or ");
     LayoutFailure::Aborted {
         message: format!(
             "layout profile \"{}\" on engine \"{}\" requires the {target} engine (feature {features}), which is not compiled in this build",
@@ -166,248 +419,5 @@ fn missing_feature(
         )
         .into(),
         anchor: "layout/profile",
-    }
-}
-
-fn graphviz_to_d2(engine: Engine) -> Result<Engine, LayoutFailure> {
-    match engine {
-        Engine::Dot => dot_profile_d2(engine),
-        _ => graphviz_to_d2_rest(engine),
-    }
-}
-
-fn dot_profile_d2(engine: Engine) -> Result<Engine, LayoutFailure> {
-    let _ = engine;
-    #[cfg(feature = "layout-tala")]
-    {
-        Ok(Engine::Tala)
-    }
-    #[cfg(all(feature = "layout-layered", not(feature = "layout-tala")))]
-    {
-        Ok(Engine::Layered)
-    }
-    #[cfg(all(not(feature = "layout-layered"), not(feature = "layout-tala")))]
-    {
-        Err(missing_feature(
-            engine,
-            Profile::D2,
-            "tala/layered",
-            "\"layout-tala\" or \"layout-layered\"",
-        ))
-    }
-}
-
-fn graphviz_to_d2_rest(engine: Engine) -> Result<Engine, LayoutFailure> {
-    match engine {
-        Engine::Neato => {
-            #[cfg(feature = "layout-elk-graph")]
-            {
-                Ok(Engine::ElkStress)
-            }
-            #[cfg(not(feature = "layout-elk-graph"))]
-            {
-                Err(missing_feature(
-                    engine,
-                    Profile::D2,
-                    "elk-stress",
-                    "\"layout-elk-graph\"",
-                ))
-            }
-        }
-        Engine::Fdp => {
-            #[cfg(feature = "layout-elk-graph")]
-            {
-                Ok(Engine::ElkForce)
-            }
-            #[cfg(not(feature = "layout-elk-graph"))]
-            {
-                Err(missing_feature(
-                    engine,
-                    Profile::D2,
-                    "elk-force",
-                    "\"layout-elk-graph\"",
-                ))
-            }
-        }
-        Engine::Twopi => {
-            #[cfg(feature = "layout-elk-graph")]
-            {
-                Ok(Engine::ElkRadial)
-            }
-            #[cfg(not(feature = "layout-elk-graph"))]
-            {
-                Err(missing_feature(
-                    engine,
-                    Profile::D2,
-                    "elk-radial",
-                    "\"layout-elk-graph\"",
-                ))
-            }
-        }
-        Engine::Osage => {
-            #[cfg(feature = "layout-elk-pack")]
-            {
-                Ok(Engine::ElkBox)
-            }
-            #[cfg(not(feature = "layout-elk-pack"))]
-            {
-                Err(missing_feature(
-                    engine,
-                    Profile::D2,
-                    "elk-box",
-                    "\"layout-elk-pack\"",
-                ))
-            }
-        }
-        _ => Err(unsupported(engine, Profile::D2)),
-    }
-}
-
-fn d2_to_graphviz(engine: Engine) -> Result<Engine, LayoutFailure> {
-    match engine {
-        #[cfg(feature = "layout-layered")]
-        Engine::Layered => dot_target(engine),
-        #[cfg(feature = "layout-elk-layered")]
-        Engine::ElkLayered => dot_target(engine),
-        #[cfg(feature = "layout-dagre")]
-        Engine::Dagre => dot_target(engine),
-        #[cfg(feature = "layout-tala")]
-        Engine::Tala => dot_target(engine),
-        #[cfg(feature = "layout-elk-graph")]
-        Engine::ElkForce => fdp_target(engine),
-        #[cfg(feature = "layout-elk-graph")]
-        Engine::ElkStress => neato_target(engine),
-        #[cfg(feature = "layout-elk-graph")]
-        Engine::ElkRadial => twopi_target(engine),
-        #[cfg(feature = "layout-elk-graph")]
-        Engine::ElkMrTree => tree_target(engine),
-        #[cfg(feature = "layout-force")]
-        Engine::ForceAtlas2 => fdp_target(engine),
-        #[cfg(feature = "layout-force")]
-        Engine::LinLog => fdp_target(engine),
-        #[cfg(feature = "layout-tree")]
-        Engine::Tree => dot_target(engine),
-        #[cfg(feature = "layout-elk-pack")]
-        Engine::ElkBox
-        | Engine::ElkFixed
-        | Engine::ElkRandom
-        | Engine::ElkSporeOverlap
-        | Engine::ElkSporeCompaction
-        | Engine::ElkRectanglePacking => osage_target(engine),
-        _ => Err(unsupported(engine, Profile::Graphviz)),
-    }
-}
-
-#[cfg(any(
-    feature = "layout-layered",
-    feature = "layout-elk-layered",
-    feature = "layout-dagre",
-    feature = "layout-tala",
-    feature = "layout-tree"
-))]
-fn dot_target(engine: Engine) -> Result<Engine, LayoutFailure> {
-    let _ = engine;
-    #[cfg(feature = "layout-dot")]
-    {
-        Ok(Engine::Dot)
-    }
-    #[cfg(not(feature = "layout-dot"))]
-    {
-        Err(missing_feature(
-            engine,
-            Profile::Graphviz,
-            "dot",
-            "\"layout-dot\"",
-        ))
-    }
-}
-
-#[cfg(any(feature = "layout-elk-graph", feature = "layout-force"))]
-fn fdp_target(engine: Engine) -> Result<Engine, LayoutFailure> {
-    let _ = engine;
-    #[cfg(feature = "layout-fdp")]
-    {
-        Ok(Engine::Fdp)
-    }
-    #[cfg(not(feature = "layout-fdp"))]
-    {
-        Err(missing_feature(
-            engine,
-            Profile::Graphviz,
-            "fdp",
-            "\"layout-fdp\"",
-        ))
-    }
-}
-
-#[cfg(feature = "layout-elk-graph")]
-fn neato_target(engine: Engine) -> Result<Engine, LayoutFailure> {
-    let _ = engine;
-    #[cfg(feature = "layout-neato")]
-    {
-        Ok(Engine::Neato)
-    }
-    #[cfg(not(feature = "layout-neato"))]
-    {
-        Err(missing_feature(
-            engine,
-            Profile::Graphviz,
-            "neato",
-            "\"layout-neato\"",
-        ))
-    }
-}
-
-#[cfg(feature = "layout-elk-graph")]
-fn twopi_target(engine: Engine) -> Result<Engine, LayoutFailure> {
-    let _ = engine;
-    #[cfg(feature = "layout-twopi")]
-    {
-        Ok(Engine::Twopi)
-    }
-    #[cfg(not(feature = "layout-twopi"))]
-    {
-        Err(missing_feature(
-            engine,
-            Profile::Graphviz,
-            "twopi",
-            "\"layout-twopi\"",
-        ))
-    }
-}
-
-#[cfg(feature = "layout-elk-graph")]
-fn tree_target(engine: Engine) -> Result<Engine, LayoutFailure> {
-    let _ = engine;
-    #[cfg(feature = "layout-tree")]
-    {
-        Ok(Engine::Tree)
-    }
-    #[cfg(not(feature = "layout-tree"))]
-    {
-        Err(missing_feature(
-            engine,
-            Profile::Graphviz,
-            "tree",
-            "\"layout-tree\"",
-        ))
-    }
-}
-
-#[cfg(feature = "layout-elk-pack")]
-fn osage_target(engine: Engine) -> Result<Engine, LayoutFailure> {
-    let _ = engine;
-    #[cfg(feature = "layout-osage")]
-    {
-        Ok(Engine::Osage)
-    }
-    #[cfg(not(feature = "layout-osage"))]
-    {
-        Err(missing_feature(
-            engine,
-            Profile::Graphviz,
-            "osage",
-            "\"layout-osage\"",
-        ))
     }
 }

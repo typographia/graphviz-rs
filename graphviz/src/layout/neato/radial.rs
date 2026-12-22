@@ -709,6 +709,7 @@ pub(crate) fn radial_layout(
     _scope: &crate::layout::neato::state::Scope,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let n = nlist.len();
     if n == 0 {
@@ -893,7 +894,7 @@ pub(crate) fn radial_layout(
             node.pos.y + node.height / 2.0,
         );
     }
-    supply_routes(g, &routes, &vec![None; max_edges]);
+    supply_routes(g, &routes, &vec![None; max_edges], ctx);
     let _ = (edge_pairs, out_edges);
     Ok(())
 }

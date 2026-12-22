@@ -8,50 +8,67 @@
 
 use drawing_ir::LayoutEngineOptions;
 use drawing_ir::continuity::{ContinuityRequest, layout_with_continuity};
-use drawing_ir::layout_bridge::{LayoutEdge, LayoutGraph, LayoutNode, LayoutResult};
 use drawing_ir::layout_chunk::LayoutChunk;
-use drawing_ir::layout_engine::{IncrementalPolicy, LayoutEngine};
+use drawing_ir::layout_engine::{IncrementalPolicy, LayoutAlgorithm, LayoutError};
+use drawing_ir::layout_problem::{
+    LayoutEndpoint, LayoutProblem, LayoutResult, LayoutState, ProblemEdge, ProblemNode,
+};
 use graphviz::gvc::Engine;
-use graphviz::layout_adapter::CgraphLayoutEngine;
+use graphviz::layout_algorithm::GraphvizAlgorithm;
 use std::collections::BTreeMap;
 
-fn node(id: &str) -> LayoutNode {
-    LayoutNode {
+fn node(id: &str) -> ProblemNode {
+    ProblemNode {
         id: id.into(),
-        parent: None,
         width: 72.0,
         height: 36.0,
         label: Some(id.into()),
-        ports: Vec::new(),
+        ..ProblemNode::default()
     }
 }
 
-fn edge(id: &str, source: &str, target: &str) -> LayoutEdge {
-    LayoutEdge {
-        id: id.into(),
-        source: source.into(),
-        target: target.into(),
-        name: None,
-        label: None,
-        source_port: None,
-        target_port: None,
-        routing_kind: None,
+fn graph_with(ids: &[&str], edges: &[(&str, &str, &str)]) -> LayoutProblem {
+    let nodes: Vec<ProblemNode> = ids.iter().map(|id| node(id)).collect();
+    let index: BTreeMap<&str, u32> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (*id, i as u32))
+        .collect();
+    LayoutProblem {
+        nodes,
+        edges: edges
+            .iter()
+            .map(|(id, source, target)| ProblemEdge {
+                id: (*id).into(),
+                source: LayoutEndpoint::Node(index[source]),
+                target: LayoutEndpoint::Node(index[target]),
+                ..ProblemEdge::default()
+            })
+            .collect(),
+        ..LayoutProblem::default()
     }
 }
 
-fn base_graph() -> LayoutGraph {
-    LayoutGraph {
-        nodes: vec![node("a"), node("b"), node("c")],
-        edges: vec![edge("ab", "a", "b"), edge("bc", "b", "c")],
-        clusters: Vec::new(),
-    }
+fn base_graph() -> LayoutProblem {
+    graph_with(&["a", "b", "c"], &[("ab", "a", "b"), ("bc", "b", "c")])
 }
 
-fn grown_graph() -> LayoutGraph {
-    let mut graph = base_graph();
-    graph.nodes.push(node("d"));
-    graph.edges.push(edge("cd", "c", "d"));
-    graph
+fn grown_graph() -> LayoutProblem {
+    graph_with(
+        &["a", "b", "c", "d"],
+        &[("ab", "a", "b"), ("bc", "b", "c"), ("cd", "c", "d")],
+    )
+}
+
+fn run_layout(
+    engine: &GraphvizAlgorithm,
+    problem: &LayoutProblem,
+    options: &LayoutEngineOptions,
+    previous: Option<&LayoutResult>,
+) -> Result<LayoutResult, LayoutError> {
+    let mut state = LayoutState::for_problem(problem);
+    engine.layout(problem, options, &mut state, previous)?;
+    Ok(state.to_result(problem))
 }
 
 fn positions(result: &LayoutResult) -> BTreeMap<String, (f64, f64)> {
@@ -64,7 +81,7 @@ fn positions(result: &LayoutResult) -> BTreeMap<String, (f64, f64)> {
 
 #[test]
 fn tala_declares_continuity_through_the_registry() {
-    let engine = CgraphLayoutEngine::new(Engine::Tala);
+    let engine = GraphvizAlgorithm::new(Engine::Tala);
     assert_eq!(
         engine.incremental_policy(),
         IncrementalPolicy::Continuity,
@@ -74,12 +91,10 @@ fn tala_declares_continuity_through_the_registry() {
 
 #[test]
 fn tala_reuses_previous_layout_chunk_for_surviving_nodes() {
-    let engine = CgraphLayoutEngine::new(Engine::Tala);
+    let engine = GraphvizAlgorithm::new(Engine::Tala);
     let options = LayoutEngineOptions::default();
 
-    let first = engine
-        .layout(&base_graph(), &options)
-        .expect("first layout");
+    let first = run_layout(&engine, &base_graph(), &options, None).expect("first layout");
     let previous = LayoutChunk::encode(&first).expect("encode previous chunk");
 
     let output = layout_with_continuity(
@@ -135,12 +150,10 @@ fn tala_reuses_previous_layout_chunk_for_surviving_nodes() {
 
 #[test]
 fn tala_continuity_reports_added_elements_in_the_delta() {
-    let engine = CgraphLayoutEngine::new(Engine::Tala);
+    let engine = GraphvizAlgorithm::new(Engine::Tala);
     let options = LayoutEngineOptions::default();
 
-    let first = engine
-        .layout(&base_graph(), &options)
-        .expect("first layout");
+    let first = run_layout(&engine, &base_graph(), &options, None).expect("first layout");
     let previous = LayoutChunk::encode(&first).expect("encode previous chunk");
 
     let output = layout_with_continuity(
@@ -192,20 +205,14 @@ mod force_experiment {
 
     #[test]
     fn force_previous_coordinates_are_initial_values_and_survivors_are_pinned() {
-        let engine = CgraphLayoutEngine::with_continuity_experiment(Engine::ForceAtlas2);
+        let engine = GraphvizAlgorithm::with_continuity_experiment(Engine::ForceAtlas2);
         let options = force_options();
 
-        let first = engine
-            .layout(&base_graph(), &options)
-            .expect("first layout");
+        let first = run_layout(&engine, &base_graph(), &options, None).expect("first layout");
 
-        let native = engine
-            .layout_with_previous(&grown_graph(), &options, &first)
-            .expect("force experiment hook")
+        let native = run_layout(&engine, &grown_graph(), &options, Some(&first))
             .expect("force continuity layout");
-        let again = engine
-            .layout_with_previous(&grown_graph(), &options, &first)
-            .expect("force experiment hook")
+        let again = run_layout(&engine, &grown_graph(), &options, Some(&first))
             .expect("force continuity layout");
 
         assert_eq!(native, again, "force continuity must be deterministic");
@@ -264,37 +271,32 @@ mod force_experiment {
 mod layered_experiment {
     use super::*;
 
-    fn unchained_graph() -> LayoutGraph {
-        let mut graph = LayoutGraph {
-            nodes: vec![node("a"), node("b"), node("c"), node("d")],
-            edges: vec![edge("ab", "a", "b"), edge("cd", "c", "d")],
-            clusters: Vec::new(),
-        };
-        graph.nodes.push(node("x"));
-        graph.edges.push(edge("bx", "b", "x"));
-        graph.edges.push(edge("xc", "x", "c"));
-        graph
+    fn unchained_graph() -> LayoutProblem {
+        graph_with(
+            &["a", "b", "c", "d", "x"],
+            &[
+                ("ab", "a", "b"),
+                ("cd", "c", "d"),
+                ("bx", "b", "x"),
+                ("xc", "x", "c"),
+            ],
+        )
     }
 
-    fn unchained_base() -> LayoutGraph {
-        LayoutGraph {
-            nodes: vec![node("a"), node("b"), node("c"), node("d")],
-            edges: vec![edge("ab", "a", "b"), edge("cd", "c", "d")],
-            clusters: Vec::new(),
-        }
+    fn unchained_base() -> LayoutProblem {
+        graph_with(
+            &["a", "b", "c", "d"],
+            &[("ab", "a", "b"), ("cd", "c", "d")],
+        )
     }
 
     #[test]
     fn layered_coordinate_seeding_does_not_freeze_ranks_or_order() {
-        let engine = CgraphLayoutEngine::with_continuity_experiment(Engine::Dot);
+        let engine = GraphvizAlgorithm::with_continuity_experiment(Engine::Dot);
         let options = LayoutEngineOptions::default();
 
-        let first = engine
-            .layout(&unchained_base(), &options)
-            .expect("first layout");
-        let native = engine
-            .layout_with_previous(&unchained_graph(), &options, &first)
-            .expect("layered experiment hook")
+        let first = run_layout(&engine, &unchained_base(), &options, None).expect("first layout");
+        let native = run_layout(&engine, &unchained_graph(), &options, Some(&first))
             .expect("layered layout");
 
         let before = positions(&first);

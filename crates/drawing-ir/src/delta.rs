@@ -6,7 +6,7 @@
 //! pure function of the two layout results: no engine knowledge, no clocks,
 //! deterministic ordering (kind, then id).
 
-use crate::layout_bridge::{LayoutResult, PlacedCluster, PlacedEdge, PlacedNode, Point};
+use crate::layout_problem::{LayoutResult, PlacedCluster, PlacedEdge, PlacedNode, Point};
 use std::collections::BTreeMap;
 
 /// Element family, ordered so the delta is deterministic.
@@ -250,7 +250,7 @@ fn compare(old: &ElementGeometry, new: &ElementGeometry) -> (bool, bool, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout_bridge::{LayoutResult, PlacedCluster, PlacedEdge, PlacedNode, Point};
+    use crate::layout_problem::{LayoutResult, PlacedCluster, PlacedEdge, PlacedNode, Point};
 
     fn node(id: &str, x: f64, y: f64, w: f64, h: f64) -> PlacedNode {
         PlacedNode {

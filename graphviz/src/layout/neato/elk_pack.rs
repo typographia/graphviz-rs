@@ -498,6 +498,7 @@ pub(crate) fn random_layout(
     w: &[f64],
     h: &[f64],
     pos: &mut [V2],
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     const ANCHOR: &str = "layout/elk-random";
     let mut seed = opt_i64(g, "elk.randomSeed", 0, ANCHOR)?;
@@ -678,7 +679,7 @@ pub(crate) fn random_layout(
         }
     }
     let labels: Vec<Option<V2>> = vec![None; g.edges.len()];
-    supply_routes(g, &routes, &labels);
+    supply_routes(g, &routes, &labels, ctx);
     Ok(())
 }
 
@@ -688,6 +689,7 @@ pub(crate) fn solve(
     mode: i32,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let n = nlist.len();
     if n == 0 {
@@ -698,12 +700,12 @@ pub(crate) fn solve(
     match mode {
         MODE_ELK_FIXED => fixed_layout(g, nlist, &w, &h, &mut pos)?,
         MODE_ELK_BOX => box_layout(g, nlist, &w, &h, &mut pos)?,
-        MODE_ELK_RANDOM => random_layout(g, nlist, &w, &h, &mut pos)?,
+        MODE_ELK_RANDOM => random_layout(g, nlist, &w, &h, &mut pos, ctx)?,
         MODE_ELK_SPORE_OVERLAP => {
-            crate::layout::neato::elk_spore::spore_solve(g, nlist, &w, &h, &mut pos, false)?
+            crate::layout::neato::elk_spore::spore_solve(g, nlist, &w, &h, &mut pos, false, ctx)?
         }
         MODE_ELK_SPORE_COMPACTION => {
-            crate::layout::neato::elk_spore::spore_solve(g, nlist, &w, &h, &mut pos, true)?
+            crate::layout::neato::elk_spore::spore_solve(g, nlist, &w, &h, &mut pos, true, ctx)?
         }
         MODE_ELK_RECTANGLE_PACKING => {
             crate::layout::neato::elk_rectpack::rectpack_solve(g, nlist, &w, &h, &mut pos)?
@@ -727,11 +729,12 @@ pub(crate) fn run_underlying_named(
     h: &[f64],
     pos: &mut [V2],
     name: &str,
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     match name.to_ascii_lowercase().as_str() {
         "fixed" => fixed_layout(g, nlist, w, h, pos),
         "box" => box_layout(g, nlist, w, h, pos),
-        "random" => random_layout(g, nlist, w, h, pos),
+        "random" => random_layout(g, nlist, w, h, pos, ctx),
         "rectpacking" | "rectangle-packing" => {
             crate::layout::neato::elk_rectpack::rectpack_solve(g, nlist, w, h, pos)
         }

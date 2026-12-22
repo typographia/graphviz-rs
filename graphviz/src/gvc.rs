@@ -2,7 +2,7 @@
 use crate::cgraph::model::Graph;
 use crate::cgraph::write;
 pub use crate::layout::LayoutFailure;
-use crate::layout::{Diagnostics, LayoutCtx, LayoutEngine};
+use crate::layout::{Diagnostics, LayoutCtx, LayoutPlugin};
 use std::cell::RefCell;
 use std::io;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,7 +210,7 @@ impl Engine {
             Engine::Fm3 => "fm3",
         }
     }
-    pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
+    pub(crate) fn plugin(self) -> Option<&'static dyn LayoutPlugin> {
         match self {
             Engine::Dot => {
                 #[cfg(feature = "layout-dot")]
@@ -667,14 +667,22 @@ pub struct Job {
     pub y_invert: bool,
     pub subgraph_layouts: bool,
 }
-pub(crate) fn plugin_for(engine: Engine) -> Option<&'static dyn LayoutEngine> {
+pub(crate) fn plugin_for(engine: Engine) -> Option<&'static dyn LayoutPlugin> {
     engine.plugin()
 }
 impl Job {
     pub fn layout(&self, g: &mut Graph) -> Result<(), LayoutFailure> {
         let mut ctx = LayoutCtx::default();
+        self.layout_with_ctx(g, &mut ctx)
+    }
+
+    pub fn layout_with_ctx(
+        &self,
+        g: &mut Graph,
+        ctx: &mut LayoutCtx,
+    ) -> Result<(), LayoutFailure> {
         let result = if self.subgraph_layouts {
-            crate::layout::subgraph::layout_with_overrides(g, self.engine, &mut ctx)
+            crate::layout::subgraph::layout_with_overrides(g, self.engine, ctx)
         } else {
             g.layout.charset = crate::common::shape::html::find_charset(g);
             if self.engine != Engine::Dot {
@@ -688,7 +696,7 @@ impl Job {
                 g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
                     .unwrap_or_default(),
             );
-            crate::layout::profile::layout_with_profile(g, self.engine, &mut ctx)
+            crate::layout::profile::layout_with_profile(g, self.engine, ctx)
         };
         *self.diagnostics.borrow_mut() = std::mem::take(&mut ctx.diagnostics);
         result
@@ -1124,69 +1132,69 @@ static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
 static CIRCO_PLUGIN: CircoEngine = CircoEngine;
 #[cfg(feature = "layout-dot")]
-impl LayoutEngine for DotEngine {
+impl LayoutPlugin for DotEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::dot::dotinit::dot_layout_entry(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-tala")]
-impl LayoutEngine for TalaEngine {
+impl LayoutPlugin for TalaEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::tala_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-d2-ports")]
-impl LayoutEngine for D2PortsEngine {
+impl LayoutPlugin for D2PortsEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::d2_ports_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-near")]
-impl LayoutEngine for NearEngine {
+impl LayoutPlugin for NearEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::near_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-stress-extra")]
-impl LayoutEngine for PivotMdsEngine {
+impl LayoutPlugin for PivotMdsEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::pivot_mds_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-stress-extra")]
-impl LayoutEngine for MaxentStressEngine {
+impl LayoutPlugin for MaxentStressEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::maxent_stress_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-tree-extra")]
-impl LayoutEngine for RadialTreeEngine {
+impl LayoutPlugin for RadialTreeEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::radial_tree_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-treemap-extra")]
-impl LayoutEngine for StripTreemapEngine {
+impl LayoutPlugin for StripTreemapEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::strip_treemap_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-fm3")]
-impl LayoutEngine for Fm3Engine {
+impl LayoutPlugin for Fm3Engine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::fm3_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
-impl LayoutEngine for NopEngine {
+impl LayoutPlugin for NopEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         g.layout.nop_level = self.0;
         crate::layout::nop::nop(g, &mut ctx.diagnostics)
@@ -1194,182 +1202,182 @@ impl LayoutEngine for NopEngine {
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-neato")]
-impl LayoutEngine for NeatoEngine {
+impl LayoutPlugin for NeatoEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::neato_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-patchwork")]
-impl LayoutEngine for PatchworkEngine {
+impl LayoutPlugin for PatchworkEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::patchwork::patchwork_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-osage")]
-impl LayoutEngine for OsageEngine {
+impl LayoutPlugin for OsageEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::osage::osage_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-force")]
-impl LayoutEngine for ForceAtlas2Engine {
+impl LayoutPlugin for ForceAtlas2Engine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::forceatlas2_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-force")]
-impl LayoutEngine for LinLogEngine {
+impl LayoutPlugin for LinLogEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::linlog_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-tree")]
-impl LayoutEngine for TreeEngine {
+impl LayoutPlugin for TreeEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::tree_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-structured")]
-impl LayoutEngine for GridEngine {
+impl LayoutPlugin for GridEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::grid_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-structured")]
-impl LayoutEngine for SequenceEngine {
+impl LayoutPlugin for SequenceEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::sequence_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-sequence2")]
-impl LayoutEngine for Sequence2Engine {
+impl LayoutPlugin for Sequence2Engine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::sequence2_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-layered")]
-impl LayoutEngine for LayeredEngine {
+impl LayoutPlugin for LayeredEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::layered_engine(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-elk-layered")]
-impl LayoutEngine for ElkLayeredEngine {
+impl LayoutPlugin for ElkLayeredEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_layered_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-dagre")]
-impl LayoutEngine for DagreEngine {
+impl LayoutPlugin for DagreEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::dagre_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-elk-pack")]
-impl LayoutEngine for ElkBoxEngine {
+impl LayoutPlugin for ElkBoxEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_box_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-elk-pack")]
-impl LayoutEngine for ElkFixedEngine {
+impl LayoutPlugin for ElkFixedEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_fixed_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-elk-pack")]
-impl LayoutEngine for ElkRandomEngine {
+impl LayoutPlugin for ElkRandomEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_random_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-elk-pack")]
-impl LayoutEngine for ElkSporeOverlapEngine {
+impl LayoutPlugin for ElkSporeOverlapEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_spore_overlap_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-elk-pack")]
-impl LayoutEngine for ElkSporeCompactionEngine {
+impl LayoutPlugin for ElkSporeCompactionEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_spore_compaction_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-elk-pack")]
-impl LayoutEngine for ElkRectanglePackingEngine {
+impl LayoutPlugin for ElkRectanglePackingEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_rectangle_packing_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-elk-graph")]
-impl LayoutEngine for ElkForceEngine {
+impl LayoutPlugin for ElkForceEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_force_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-elk-graph")]
-impl LayoutEngine for ElkStressEngine {
+impl LayoutPlugin for ElkStressEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_stress_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-elk-graph")]
-impl LayoutEngine for ElkRadialEngine {
+impl LayoutPlugin for ElkRadialEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_radial_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-elk-graph")]
-impl LayoutEngine for ElkMrTreeEngine {
+impl LayoutPlugin for ElkMrTreeEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_mrtree_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-fdp")]
-impl LayoutEngine for FdpEngine {
+impl LayoutPlugin for FdpEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::fdp::fdp_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-twopi")]
-impl LayoutEngine for TwopiEngine {
+impl LayoutPlugin for TwopiEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::twopi::twopi_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-circo")]
-impl LayoutEngine for CircoEngine {
+impl LayoutPlugin for CircoEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::circo::circo_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
 #[cfg(feature = "layout-sfdp")]
-impl LayoutEngine for SfdpEngine {
+impl LayoutPlugin for SfdpEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::sfdp::sfdp_layout(g, ctx)
     }
@@ -1404,7 +1412,7 @@ pub fn layout_with_force_trace(
     Ok(ctx.force_trace.unwrap_or_default())
 }
 
-fn layout_with_ctx(
+pub fn layout_with_ctx(
     g: &mut Graph,
     engine: Engine,
     ctx: &mut LayoutCtx,

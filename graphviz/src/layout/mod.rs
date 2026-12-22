@@ -181,15 +181,6 @@ pub(crate) struct SuppliedCluster {
     pub label_pos: Option<(f64, f64)>,
     pub label_dimen: Option<(f64, f64)>,
 }
-thread_local! {
-    static SUPPLIED_ROUTES: RefCell<Option<SuppliedRoutes>> = const { RefCell::new(None) };
-}
-pub(crate) fn supply_routes(routes: SuppliedRoutes) {
-    SUPPLIED_ROUTES.with(|slot| *slot.borrow_mut() = Some(routes));
-}
-pub(crate) fn take_supplied_routes() -> Option<SuppliedRoutes> {
-    SUPPLIED_ROUTES.with(|slot| slot.borrow_mut().take())
-}
 
 #[cfg_attr(
     not(feature = "layout-tala"),
@@ -287,8 +278,7 @@ pub(crate) fn mapbool(s: &str) -> bool {
 }
 use crate::cgraph::model::Graph;
 use std::borrow::Cow;
-use std::cell::RefCell;
-pub trait LayoutEngine {
+pub trait LayoutPlugin {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure>;
     fn cleanup(&self, g: &mut Graph);
 }
@@ -386,6 +376,40 @@ pub struct LayoutCtx {
     /// Opt-in force-layout coordinate trace (T-097).  `None` on the default
     /// path so ordinary layout allocates nothing extra.
     pub force_trace: Option<CoordinateTrace>,
+    /// Precomputed edge routes an opt-in engine hands to the neato scaffold.
+    /// Carried explicitly per layout run instead of a thread-local (T-054).
+    pub(crate) supplied_routes: Option<SuppliedRoutes>,
+    /// `--fdpparams` options (`-L...`), set by the CLI per run (T-054).
+    pub fdp_parms: crate::cli::FdpParams,
+    /// `-s` input-scale override; `0.0` means "use the graph's inputscale
+    /// attribute" (T-054).
+    pub psinputscale: f64,
+    /// `-x` reduce pass requested by the CLI (T-054).
+    pub reduce: bool,
+    /// Dagre edge-label anchors consumed by the neato scaffold wrapper
+    /// (T-054).
+    #[cfg_attr(
+        not(feature = "layout-dagre"),
+        allow(dead_code, reason = "only the opt-in dagre engine produces edge-label anchors")
+    )]
+    pub(crate) pending_edge_labels: Option<Vec<Option<(f64, f64)>>>,
+}
+impl LayoutCtx {
+    pub(crate) fn supply_routes(&mut self, routes: SuppliedRoutes) {
+        self.supplied_routes = Some(routes);
+    }
+
+    pub(crate) fn take_supplied_routes(&mut self) -> Option<SuppliedRoutes> {
+        self.supplied_routes.take()
+    }
+
+    #[cfg_attr(
+        not(feature = "layout-dagre"),
+        allow(dead_code, reason = "only the opt-in dagre engine produces edge-label anchors")
+    )]
+    pub(crate) fn take_pending_edge_labels(&mut self) -> Option<Vec<Option<(f64, f64)>>> {
+        self.pending_edge_labels.take()
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct NopDiagnostics {

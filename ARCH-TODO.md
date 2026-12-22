@@ -106,7 +106,7 @@
 
 - [~] **A-05** `LayoutProblem`（SoA/CSR，一次构建多 phase 复用）+ `LayoutState` + `LayoutResult` 取代约 15 套引擎自建结构与两个 `LayoutEngine` trait；`algorithms.td` 的 `requires/provides` 进入运行时能力协商；`profile` 从换引擎开关改为算法组合选择器 — 规模 XL
   - 问题：P7、P11、P13。
-  - 验收：`layout_adapter.rs` 与 `layout_bridge.rs` 的中间结构删除；跨引擎 thread_local 传参清零；10 个 Graphviz 引擎与 27 个扩展算法的字节/黄金 gate 全绿；缺能力返回类型化 `UnsupportedFeature`。；进展：T-050 的 `LayoutProblem/LayoutState` 与 bridge 适配已落地；T-051 LayoutAlgorithm 契约已定义（EngineAlgorithm 过渡适配）、T-052 删除中间结构、T-053 引擎迁移、T-054 LayoutCtx 仍待做。`LayoutAlgorithm` 契约与布局级 pass 是同一个契约（A-07）
+  - 验收：`layout_adapter.rs` 与 `layout_bridge.rs` 的中间结构删除；跨引擎 thread_local 传参清零；10 个 Graphviz 引擎与 27 个扩展算法的字节/黄金 gate 全绿；缺能力返回类型化 `UnsupportedFeature`。；进展：T-050 完整 SoA/CSR `LayoutProblem/LayoutState/LayoutResult` 与 Drawing IR 直连已落地；T-051 唯一 `LayoutAlgorithm` 契约与 `requires/provides` 运行时协商已落地（两套旧 `LayoutEngine` 契约删除，gvc 内部插件改名 `LayoutPlugin`）；T-052 `layout_adapter.rs` 与 `layout_bridge` 中间结构删除、profile 表驱动选择器已落地（`GraphvizAlgorithm` 直接消费 problem 写 state）；T-054 跨引擎 thread_local 参数（`SUPPLIED_ROUTES`/`FDP_PARMS`/`PSINPUTSCALE`/`REDUCE`/`PENDING_EDGE_LABELS`）全部迁移到显式 `LayoutCtx`；T-053 全部 Graphviz/扩展算法统一入口已迁到 `&LayoutProblem`/`&mut LayoutState`，但引擎内部 phase 仍用 cgraph 工作结构，逐引擎内部 SoA 迁移待续。`LayoutAlgorithm` 契约与布局级 pass 是同一个契约（A-07）
   - 依赖：A-01、A-03。
 
 ## A-06 分层框架 phase 库与算法组合

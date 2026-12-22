@@ -6,25 +6,9 @@ use crate::layout::{DiagLevel, Diagnostics};
 pub const MAXDIM: i64 = 10;
 pub const MAXDIM_USIZE: usize = 10;
 pub const SPRING_COEFF: f64 = 1.0;
-use std::cell::Cell;
-thread_local! { static PSINPUTSCALE: Cell<f64> = const { Cell::new(0.0) };
-static REDUCE: Cell<bool> = const { Cell::new(false) }; }
-pub fn psinputscale() -> f64 {
-    PSINPUTSCALE.with(|c| c.get())
-}
-pub fn set_psinputscale(v: f64) {
-    PSINPUTSCALE.with(|c| c.set(v));
-}
-pub fn reduce() -> bool {
-    REDUCE.with(|c| c.get())
-}
-pub fn set_reduce(v: bool) {
-    REDUCE.with(|c| c.set(v));
-}
-pub fn get_inputscale(g: &Graph) -> f64 {
-    let ps = psinputscale();
-    if ps > 0.0 {
-        return ps;
+pub fn get_inputscale(g: &Graph, ps_override: f64) -> f64 {
+    if ps_override > 0.0 {
+        return ps_override;
     }
     let d = late_double_graph(g, "inputscale", -1.0, 0.0);
     if d == 0.0 {
@@ -649,9 +633,10 @@ pub fn scan_graph_mode_scoped(
     st: &mut NeatoState,
     mode: i32,
     ndim: usize,
+    reduce: bool,
     diag: &mut Diagnostics,
 ) -> ScanOut {
-    if reduce() {
+    if reduce {
         let nodes = scope.nodes(g);
         for &np in &nodes {
             let still_there = g.subgraph(&scope.path).nodes.contains_key(&g.node_key(np));

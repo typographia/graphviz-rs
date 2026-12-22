@@ -19,14 +19,6 @@ pub(crate) fn has_pos(pinned: u8) -> bool {
     pinned > 0
 }
 pub(crate) use crate::layout::neato::state::{P_FIX, P_PIN, P_SET};
-pub fn set_fdp_parms(p: crate::cli::FdpParams) {
-    FDP_PARMS.with(|c| *c.borrow_mut() = p);
-}
-pub fn fdp_parms() -> crate::cli::FdpParams {
-    FDP_PARMS.with(|c| c.borrow().clone())
-}
-thread_local! {
-static FDP_PARMS: std::cell::RefCell<crate::cli::FdpParams> = std::cell::RefCell::new(crate::cli::FdpParams::default()); }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum GraphRef {
     Root,
@@ -222,7 +214,7 @@ impl ProcessStreams {
     }
 }
 pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    let mut st = Fdp::new(fdp_parms());
+    let mut st = Fdp::new(ctx.fdp_parms.clone());
     let mut streams = ProcessStreams::take();
     let r = fdp_layout_inner(g, ctx, &mut st, &mut streams);
     streams.store();
@@ -260,9 +252,7 @@ fn fdp_layout_inner(
     st.root_label_pos = root_label_pos;
     st.has_labels = has_labels | g.layout.has_labels;
     drain(sink, ctx);
-    let save_scale = crate::layout::neato::state::psinputscale();
-    let psi = crate::layout::neato::state::get_inputscale(g);
-    crate::layout::neato::state::set_psinputscale(psi);
+    let _psi = crate::layout::neato::state::get_inputscale(g, ctx.psinputscale);
     layout::fdp_init_graph(g, ctx, st, streams)?;
     if !layout::fdp_layout_body(g, ctx, st, streams)? {
         return Ok(());
@@ -272,7 +262,6 @@ fn fdp_layout_inner(
         layout::fdp_splines(g, ctx, st, streams)?;
     }
     post::gv_postprocess_fdp(g, ctx, st)?;
-    crate::layout::neato::state::set_psinputscale(save_scale);
     Ok(())
 }
 pub(crate) fn root_graph_label(

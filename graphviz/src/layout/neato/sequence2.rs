@@ -2548,6 +2548,7 @@ pub(crate) fn sequence2_solve(
     tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let base_step = graph_f64(
         g,
@@ -2618,7 +2619,7 @@ pub(crate) fn sequence2_solve(
     for (name, val) in &best.graph_attrs {
         g.set_attr(&[], AttrCat::Graph, name, val);
     }
-    crate::layout::supply_routes(SuppliedRoutes {
+    ctx.supply_routes(SuppliedRoutes {
         splines: best.splines,
         edge_label_pos: best.edge_label_pos,
         edge_label_set: best.edge_label_set,

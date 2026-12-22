@@ -498,7 +498,7 @@ mod tests {
 
     #[test]
     fn layout_delta_uses_retained_layout_chunk() {
-        use crate::layout_bridge::LayoutResult;
+        use crate::layout_problem::LayoutResult;
         let before = LayoutChunk::encode(&LayoutResult::default()).unwrap();
         let mut session = Session::new();
         assert!(session.layout_delta(&before).unwrap().is_none());

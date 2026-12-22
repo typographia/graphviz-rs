@@ -1,12 +1,13 @@
 //! Per-engine continuity layout (T-093, GOAL.md D-04 tier 3 / D-07 / D-08).
 //!
-//! The layout result of a revision is itself a chunk.  For engines that
-//! declare `continuity` in the algorithm registry the driver reuses the
-//! previous revision's geometry for every surviving element id and only
-//! places newly added nodes/edges/clusters; for all other engines the current
-//! graph is laid out from scratch, so the output is byte-identical to a
-//! one-shot layout of the same content.  Both paths produce a
-//! [`LayoutDelta`] against the previous revision.
+//! The layout result of a revision is itself a chunk.  For algorithms that
+//! declare `continuity` in the algorithm registry the driver calls their
+//! native [`LayoutAlgorithm::layout`] with the previous result; for all other
+//! algorithms the current graph is laid out from scratch (or, when a previous
+//! revision is retained under a continuity request, surviving geometry is
+//! reused generically), so the fresh output is byte-identical to a one-shot
+//! layout of the same content.  Both paths produce a [`LayoutDelta`] against
+//! the previous revision.
 //!
 //! Continuity is a session-level optimization: its output may differ from a
 //! fresh layout until the append log crosses the regeneration threshold.  At
@@ -15,13 +16,15 @@
 //! the fresh path and therefore always match a reference layout.
 
 use crate::delta::LayoutDelta;
-use crate::layout_bridge::{
-    LayoutEngineOptions, LayoutGraph, LayoutResult, PlacedCluster, PlacedEdge, PlacedNode, Point,
-};
+use crate::layout_bridge::LayoutEngineOptions;
 use crate::layout_chunk::{LayoutChunk, LayoutChunkError};
 use crate::layout_engine::{
-    IncrementalPolicy, LayoutEngine, LayoutError, check_capabilities, run_layout_pipeline,
+    IncrementalPolicy, LayoutAlgorithm, LayoutError, negotiate, run_layout_pipeline,
     validate_input,
+};
+use crate::layout_problem::{
+    LayoutEndpoint, LayoutProblem, LayoutResult, LayoutState, PlacedCluster, PlacedEdge,
+    PlacedNode, Point,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,15 +72,15 @@ pub struct ContinuityOutput {
     pub reference_matches: Option<bool>,
 }
 
-/// Run one revision of layout under the engine's incremental policy.
+/// Run one revision of layout under the algorithm's incremental policy.
 pub fn layout_with_continuity(
-    engine: &dyn LayoutEngine,
-    graph: &LayoutGraph,
+    algorithm: &dyn LayoutAlgorithm,
+    problem: &LayoutProblem,
     options: &LayoutEngineOptions,
     request: ContinuityRequest<'_>,
 ) -> Result<ContinuityOutput, LayoutError> {
-    validate_input(graph, options)?;
-    check_capabilities(engine, graph)?;
+    validate_input(problem, options)?;
+    negotiate(algorithm, problem)?;
 
     let regenerate = match (request.previous, request.regenerate_threshold) {
         (None, _) => true,
@@ -93,23 +96,28 @@ pub fn layout_with_continuity(
             .expect("checked above")
             .decode()
             .map_err(chunk_error)?;
-        // T-097: an engine that implements the native continuity hook consumes
-        // the previous revision's geometry itself (TALA reads it as a layout
-        // chunk at the driver boundary).  Engines without the hook keep the
-        // generic surviving-geometry path from T-093.
-        let result = match engine.layout_with_previous(graph, options, &previous) {
-            Some(result) => result?,
-            None => reuse_layout(&previous, graph, options)?,
+        let result = if algorithm.incremental_policy().is_continuity() {
+            let mut state = LayoutState::for_problem(problem);
+            algorithm.layout(problem, options, &mut state, Some(&previous))?;
+            state.validate_finite().map_err(|err| {
+                LayoutError::Engine(format!(
+                    "engine '{}' produced non-finite continuity state: {err}",
+                    algorithm.id()
+                ))
+            })?;
+            state.to_result(problem)
+        } else {
+            reuse_layout(&previous, problem, options)?
         };
         result.validate_finite().map_err(|err| {
             LayoutError::Engine(format!(
                 "engine '{}' produced non-finite continuity layout: {err}",
-                engine.id()
+                algorithm.id()
             ))
         })?;
         result
     } else {
-        run_layout_pipeline(engine, graph, options, None)?
+        run_layout_pipeline(algorithm, problem, options, None, None)?
     };
     let chunk = LayoutChunk::encode(&layout).map_err(chunk_error)?;
 
@@ -142,10 +150,25 @@ fn chunk_error(err: LayoutChunkError) -> LayoutError {
     LayoutError::Engine(err.to_string())
 }
 
+fn endpoint_id(problem: &LayoutProblem, endpoint: LayoutEndpoint) -> &str {
+    match endpoint {
+        LayoutEndpoint::Node(i) => problem
+            .nodes
+            .get(i as usize)
+            .map(|n| n.id.as_str())
+            .unwrap_or(""),
+        LayoutEndpoint::Cluster(i) => problem
+            .clusters
+            .get(i as usize)
+            .map(|c| c.id.as_str())
+            .unwrap_or(""),
+    }
+}
+
 /// Reuse surviving geometry and deterministically place new elements.
 fn reuse_layout(
     previous: &LayoutResult,
-    graph: &LayoutGraph,
+    problem: &LayoutProblem,
     options: &LayoutEngineOptions,
 ) -> Result<LayoutResult, LayoutError> {
     let previous_nodes: BTreeMap<&str, &PlacedNode> = previous
@@ -166,18 +189,18 @@ fn reuse_layout(
 
     // A revision that only changes element order (or nothing at all) keeps the
     // previous layout verbatim, so its delta is empty.
-    let unchanged = graph.nodes.len() == previous.nodes.len()
-        && graph.edges.len() == previous.edges.len()
-        && graph.clusters.len() == previous.clusters.len()
-        && graph
+    let unchanged = problem.nodes.len() == previous.nodes.len()
+        && problem.edges.len() == previous.edges.len()
+        && problem.clusters.len() == previous.clusters.len()
+        && problem
             .nodes
             .iter()
             .all(|node| previous_nodes.contains_key(node.id.as_str()))
-        && graph
+        && problem
             .edges
             .iter()
             .all(|edge| previous_edges.contains_key(edge.id.as_str()))
-        && graph
+        && problem
             .clusters
             .iter()
             .all(|cluster| previous_clusters.contains_key(cluster.id.as_str()));
@@ -186,7 +209,7 @@ fn reuse_layout(
     }
 
     let mut positions: BTreeMap<&str, PlacedNode> = BTreeMap::new();
-    for node in &graph.nodes {
+    for node in &problem.nodes {
         if let Some(placed) = previous_nodes.get(node.id.as_str()) {
             positions.insert(node.id.as_str(), (*placed).clone());
         }
@@ -196,15 +219,15 @@ fn reuse_layout(
     let mut fallback_bounds = Bounds::from_nodes(positions.values());
     let mut anchor_slots: BTreeMap<String, usize> = BTreeMap::new();
     let mut orphan_slot = 0usize;
-    let mut placed_nodes = Vec::with_capacity(graph.nodes.len());
-    for node in &graph.nodes {
+    let mut placed_nodes = Vec::with_capacity(problem.nodes.len());
+    for (i, node) in problem.nodes.iter().enumerate() {
         if let Some(placed) = positions.get(node.id.as_str()) {
             placed_nodes.push(placed.clone());
             continue;
         }
         let width = positive_or(node.width, 50.0);
         let height = positive_or(node.height, 30.0);
-        let anchor = surviving_neighbor(node.id.as_str(), graph, &positions);
+        let anchor = surviving_neighbor(node.id.as_str(), problem, &positions);
         let (x, y) = match anchor {
             Some(anchor) => {
                 let slot = anchor_slots.entry(anchor.id.clone()).or_insert(0);
@@ -235,21 +258,21 @@ fn reuse_layout(
             width,
             height,
             xlabel_pos: None,
-            ports: node.ports.clone(),
+            ports: problem.node_ports(i).to_vec(),
         };
         fallback_bounds.include_node(&placed);
         positions.insert(node.id.as_str(), placed.clone());
         placed_nodes.push(placed);
     }
 
-    let mut placed_edges = Vec::with_capacity(graph.edges.len());
-    for edge in &graph.edges {
+    let mut placed_edges = Vec::with_capacity(problem.edges.len());
+    for edge in &problem.edges {
         if let Some(placed) = previous_edges.get(edge.id.as_str()) {
             placed_edges.push((*placed).clone());
             continue;
         }
-        let source = positions.get(edge.source.as_str());
-        let target = positions.get(edge.target.as_str());
+        let source = positions.get(endpoint_id(problem, edge.source));
+        let target = positions.get(endpoint_id(problem, edge.target));
         let points = match (source, target) {
             (Some(source), Some(target)) => vec![
                 Point::new(source.x, source.y),
@@ -280,24 +303,24 @@ fn reuse_layout(
         });
     }
 
-    let mut placed_clusters = Vec::with_capacity(graph.clusters.len());
-    for cluster in &graph.clusters {
+    let mut placed_clusters = Vec::with_capacity(problem.clusters.len());
+    for (ci, cluster) in problem.clusters.iter().enumerate() {
         if let Some(placed) = previous_clusters.get(cluster.id.as_str()) {
             placed_clusters.push((*placed).clone());
             continue;
         }
         let mut bounds = Bounds::default();
         let mut has_child = false;
-        for node in &graph.nodes {
-            if node.parent.as_deref() == Some(cluster.id.as_str())
+        for node in &problem.nodes {
+            if node.parent == Some(ci as u32)
                 && let Some(child) = positions.get(node.id.as_str())
             {
                 bounds.include_node(child);
                 has_child = true;
             }
         }
-        for child in graph.clusters.iter() {
-            if child.parent.as_deref() == Some(cluster.id.as_str())
+        for child in problem.clusters.iter() {
+            if child.parent == Some(ci as u32)
                 && let Some(placed) = placed_clusters
                     .iter()
                     .find(|placed: &&PlacedCluster| placed.id == child.id)
@@ -360,17 +383,19 @@ fn reuse_layout(
     })
 }
 
-fn surviving_neighbor(
+fn surviving_neighbor<'a>(
     node: &str,
-    graph: &LayoutGraph,
-    positions: &BTreeMap<&str, PlacedNode>,
+    problem: &'a LayoutProblem,
+    positions: &BTreeMap<&'a str, PlacedNode>,
 ) -> Option<PlacedNode> {
     let mut seen = BTreeSet::new();
-    for edge in &graph.edges {
-        let other = if edge.source == node {
-            edge.target.as_str()
-        } else if edge.target == node {
-            edge.source.as_str()
+    for edge in &problem.edges {
+        let source = endpoint_id(problem, edge.source);
+        let target = endpoint_id(problem, edge.target);
+        let other = if source == node {
+            target
+        } else if target == node {
+            source
         } else {
             continue;
         };
@@ -457,17 +482,18 @@ impl Bounds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout_bridge::{
-        LayoutEdge, LayoutEngineOptions, LayoutNode, LayoutPort, PlacedEdge, PlacedNode, Point,
-        SplineKind,
-    };
+    use crate::layout_bridge::LayoutEngineOptions;
     use crate::layout_engine::{Capabilities, Feature, IncrementalPolicy, run_layout_pipeline};
+    use crate::layout_problem::{
+        LayoutEndpoint, LayoutPort, LayoutState, PlacedEdge, PlacedNode, Point, ProblemCluster,
+        ProblemEdge, ProblemNode, SplineKind,
+    };
     use crate::model::{Attr, Module, Operation};
     use crate::session::Session;
 
     struct GridEngine;
 
-    impl LayoutEngine for GridEngine {
+    impl LayoutAlgorithm for GridEngine {
         fn id(&self) -> &'static str {
             "test-grid"
         }
@@ -482,10 +508,12 @@ mod tests {
 
         fn layout(
             &self,
-            graph: &LayoutGraph,
+            problem: &LayoutProblem,
             _options: &LayoutEngineOptions,
-        ) -> Result<LayoutResult, LayoutError> {
-            let nodes: Vec<PlacedNode> = graph
+            state: &mut LayoutState,
+            _previous: Option<&LayoutResult>,
+        ) -> Result<(), LayoutError> {
+            let nodes: Vec<PlacedNode> = problem
                 .nodes
                 .iter()
                 .enumerate()
@@ -496,17 +524,17 @@ mod tests {
                     width: node.width.max(10.0),
                     height: node.height.max(10.0),
                     xlabel_pos: None,
-                    ports: node.ports.clone(),
+                    ports: problem.node_ports(index).to_vec(),
                 })
                 .collect();
             let by_id: BTreeMap<&str, &PlacedNode> =
                 nodes.iter().map(|node| (node.id.as_str(), node)).collect();
-            let edges = graph
+            let edges = problem
                 .edges
                 .iter()
                 .map(|edge| {
-                    let source = by_id[edge.source.as_str()];
-                    let target = by_id[edge.target.as_str()];
+                    let source = by_id[endpoint_id(problem, edge.source)];
+                    let target = by_id[endpoint_id(problem, edge.target)];
                     PlacedEdge {
                         id: edge.id.clone(),
                         points: vec![
@@ -518,30 +546,49 @@ mod tests {
                     }
                 })
                 .collect();
-            Ok(LayoutResult {
+            let result = LayoutResult {
                 nodes,
                 edges,
                 clusters: Vec::new(),
-                graph_size: Point::new(10.0 + graph.nodes.len() as f64 * 100.0, 100.0),
-            })
+                graph_size: Point::new(10.0 + problem.nodes.len() as f64 * 100.0, 100.0),
+            };
+            *state = LayoutState::from_result(problem, &result);
+            Ok(())
         }
     }
 
-    fn node(id: &str, width: f64, height: f64) -> LayoutNode {
-        LayoutNode {
+    fn node(id: &str, width: f64, height: f64) -> ProblemNode {
+        ProblemNode {
             id: id.into(),
             width,
             height,
-            ..LayoutNode::default()
+            ..ProblemNode::default()
         }
     }
 
-    fn edge(id: &str, source: &str, target: &str) -> LayoutEdge {
-        LayoutEdge {
-            id: id.into(),
-            source: source.into(),
-            target: target.into(),
-            ..LayoutEdge::default()
+    fn graph_with(
+        nodes: Vec<(&str, f64, f64)>,
+        edges: Vec<(&str, &str, &str)>,
+    ) -> LayoutProblem {
+        let node_specs: Vec<ProblemNode> =
+            nodes.into_iter().map(|(id, w, h)| node(id, w, h)).collect();
+        let index: BTreeMap<String, u32> = node_specs
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id.clone(), i as u32))
+            .collect();
+        LayoutProblem {
+            nodes: node_specs,
+            edges: edges
+                .into_iter()
+                .map(|(id, source, target)| ProblemEdge {
+                    id: id.into(),
+                    source: LayoutEndpoint::Node(index[source]),
+                    target: LayoutEndpoint::Node(index[target]),
+                    ..ProblemEdge::default()
+                })
+                .collect(),
+            ..LayoutProblem::default()
         }
     }
 
@@ -582,16 +629,11 @@ mod tests {
         }
     }
 
-    fn added_graph() -> LayoutGraph {
-        LayoutGraph {
-            nodes: vec![
-                node("a", 30.0, 20.0),
-                node("b", 40.0, 30.0),
-                node("c", 50.0, 25.0),
-            ],
-            edges: vec![edge("ab", "a", "b"), edge("bc", "b", "c")],
-            clusters: Vec::new(),
-        }
+    fn added_graph() -> LayoutProblem {
+        graph_with(
+            vec![("a", 30.0, 20.0), ("b", 40.0, 30.0), ("c", 50.0, 25.0)],
+            vec![("ab", "a", "b"), ("bc", "b", "c")],
+        )
     }
 
     fn find_node<'a>(layout: &'a LayoutResult, id: &str) -> &'a PlacedNode {
@@ -670,7 +712,7 @@ mod tests {
         let previous = LayoutChunk::encode(&previous_layout()).unwrap();
         let graph = added_graph();
         let options = LayoutEngineOptions::default();
-        let fresh = run_layout_pipeline(&GridEngine, &graph, &options, None).unwrap();
+        let fresh = run_layout_pipeline(&GridEngine, &graph, &options, None, None).unwrap();
         let reference = LayoutChunk::encode(&fresh).unwrap();
         let output = layout_with_continuity(
             &GridEngine,
@@ -739,7 +781,7 @@ mod tests {
         let previous = LayoutChunk::encode(&previous_layout()).unwrap();
         let graph = added_graph();
         let options = LayoutEngineOptions::default();
-        let fresh = run_layout_pipeline(&GridEngine, &graph, &options, None).unwrap();
+        let fresh = run_layout_pipeline(&GridEngine, &graph, &options, None, None).unwrap();
         let reference = LayoutChunk::encode(&fresh).unwrap();
         let output = layout_with_continuity(
             &GridEngine,
@@ -806,4 +848,7 @@ mod tests {
         assert!(IncrementalPolicy::Continuity.is_continuity());
         assert!(!IncrementalPolicy::Fresh.is_continuity());
     }
+
+    #[allow(dead_code)]
+    fn unused_types(_: Option<ProblemCluster>) {}
 }

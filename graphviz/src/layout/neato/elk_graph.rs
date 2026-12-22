@@ -820,6 +820,7 @@ fn apply_fgraph_layout(
     fg: &FGraph,
     pos_by_id: &mut [Vec<f64>],
     publish: bool,
+    ctx: &mut crate::layout::LayoutCtx,
 ) {
     let mut min_x = f64::MAX;
     let mut min_y = f64::MAX;
@@ -880,7 +881,7 @@ fn apply_fgraph_layout(
             labels_centers[label.orig_edge] = Some(center);
         }
     }
-    supply_routes(g, &routes, &labels_centers);
+    supply_routes(g, &routes, &labels_centers, ctx);
 }
 
 fn execute_force(fg: &mut FGraph) {
@@ -896,6 +897,7 @@ pub(crate) fn solve_force(
     g: &Graph,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     if nlist.is_empty() {
         return Ok(());
@@ -903,7 +905,7 @@ pub(crate) fn solve_force(
     let opts = parse_force_options(g, ANCHOR_FORCE)?;
     let mut fg = build_fgraph(g, nlist, &opts, None);
     execute_force(&mut fg);
-    apply_fgraph_layout(g, nlist, &fg, pos_by_id, true);
+    apply_fgraph_layout(g, nlist, &fg, pos_by_id, true, ctx);
     Ok(())
 }
 
@@ -1118,6 +1120,7 @@ pub(crate) fn solve_stress(
     g: &Graph,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     if nlist.is_empty() {
         return Ok(());
@@ -1142,6 +1145,6 @@ pub(crate) fn solve_stress(
         }
     }
     recombine(&mut sfg, &components);
-    apply_fgraph_layout(g, nlist, &sfg, pos_by_id, true);
+    apply_fgraph_layout(g, nlist, &sfg, pos_by_id, true, ctx);
     Ok(())
 }

@@ -17,16 +17,8 @@ use crate::common::shape::POINTS_PER_INCH;
 use crate::layout::neato::router::RouterTables;
 use crate::layout::{LayoutFailure, SuppliedCluster, SuppliedRoutes};
 use graph::*;
-use std::cell::RefCell;
+use crate::layout::LayoutCtx;
 use std::collections::{HashMap, HashSet};
-
-thread_local! {
-    static PENDING_EDGE_LABELS: RefCell<Option<Vec<Option<Pt>>>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn take_pending_edge_labels() -> Option<Vec<Option<Pt>>> {
-    PENDING_EDGE_LABELS.with(|slot| slot.borrow_mut().take())
-}
 
 const EDGE_NAME_PREFIX: &str = "dagre_edge_";
 
@@ -320,8 +312,9 @@ pub(crate) fn dagre_solve(
     tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    let _ = take_pending_edge_labels();
+    let _ = ctx.take_pending_edge_labels();
     let options = parse_options(g)?;
     let mut graph = DagGraph::new(true, true, true);
     graph.graph.rankdir = Some(options.rankdir.clone());
@@ -567,10 +560,8 @@ pub(crate) fn dagre_solve(
         });
     }
 
-    PENDING_EDGE_LABELS.with(|slot| {
-        *slot.borrow_mut() = Some(edge_label_pos.clone());
-    });
-    crate::layout::supply_routes(SuppliedRoutes {
+    ctx.pending_edge_labels = Some(edge_label_pos.clone());
+    ctx.supply_routes(SuppliedRoutes {
         splines,
         edge_label_pos,
         edge_label_set,

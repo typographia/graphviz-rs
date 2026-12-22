@@ -12,8 +12,8 @@ use drawing_ir::schema_gen::{
     self, OpInterfaceId, OpKind, OpKindId, has_interface, op_interfaces, op_kind,
 };
 use drawing_ir::{
-    Attr, LayoutGraph, LayoutNode, LayoutResult, LoweringRuleRegistry, Module, Operation,
-    PlacedNode, Point, Type, render_svg_str,
+    Attr, LayoutProblem, LayoutResult, LoweringRuleRegistry, Module, Operation, PlacedNode,
+    Point, ProblemNode, Type, render_svg_str,
 };
 
 fn with_result(mut op: Operation, next: &mut u32) -> Operation {
@@ -133,14 +133,14 @@ fn svg_consumer_dispatches_generated_draw_kinds() {
 
 #[test]
 fn layout_bridge_consumer_emits_generated_kinds() {
-    let graph = LayoutGraph {
-        nodes: vec![LayoutNode {
+    let graph = LayoutProblem {
+        nodes: vec![ProblemNode {
             id: "n0".to_string(),
             width: 10.0,
             height: 12.0,
-            ..LayoutNode::default()
+            ..ProblemNode::default()
         }],
-        ..LayoutGraph::default()
+        ..LayoutProblem::default()
     };
 
     let diagram = graph.to_diagram_module().expect("emit diagram module");

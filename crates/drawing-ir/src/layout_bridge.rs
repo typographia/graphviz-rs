@@ -1,25 +1,32 @@
-//! Zero-dependency bridge between the shared layout-core v1 interface and the
-//! Drawing IR `diagram.*` / `layout.*` dialects.
+//! Bridge between the canonical layout problem/result types and the Drawing
+//! IR `diagram.*` / `layout.*` dialects.
 //!
 //! Units and conventions:
 //! - All geometry is in logical points (`pt`: 1 unit = 1/72 inch), origin at
 //!   the top-left corner of the page, `+x` right, `+y` down.
-//! - `PlacedNode.x` / `PlacedNode.y` are **center** coordinates (layout-core
-//!   v1 / dagre convention).  The Drawing IR adapter converts them to/from the
-//!   top-left `layout.node` `x`/`y` attributes by subtracting/adding half the
-//!   node size.  `PlacedCluster` boxes and `LayoutResult::graph_size` are
-//!   stored as top-left origin + width/height, matching Drawing IR `box` and
-//!   `size` structs.
-//! - Graphviz / IR v2 additive fields are carried alongside the layout-core
-//!   fields: node ports, edge source/target ports and routing kind, edge
-//!   spline points plus all label anchor positions, and cluster boxes/labels.
-//!   Where Drawing IR has no first-class attribute, the bridge uses the open
-//!   `metadata` struct with documented `ir_*` keys.
+//! - `PlacedNode.x` / `PlacedNode.y` are **center** coordinates.  The Drawing
+//!   IR bridge converts them to/from the top-left `layout.node` `x`/`y`
+//!   attributes by subtracting/adding half the node size.  `PlacedCluster`
+//!   boxes and `LayoutResult::graph_size` are stored as top-left origin +
+//!   width/height, matching Drawing IR `box` and `size` structs.
+//! - Graphviz / IR v2 additive fields are carried alongside the core fields:
+//!   node ports, edge source/target ports and routing kind, edge spline points
+//!   plus all label anchor positions, and cluster boxes/labels.  Where Drawing
+//!   IR has no first-class attribute, the bridge uses the open `metadata`
+//!   struct with documented `ir_*` keys.
+//!
+//! The concrete layout types live in [`crate::layout_problem`]; this module
+//! only holds the IR translation helpers, engine options and error vocabulary.
 
+use crate::layout_problem::{
+    ConstraintTarget, ConstraintValue, CsrRange, LayoutConstraint, LayoutEndpoint, LayoutLabel,
+    LayoutPort, LayoutProblem, LayoutResult, LayoutSize, PlacedCluster, PlacedEdge, PlacedNode,
+    Point, ProblemCluster, ProblemEdge, ProblemNode, SplineKind,
+};
 use crate::model::{Attr, Module, Operation, Type, ValueId};
 use crate::schema_gen::{OpInterfaceId, OpKind, has_interface, op_kind};
 use crate::verify::verify_at_boundary;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// Human-readable unit/convention note for consumers and docs.
@@ -105,23 +112,6 @@ impl fmt::Display for LayoutBridgeError {
 }
 
 impl std::error::Error for LayoutBridgeError {}
-
-/// 2D point in logical points.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub struct Point {
-    pub x: f64,
-    pub y: f64,
-}
-
-impl Point {
-    pub fn new(x: f64, y: f64) -> Self {
-        Point { x, y }
-    }
-
-    pub fn is_finite(&self) -> bool {
-        self.x.is_finite() && self.y.is_finite()
-    }
-}
 
 /// Direction (common denominator of dagre/dot layout options).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -295,149 +285,6 @@ impl LayoutEngineOptions {
         out.validate_finite()?;
         Ok(out)
     }
-}
-
-/// Port declaration on a node (Graphviz/IR v2 additive).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LayoutPort {
-    pub name: String,
-    pub compass: Option<String>,
-}
-
-/// Node input (demand size, optional container parent/label/ports).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LayoutNode {
-    pub id: String,
-    pub parent: Option<String>,
-    pub width: f64,
-    pub height: f64,
-    pub label: Option<String>,
-    pub ports: Vec<LayoutPort>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LayoutEdgeLabel {
-    pub text: String,
-    pub width: f64,
-    pub height: f64,
-}
-
-/// Edge routing vocabulary (matches Drawing IR `spline_kind`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SplineKind {
-    Line,
-    Polyline,
-    Curved,
-    Ortho,
-    Spline,
-}
-
-impl SplineKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            SplineKind::Line => "line",
-            SplineKind::Polyline => "polyline",
-            SplineKind::Curved => "curved",
-            SplineKind::Ortho => "ortho",
-            SplineKind::Spline => "spline",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<SplineKind> {
-        match s.trim() {
-            "line" => Some(SplineKind::Line),
-            "polyline" => Some(SplineKind::Polyline),
-            "curved" => Some(SplineKind::Curved),
-            "ortho" => Some(SplineKind::Ortho),
-            "spline" => Some(SplineKind::Spline),
-            _ => None,
-        }
-    }
-}
-
-/// Edge input.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LayoutEdge {
-    pub id: String,
-    pub source: String,
-    pub target: String,
-    pub name: Option<String>,
-    pub label: Option<LayoutEdgeLabel>,
-    pub source_port: Option<String>,
-    pub target_port: Option<String>,
-    pub routing_kind: Option<SplineKind>,
-}
-
-/// Container cluster input (flattened parent reference like nodes).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LayoutCluster {
-    pub id: String,
-    pub parent: Option<String>,
-    pub label: Option<String>,
-}
-
-/// Layout input graph.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LayoutGraph {
-    pub nodes: Vec<LayoutNode>,
-    pub edges: Vec<LayoutEdge>,
-    pub clusters: Vec<LayoutCluster>,
-}
-
-/// Size in logical points.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub struct LayoutSize {
-    pub width: f64,
-    pub height: f64,
-}
-
-/// Placed node: `x`/`y` are center coordinates in logical points.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PlacedNode {
-    pub id: String,
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-    pub xlabel_pos: Option<Point>,
-    pub ports: Vec<LayoutPort>,
-}
-
-/// Placed edge: polyline points (including endpoints) and label anchors.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PlacedEdge {
-    pub id: String,
-    pub points: Vec<Point>,
-    pub label_pos: Option<Point>,
-    pub head_label_pos: Option<Point>,
-    pub tail_label_pos: Option<Point>,
-    pub xlabel_pos: Option<Point>,
-    pub routing_kind: Option<SplineKind>,
-    pub source_port: Option<String>,
-    pub target_port: Option<String>,
-}
-
-/// Placed cluster: box uses top-left origin + width/height.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PlacedCluster {
-    pub id: String,
-    pub path: Option<String>,
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-    pub label_pos: Option<Point>,
-    pub label_size: Option<LayoutSize>,
-}
-
-/// Layout result (value output; post-pass surface).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LayoutResult {
-    pub nodes: Vec<PlacedNode>,
-    pub edges: Vec<PlacedEdge>,
-    pub clusters: Vec<PlacedCluster>,
-    /// Canvas width/height in logical points.
-    pub graph_size: Point,
 }
 
 fn attr_dict(entries: Vec<(String, Attr)>) -> Attr {
@@ -789,105 +636,19 @@ fn verify_generated(module: &Module) -> Result<(), LayoutBridgeError> {
     })
 }
 
-impl LayoutGraph {
-    /// Check only finite geometry (sizes and edge-label dimensions).
-    pub fn validate_finite(&self) -> Result<(), LayoutBridgeError> {
-        for node in &self.nodes {
-            if !node.width.is_finite() || !node.height.is_finite() {
-                return Err(LayoutBridgeError::NonFinite {
-                    context: format!("node '{}' size", node.id),
-                });
-            }
-            for port in &node.ports {
-                if port.name.is_empty() {
-                    return Err(LayoutBridgeError::InvalidGraph {
-                        message: format!("node '{}' has a port with an empty name", node.id),
-                    });
-                }
-            }
-        }
-        for edge in &self.edges {
-            if let Some(label) = &edge.label
-                && (!label.width.is_finite() || !label.height.is_finite())
-            {
-                return Err(LayoutBridgeError::NonFinite {
-                    context: format!("edge '{}' label size", edge.id),
-                });
-            }
-        }
-        Ok(())
-    }
-
-    /// Check finite values, unique ids, valid endpoints and parent references.
-    pub fn validate(&self) -> Result<(), LayoutBridgeError> {
-        self.validate_finite()?;
-        let mut node_ids = BTreeSet::new();
-        for node in &self.nodes {
-            if !node_ids.insert(node.id.as_str()) {
-                return Err(LayoutBridgeError::DuplicateNode {
-                    id: node.id.clone(),
-                });
-            }
-        }
-        let mut cluster_ids = BTreeSet::new();
-        for cluster in &self.clusters {
-            if !cluster_ids.insert(cluster.id.as_str()) {
-                return Err(LayoutBridgeError::DuplicateCluster {
-                    id: cluster.id.clone(),
-                });
-            }
-        }
-        let mut edge_ids = BTreeSet::new();
-        for edge in &self.edges {
-            if !edge_ids.insert(edge.id.as_str()) {
-                return Err(LayoutBridgeError::DuplicateEdge {
-                    id: edge.id.clone(),
-                });
-            }
-            for endpoint in [&edge.source, &edge.target] {
-                if !node_ids.contains(endpoint.as_str()) && !cluster_ids.contains(endpoint.as_str())
-                {
-                    return Err(LayoutBridgeError::DanglingEndpoint {
-                        edge: edge.id.clone(),
-                        endpoint: endpoint.clone(),
-                    });
-                }
-            }
-        }
-        for node in &self.nodes {
-            if let Some(parent) = &node.parent
-                && !node_ids.contains(parent.as_str())
-                && !cluster_ids.contains(parent.as_str())
-            {
-                return Err(LayoutBridgeError::DanglingParent {
-                    node: node.id.clone(),
-                    parent: parent.clone(),
-                });
-            }
-        }
-        for cluster in &self.clusters {
-            if let Some(parent) = &cluster.parent
-                && !node_ids.contains(parent.as_str())
-                && !cluster_ids.contains(parent.as_str())
-            {
-                return Err(LayoutBridgeError::DanglingParent {
-                    node: cluster.id.clone(),
-                    parent: parent.clone(),
-                });
-            }
-        }
-        Ok(())
-    }
-
-    /// Build a bridge graph from a Drawing IR module containing `diagram.*`
-    /// operations.
-    pub fn from_diagram_module(module: &Module) -> Result<LayoutGraph, LayoutBridgeError> {
+impl LayoutProblem {
+    /// Build a layout problem directly from a Drawing IR module containing
+    /// `diagram.*` operations.
+    pub fn from_diagram_module(module: &Module) -> Result<LayoutProblem, LayoutBridgeError> {
         let mut ops = Vec::new();
         collect_ops(&module.ops, &mut ops);
 
         let mut value_ids: BTreeMap<ValueId, String> = BTreeMap::new();
         let mut nodes = Vec::new();
         let mut clusters = Vec::new();
+        let mut ports = Vec::new();
+        let mut raw_node_parents: Vec<Option<String>> = Vec::new();
+        let mut raw_cluster_parents: Vec<Option<String>> = Vec::new();
 
         for op in &ops {
             if !has_interface(&op.name, OpInterfaceId::ElementOp) {
@@ -903,80 +664,81 @@ impl LayoutGraph {
                     let label = optional_str(op, "label")?.or_else(|| {
                         crate::semantics::dot_node_attribute(op, "label").map(str::to_string)
                     });
-                    let (width, height) = if let Some(map) = dict_field(op, "size")? {
-                        parse_size_map(op, "size", map)?
-                    } else if let Some(map) = dict_field(op, "geometry")? {
-                        let width = match map.get("width") {
-                            Some(Attr::Float(v)) if v.is_finite() => *v,
-                            Some(Attr::Float(_)) => {
-                                return Err(LayoutBridgeError::NonFinite {
-                                    context: format!("diagram.node '{id}' geometry.width"),
-                                });
-                            }
-                            Some(_) => {
-                                return Err(LayoutBridgeError::InvalidAttribute {
-                                    op: op.name.clone(),
-                                    attr: "geometry.width".to_string(),
-                                    message: "expected f64".to_string(),
-                                });
-                            }
-                            None => 0.0,
-                        };
-                        let height = match map.get("height") {
-                            Some(Attr::Float(v)) if v.is_finite() => *v,
-                            Some(Attr::Float(_)) => {
-                                return Err(LayoutBridgeError::NonFinite {
-                                    context: format!("diagram.node '{id}' geometry.height"),
-                                });
-                            }
-                            Some(_) => {
-                                return Err(LayoutBridgeError::InvalidAttribute {
-                                    op: op.name.clone(),
-                                    attr: "geometry.height".to_string(),
-                                    message: "expected f64".to_string(),
-                                });
-                            }
-                            None => 0.0,
-                        };
-                        (width, height)
-                    } else if let (Some(width), Some(height)) = (
-                        crate::semantics::dot_node_attribute(op, "width")
-                            .and_then(|v| v.trim().parse::<f64>().ok())
-                            .filter(|v| v.is_finite()),
-                        crate::semantics::dot_node_attribute(op, "height")
-                            .and_then(|v| v.trim().parse::<f64>().ok())
-                            .filter(|v| v.is_finite()),
-                    ) {
-                        (width, height)
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    let ports = parse_ports(op)?;
-                    nodes.push(LayoutNode {
+                    let (width, height) = node_size_from_op(op, &id)?;
+                    let parsed_ports = parse_ports(op)?;
+                    let start = ports.len();
+                    ports.extend(parsed_ports.iter().cloned());
+                    nodes.push(ProblemNode {
                         id,
-                        parent,
+                        parent: None,
+                        parent_node: None,
                         width,
                         height,
-                        label,
-                        ports,
+                        label: label.map(LayoutLabel::text),
+                        ports: CsrRange::new(start, parsed_ports.len()),
                     });
+                    raw_node_parents.push(parent);
                 }
                 Some(OpKind::DiagramCluster) => {
                     let id = required_str(op, "id")?;
                     if let Some((value, _)) = op.results.first() {
                         value_ids.insert(*value, id.clone());
                     }
-                    clusters.push(LayoutCluster {
+                    let parent = optional_str(op, "parent_id")?;
+                    clusters.push(ProblemCluster {
                         id,
-                        parent: optional_str(op, "parent_id")?,
-                        label: optional_str(op, "label")?,
+                        parent: None,
+                        label: optional_str(op, "label")?.map(LayoutLabel::text),
                     });
+                    raw_cluster_parents.push(parent);
                 }
                 _ => {}
             }
         }
 
+        let node_index: BTreeMap<String, u32> = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, node)| (node.id.clone(), i as u32))
+            .collect();
+        let cluster_index: BTreeMap<String, u32> = clusters
+            .iter()
+            .enumerate()
+            .map(|(i, cluster)| (cluster.id.clone(), i as u32))
+            .collect();
+        for (i, parent) in raw_node_parents.into_iter().enumerate() {
+            let Some(parent) = parent else { continue };
+            if let Some(&ci) = cluster_index.get(parent.as_str()) {
+                nodes[i].parent = Some(ci);
+            } else if let Some(&ni) = node_index.get(parent.as_str()) {
+                nodes[i].parent_node = Some(ni);
+            } else {
+                return Err(LayoutBridgeError::DanglingParent {
+                    node: nodes[i].id.clone(),
+                    parent,
+                });
+            }
+        }
+        for (i, parent) in raw_cluster_parents.into_iter().enumerate() {
+            let Some(parent) = parent else { continue };
+            if let Some(&ci) = cluster_index.get(parent.as_str()) {
+                clusters[i].parent = Some(ci);
+            } else {
+                return Err(LayoutBridgeError::DanglingParent {
+                    node: clusters[i].id.clone(),
+                    parent,
+                });
+            }
+        }
+        let node_ref_index: BTreeMap<&str, u32> =
+            node_index.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        let cluster_ref_index: BTreeMap<&str, u32> = cluster_index
+            .iter()
+            .map(|(k, v)| (k.as_str(), *v))
+            .collect();
+
         let mut edges = Vec::new();
+        let mut constraints = Vec::new();
         for op in &ops {
             if !has_interface(&op.name, OpInterfaceId::ElementOp)
                 || !matches!(op_kind(&op.name), Some(OpKind::DiagramEdge))
@@ -984,24 +746,20 @@ impl LayoutGraph {
                 continue;
             }
             let id = required_str(op, "id")?;
-            let source = op
-                .operands
-                .first()
-                .and_then(|value| value_ids.get(value))
-                .cloned()
-                .ok_or_else(|| LayoutBridgeError::MissingAttribute {
-                    op: op.name.clone(),
-                    attr: "tail".to_string(),
-                })?;
-            let target = op
-                .operands
-                .get(1)
-                .and_then(|value| value_ids.get(value))
-                .cloned()
-                .ok_or_else(|| LayoutBridgeError::MissingAttribute {
-                    op: op.name.clone(),
-                    attr: "head".to_string(),
-                })?;
+            let source = endpoint_from_operand(
+                op.operands.first().copied(),
+                &value_ids,
+                &node_ref_index,
+                &cluster_ref_index,
+                &id,
+            )?;
+            let target = endpoint_from_operand(
+                op.operands.get(1).copied(),
+                &value_ids,
+                &node_ref_index,
+                &cluster_ref_index,
+                &id,
+            )?;
             let name = optional_str(op, "name")?;
             let source_port = optional_str(op, "source_port")?;
             let target_port = optional_str(op, "target_port")?;
@@ -1018,7 +776,7 @@ impl LayoutGraph {
                             _ => None,
                         })
                         .unwrap_or((0.0, 0.0));
-                    Some(LayoutEdgeLabel {
+                    Some(LayoutLabel {
                         text,
                         width,
                         height,
@@ -1032,7 +790,11 @@ impl LayoutGraph {
                     Attr::Str(s) => SplineKind::parse(s),
                     _ => None,
                 });
-            edges.push(LayoutEdge {
+            let edge_idx = edges.len() as u32;
+            if let Some(map) = dict_field(op, "constraints")? {
+                parse_constraints(op, map, ConstraintTarget::Edge(edge_idx), &mut constraints)?;
+            }
+            edges.push(ProblemEdge {
                 id,
                 source,
                 target,
@@ -1044,13 +806,17 @@ impl LayoutGraph {
             });
         }
 
-        let graph = LayoutGraph {
+        let mut problem = LayoutProblem {
             nodes,
             edges,
             clusters,
+            ports,
+            constraints,
+            ..LayoutProblem::default()
         };
-        graph.validate()?;
-        Ok(graph)
+        problem.validate()?;
+        problem.rebuild_indexes();
+        Ok(problem)
     }
 
     /// Emit a verified Drawing IR module of `diagram.*` operations.
@@ -1080,60 +846,98 @@ impl LayoutGraph {
                 .with_result(page_ssa, Type::new(OpKind::DiagramPage.name())),
         );
 
-        let mut node_values: BTreeMap<String, ValueId> = BTreeMap::new();
-        let mut cluster_values: BTreeMap<String, ValueId> = BTreeMap::new();
+        let mut cluster_values: Vec<ValueId> = Vec::with_capacity(self.clusters.len());
         for cluster in &self.clusters {
             let ssa = alloc();
-            cluster_values.insert(cluster.id.clone(), ssa);
+            cluster_values.push(ssa);
             let mut op = Operation::new(OpKind::DiagramCluster.name())
                 .with_attr("page_id", Attr::str("page"))
                 .with_attr("id", Attr::str(cluster.id.clone()));
-            if let Some(parent) = &cluster.parent {
-                op = op.with_attr("parent_id", Attr::str(parent.clone()));
+            if let Some(parent) = cluster.parent {
+                let parent_id = self
+                    .clusters
+                    .get(parent as usize)
+                    .map(|c| c.id.clone())
+                    .ok_or_else(|| LayoutBridgeError::DanglingParent {
+                        node: cluster.id.clone(),
+                        parent: format!("cluster#{parent}"),
+                    })?;
+                op = op.with_attr("parent_id", Attr::str(parent_id));
             }
             if let Some(label) = &cluster.label {
-                op = op.with_attr("label", Attr::str(label.clone()));
+                op = op.with_attr("label", Attr::str(label.text.clone()));
             }
             ops.push(op.with_result(ssa, Type::new(OpKind::DiagramCluster.name())));
         }
-        for node in &self.nodes {
+        let mut node_values: Vec<ValueId> = Vec::with_capacity(self.nodes.len());
+        for (i, node) in self.nodes.iter().enumerate() {
             let ssa = alloc();
-            node_values.insert(node.id.clone(), ssa);
+            node_values.push(ssa);
             let mut op = Operation::new(OpKind::DiagramNode.name())
                 .with_attr("page_id", Attr::str("page"))
                 .with_attr("id", Attr::str(node.id.clone()))
                 .with_attr("size", size_to_attr(node.width, node.height));
-            if let Some(parent) = &node.parent {
-                op = op.with_attr("parent_id", Attr::str(parent.clone()));
+            if let Some(parent) = node.parent {
+                let parent_id = self
+                    .clusters
+                    .get(parent as usize)
+                    .map(|c| c.id.clone())
+                    .ok_or_else(|| LayoutBridgeError::DanglingParent {
+                        node: node.id.clone(),
+                        parent: format!("cluster#{parent}"),
+                    })?;
+                op = op.with_attr("parent_id", Attr::str(parent_id));
+            } else if let Some(parent) = node.parent_node {
+                let parent_id = self
+                    .nodes
+                    .get(parent as usize)
+                    .map(|n| n.id.clone())
+                    .ok_or_else(|| LayoutBridgeError::DanglingParent {
+                        node: node.id.clone(),
+                        parent: format!("node#{parent}"),
+                    })?;
+                op = op.with_attr("parent_id", Attr::str(parent_id));
             }
             if let Some(label) = &node.label {
-                op = op.with_attr("label", Attr::str(label.clone()));
+                op = op.with_attr("label", Attr::str(label.text.clone()));
             }
-            if let Some(first) = node.ports.first() {
+            let ports = self.node_ports(i);
+            if let Some(first) = ports.first() {
                 op = op.with_attr("ports", port_to_attr(first));
             }
-            if let Some(metadata) = ports_to_metadata(&node.ports) {
+            if let Some(metadata) = ports_to_metadata(ports) {
                 op = op.with_attr("metadata", metadata);
             }
             ops.push(op.with_result(ssa, Type::new(OpKind::DiagramNode.name())));
         }
-        for edge in &self.edges {
+        for (edge_index, edge) in self.edges.iter().enumerate() {
             let ssa = alloc();
-            let endpoint =
-                |id: &str, attr: &str| -> Result<(ValueId, &'static str), LayoutBridgeError> {
-                    if let Some(value) = node_values.get(id) {
-                        return Ok((*value, OpKind::DiagramNode.name()));
+            let endpoint = |endpoint: LayoutEndpoint,
+                            attr: &str|
+             -> Result<(ValueId, &'static str), LayoutBridgeError> {
+                match endpoint {
+                    LayoutEndpoint::Node(i) => {
+                        let value = node_values.get(i as usize).copied().ok_or_else(|| {
+                            LayoutBridgeError::DanglingEndpoint {
+                                edge: edge.id.clone(),
+                                endpoint: format!("{attr}:node#{i}"),
+                            }
+                        })?;
+                        Ok((value, OpKind::DiagramNode.name()))
                     }
-                    if let Some(value) = cluster_values.get(id) {
-                        return Ok((*value, OpKind::DiagramCluster.name()));
+                    LayoutEndpoint::Cluster(i) => {
+                        let value = cluster_values.get(i as usize).copied().ok_or_else(|| {
+                            LayoutBridgeError::DanglingEndpoint {
+                                edge: edge.id.clone(),
+                                endpoint: format!("{attr}:cluster#{i}"),
+                            }
+                        })?;
+                        Ok((value, OpKind::DiagramCluster.name()))
                     }
-                    Err(LayoutBridgeError::DanglingEndpoint {
-                        edge: edge.id.clone(),
-                        endpoint: format!("{attr}:{id}"),
-                    })
-                };
-            let (tail, tail_ty) = endpoint(&edge.source, "source")?;
-            let (head, head_ty) = endpoint(&edge.target, "target")?;
+                }
+            };
+            let (tail, tail_ty) = endpoint(edge.source, "source")?;
+            let (head, head_ty) = endpoint(edge.target, "target")?;
             let mut op = Operation::new(OpKind::DiagramEdge.name())
                 .with_attr("page_id", Attr::str("page"))
                 .with_attr("id", Attr::str(edge.id.clone()))
@@ -1167,6 +971,19 @@ impl LayoutGraph {
                     )]),
                 );
             }
+            let mut constraint_map = BTreeMap::new();
+            for constraint in self.edge_constraints(edge_index) {
+                let value = match &constraint.value {
+                    ConstraintValue::Str(v) => Attr::str(v.clone()),
+                    ConstraintValue::Int(v) => Attr::int(*v),
+                    ConstraintValue::Float(v) => Attr::float(*v),
+                    ConstraintValue::Point(x, y) => point_to_attr(Point::new(*x, *y)),
+                };
+                constraint_map.insert(constraint.name.clone(), value);
+            }
+            if !constraint_map.is_empty() {
+                op = op.with_attr("constraints", Attr::Dict(constraint_map));
+            }
             ops.push(op.with_result(ssa, Type::new(OpKind::DiagramEdge.name())));
         }
 
@@ -1176,113 +993,118 @@ impl LayoutGraph {
     }
 }
 
+fn node_size_from_op(op: &Operation, id: &str) -> Result<(f64, f64), LayoutBridgeError> {
+    if let Some(map) = dict_field(op, "size")? {
+        return parse_size_map(op, "size", map);
+    }
+    if let Some(map) = dict_field(op, "geometry")? {
+        let width = match map.get("width") {
+            Some(Attr::Float(v)) if v.is_finite() => *v,
+            Some(Attr::Float(_)) => {
+                return Err(LayoutBridgeError::NonFinite {
+                    context: format!("diagram.node '{id}' geometry.width"),
+                });
+            }
+            Some(_) => {
+                return Err(LayoutBridgeError::InvalidAttribute {
+                    op: op.name.clone(),
+                    attr: "geometry.width".to_string(),
+                    message: "expected f64".to_string(),
+                });
+            }
+            None => 0.0,
+        };
+        let height = match map.get("height") {
+            Some(Attr::Float(v)) if v.is_finite() => *v,
+            Some(Attr::Float(_)) => {
+                return Err(LayoutBridgeError::NonFinite {
+                    context: format!("diagram.node '{id}' geometry.height"),
+                });
+            }
+            Some(_) => {
+                return Err(LayoutBridgeError::InvalidAttribute {
+                    op: op.name.clone(),
+                    attr: "geometry.height".to_string(),
+                    message: "expected f64".to_string(),
+                });
+            }
+            None => 0.0,
+        };
+        return Ok((width, height));
+    }
+    if let (Some(width), Some(height)) = (
+        crate::semantics::dot_node_attribute(op, "width")
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite()),
+        crate::semantics::dot_node_attribute(op, "height")
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite()),
+    ) {
+        return Ok((width, height));
+    }
+    Ok((0.0, 0.0))
+}
+
+fn endpoint_from_operand(
+    operand: Option<ValueId>,
+    value_ids: &BTreeMap<ValueId, String>,
+    node_index: &BTreeMap<&str, u32>,
+    cluster_index: &BTreeMap<&str, u32>,
+    edge: &str,
+) -> Result<LayoutEndpoint, LayoutBridgeError> {
+    let endpoint = operand
+        .and_then(|value| value_ids.get(&value))
+        .cloned()
+        .ok_or_else(|| LayoutBridgeError::MissingAttribute {
+            op: "diagram.edge".to_string(),
+            attr: "tail".to_string(),
+        })?;
+    if let Some(&i) = node_index.get(endpoint.as_str()) {
+        return Ok(LayoutEndpoint::Node(i));
+    }
+    if let Some(&i) = cluster_index.get(endpoint.as_str()) {
+        return Ok(LayoutEndpoint::Cluster(i));
+    }
+    Err(LayoutBridgeError::DanglingEndpoint {
+        edge: edge.to_string(),
+        endpoint,
+    })
+}
+
+fn parse_constraints(
+    op: &Operation,
+    map: &BTreeMap<String, Attr>,
+    target: ConstraintTarget,
+    out: &mut Vec<LayoutConstraint>,
+) -> Result<(), LayoutBridgeError> {
+    for (key, attr) in map {
+        let value = match attr {
+            Attr::Str(s) => ConstraintValue::Str(s.clone()),
+            Attr::Int(v) => ConstraintValue::Int(*v),
+            Attr::Float(v) if v.is_finite() => ConstraintValue::Float(*v),
+            Attr::Float(_) => {
+                return Err(LayoutBridgeError::NonFinite {
+                    context: format!("{} constraints.{key}", op.id_label()),
+                });
+            }
+            _ => {
+                return Err(LayoutBridgeError::InvalidAttribute {
+                    op: op.name.clone(),
+                    attr: format!("constraints.{key}"),
+                    message: "expected str/i64/f64".to_string(),
+                });
+            }
+        };
+        out.push(LayoutConstraint {
+            target,
+            name: key.clone(),
+            value,
+        });
+    }
+    Ok(())
+}
+
 impl LayoutResult {
-    /// Success requires every output coordinate/dimension to be finite.
-    pub fn validate_finite(&self) -> Result<(), LayoutBridgeError> {
-        if !self.graph_size.is_finite() {
-            return Err(LayoutBridgeError::NonFinite {
-                context: "graph_size".to_string(),
-            });
-        }
-        for node in &self.nodes {
-            if !node.x.is_finite()
-                || !node.y.is_finite()
-                || !node.width.is_finite()
-                || !node.height.is_finite()
-            {
-                return Err(LayoutBridgeError::NonFinite {
-                    context: format!("placed node '{}'", node.id),
-                });
-            }
-            if let Some(point) = node.xlabel_pos
-                && !point.is_finite()
-            {
-                return Err(LayoutBridgeError::NonFinite {
-                    context: format!("placed node '{}' xlabel_pos", node.id),
-                });
-            }
-        }
-        for edge in &self.edges {
-            for (i, point) in edge.points.iter().enumerate() {
-                if !point.is_finite() {
-                    return Err(LayoutBridgeError::NonFinite {
-                        context: format!("placed edge '{}' point[{i}]", edge.id),
-                    });
-                }
-            }
-            for (name, point) in [
-                ("label_pos", edge.label_pos),
-                ("head_label_pos", edge.head_label_pos),
-                ("tail_label_pos", edge.tail_label_pos),
-                ("xlabel_pos", edge.xlabel_pos),
-            ] {
-                if let Some(point) = point
-                    && !point.is_finite()
-                {
-                    return Err(LayoutBridgeError::NonFinite {
-                        context: format!("placed edge '{}' {name}", edge.id),
-                    });
-                }
-            }
-        }
-        for cluster in &self.clusters {
-            if !cluster.x.is_finite()
-                || !cluster.y.is_finite()
-                || !cluster.width.is_finite()
-                || !cluster.height.is_finite()
-            {
-                return Err(LayoutBridgeError::NonFinite {
-                    context: format!("placed cluster '{}'", cluster.id),
-                });
-            }
-            if let Some(point) = cluster.label_pos
-                && !point.is_finite()
-            {
-                return Err(LayoutBridgeError::NonFinite {
-                    context: format!("placed cluster '{}' label_pos", cluster.id),
-                });
-            }
-            if let Some(size) = cluster.label_size
-                && (!size.width.is_finite() || !size.height.is_finite())
-            {
-                return Err(LayoutBridgeError::NonFinite {
-                    context: format!("placed cluster '{}' label_size", cluster.id),
-                });
-            }
-        }
-        Ok(())
-    }
-
-    /// Check finite geometry and unique ids.
-    pub fn validate(&self) -> Result<(), LayoutBridgeError> {
-        self.validate_finite()?;
-        let mut nodes = BTreeSet::new();
-        for node in &self.nodes {
-            if !nodes.insert(node.id.as_str()) {
-                return Err(LayoutBridgeError::DuplicateNode {
-                    id: node.id.clone(),
-                });
-            }
-        }
-        let mut edges = BTreeSet::new();
-        for edge in &self.edges {
-            if !edges.insert(edge.id.as_str()) {
-                return Err(LayoutBridgeError::DuplicateEdge {
-                    id: edge.id.clone(),
-                });
-            }
-        }
-        let mut clusters = BTreeSet::new();
-        for cluster in &self.clusters {
-            if !clusters.insert(cluster.id.as_str()) {
-                return Err(LayoutBridgeError::DuplicateCluster {
-                    id: cluster.id.clone(),
-                });
-            }
-        }
-        Ok(())
-    }
-
     /// Build a layout result from a Drawing IR module containing `layout.*`
     /// operations.  `layout.node` top-left `x`/`y` are converted to center
     /// coordinates for `PlacedNode`.

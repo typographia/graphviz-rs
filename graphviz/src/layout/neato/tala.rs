@@ -4718,6 +4718,7 @@ fn tala_sequence_solve(
     tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let n_nodes = g.iter_nodes().count();
     let mut original_roles: Vec<Option<String>> = vec![None; n_nodes];
@@ -4792,7 +4793,7 @@ fn tala_sequence_solve(
             g.edges[ei].attrs.set("sequence-activation", "true");
         }
     }
-    crate::layout::neato::sequence::sequence_solve(g, tables, nlist, pos_by_id)?;
+    crate::layout::neato::sequence::sequence_solve(g, tables, nlist, pos_by_id, ctx)?;
     for &id in nlist {
         let seq_role = g
             .node_attr(id, "sequence-role-resolved")
@@ -4836,13 +4837,14 @@ pub(crate) fn tala_solve(
     tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     if tala_is_sequence(g, nlist) {
-        return tala_sequence_solve(g, tables, nlist, pos_by_id);
+        return tala_sequence_solve(g, tables, nlist, pos_by_id, ctx);
     }
     let options = TalaOptions::parse(g);
     let mut export: Option<ExportPrev> = None;
-    tala_solve_impl(g, tables, nlist, pos_by_id, options, &mut export)?;
+    tala_solve_impl(g, tables, nlist, pos_by_id, options, &mut export, ctx)?;
     if options.export_previous {
         if let Some(exp) = export.as_ref() {
             apply_export_previous(g, exp);
@@ -4991,6 +4993,7 @@ fn tala_solve_impl(
     pos_by_id: &mut [Vec<f64>],
     options: TalaOptions,
     export: &mut Option<ExportPrev>,
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let seeds = parse_seeds(g.attr(&[], AttrCat::Graph, "tala-seeds"))?;
     let n_nodes = nlist.len();
@@ -5139,6 +5142,7 @@ fn tala_solve_impl(
             options,
             hints_opt,
             export,
+            ctx,
         );
     }
     if n_nodes == 0 {
@@ -5311,7 +5315,7 @@ fn tala_solve_impl(
         }
     }
     let (attr_node_channels, attr_edge_channels) = crate::layout::attr_visual_channels(g);
-    crate::layout::supply_routes(SuppliedRoutes {
+    ctx.supply_routes(SuppliedRoutes {
         splines,
         edge_label_pos,
         edge_label_set,
@@ -15234,6 +15238,7 @@ fn tala_solve_clustered(
     options: TalaOptions,
     hints: Option<&NestedHints>,
     export: &mut Option<ExportPrev>,
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     struct ClusteredResult {
         node_boxes: Vec<Rect>,
@@ -15479,7 +15484,7 @@ fn tala_solve_clustered(
         .map(|c| label_channel_for_graph(g, &c.path))
         .collect();
     let (attr_node_channels, attr_edge_channels) = crate::layout::attr_visual_channels(g);
-    crate::layout::supply_routes(SuppliedRoutes {
+    ctx.supply_routes(SuppliedRoutes {
         splines,
         edge_label_pos,
         edge_label_set,

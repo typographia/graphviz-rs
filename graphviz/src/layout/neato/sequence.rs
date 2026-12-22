@@ -447,6 +447,7 @@ pub(crate) fn sequence_solve(
     tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     if nlist.is_empty() {
         return Ok(());
@@ -1369,7 +1370,7 @@ pub(crate) fn sequence_solve(
     } else {
         Some(supplied_clusters)
     };
-    crate::layout::supply_routes(SuppliedRoutes {
+    ctx.supply_routes(SuppliedRoutes {
         splines,
         edge_label_pos: label_pos,
         edge_label_set: label_set,

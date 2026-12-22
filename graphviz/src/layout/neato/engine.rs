@@ -319,10 +319,10 @@ pub(crate) fn dagre_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Lay
     let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_DAGRE), Some("true"), true);
     streams.store();
     if let Err(err) = r {
-        let _ = crate::layout::dagre::take_pending_edge_labels();
+        let _ = ctx.take_pending_edge_labels();
         return Err(err);
     }
-    if let Some(pending) = crate::layout::dagre::take_pending_edge_labels() {
+    if let Some(pending) = ctx.take_pending_edge_labels() {
         for (ei, pos) in pending.into_iter().enumerate() {
             let Some(pos) = pos else { continue };
             if ei >= g.layout.edge_label_pos.len() {
@@ -558,7 +558,7 @@ fn neato_layout_inner(
             Some(v) => crate::common::map_bool(v),
             None => false,
         };
-    let psi = state::get_inputscale(g);
+    let psi = state::get_inputscale(g, ctx.psinputscale);
     let (ndim, _odim, edge_type) = state::neato_init_graph(g);
     g.layout.ndim = ndim;
     let (st0, bad_pos) = init_node_edge(g, ndim, psi, streams);
@@ -574,7 +574,7 @@ fn neato_layout_inner(
     router_tables.init_edge_records(g, &mut ctx.diagnostics);
     let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map_collect(|_| (0.0, 0.0));
     // A stale hand-off from an aborted previous layout must not leak in.
-    let _ = crate::layout::take_supplied_routes();
+    let _ = ctx.take_supplied_routes();
     let layout_mode = forced_mode.unwrap_or_else(|| neato_mode(g, ctx));
     let mut sink: Vec<(DiagLevel, String)> = Vec::new();
     let am = graph_adjust_mode(
@@ -1003,7 +1003,15 @@ pub(crate) fn neato_layout_component(
         },
     };
     let mut scope = scope;
-    let scan = scan_graph_mode_scoped(g, &mut scope, st, layout_mode, ndim, &mut ctx.diagnostics);
+    let scan = scan_graph_mode_scoped(
+        g,
+        &mut scope,
+        st,
+        layout_mode,
+        ndim,
+        ctx.reduce,
+        &mut ctx.diagnostics,
+    );
     let n_g = scan.n_v;
     let nlist = scan.nlist;
     st.edge_dist = scan.edge_dist;
@@ -1070,21 +1078,37 @@ pub(crate) fn neato_layout_component(
             st,
         )?,
         MODE_TREE => tree::tidy_tree(g, &scope, &nlist, &mut pos_by_id)?,
-        MODE_GRID => grid::grid_solve(g, tables, &nlist, &mut pos_by_id)?,
-        MODE_SEQUENCE => sequence::sequence_solve(g, tables, &nlist, &mut pos_by_id)?,
+        MODE_GRID => grid::grid_solve(g, tables, &nlist, &mut pos_by_id, ctx)?,
+        MODE_SEQUENCE => sequence::sequence_solve(g, tables, &nlist, &mut pos_by_id, ctx)?,
         #[cfg(feature = "layout-sequence2")]
-        MODE_SEQUENCE2 => sequence2::sequence2_solve(g, tables, &nlist, &mut pos_by_id)?,
+        MODE_SEQUENCE2 => sequence2::sequence2_solve(g, tables, &nlist, &mut pos_by_id, ctx)?,
         #[cfg(feature = "layout-tala")]
-        MODE_TALA => tala::tala_solve(g, tables, &nlist, &mut pos_by_id)?,
+        MODE_TALA => tala::tala_solve(g, tables, &nlist, &mut pos_by_id, ctx)?,
         #[cfg(feature = "layout-elk-layered")]
         MODE_ELK_LAYERED => {
-            elk_layered::solve(g, tables, &nlist, &mut pos_by_id, ctx.port_ends.as_deref())?
+            let port_ends = ctx.port_ends.clone();
+            elk_layered::solve(
+                g,
+                tables,
+                &nlist,
+                &mut pos_by_id,
+                port_ends.as_deref(),
+                ctx,
+            )?
         }
         #[cfg(feature = "layout-dagre")]
-        MODE_DAGRE => crate::layout::dagre::dagre_solve(g, tables, &nlist, &mut pos_by_id)?,
+        MODE_DAGRE => crate::layout::dagre::dagre_solve(g, tables, &nlist, &mut pos_by_id, ctx)?,
         #[cfg(feature = "layout-d2-ports")]
         MODE_D2_PORTS => {
-            ports::d2_ports_solve(g, tables, &nlist, &mut pos_by_id, ctx.port_ends.as_deref())?
+            let port_ends = ctx.port_ends.clone();
+            ports::d2_ports_solve(
+                g,
+                tables,
+                &nlist,
+                &mut pos_by_id,
+                port_ends.as_deref(),
+                ctx,
+            )?
         }
         #[cfg(feature = "layout-near")]
         MODE_NEAR => near::near_solve(g, tables, &nlist, &mut pos_by_id)?,
@@ -1094,14 +1118,14 @@ pub(crate) fn neato_layout_component(
         | MODE_ELK_SPORE_OVERLAP
         | MODE_ELK_SPORE_COMPACTION
         | MODE_ELK_RECTANGLE_PACKING => {
-            elk_pack::solve(g, &scope, layout_mode, &nlist, &mut pos_by_id)?
+            elk_pack::solve(g, &scope, layout_mode, &nlist, &mut pos_by_id, ctx)?
         }
-        MODE_ELK_RADIAL => radial::radial_layout(g, &scope, &nlist, &mut pos_by_id)?,
-        MODE_ELK_MRTREE => crate::layout::neato::elk_mrtree::solve(g, &nlist, &mut pos_by_id)?,
+        MODE_ELK_RADIAL => radial::radial_layout(g, &scope, &nlist, &mut pos_by_id, ctx)?,
+        MODE_ELK_MRTREE => crate::layout::neato::elk_mrtree::solve(g, &nlist, &mut pos_by_id, ctx)?,
         #[cfg(feature = "layout-elk-graph")]
-        MODE_ELK_FORCE => elk_graph::solve_force(g, &nlist, &mut pos_by_id)?,
+        MODE_ELK_FORCE => elk_graph::solve_force(g, &nlist, &mut pos_by_id, ctx)?,
         #[cfg(feature = "layout-elk-graph")]
-        MODE_ELK_STRESS => elk_graph::solve_stress(g, &nlist, &mut pos_by_id)?,
+        MODE_ELK_STRESS => elk_graph::solve_stress(g, &nlist, &mut pos_by_id, ctx)?,
         #[cfg(feature = "layout-stress-extra")]
         MODE_PIVOT_MDS => pivot_mds::pivot_mds_solve(g, &scope, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-stress-extra")]
@@ -2007,7 +2031,7 @@ fn pack_path(
                 no_translate,
                 edge_type,
                 &mut st0,
-                &mut ctx.diagnostics,
+                ctx,
             )?;
             outcomes.push(outcome);
         }
@@ -2161,7 +2185,7 @@ fn pack_path(
             no_translate,
             edge_type,
             &mut st0,
-            &mut ctx.diagnostics,
+            ctx,
         )?;
         let node_hw: Vec<(f64, f64)> = (0..coords.len()).map_collect(|n| {
             let info = &router_tables.nodes[n];
@@ -2242,7 +2266,7 @@ fn single_path(
         no_translate,
         edge_type,
         &mut st0,
-        &mut ctx.diagnostics,
+        ctx,
     )?;
     outcomes.push(outcome);
     Ok(())
@@ -2835,7 +2859,7 @@ pub(crate) fn geometry_stage(
     no_translate: bool,
     edge_type: u16,
     positions: &mut NodeInit,
-    diag: &mut crate::layout::Diagnostics,
+    ctx: &mut LayoutCtx,
 ) -> Result<GeometryOutcome, LayoutFailure> {
     let concentrate = crate::common::map_bool(
         g.attr(&[], AttrCat::Graph, "concentrate")
@@ -2848,7 +2872,7 @@ pub(crate) fn geometry_stage(
             crate::common::shape::POINTS_PER_INCH * positions.pos[n][1],
         );
     }
-    let supplied = crate::layout::take_supplied_routes();
+    let supplied = ctx.take_supplied_routes();
     let mut bb = compute_bb_at(&nodes, tables, coords);
     let mut translate = (0.0, 0.0);
     if !no_translate {
@@ -2890,7 +2914,7 @@ pub(crate) fn geometry_stage(
         edge_type,
         matches!(g.kind, crate::cgraph::model::GraphKind::Digraph),
         concentrate,
-        diag,
+        &mut ctx.diagnostics,
     );
     let mut supplied_clusters: Vec<crate::layout::SuppliedCluster> = Vec::new();
     if let Some(sup) = supplied {

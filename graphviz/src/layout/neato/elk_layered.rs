@@ -3718,6 +3718,7 @@ pub(crate) fn solve(
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
     port_ends: Option<&[(String, String)]>,
+    layout_ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let n = nlist.len();
     let n_all = g.iter_nodes().count();
@@ -3930,7 +3931,7 @@ pub(crate) fn solve(
             label_dimen: c.label_dimen,
         });
     }
-    crate::layout::supply_routes(SuppliedRoutes {
+    layout_ctx.supply_routes(SuppliedRoutes {
         splines,
         edge_label_pos,
         edge_label_set,

@@ -20,7 +20,7 @@
 //! 7. clusters
 
 use crate::ir::{Chunk, ChunkBuilder, ChunkError, ChunkKind, ChunkRef, ColumnSpec, ColumnType};
-use crate::layout_bridge::{
+use crate::layout_problem::{
     LayoutPort, LayoutResult, LayoutSize, PlacedCluster, PlacedEdge, PlacedNode, Point, SplineKind,
 };
 use std::collections::BTreeMap;

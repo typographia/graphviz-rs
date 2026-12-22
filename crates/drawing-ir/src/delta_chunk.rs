@@ -7,7 +7,7 @@
 
 use crate::delta::{ElementDelta, ElementGeometry, ElementKind, LayoutDelta};
 use crate::ir::{Chunk, ChunkBuilder, ChunkKind, ChunkRef, ColumnSpec, ColumnType};
-use crate::layout_bridge::Point;
+use crate::layout_problem::Point;
 use crate::layout_chunk::{LayoutChunk, LayoutChunkError};
 use std::collections::BTreeMap;
 
@@ -556,7 +556,7 @@ impl LayoutDelta {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout_bridge::{LayoutResult, PlacedCluster, PlacedEdge, PlacedNode};
+    use crate::layout_problem::{LayoutResult, PlacedCluster, PlacedEdge, PlacedNode};
 
     fn sample() -> (LayoutChunk, LayoutChunk) {
         let before = LayoutResult {
