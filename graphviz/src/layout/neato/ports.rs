@@ -1666,6 +1666,7 @@ pub(crate) fn d2_ports_solve(
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
     pending_ends: Option<&[(String, String)]>,
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let opts = parse_options(g)?;
     let n = nlist.len();
@@ -3394,7 +3395,7 @@ pub(crate) fn d2_ports_solve(
             }
         }
     }
-    crate::layout::supply_routes(SuppliedRoutes {
+    ctx.supply_routes(SuppliedRoutes {
         splines,
         edge_label_pos,
         edge_label_set,

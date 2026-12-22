@@ -501,7 +501,12 @@ impl Mulberry32 {
 
 /// Publish ELK edge sections (routes given in ELK points, y-down) to the
 /// neato geometry stage.  Converts to graphviz internal y-up points.
-pub(crate) fn supply_routes(g: &Graph, routes: &[Option<Vec<V2>>], label_centers: &[Option<V2>]) {
+pub(crate) fn supply_routes(
+    g: &Graph,
+    routes: &[Option<Vec<V2>>],
+    label_centers: &[Option<V2>],
+    ctx: &mut crate::layout::LayoutCtx,
+) {
     let n_edges = g.edges.len();
     let mut splines: Vec<Option<Spline>> = vec![None; n_edges];
     let mut edge_label_pos: Vec<Option<Pt>> = vec![None; n_edges];
@@ -557,7 +562,7 @@ pub(crate) fn supply_routes(g: &Graph, routes: &[Option<Vec<V2>>], label_centers
     if !any_spline && !any_label {
         return;
     }
-    crate::layout::supply_routes(SuppliedRoutes {
+    ctx.supply_routes(SuppliedRoutes {
         splines,
         edge_label_pos,
         edge_label_set,

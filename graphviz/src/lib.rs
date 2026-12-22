@@ -39,7 +39,7 @@ pub use frontends::{PenroseFrontend, register_penrose_frontend};
 #[cfg(feature = "text-textusm")]
 pub use frontends::{TextUsmFrontend, register_textusm_frontend};
 pub mod layout;
-pub mod layout_adapter;
+pub mod layout_algorithm;
 pub(crate) mod plugins;
 pub mod render;
 pub mod rich;

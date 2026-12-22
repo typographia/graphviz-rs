@@ -1,27 +1,28 @@
-//! Adapter exposing graphviz-rs layout engines through the shared
-//! Drawing IR layout-engine contract.
+//! Graphviz layouts as the unified `drawing_ir::LayoutAlgorithm` contract
+//! (T-051/T-052).
 //!
-//! The adapter accepts a value-passed `LayoutGraph`, maps it to the cgraph
-//! Graph consumed by the registered layout pipeline, runs the selected engine
-//! (profile resolution remains inside `gvc`), and reads the resulting geometry
-//! back into a `LayoutResult`.  It validates input before dispatch and rejects
-//! layout-core features the Graphviz bridge does not negotiate (container
-//! nodes in the v1 feature sense).
+//! `GraphvizAlgorithm` consumes the canonical SoA/CSR `LayoutProblem`, maps it
+//! to the cgraph `Graph` consumed by the registered layout plugins, runs the
+//! selected engine (profile resolution remains inside `gvc`), and publishes
+//! geometry directly into `LayoutState` columns.  No intermediate
+//! `LayoutGraph`/`LayoutResult` conversion is needed on the engine path.
 
-use drawing_ir::layout_engine::{IncrementalPolicy, required_features};
-use drawing_ir::{
-    Capabilities, Feature, LayoutBridgeError, LayoutCluster, LayoutEngine, LayoutEngineOptions,
-    LayoutError, LayoutGraph, LayoutNode, LayoutResult, PlacedCluster, PlacedEdge, PlacedNode,
-    Point,
+use drawing_ir::layout_bridge::{EngineValue, LayoutEngineOptions};
+use drawing_ir::layout_engine::{
+    Capabilities, Feature, IncrementalPolicy, LayoutAlgorithm, LayoutError, negotiate_requirements,
+    required_features,
+};
+use drawing_ir::layout_problem::{
+    ConstraintValue, LayoutEndpoint, LayoutProblem, LayoutResult, LayoutState, LayoutSize, Point,
 };
 
 use crate::cgraph::model::{AttrCat, Edge as CEdge, Graph, GraphKind};
 use crate::gvc::{self, Engine};
 use std::collections::BTreeMap;
 
-/// Graphviz engine wrapped as a shared `drawing_ir::LayoutEngine`.
+/// Graphviz engine wrapped as the unified `drawing_ir::LayoutAlgorithm`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CgraphLayoutEngine {
+pub struct GraphvizAlgorithm {
     engine: Engine,
     /// Opt-in gate for the force/layered continuity experiments (T-097).
     /// TALA's chunk-based continuity is always available because the engine
@@ -30,19 +31,19 @@ pub struct CgraphLayoutEngine {
     continuity_experiment: bool,
 }
 
-impl CgraphLayoutEngine {
+impl GraphvizAlgorithm {
     pub fn new(engine: Engine) -> Self {
-        CgraphLayoutEngine {
+        GraphvizAlgorithm {
             engine,
             continuity_experiment: false,
         }
     }
 
-    /// Construct an engine with the opt-in force/layered continuity
+    /// Construct an algorithm with the opt-in force/layered continuity
     /// experiments enabled (T-097).  Never the default: the experiments may
     /// deviate from a fresh layout and are not declared in `algorithms.td`.
     pub fn with_continuity_experiment(engine: Engine) -> Self {
-        CgraphLayoutEngine {
+        GraphvizAlgorithm {
             engine,
             continuity_experiment: true,
         }
@@ -65,41 +66,18 @@ impl CgraphLayoutEngine {
 
     fn to_cgraph(
         self,
-        input: &LayoutGraph,
+        problem: &LayoutProblem,
         options: &LayoutEngineOptions,
-        previous: Option<&LayoutResult>,
-    ) -> Graph {
+        previous: Option<&LayoutState>,
+    ) -> (Graph, Vec<Option<usize>>) {
         let mut graph = Graph::new(GraphKind::Digraph, "layout", false);
         for name in [
             "label", "width", "height", "pos", "pin", "ports", "tailport", "headport",
+            "constraint", "minlen", "weight", "rank", "splines", "overlap",
         ] {
             graph.declare_attr(&[], AttrCat::Node, name);
             graph.declare_attr(&[], AttrCat::Edge, name);
         }
-        let previous_nodes: BTreeMap<&str, &PlacedNode> = previous
-            .map(|prev| {
-                prev.nodes
-                    .iter()
-                    .map(|node| (node.id.as_str(), node))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let previous_edges: BTreeMap<&str, &PlacedEdge> = previous
-            .map(|prev| {
-                prev.edges
-                    .iter()
-                    .map(|edge| (edge.id.as_str(), edge))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let previous_clusters: BTreeMap<&str, &PlacedCluster> = previous
-            .map(|prev| {
-                prev.clusters
-                    .iter()
-                    .map(|cluster| (cluster.id.as_str(), cluster))
-                    .collect()
-            })
-            .unwrap_or_default();
         if previous.is_some() && self.is_tala_engine() {
             graph.set_local_graph_attr(&[], "tala-continuity", "true", false);
         }
@@ -115,7 +93,6 @@ impl CgraphLayoutEngine {
         graph.set_local_graph_attr(&[], "edgesep", &opt_value(options.edgesep), false);
         graph.set_local_graph_attr(&[], "ranksep", &opt_value(options.ranksep), false);
         for (key, value) in &options.engine_specific {
-            use drawing_ir::layout_bridge::EngineValue;
             let raw = match value {
                 EngineValue::Bool(b) => b.to_string(),
                 EngineValue::Int(i) => i.to_string(),
@@ -125,12 +102,11 @@ impl CgraphLayoutEngine {
             graph.set_local_graph_attr(&[], key, &raw, false);
         }
 
-        let mut cluster_paths: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for cluster in &input.clusters {
+        let mut cluster_paths: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for (ci, cluster) in problem.clusters.iter().enumerate() {
             let parent_path = cluster
                 .parent
-                .as_deref()
-                .and_then(|p| cluster_paths.get(p))
+                .and_then(|p| cluster_paths.get(&p))
                 .cloned()
                 .unwrap_or_default();
             let name = format!("cluster_{}", sanitize(&cluster.id));
@@ -138,40 +114,38 @@ impl CgraphLayoutEngine {
             let mut path = parent_path;
             path.push(idx);
             if let Some(label) = &cluster.label {
-                graph.set_local_graph_attr(&path, "label", label, false);
+                graph.set_local_graph_attr(&path, "label", &label.text, false);
             }
             if self.is_tala_engine()
-                && let Some(prev) = previous_clusters.get(cluster.id.as_str())
+                && let Some(prev) = previous
+                && prev.cluster_placed.get(ci).copied().unwrap_or(false)
             {
+                let x = prev.cluster_x.get(ci).copied().unwrap_or(0.0);
+                let y = prev.cluster_y.get(ci).copied().unwrap_or(0.0);
+                let w = prev.cluster_width.get(ci).copied().unwrap_or(0.0);
+                let h = prev.cluster_height.get(ci).copied().unwrap_or(0.0);
                 graph.set_local_graph_attr(
                     &path,
                     "tala-prev-box",
-                    &format!(
-                        "{} {} {} {}",
-                        prev.x,
-                        prev.y,
-                        prev.x + prev.width,
-                        prev.y + prev.height
-                    ),
+                    &format!("{} {} {} {}", x, y, x + w, y + h),
                     false,
                 );
             }
-            cluster_paths.insert(cluster.id.clone(), path);
+            cluster_paths.insert(ci as u32, path);
         }
 
-        let mut node_ids: BTreeMap<String, usize> = BTreeMap::new();
-        for node in &input.nodes {
+        let mut node_ids: Vec<Option<usize>> = vec![None; problem.nodes.len()];
+        for (ni, node) in problem.nodes.iter().enumerate() {
             let parent_path = node
                 .parent
-                .as_deref()
-                .and_then(|p| cluster_paths.get(p))
+                .and_then(|p| cluster_paths.get(&p))
                 .cloned()
                 .unwrap_or_default();
             let idx = graph.add_node(&parent_path, &node.id);
-            node_ids.insert(node.id.clone(), idx);
+            node_ids[ni] = Some(idx);
             let attrs = &mut graph.node_mut(idx).attrs;
             if let Some(label) = &node.label {
-                attrs.set("label", label);
+                attrs.set("label", &label.text);
             }
             if node.width > 0.0 {
                 attrs.set("width", &format!("{}", node.width / 72.0));
@@ -179,29 +153,36 @@ impl CgraphLayoutEngine {
             if node.height > 0.0 {
                 attrs.set("height", &format!("{}", node.height / 72.0));
             }
-            if !node.ports.is_empty() {
-                let ports = node
-                    .ports
+            let ports = problem.node_ports(ni);
+            if !ports.is_empty() {
+                let ports = ports
                     .iter()
                     .map(|p| p.name.as_str())
                     .collect::<Vec<_>>()
                     .join(",");
                 attrs.set("ports", &ports);
             }
-            if let Some(prev) = previous_nodes.get(node.id.as_str()) {
-                // TALA reads previous node centres from `pos`; the force
-                // experiment additionally pins every surviving node.
-                attrs.set("pos", &pos_in_inches(prev.x, prev.y));
+            if let Some(prev) = previous {
+                let x = prev.node_x.get(ni).copied().unwrap_or(0.0);
+                let y = prev.node_y.get(ni).copied().unwrap_or(0.0);
+                attrs.set("pos", &pos_in_inches(x, y));
                 if !self.is_tala_engine() {
                     attrs.set("pin", "true");
                 }
             }
         }
 
-        for edge in &input.edges {
-            let (Some(&tail), Some(&head)) =
-                (node_ids.get(&edge.source), node_ids.get(&edge.target))
-            else {
+        let mut edge_slots: Vec<Option<usize>> = vec![None; problem.edges.len()];
+        for (ei, edge) in problem.edges.iter().enumerate() {
+            let tail = match edge.source {
+                LayoutEndpoint::Node(i) => node_ids.get(i as usize).copied().flatten(),
+                LayoutEndpoint::Cluster(_) => None,
+            };
+            let head = match edge.target {
+                LayoutEndpoint::Node(i) => node_ids.get(i as usize).copied().flatten(),
+                LayoutEndpoint::Cluster(_) => None,
+            };
+            let (Some(tail), Some(head)) = (tail, head) else {
                 continue;
             };
             let mut attrs = crate::cgraph::model::AttrList::default();
@@ -214,6 +195,16 @@ impl CgraphLayoutEngine {
             if let Some(port) = &edge.target_port {
                 attrs.set("headport", port);
             }
+            for constraint in problem.edge_constraints(ei) {
+                let value = match &constraint.value {
+                    ConstraintValue::Str(v) => v.clone(),
+                    ConstraintValue::Int(v) => v.to_string(),
+                    ConstraintValue::Float(v) => v.to_string(),
+                    ConstraintValue::Point(x, y) => format!("{x},{y}"),
+                };
+                attrs.set(&constraint.name, &value);
+            }
+            edge_slots[ei] = Some(graph.edges.len());
             graph.push_edge(CEdge {
                 tail,
                 head,
@@ -221,118 +212,93 @@ impl CgraphLayoutEngine {
                 attrs,
             });
             if self.is_tala_engine()
-                && let Some(prev) = previous_edges.get(edge.id.as_str())
-                && prev.points.len() >= 2
-                && let Some(placed) = graph.edges.last_mut()
+                && let Some(prev) = previous
             {
-                let route = prev
-                    .points
-                    .iter()
-                    .map(|point| format!("{},{}", point.x, point.y))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                placed.attrs.set("tala-prev-route", &route);
+                let points = prev.edge_point_slice(ei);
+                if points.len() >= 2
+                    && let Some(placed) = graph.edges.last_mut()
+                {
+                    let route = points
+                        .iter()
+                        .map(|point| format!("{},{}", point.x, point.y))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    placed.attrs.set("tala-prev-route", &route);
+                }
             }
         }
-        graph
+        (graph, edge_slots)
     }
 
-    fn run(
-        self,
-        graph: &LayoutGraph,
-        options: &LayoutEngineOptions,
-        previous: Option<&LayoutResult>,
-    ) -> Result<LayoutResult, LayoutError> {
-        drawing_ir::validate_input(graph, options)?;
-        let caps = self.capabilities();
-        for feature in required_features(graph) {
-            if !caps.supports(feature) {
-                return Err(LayoutError::UnsupportedFeature {
-                    engine: self.id(),
-                    feature,
-                });
-            }
-        }
-
-        let mut cgraph = self.to_cgraph(graph, options, previous);
-        gvc::layout(&mut cgraph, self.engine)
-            .map_err(|err| LayoutError::Engine(format!("{err:?}")))?;
-        Ok(self.collect_result(&cgraph, graph))
-    }
-
-    fn collect_result(&self, cgraph: &Graph, graph: &LayoutGraph) -> LayoutResult {
-        let mut nodes = Vec::with_capacity(graph.nodes.len());
+    fn collect_state(
+        &self,
+        cgraph: &Graph,
+        problem: &LayoutProblem,
+        edge_slots: &[Option<usize>],
+    ) -> LayoutState {
+        let mut state = LayoutState::for_problem(problem);
         let mut node_lookup: BTreeMap<String, usize> = BTreeMap::new();
         for (idx, (_, node)) in cgraph.iter_nodes().enumerate() {
             node_lookup.insert(node.name.clone(), idx);
         }
-        for node in &graph.nodes {
+        for (ni, node) in problem.nodes.iter().enumerate() {
             let Some(&node_id) = node_lookup.get(&node.id) else {
                 continue;
             };
-            let (x, y, width, height) = finite_position_from_node(cgraph, node_id, node);
-            nodes.push(PlacedNode {
-                id: node.id.clone(),
-                x,
-                y,
-                width,
-                height,
-                xlabel_pos: cgraph
-                    .layout
-                    .node_xlabel_pos
-                    .get(node_id)
-                    .and_then(|slot| *slot)
-                    .map(|(px, py)| Point::new(px, py)),
-                ports: node.ports.clone(),
-            });
+            let (x, y, width, height) =
+                finite_position_from_node(cgraph, node_id, node.width, node.height);
+            state.node_x[ni] = x;
+            state.node_y[ni] = y;
+            state.node_width[ni] = width;
+            state.node_height[ni] = height;
+            state.node_xlabel_pos[ni] = cgraph
+                .layout
+                .node_xlabel_pos
+                .get(node_id)
+                .and_then(|slot| *slot)
+                .map(|(px, py)| Point::new(px, py));
         }
 
-        let mut edges = Vec::with_capacity(graph.edges.len());
-        for (edge_idx, edge) in graph.edges.iter().enumerate() {
-            if edge_idx >= cgraph.edges.len() {
-                break;
-            }
+        for (ei, _edge) in problem.edges.iter().enumerate() {
+            let Some(Some(edge_idx)) = edge_slots.get(ei).copied() else {
+                continue;
+            };
             let spline = cgraph
                 .layout
                 .splines
                 .get(edge_idx)
                 .and_then(|slot| slot.as_ref());
-            let points = spline.map(spline_points).unwrap_or_default();
-            let label_pos = cgraph
+            let points = spline
+                .map(spline_points)
+                .unwrap_or_default();
+            let start = state.points.len();
+            state.points.extend(points);
+            state.edge_points[ei] =
+                drawing_ir::CsrRange::new(start, state.points.len() - start);
+            state.edge_label_pos[ei] = cgraph
                 .layout
                 .edge_label_pos
                 .get(edge_idx)
                 .and_then(|slot| *slot)
                 .map(|(x, y)| Point::new(x, y));
-            let head_label_pos = cgraph
+            state.edge_head_label_pos[ei] = cgraph
                 .layout
                 .head_label_pos
                 .get(edge_idx)
                 .and_then(|slot| *slot)
                 .map(|(x, y)| Point::new(x, y));
-            let tail_label_pos = cgraph
+            state.edge_tail_label_pos[ei] = cgraph
                 .layout
                 .tail_label_pos
                 .get(edge_idx)
                 .and_then(|slot| *slot)
                 .map(|(x, y)| Point::new(x, y));
-            let xlabel_pos = cgraph
+            state.edge_xlabel_pos[ei] = cgraph
                 .layout
                 .edge_xlabel_pos
                 .get(edge_idx)
                 .and_then(|slot| *slot)
                 .map(|(x, y)| Point::new(x, y));
-            edges.push(PlacedEdge {
-                id: edge.id.clone(),
-                points,
-                label_pos,
-                head_label_pos,
-                tail_label_pos,
-                xlabel_pos,
-                routing_kind: edge.routing_kind,
-                source_port: edge.source_port.clone(),
-                target_port: edge.target_port.clone(),
-            });
         }
 
         let mut cluster_geoms_by_path: BTreeMap<Vec<usize>, _> = BTreeMap::new();
@@ -341,13 +307,11 @@ impl CgraphLayoutEngine {
                 cluster_geoms_by_path.insert(path.clone(), geom);
             }
         }
-        let mut clusters = Vec::with_capacity(graph.clusters.len());
         let mut path_by_id: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for cluster in &graph.clusters {
+        for (ci, cluster) in problem.clusters.iter().enumerate() {
             let parent_path = cluster
                 .parent
-                .as_deref()
-                .and_then(|p| path_by_id.get(p))
+                .and_then(|p| path_by_id.get(&p.to_string()))
                 .cloned()
                 .unwrap_or_default();
             let name = format!("cluster_{}", sanitize(&cluster.id));
@@ -360,16 +324,27 @@ impl CgraphLayoutEngine {
             {
                 path.push(sub);
             }
-            path_by_id.insert(cluster.id.clone(), path.clone());
+            path_by_id.insert(ci.to_string(), path.clone());
             if let Some(geom) = cluster_geoms_by_path.get(&path) {
-                let mut placed = bbox_cluster(cluster, geom);
-                placed.path = Some(
+                let ((x0, y0), (x1, y1)) = geom.bb;
+                state.cluster_x[ci] = x0;
+                state.cluster_y[ci] = y0;
+                state.cluster_width[ci] = (x1 - x0).abs();
+                state.cluster_height[ci] = (y1 - y0).abs();
+                state.cluster_placed[ci] = true;
+                state.cluster_path[ci] = Some(
                     path.iter()
                         .map(usize::to_string)
                         .collect::<Vec<_>>()
                         .join("."),
                 );
-                clusters.push(placed);
+                state.cluster_label_pos[ci] = geom
+                    .label_pos
+                    .map(|(x, y)| Point::new(x, y));
+                state.cluster_label_size[ci] = geom.label_dimen.map(|(w, h)| LayoutSize {
+                    width: w,
+                    height: h,
+                });
             }
         }
 
@@ -378,24 +353,24 @@ impl CgraphLayoutEngine {
         if !(graph_size.x.is_finite() && graph_size.y.is_finite()) {
             graph_size = Point::new(0.0, 0.0);
         }
-        if graph_size.x == 0.0 && graph_size.y == 0.0 && !nodes.is_empty() {
-            let max_x = nodes
+        if graph_size.x == 0.0 && graph_size.y == 0.0 && !problem.nodes.is_empty() {
+            let max_x = state
+                .node_x
                 .iter()
-                .map(|n| n.x + n.width / 2.0)
+                .zip(&state.node_width)
+                .map(|(x, w)| x + w / 2.0)
                 .fold(0.0_f64, f64::max);
-            let max_y = nodes
+            let max_y = state
+                .node_y
                 .iter()
-                .map(|n| n.y + n.height / 2.0)
+                .zip(&state.node_height)
+                .map(|(y, h)| y + h / 2.0)
                 .fold(0.0_f64, f64::max);
             graph_size = Point::new(max_x.max(0.0), max_y.max(0.0));
         }
-
-        LayoutResult {
-            nodes,
-            edges,
-            clusters,
-            graph_size,
-        }
+        state.graph_width = graph_size.x;
+        state.graph_height = graph_size.y;
+        state
     }
 }
 
@@ -421,7 +396,8 @@ fn sanitize(raw: &str) -> String {
 fn finite_position_from_node(
     graph: &Graph,
     node_id: usize,
-    requested: &LayoutNode,
+    requested_width: f64,
+    requested_height: f64,
 ) -> (f64, f64, f64, f64) {
     let geom = graph.layout.node_geom.get(node_id).and_then(|slot| *slot);
     if let Some(geom) = geom {
@@ -463,8 +439,8 @@ fn finite_position_from_node(
     (
         x,
         y,
-        attr_width.unwrap_or(requested.width),
-        attr_height.unwrap_or(requested.height),
+        attr_width.unwrap_or(requested_width),
+        attr_height.unwrap_or(requested_height),
     )
 }
 
@@ -488,29 +464,7 @@ fn spline_points(spline: &crate::cgraph::model::Spline) -> Vec<Point> {
     points
 }
 
-fn bbox_cluster(
-    cluster: &LayoutCluster,
-    geom: &crate::cgraph::model::ClusterGeom,
-) -> PlacedCluster {
-    let ((x0, y0), (x1, y1)) = geom.bb;
-    PlacedCluster {
-        id: cluster.id.clone(),
-        path: None,
-        x: x0,
-        y: y0,
-        width: (x1 - x0).abs(),
-        height: (y1 - y0).abs(),
-        label_pos: geom.label_pos.map(|(x, y)| Point::new(x, y)),
-        label_size: geom
-            .label_dimen
-            .map(|(w, h)| drawing_ir::layout_bridge::LayoutSize {
-                width: w,
-                height: h,
-            }),
-    }
-}
-
-impl LayoutEngine for CgraphLayoutEngine {
+impl LayoutAlgorithm for GraphvizAlgorithm {
     fn id(&self) -> &'static str {
         // Keep a stable shared-engine id independent of the wrapped plugin;
         // the concrete plugin name is reported through version-like metadata
@@ -553,6 +507,10 @@ impl LayoutEngine for CgraphLayoutEngine {
         self.engine.name()
     }
 
+    fn algorithm_name(&self) -> Option<&'static str> {
+        Some(self.engine.name())
+    }
+
     fn capabilities(&self) -> Capabilities {
         // Graphviz cgraph handles self-loops and edge labels; v1 node-container
         // semantics (a node acting as cluster) are not negotiated here.
@@ -561,34 +519,29 @@ impl LayoutEngine for CgraphLayoutEngine {
 
     fn layout(
         &self,
-        graph: &LayoutGraph,
+        problem: &LayoutProblem,
         options: &LayoutEngineOptions,
-    ) -> Result<LayoutResult, LayoutError> {
-        self.run(graph, options, None)
-    }
+        state: &mut LayoutState,
+        previous: Option<&LayoutResult>,
+    ) -> Result<(), LayoutError> {
+        drawing_ir::validate_input(problem, options)?;
+        let caps = self.capabilities();
+        for feature in required_features(problem) {
+            if !caps.supports(feature) {
+                return Err(LayoutError::UnsupportedFeature {
+                    engine: self.id(),
+                    feature,
+                });
+            }
+        }
+        negotiate_requirements(self, problem)?;
 
-    fn layout_with_previous(
-        &self,
-        graph: &LayoutGraph,
-        options: &LayoutEngineOptions,
-        previous: &LayoutResult,
-    ) -> Option<Result<LayoutResult, LayoutError>> {
-        let supported = match self.engine {
-            #[cfg(feature = "layout-tala")]
-            Engine::Tala => true,
-            // Force-directed family experiment: previous coordinates as seed
-            // plus pinned survivors.  Off by default and not declared in
-            // `algorithms.td` until it is proven byte-deterministic here.
-            #[cfg(feature = "layout-force")]
-            Engine::ForceAtlas2 | Engine::LinLog => self.continuity_experiment,
-            Engine::Neato | Engine::Fdp | Engine::Sfdp => self.continuity_experiment,
-            // Layered-family experiment: seed previous coordinates and pin
-            // survivors.  This alone does not freeze ranks or in-layer order,
-            // so it is opt-in and documented as a downgrade to delta+tween.
-            Engine::Dot => self.continuity_experiment,
-            _ => false,
-        };
-        supported.then(|| self.run(graph, options, Some(previous)))
+        let previous_state = previous.map(|prev| LayoutState::from_result(problem, prev));
+        let (mut cgraph, edge_slots) = self.to_cgraph(problem, options, previous_state.as_ref());
+        gvc::layout(&mut cgraph, self.engine)
+            .map_err(|err| LayoutError::Engine(format!("{err:?}")))?;
+        *state = self.collect_state(&cgraph, problem, &edge_slots);
+        Ok(())
     }
 
     fn incremental_policy(&self) -> IncrementalPolicy {
@@ -598,10 +551,6 @@ impl LayoutEngine for CgraphLayoutEngine {
         IncrementalPolicy::for_algorithm(self.engine.name()).unwrap_or_default()
     }
 }
-
-/// Bridge conversion errors are re-exported for consumers handling the shared
-/// pipeline directly.
-pub type AdapterBridgeError = LayoutBridgeError;
 
 #[cfg(all(test, feature = "layout-dot"))]
 mod tests {
@@ -613,18 +562,20 @@ mod tests {
 
     #[test]
     fn dot_engine_passes_shared_contract_suite() {
-        let engine = CgraphLayoutEngine::new(Engine::Dot);
+        let engine = GraphvizAlgorithm::new(Engine::Dot);
         assert_eq!(run_full_suite(&engine), Ok(()));
     }
 
     #[test]
     fn dot_engine_produces_deterministic_finite_layout() {
-        let engine = CgraphLayoutEngine::new(Engine::Dot);
+        let engine = GraphvizAlgorithm::new(Engine::Dot);
         let graph = simple_graph();
-        let first = run_layout_pipeline(&engine, &graph, &LayoutEngineOptions::default(), None)
-            .expect("first layout");
-        let second = run_layout_pipeline(&engine, &graph, &LayoutEngineOptions::default(), None)
-            .expect("second layout");
+        let first =
+            run_layout_pipeline(&engine, &graph, &LayoutEngineOptions::default(), None, None)
+                .expect("first layout");
+        let second =
+            run_layout_pipeline(&engine, &graph, &LayoutEngineOptions::default(), None, None)
+                .expect("second layout");
         assert_eq!(first, second);
         assert_eq!(first.nodes.len(), 3);
         assert_eq!(first.edges.len(), 2);
@@ -633,13 +584,12 @@ mod tests {
 
     #[test]
     fn shared_layout_pipeline_emits_layout_ir_for_diagram_module() {
-        let engine = CgraphLayoutEngine::new(Engine::Dot);
+        let engine = GraphvizAlgorithm::new(Engine::Dot);
         let diagram = simple_graph().to_diagram_module().expect("diagram module");
-        let output =
-            layout_diagram_module(&engine, &diagram, &LayoutEngineOptions::default(), None)
-                .expect("shared layout pipeline");
+        let output = layout_diagram_module(&engine, &diagram, &LayoutEngineOptions::default(), None)
+            .expect("shared layout pipeline");
         drawing_ir::verify_module(&output.layout_module).expect("verified layout IR");
         assert_eq!(output.result.nodes.len(), 3);
-        assert!(output.graph.nodes.iter().any(|n| n.id == "a"));
+        assert!(output.problem.nodes.iter().any(|n| n.id == "a"));
     }
 }

@@ -776,12 +776,13 @@ fn run_underlying(
     w: &[f64],
     h: &[f64],
     pos: &mut [V2],
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let Some(raw) = elk_common::graph_str(g, "elk.underlyingLayoutAlgorithm") else {
         return Ok(());
     };
     let suffix = raw.rsplit('.').next().unwrap_or(raw).trim();
-    crate::layout::neato::elk_pack::run_underlying_named(g, nlist, w, h, pos, suffix)
+    crate::layout::neato::elk_pack::run_underlying_named(g, nlist, w, h, pos, suffix, ctx)
 }
 
 pub(crate) fn spore_solve(
@@ -791,6 +792,7 @@ pub(crate) fn spore_solve(
     h: &[f64],
     pos: &mut [V2],
     compaction: bool,
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let spacing = opt_f64_min(g, "elk.spacing.nodeNode", 8.0, 0.0, ANCHOR)?;
     let padding = padding(g, 8.0, ANCHOR)?;
@@ -841,7 +843,7 @@ pub(crate) fn spore_solve(
     let run_scanline = opt_bool(g, "elk.overlapRemoval.runScanline", true, ANCHOR)?;
     let _debug = opt_bool(g, "elk.debugMode", false, ANCHOR)?;
     let _ = structure;
-    run_underlying(g, nlist, w, h, pos)?;
+    run_underlying(g, nlist, w, h, pos, ctx)?;
 
     // Import graph.
     let mut rng = Mulberry32::new(seed);
@@ -1048,7 +1050,7 @@ pub(crate) fn spore_solve(
         routes[ei] = Some(vec![start, end2]);
         let _ = edge_attr_f64(g, ei, "elk.priority", 0.0);
     }
-    supply_routes(g, &routes, &vec![None; g.edges.len()]);
+    supply_routes(g, &routes, &vec![None; g.edges.len()], ctx);
     let _ = node_sizes_pt;
     Ok(())
 }

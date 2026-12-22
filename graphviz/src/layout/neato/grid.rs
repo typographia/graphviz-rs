@@ -3540,6 +3540,7 @@ pub(crate) fn grid_solve(
     tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    layout_ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     if nlist.is_empty() {
         return Ok(());
@@ -3623,7 +3624,7 @@ pub(crate) fn grid_solve(
     }
     let out = route_edges(&ctx, &root)?;
     if out.supplied_any {
-        crate::layout::supply_routes(out.routes);
+        layout_ctx.supply_routes(out.routes);
     }
     Ok(())
 }

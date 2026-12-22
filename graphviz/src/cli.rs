@@ -74,6 +74,7 @@ pub struct Options {
     pub plugin_graph: bool,
     pub verbose: bool,
     pub reduce: bool,
+    pub psinputscale: f64,
     pub fdp: FdpParams,
     pub y_invert: bool,
 }
@@ -93,6 +94,7 @@ impl Default for Options {
             plugin_graph: false,
             verbose: false,
             reduce: false,
+            psinputscale: 0.0,
             fdp: FdpParams::default(),
             y_invert: false,
         }
@@ -286,7 +288,7 @@ fn apply_flags(
         }
         's' => {
             if rest.is_empty() {
-                crate::layout::neato::state::set_psinputscale(72.0);
+                opts.psinputscale = 72.0;
                 return Ok(None);
             }
             let v = crate::common::strconv::c_strtod(rest)
@@ -298,7 +300,7 @@ fn apply_flags(
                     &format!("Invalid parameter \"{rest}\" for -s flag\n"),
                 ));
             }
-            crate::layout::neato::state::set_psinputscale(if v == 0.0 { 72.0 } else { v });
+            opts.psinputscale = if v == 0.0 { 72.0 } else { v };
             return Ok(None);
         }
         'v' => {
@@ -364,7 +366,6 @@ fn apply_flags(
         }
         'x' => {
             opts.reduce = true;
-            crate::layout::neato::state::set_reduce(true);
             return Ok(None);
         }
         'y' => {
@@ -611,8 +612,6 @@ fn layout_and_render(
         },
         None => Engine::parse(opts.engine.as_deref().unwrap_or("dot")).expect("validated -K"),
     };
-    #[cfg(feature = "layout-fdp")]
-    crate::layout::fdp::set_fdp_parms(opts.fdp.clone());
     let job = gvc::Job {
         engine,
         format: gvc::Format::parse(&opts.format).expect("validated -T"),
@@ -620,7 +619,13 @@ fn layout_and_render(
         y_invert: opts.y_invert,
         subgraph_layouts,
     };
-    match job.layout(g) {
+    let mut layout_ctx = crate::layout::LayoutCtx {
+        reduce: opts.reduce,
+        psinputscale: opts.psinputscale,
+        fdp_parms: opts.fdp.clone(),
+        ..Default::default()
+    };
+    match job.layout_with_ctx(g, &mut layout_ctx) {
         Ok(()) => {
             let mut sink = job.diagnostics.borrow_mut();
             use crate::layout::DiagLevel;

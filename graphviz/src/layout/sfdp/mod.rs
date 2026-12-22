@@ -393,7 +393,7 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
                 false,
                 edge_type,
                 &mut nodeinit,
-                &mut ctx.diagnostics,
+                ctx,
             )?;
             outcomes.push(outcome);
         } else {
@@ -429,7 +429,7 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
                     false,
                     edge_type,
                     &mut nodeinit,
-                    &mut ctx.diagnostics,
+                    ctx,
                 )?;
                 outcomes.push(outcome);
             }

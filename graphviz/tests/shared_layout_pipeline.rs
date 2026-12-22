@@ -5,16 +5,16 @@
     feature = "text-d2"
 ))]
 //! Shared layout pipeline integration across external dialect frontends:
-//! verified DiagramIR -> LayoutGraph -> CgraphLayoutEngine -> verified LayoutIR.
+//! verified DiagramIR -> LayoutProblem -> GraphvizAlgorithm -> verified LayoutIR.
 
 use drawing_ir::LayoutEngineOptions;
 use drawing_ir::layout_engine::{contract, layout_diagram_module};
 use graphviz::gvc::Engine;
-use graphviz::layout_adapter::CgraphLayoutEngine;
+use graphviz::layout_algorithm::GraphvizAlgorithm;
 
 fn run_shared_layout(module: &drawing_ir::Module) -> drawing_ir::LayoutPipelineOutput {
     let output = layout_diagram_module(
-        &CgraphLayoutEngine::new(Engine::Dot),
+        &GraphvizAlgorithm::new(Engine::Dot),
         module,
         &LayoutEngineOptions::default(),
         None,
@@ -29,8 +29,8 @@ fn shared_pipeline_layouts_d2_diagram_module() {
     let module =
         graphviz::frontends::d2::parse_d2_to_module("a -> b\na -> c: label").expect("d2 parse");
     let output = run_shared_layout(&module);
-    assert_eq!(output.graph.nodes.len(), 3);
-    assert_eq!(output.graph.edges.len(), 2);
+    assert_eq!(output.problem.nodes.len(), 3);
+    assert_eq!(output.problem.edges.len(), 2);
     assert_eq!(output.result.nodes.len(), 3);
     assert_eq!(output.result.edges.len(), 2);
 }
@@ -42,8 +42,8 @@ fn shared_pipeline_layouts_mermaid_diagram_module() {
     )
     .expect("mermaid parse");
     let output = run_shared_layout(&module);
-    assert_eq!(output.graph.nodes.len(), 3);
-    assert_eq!(output.graph.edges.len(), 2);
+    assert_eq!(output.problem.nodes.len(), 3);
+    assert_eq!(output.problem.edges.len(), 2);
     assert!(
         output
             .result
@@ -60,13 +60,13 @@ fn shared_pipeline_layouts_plantuml_diagram_module() {
     )
     .expect("plantuml parse");
     let output = run_shared_layout(&module);
-    assert_eq!(output.graph.nodes.len(), 2);
-    assert_eq!(output.graph.edges.len(), 1);
+    assert_eq!(output.problem.nodes.len(), 2);
+    assert_eq!(output.problem.edges.len(), 1);
     assert!(output.result.graph_size.x.is_finite());
 }
 
 #[test]
 fn shared_pipeline_adapter_passes_layout_core_contract() {
-    let engine = CgraphLayoutEngine::new(Engine::Dot);
+    let engine = GraphvizAlgorithm::new(Engine::Dot);
     assert_eq!(contract::run_full_suite(&engine), Ok(()));
 }

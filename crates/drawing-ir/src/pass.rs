@@ -777,38 +777,32 @@ fn execute_schedule<S: ExecutionScope>(
 }
 
 // ---------------------------------------------------------------------------
-// Layout-level placeholder scope (replaced by T-050)
+// Layout-level scope (T-050 canonical problem/state)
 // ---------------------------------------------------------------------------
 
-/// Minimal layout problem placeholder.
-///
-/// T-050 replaces this with the shared SoA/CSR `LayoutProblem`.  For the
-/// T-070 skeleton it only needs deterministic content that a layout pass can
-/// read and that contributes to the scope hash.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LayoutProblem {
-    pub node_count: usize,
-    pub edge_count: usize,
-    pub cluster_count: usize,
-}
-
-/// Minimal layout state placeholder.
-///
-/// T-050/T-053 replace this with the real `LayoutState`.  The vector fields
-/// deliberately mirror the eventual per-element geometry so layout passes can
-/// be written against a stable, explicit scope shape.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LayoutState {
-    pub node_positions: Vec<(f64, f64)>,
-    pub edge_routes: Vec<Vec<(f64, f64)>>,
-    pub scratch: BTreeMap<String, i64>,
-}
+pub use crate::layout_problem::{LayoutProblem, LayoutState};
 
 /// The complete input and mutable output of one layout-level pass.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayoutScope {
     pub problem: LayoutProblem,
     pub state: LayoutState,
+}
+
+
+fn endpoint_code(endpoint: crate::LayoutEndpoint) -> u64 {
+    match endpoint {
+        crate::LayoutEndpoint::Node(i) => u64::from(i) << 1,
+        crate::LayoutEndpoint::Cluster(i) => (u64::from(i) << 1) | 1,
+    }
+}
+
+fn constraint_target_code(target: crate::ConstraintTarget) -> u64 {
+    match target {
+        crate::ConstraintTarget::Node(i) => u64::from(i) << 2,
+        crate::ConstraintTarget::Edge(i) => (u64::from(i) << 2) | 1,
+        crate::ConstraintTarget::Cluster(i) => (u64::from(i) << 2) | 2,
+    }
 }
 
 /// Documented FNV-1a content hash over the layout scope.
@@ -822,32 +816,90 @@ pub fn layout_scope_hash(scope: &LayoutScope) -> u64 {
             hash = hash.wrapping_mul(PRIME);
         }
     };
+    let write_u64 = |hash: &mut u64, value: u64| {
+        for byte in value.to_le_bytes() {
+            *hash ^= u64::from(byte);
+            *hash = hash.wrapping_mul(PRIME);
+        }
+    };
+    let write_f64 = |hash: &mut u64, value: f64| write_u64(hash, value.to_bits());
+    let write_str = |hash: &mut u64, value: &str| {
+        write_u64(hash, value.len() as u64);
+        for byte in value.as_bytes() {
+            *hash ^= u64::from(*byte);
+            *hash = hash.wrapping_mul(PRIME);
+        }
+    };
     write(b"layout");
-    write(&(scope.problem.node_count as u64).to_le_bytes());
-    write(&(scope.problem.edge_count as u64).to_le_bytes());
-    write(&(scope.problem.cluster_count as u64).to_le_bytes());
-    write(&(scope.state.node_positions.len() as u64).to_le_bytes());
-    for &(x, y) in &scope.state.node_positions {
-        write(&x.to_bits().to_le_bytes());
-        write(&y.to_bits().to_le_bytes());
-    }
-    write(&(scope.state.edge_routes.len() as u64).to_le_bytes());
-    for route in &scope.state.edge_routes {
-        write(&(route.len() as u64).to_le_bytes());
-        for &(x, y) in route {
-            write(&x.to_bits().to_le_bytes());
-            write(&y.to_bits().to_le_bytes());
+    write_u64(&mut hash, scope.problem.nodes.len() as u64);
+    for node in &scope.problem.nodes {
+        write_str(&mut hash, &node.id);
+        write_u64(
+            &mut hash,
+            node.parent.map_or(u32::MAX as u64, |v| v as u64),
+        );
+        write_u64(
+            &mut hash,
+            node.parent_node.map_or(u32::MAX as u64, |v| v as u64),
+        );
+        write_f64(&mut hash, node.width);
+        write_f64(&mut hash, node.height);
+        write_u64(&mut hash, node.ports.start as u64);
+        write_u64(&mut hash, node.ports.count as u64);
+        if let Some(label) = &node.label {
+            write_u64(&mut hash, 1);
+            write_str(&mut hash, &label.text);
+            write_f64(&mut hash, label.width);
+            write_f64(&mut hash, label.height);
+        } else {
+            write_u64(&mut hash, 0);
         }
     }
-    write(&(scope.state.scratch.len() as u64).to_le_bytes());
+    write_u64(&mut hash, scope.problem.edges.len() as u64);
+    for edge in &scope.problem.edges {
+        write_str(&mut hash, &edge.id);
+        write_u64(&mut hash, endpoint_code(edge.source));
+        write_u64(&mut hash, endpoint_code(edge.target));
+    }
+    write_u64(&mut hash, scope.problem.clusters.len() as u64);
+    for cluster in &scope.problem.clusters {
+        write_str(&mut hash, &cluster.id);
+        write_u64(
+            &mut hash,
+            cluster.parent.map_or(u32::MAX as u64, |v| v as u64),
+        );
+    }
+    write_u64(&mut hash, scope.problem.ports.len() as u64);
+    for port in &scope.problem.ports {
+        write_str(&mut hash, &port.name);
+    }
+    write_u64(&mut hash, scope.problem.constraints.len() as u64);
+    for constraint in &scope.problem.constraints {
+        write_u64(&mut hash, constraint_target_code(constraint.target));
+        write_str(&mut hash, &constraint.name);
+    }
+    write_u64(&mut hash, scope.state.node_x.len() as u64);
+    for i in 0..scope.state.node_x.len() {
+        write_f64(&mut hash, scope.state.node_x[i]);
+        write_f64(&mut hash, scope.state.node_y[i]);
+        write_f64(&mut hash, scope.state.node_width[i]);
+        write_f64(&mut hash, scope.state.node_height[i]);
+    }
+    write_u64(&mut hash, scope.state.points.len() as u64);
+    for point in &scope.state.points {
+        write_f64(&mut hash, point.x);
+        write_f64(&mut hash, point.y);
+    }
+    write_f64(&mut hash, scope.state.graph_width);
+    write_f64(&mut hash, scope.state.graph_height);
+    write_u64(&mut hash, scope.state.scratch.len() as u64);
     for (key, value) in &scope.state.scratch {
-        write(&(key.len() as u64).to_le_bytes());
-        write(key.as_bytes());
-        write(&value.to_le_bytes());
+        write_u64(&mut hash, key.len() as u64);
+        write_str(&mut hash, key);
+        write_u64(&mut hash, *value as u64);
     }
     hash
 }
-
 impl ExecutionScope for LayoutScope {
     fn content_hash(&self) -> u64 {
         layout_scope_hash(self)
@@ -1612,7 +1664,7 @@ mod tests {
             ctx: &mut PassContext<'_>,
         ) -> Result<(), PassError> {
             let dx = ctx.options.get("dx").unwrap_or("0").parse::<f64>().unwrap();
-            for (x, _) in &mut scope.state.node_positions {
+            for x in &mut scope.state.node_x {
                 *x += dx;
             }
             scope.state.scratch.insert("shifted".to_string(), 1);
@@ -1624,18 +1676,20 @@ mod tests {
     fn layout_level_passes_share_the_same_machinery() {
         let mut manager = LayoutPassManager::new();
         manager.register_layout(LayoutShift);
-        let mut scope = LayoutScope {
-            problem: LayoutProblem {
-                node_count: 1,
-                edge_count: 0,
-                cluster_count: 0,
-            },
-            state: LayoutState {
-                node_positions: vec![(1.0, 2.0)],
-                edge_routes: Vec::new(),
-                scratch: BTreeMap::new(),
-            },
+        let problem = LayoutProblem {
+            nodes: vec![crate::ProblemNode {
+                id: "a".into(),
+                width: 10.0,
+                height: 10.0,
+                ..Default::default()
+            }],
+            ..Default::default()
         };
+        let state = LayoutState::for_problem(&problem);
+        let mut state = state;
+        state.node_x[0] = 1.0;
+        state.node_y[0] = 2.0;
+        let mut scope = LayoutScope { problem, state };
         let before = scope.content_hash();
         manager
             .run(
@@ -1643,7 +1697,8 @@ mod tests {
                 &Schedule::new().with_pass(Pass::new("layout-shift").with_option("dx", "2.5")),
             )
             .unwrap();
-        assert_eq!(scope.state.node_positions, [(3.5, 2.0)]);
+        assert_eq!(scope.state.node_x, [3.5]);
+        assert_eq!(scope.state.node_y, [2.0]);
         let node = &manager.change_log().nodes[0];
         assert_eq!(node.before_hash, before);
         assert_eq!(node.after_hash, scope.content_hash());

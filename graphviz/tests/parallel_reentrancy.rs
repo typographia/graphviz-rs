@@ -1,4 +1,8 @@
-#![cfg(any(feature = "layout-d2-ports", feature = "layout-elk-layered"))]
+#![cfg(any(
+    feature = "layout-d2-ports",
+    feature = "layout-elk-layered",
+    feature = "layout-fdp"
+))]
 //! T-141 re-entrancy checks for the port-endpoint hand-off.
 //!
 //! The awk-style endpoint snapshot that used to live in a `thread_local!`
@@ -85,4 +89,35 @@ fn elk_layered_endpoint_snapshot_is_reentrant() {
         right -> left [tailport=r, headport=l];
     }"#;
     concurrent_pair(Engine::ElkLayered, FIRST, SECOND);
+}
+
+#[cfg(feature = "layout-fdp")]
+#[test]
+fn fdp_parameters_are_explicit_per_run_contexts() {
+    use graphviz::cli::FdpParams;
+    use graphviz::layout::LayoutCtx;
+
+    let graph = r#"digraph G { a -> b; b -> c; c -> a; a -> d }"#;
+    let snapshot_with = |num_iters: i32| -> String {
+        let mut g = parse_dot(graph).expect("parse");
+        let mut ctx = LayoutCtx::default();
+        ctx.fdp_parms = FdpParams {
+            num_iters,
+            ..FdpParams::default()
+        };
+        gvc::layout_with_ctx(&mut g, Engine::Fdp, &mut ctx).expect("layout");
+        frame(&g)
+    };
+    let expected_first = snapshot_with(4);
+    let expected_second = snapshot_with(12);
+    let (got_first, got_second) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| snapshot_with(4));
+        let b = scope.spawn(|| snapshot_with(12));
+        (
+            a.join().expect("first thread"),
+            b.join().expect("second thread"),
+        )
+    });
+    assert_eq!(got_first, expected_first);
+    assert_eq!(got_second, expected_second);
 }

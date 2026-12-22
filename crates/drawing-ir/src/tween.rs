@@ -22,7 +22,7 @@
 //! the portable geometry.
 
 use crate::delta::ElementKind;
-use crate::layout_bridge::{
+use crate::layout_problem::{
     LayoutResult, LayoutSize, PlacedCluster, PlacedEdge, PlacedNode, Point,
 };
 use crate::layout_chunk::{LayoutChunk, LayoutChunkError};

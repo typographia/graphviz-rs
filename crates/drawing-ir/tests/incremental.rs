@@ -1,6 +1,6 @@
 use drawing_ir::incremental::{IncrementalError, ModuleEditor, operation_identity};
 use drawing_ir::{
-    Attr, LayoutGraph, LayoutNode, Operation, Type, parse_generic, print_generic, verify_module,
+    Attr, LayoutProblem, Operation, ProblemNode, Type, parse_generic, print_generic, verify_module,
 };
 
 fn canvas() -> Attr {
@@ -129,27 +129,24 @@ fn incremental_build_preserves_identity_order_and_ssa() {
 
 #[test]
 fn incremental_editor_matches_layout_bridge_modules() {
-    let graph = LayoutGraph {
+    let graph = LayoutProblem {
         nodes: vec![
-            LayoutNode {
+            ProblemNode {
                 id: "a".into(),
-                parent: None,
                 width: 100.0,
                 height: 50.0,
                 label: Some("A".into()),
-                ports: Vec::new(),
+                ..ProblemNode::default()
             },
-            LayoutNode {
+            ProblemNode {
                 id: "b".into(),
-                parent: None,
                 width: 100.0,
                 height: 50.0,
                 label: Some("B".into()),
-                ports: Vec::new(),
+                ..ProblemNode::default()
             },
         ],
-        edges: Vec::new(),
-        clusters: Vec::new(),
+        ..LayoutProblem::default()
     };
     let module = graph.to_diagram_module().expect("layout bridge module");
     verify_module(&module).expect("bridge module verifies");

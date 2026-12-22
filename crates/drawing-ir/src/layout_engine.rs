@@ -1,15 +1,17 @@
-//! Shared layout engine contract and pipeline (layout-core v1 port).
+//! Unified layout algorithm contract and pipeline (T-051).
 //!
-//! This module ports the shared layout contract from
-//! `src.diagram-port/layout-core` onto the richer Drawing IR layout bridge:
-//! an engine declares immutable capabilities, consumes a value-passed
-//! `LayoutGraph` and returns a value-passed `LayoutResult`; optional post-pass
-//! chains transform results; a driver validates input, negotiates capabilities,
-//! runs the engine, validates finite output, and can emit verified
-//! `layout.*` Drawing IR.  A contract suite exercises determinism, finiteness,
-//! bad-input rejection and capability honesty for any engine implementation.
+//! One [`LayoutAlgorithm`] trait is the layout-level contract for every
+//! engine (Graphviz plugins, extension algorithms, mock engines and layout
+//! phase compositions).  Algorithms read the canonical SoA/CSR
+//! [`LayoutProblem`], mutate typed [`LayoutState`] columns, and may consume a
+//! previous [`LayoutResult`] for continuity.  The driver validates input,
+//! negotiates both layout-core capabilities and the algorithm registry's
+//! `requires`/`provides` declarations, runs the algorithm, validates finite
+//! output, applies optional post-passes and can emit verified `layout.*`
+//! Drawing IR.
 
-use crate::layout_bridge::{LayoutEngineOptions, LayoutGraph, LayoutResult};
+use crate::layout_bridge::LayoutEngineOptions;
+use crate::layout_problem::{LayoutEndpoint, LayoutProblem, LayoutResult, LayoutState};
 use crate::model::Module;
 use crate::verify::verify_at_boundary;
 use std::collections::BTreeSet;
@@ -18,7 +20,8 @@ use std::fmt;
 /// Compatibility alias matching layout-core's `EngineOptions` name.
 pub type EngineOptions = LayoutEngineOptions;
 
-/// Capability features (layout-core v1 feature set).
+/// Capability features (layout-core v1 feature set plus named registry
+/// capabilities).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Feature {
     /// Ordinary self-loop (u == v, u is not a container).
@@ -30,6 +33,8 @@ pub enum Feature {
     ContainerDimensions,
     /// Edges may carry labels.
     EdgeLabels,
+    /// Named capability declared in `defs/algorithms.td` `requires`/`provides`.
+    Capability(&'static str),
 }
 
 impl Feature {
@@ -43,7 +48,7 @@ impl Feature {
 
 /// How an engine participates in incremental layout (T-093, GOAL.md D-04).
 ///
-/// `Continuity` engines consume the previous revision's layout chunk and keep
+/// `Continuity` engines consume the previous revision's layout and keep
 /// surviving geometry; `Fresh` engines always lay out the current input from
 /// scratch, which is byte-identical to a one-shot layout.  The policy is
 /// declared once in `defs/algorithms.td` and read from the generated registry
@@ -121,46 +126,61 @@ impl fmt::Display for LayoutError {
 
 impl std::error::Error for LayoutError {}
 
-/// Shared layout engine trait (single-shot, immutable capabilities).
-pub trait LayoutEngine: Sync {
+/// Unified layout-algorithm contract over the SoA problem/state (T-051).
+///
+/// This is the only engine trait in the workspace: an algorithm consumes a
+/// [`LayoutProblem`], mutates typed [`LayoutState`] columns, and optionally
+/// receives the previous revision's result for continuity.
+pub trait LayoutAlgorithm: Sync {
     fn id(&self) -> &'static str;
     fn version(&self) -> &'static str;
     fn capabilities(&self) -> Capabilities;
-    fn layout(
-        &self,
-        graph: &LayoutGraph,
-        options: &LayoutEngineOptions,
-    ) -> Result<LayoutResult, LayoutError>;
+    fn incremental_policy(&self) -> IncrementalPolicy {
+        self.algorithm_name()
+            .and_then(IncrementalPolicy::for_algorithm)
+            .unwrap_or_default()
+    }
 
-    /// Native continuity hook (T-097).
-    ///
-    /// Engines whose own layout driver can consume a previous revision's
-    /// geometry return their native result here; the shared continuity driver
-    /// uses it instead of its generic surviving-geometry placement.  Returning
-    /// `None` (the default) keeps the engine on the generic path, so a
-    /// capability declaration never silently changes an engine that has not
-    /// implemented this hook.
-    fn layout_with_previous(
-        &self,
-        _graph: &LayoutGraph,
-        _options: &LayoutEngineOptions,
-        _previous: &LayoutResult,
-    ) -> Option<Result<LayoutResult, LayoutError>> {
+    /// Registry name in `defs/algorithms.td` (e.g. `"dot"` for the stable
+    /// shared id `"graphviz.dot"`).  `None` for unregistered mock/test
+    /// algorithms.
+    fn algorithm_name(&self) -> Option<&'static str> {
         None
     }
 
-    /// Incremental policy declared for this engine in the algorithm registry.
-    /// Unknown engine ids default to [`IncrementalPolicy::Fresh`] so shared
-    /// code never guesses continuity support.
-    fn incremental_policy(&self) -> IncrementalPolicy {
-        IncrementalPolicy::for_algorithm(self.id()).unwrap_or_default()
+    /// Capabilities consumed by this algorithm, read from the registry.
+    fn requires(&self) -> &'static [&'static str] {
+        self.algorithm_name()
+            .and_then(crate::schema_gen::algorithm)
+            .map(|info| info.requires)
+            .unwrap_or(&[])
     }
+
+    /// Capabilities produced by this algorithm, read from the registry.
+    fn provides(&self) -> &'static [&'static str] {
+        self.algorithm_name()
+            .and_then(crate::schema_gen::algorithm)
+            .map(|info| info.provides)
+            .unwrap_or(&[])
+    }
+
+    fn layout(
+        &self,
+        problem: &LayoutProblem,
+        options: &LayoutEngineOptions,
+        state: &mut LayoutState,
+        previous: Option<&LayoutResult>,
+    ) -> Result<(), LayoutError>;
 }
 
 /// A post-pass transforms a layout result in place; any error short-circuits.
 pub trait PostPass: Sync {
     fn name(&self) -> &'static str;
-    fn apply(&self, result: &mut LayoutResult, graph: &LayoutGraph) -> Result<(), LayoutError>;
+    fn apply(
+        &self,
+        result: &mut LayoutResult,
+        problem: &LayoutProblem,
+    ) -> Result<(), LayoutError>;
 }
 
 /// Ordered post-pass chain.
@@ -185,69 +205,70 @@ impl PostPassChain {
         self.passes.iter().map(|p| p.name()).collect()
     }
 
-    pub fn run(&self, result: &mut LayoutResult, graph: &LayoutGraph) -> Result<(), LayoutError> {
+    pub fn run(
+        &self,
+        result: &mut LayoutResult,
+        problem: &LayoutProblem,
+    ) -> Result<(), LayoutError> {
         for pass in &self.passes {
-            pass.apply(result, graph)?;
+            pass.apply(result, problem)?;
         }
         Ok(())
     }
 }
 
-/// Determine which layout-core v1 features a graph requires.
+fn node_descends_from(problem: &LayoutProblem, desc: u32, anc: u32) -> bool {
+    let mut current = desc;
+    let mut steps = 0usize;
+    while let Some(parent) = problem
+        .nodes
+        .get(current as usize)
+        .and_then(|n| n.parent_node)
+    {
+        if parent == anc {
+            return true;
+        }
+        current = parent;
+        steps += 1;
+        if steps > problem.nodes.len() {
+            break;
+        }
+    }
+    false
+}
+
+/// Determine which layout-core v1 features a problem requires.
 ///
-/// A node is a container when another node or cluster names it as parent.
-/// Explicit cluster entries are handled by the bridge/v2 extension and are
-/// not counted as v1 container-node features.
-pub fn required_features(graph: &LayoutGraph) -> Vec<Feature> {
-    let node_ids: BTreeSet<&str> = graph.nodes.iter().map(|n| n.id.as_str()).collect();
-    let mut container_nodes: BTreeSet<&str> = BTreeSet::new();
-    let mut parents: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
-    for node in &graph.nodes {
-        if let Some(parent) = node.parent.as_deref() {
-            parents.insert(node.id.as_str(), parent);
-            if node_ids.contains(parent) {
-                container_nodes.insert(parent);
-            }
-        }
-    }
-    for cluster in &graph.clusters {
-        if let Some(parent) = cluster.parent.as_deref()
-            && node_ids.contains(parent)
-        {
-            container_nodes.insert(parent);
-        }
-    }
-    let is_descendant = |desc: &str, anc: &str| -> bool {
-        let mut current = desc;
-        let mut steps = 0usize;
-        while let Some(parent) = parents.get(current).copied() {
-            if parent == anc {
-                return true;
-            }
-            current = parent;
-            steps += 1;
-            if steps > parents.len() {
-                break;
-            }
-        }
-        false
-    };
+/// A node is a container when another node names it as parent.  Explicit
+/// cluster entries are handled by the problem's cluster tree and are not
+/// counted as v1 container-node features.
+pub fn required_features(problem: &LayoutProblem) -> Vec<Feature> {
+    let containers: BTreeSet<u32> = problem
+        .nodes
+        .iter()
+        .filter_map(|node| node.parent_node)
+        .collect();
     let mut features = Vec::new();
     let mut self_loops = false;
     let mut container_edges = false;
     let mut edge_labels = false;
-    for edge in &graph.edges {
-        if edge.source == edge.target {
-            if container_nodes.contains(edge.source.as_str()) {
+    for edge in &problem.edges {
+        let (LayoutEndpoint::Node(source), LayoutEndpoint::Node(target)) =
+            (edge.source, edge.target)
+        else {
+            continue;
+        };
+        if source == target {
+            if containers.contains(&source) {
                 container_edges = true;
             } else {
                 self_loops = true;
             }
         } else {
-            let source_container = container_nodes.contains(edge.source.as_str());
-            let target_container = container_nodes.contains(edge.target.as_str());
-            if (source_container && is_descendant(&edge.target, &edge.source))
-                || (target_container && is_descendant(&edge.source, &edge.target))
+            let src_container = containers.contains(&source);
+            let tgt_container = containers.contains(&target);
+            if (src_container && node_descends_from(problem, target, source))
+                || (tgt_container && node_descends_from(problem, source, target))
             {
                 container_edges = true;
             }
@@ -256,8 +277,8 @@ pub fn required_features(graph: &LayoutGraph) -> Vec<Feature> {
             edge_labels = true;
         }
     }
-    let container_dims = graph.nodes.iter().any(|node| {
-        container_nodes.contains(node.id.as_str()) && (node.width > 0.0 || node.height > 0.0)
+    let container_dims = problem.nodes.iter().enumerate().any(|(i, node)| {
+        containers.contains(&(i as u32)) && (node.width > 0.0 || node.height > 0.0)
     });
     if self_loops {
         features.push(Feature::SelfLoops);
@@ -274,16 +295,16 @@ pub fn required_features(graph: &LayoutGraph) -> Vec<Feature> {
     features
 }
 
-/// Check that the engine declares every feature required by the graph.
+/// Check that the algorithm declares every v1 feature required by the problem.
 pub fn check_capabilities(
-    engine: &dyn LayoutEngine,
-    graph: &LayoutGraph,
+    algorithm: &dyn LayoutAlgorithm,
+    problem: &LayoutProblem,
 ) -> Result<(), LayoutError> {
-    let capabilities = engine.capabilities();
-    for feature in required_features(graph) {
+    let capabilities = algorithm.capabilities();
+    for feature in required_features(problem) {
         if !capabilities.supports(feature) {
             return Err(LayoutError::UnsupportedFeature {
-                engine: engine.id(),
+                engine: algorithm.id(),
                 feature,
             });
         }
@@ -291,12 +312,68 @@ pub fn check_capabilities(
     Ok(())
 }
 
-/// Validate a layout input graph and options.
+/// Runtime negotiation of `defs/algorithms.td` `requires`/`provides`.
+///
+/// Every requirement must be supplied by the problem representation (or by a
+/// previous stage in a composition).  Missing capabilities fail closed with a
+/// typed [`LayoutError::UnsupportedFeature`] instead of silently degrading.
+pub fn negotiate_requirements(
+    algorithm: &dyn LayoutAlgorithm,
+    problem: &LayoutProblem,
+) -> Result<(), LayoutError> {
+    negotiate_stage(algorithm, problem, &BTreeSet::new())
+}
+
+fn negotiate_stage(
+    algorithm: &dyn LayoutAlgorithm,
+    problem: &LayoutProblem,
+    provided: &BTreeSet<&'static str>,
+) -> Result<(), LayoutError> {
+    for requirement in algorithm.requires() {
+        if problem.supports_capability(requirement) || provided.contains(requirement) {
+            continue;
+        }
+        return Err(LayoutError::UnsupportedFeature {
+            engine: algorithm.id(),
+            feature: Feature::Capability(requirement),
+        });
+    }
+    Ok(())
+}
+
+/// Negotiate `requires`/`provides` across an ordered composition of
+/// algorithms: every stage's requirements must be supplied by the problem or
+/// by an earlier stage's `provides`, and each stage's `provides` become
+/// available to subsequent stages.
+pub fn negotiate_composition(
+    problem: &LayoutProblem,
+    stages: &[&dyn LayoutAlgorithm],
+) -> Result<(), LayoutError> {
+    let mut provided: BTreeSet<&'static str> = BTreeSet::new();
+    for stage in stages {
+        check_capabilities(*stage, problem)?;
+        negotiate_stage(*stage, problem, &provided)?;
+        provided.extend(stage.provides().iter().copied());
+    }
+    Ok(())
+}
+
+/// Negotiate capabilities and registry requirements before running an
+/// algorithm.
+pub fn negotiate(
+    algorithm: &dyn LayoutAlgorithm,
+    problem: &LayoutProblem,
+) -> Result<(), LayoutError> {
+    check_capabilities(algorithm, problem)?;
+    negotiate_requirements(algorithm, problem)
+}
+
+/// Validate a layout problem and options.
 pub fn validate_input(
-    graph: &LayoutGraph,
+    problem: &LayoutProblem,
     options: &LayoutEngineOptions,
 ) -> Result<(), LayoutError> {
-    graph
+    problem
         .validate()
         .map_err(|err| LayoutError::InvalidInput(err.to_string()))?;
     options
@@ -314,20 +391,30 @@ fn validate_result(engine_id: &str, result: &LayoutResult) -> Result<(), LayoutE
 }
 
 /// Execute the shared layout pipeline: validate input, negotiate capabilities,
-/// run the engine, validate finite output and apply the post-pass chain.
+/// run the algorithm into typed state, publish/validate finite output and apply
+/// the post-pass chain.
 pub fn run_layout_pipeline(
-    engine: &dyn LayoutEngine,
-    graph: &LayoutGraph,
+    algorithm: &dyn LayoutAlgorithm,
+    problem: &LayoutProblem,
     options: &LayoutEngineOptions,
+    previous: Option<&LayoutResult>,
     post_passes: Option<&PostPassChain>,
 ) -> Result<LayoutResult, LayoutError> {
-    validate_input(graph, options)?;
-    check_capabilities(engine, graph)?;
-    let mut result = engine.layout(graph, options)?;
-    validate_result(engine.id(), &result)?;
+    validate_input(problem, options)?;
+    negotiate(algorithm, problem)?;
+    let mut state = LayoutState::for_problem(problem);
+    algorithm.layout(problem, options, &mut state, previous)?;
+    state.validate_finite().map_err(|err| {
+        LayoutError::Engine(format!(
+            "engine '{}' produced non-finite layout state: {err}",
+            algorithm.id()
+        ))
+    })?;
+    let mut result = state.to_result(problem);
+    validate_result(algorithm.id(), &result)?;
     if let Some(chain) = post_passes {
-        chain.run(&mut result, graph)?;
-        validate_result(engine.id(), &result)?;
+        chain.run(&mut result, problem)?;
+        validate_result(algorithm.id(), &result)?;
     }
     Ok(result)
 }
@@ -336,7 +423,7 @@ pub fn run_layout_pipeline(
 /// frontend Drawing IR module.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutPipelineOutput {
-    pub graph: LayoutGraph,
+    pub problem: LayoutProblem,
     pub result: LayoutResult,
     pub layout_module: Module,
 }
@@ -344,7 +431,7 @@ pub struct LayoutPipelineOutput {
 /// Run the shared layout pipeline on a verified diagram module and emit a
 /// verified layout.* module.
 pub fn layout_diagram_module(
-    engine: &dyn LayoutEngine,
+    algorithm: &dyn LayoutAlgorithm,
     diagram: &Module,
     options: &LayoutEngineOptions,
     post_passes: Option<&PostPassChain>,
@@ -357,14 +444,14 @@ pub fn layout_diagram_module(
             .join("; ");
         LayoutError::InvalidInput(format!("invalid diagram module: {details}"))
     })?;
-    let graph = LayoutGraph::from_diagram_module(diagram)
+    let problem = LayoutProblem::from_diagram_module(diagram)
         .map_err(|err| LayoutError::InvalidInput(err.to_string()))?;
-    let result = run_layout_pipeline(engine, &graph, options, post_passes)?;
+    let result = run_layout_pipeline(algorithm, &problem, options, None, post_passes)?;
     let layout_module = result
         .to_layout_module()
         .map_err(|err| LayoutError::Engine(err.to_string()))?;
     Ok(LayoutPipelineOutput {
-        graph,
+        problem,
         result,
         layout_module,
     })
@@ -373,9 +460,7 @@ pub fn layout_diagram_module(
 /// Contract-testing helpers (layout-core v1 port).
 pub mod contract {
     use super::*;
-    use crate::layout_bridge::{
-        LayoutEdge, LayoutEdgeLabel, LayoutGraph, LayoutNode, LayoutResult,
-    };
+    use crate::layout_problem::{LayoutLabel, ProblemEdge, ProblemNode};
 
     /// Contract failure (check = violated property name).
     #[derive(Debug, Clone, PartialEq)]
@@ -397,95 +482,59 @@ pub mod contract {
         result.validate_finite().map_err(|err| err.to_string())
     }
 
-    /// Three-node, two-edge baseline graph.
-    pub fn simple_graph() -> LayoutGraph {
-        LayoutGraph {
-            nodes: vec![
-                LayoutNode {
-                    id: "a".into(),
-                    parent: None,
-                    width: 100.0,
-                    height: 50.0,
-                    label: None,
-                    ports: Vec::new(),
-                },
-                LayoutNode {
-                    id: "b".into(),
-                    parent: None,
-                    width: 100.0,
-                    height: 50.0,
-                    label: None,
-                    ports: Vec::new(),
-                },
-                LayoutNode {
-                    id: "c".into(),
-                    parent: None,
-                    width: 100.0,
-                    height: 50.0,
-                    label: None,
-                    ports: Vec::new(),
-                },
-            ],
-            edges: vec![
-                LayoutEdge {
-                    id: "ab".into(),
-                    source: "a".into(),
-                    target: "b".into(),
-                    name: None,
-                    label: None,
-                    source_port: None,
-                    target_port: None,
-                    routing_kind: None,
-                },
-                LayoutEdge {
-                    id: "bc".into(),
-                    source: "b".into(),
-                    target: "c".into(),
-                    name: None,
-                    label: None,
-                    source_port: None,
-                    target_port: None,
-                    routing_kind: None,
-                },
-            ],
-            clusters: Vec::new(),
+    fn node(id: &str) -> ProblemNode {
+        ProblemNode {
+            id: id.into(),
+            width: 100.0,
+            height: 50.0,
+            ..ProblemNode::default()
         }
     }
 
-    /// Minimal graph requiring a given feature.
-    pub fn feature_graph(feature: Feature) -> LayoutGraph {
-        let mut graph = simple_graph();
+    fn edge(id: &str, source: u32, target: u32) -> ProblemEdge {
+        ProblemEdge {
+            id: id.into(),
+            source: LayoutEndpoint::Node(source),
+            target: LayoutEndpoint::Node(target),
+            ..ProblemEdge::default()
+        }
+    }
+
+    /// Three-node, two-edge baseline problem.
+    pub fn simple_graph() -> LayoutProblem {
+        LayoutProblem {
+            nodes: vec![node("a"), node("b"), node("c")],
+            edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
+            ..LayoutProblem::default()
+        }
+    }
+
+    /// Minimal problem requiring a given feature.
+    pub fn feature_graph(feature: Feature) -> LayoutProblem {
+        let mut problem = simple_graph();
         match feature {
-            Feature::SelfLoops => graph.edges.push(LayoutEdge {
-                id: "self".into(),
-                source: "a".into(),
-                target: "a".into(),
-                name: None,
-                label: None,
-                source_port: None,
-                target_port: None,
-                routing_kind: None,
-            }),
+            Feature::SelfLoops => problem.edges.push(edge("self", 0, 0)),
             Feature::ContainerEdges | Feature::ContainerDimensions => {
-                graph.nodes[1].parent = Some("a".into());
+                problem.nodes[1].parent_node = Some(0);
             }
             Feature::EdgeLabels => {
-                graph.edges[0].label = Some(LayoutEdgeLabel {
+                problem.edges[0].label = Some(LayoutLabel {
                     text: "t".into(),
                     width: 8.0,
                     height: 12.0,
                 });
             }
+            Feature::Capability(_) => {}
         }
-        graph
+        problem
     }
 
     /// Malformed inputs (property 3).
-    pub fn bad_inputs() -> Vec<(&'static str, LayoutGraph)> {
+    pub fn bad_inputs() -> Vec<(&'static str, LayoutProblem)> {
         let mut dup = simple_graph();
         dup.nodes[1].id = "a".into();
         let mut dangling = simple_graph();
-        dangling.edges[0].target = "zz".into();
+        dangling.edges[0].target = LayoutEndpoint::Node(9);
         vec![
             ("duplicate node id", dup),
             ("dangling edge endpoint", dangling),
@@ -493,11 +542,21 @@ pub mod contract {
     }
 
     fn layout_caught(
-        engine: &dyn LayoutEngine,
-        graph: &LayoutGraph,
+        algorithm: &dyn LayoutAlgorithm,
+        problem: &LayoutProblem,
     ) -> Result<Result<LayoutResult, LayoutError>, ContractFailure> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            engine.layout(graph, &EngineOptions::default())
+            let mut state = LayoutState::for_problem(problem);
+            match algorithm.layout(problem, &EngineOptions::default(), &mut state, None) {
+                Ok(()) => {
+                    let result = state.to_result(problem);
+                    match result.validate_finite() {
+                        Ok(()) => Ok(result),
+                        Err(err) => Err(LayoutError::Engine(err.to_string())),
+                    }
+                }
+                Err(err) => Err(err),
+            }
         }))
         .map_err(|payload| {
             let detail = payload
@@ -512,28 +571,20 @@ pub mod contract {
         })
     }
 
-    /// Run the full five-property contract suite against an engine.
-    pub fn run_full_suite(engine: &dyn LayoutEngine) -> Result<(), ContractFailure> {
+    /// Run the full five-property contract suite against an algorithm.
+    pub fn run_full_suite(algorithm: &dyn LayoutAlgorithm) -> Result<(), ContractFailure> {
         // Property 5: trivial cases succeed finitely.
-        for (name, graph) in [
-            ("empty graph", LayoutGraph::default()),
+        for (name, problem) in [
+            ("empty graph", LayoutProblem::default()),
             (
                 "single node",
-                LayoutGraph {
-                    nodes: vec![LayoutNode {
-                        id: "x".into(),
-                        parent: None,
-                        width: 10.0,
-                        height: 10.0,
-                        label: None,
-                        ports: Vec::new(),
-                    }],
-                    edges: Vec::new(),
-                    clusters: Vec::new(),
+                LayoutProblem {
+                    nodes: vec![node("x")],
+                    ..LayoutProblem::default()
                 },
             ),
         ] {
-            let result = layout_caught(engine, &graph)?.map_err(|err| ContractFailure {
+            let result = layout_caught(algorithm, &problem)?.map_err(|err| ContractFailure {
                 check: "trivial",
                 detail: format!("{name}: expected Ok, got {err}"),
             })?;
@@ -545,12 +596,12 @@ pub mod contract {
 
         // Property 2: determinism.
         {
-            let graph = simple_graph();
-            let first = layout_caught(engine, &graph)?.map_err(|err| ContractFailure {
+            let problem = simple_graph();
+            let first = layout_caught(algorithm, &problem)?.map_err(|err| ContractFailure {
                 check: "determinism",
                 detail: format!("first run: {err}"),
             })?;
-            let second = layout_caught(engine, &graph)?.map_err(|err| ContractFailure {
+            let second = layout_caught(algorithm, &problem)?.map_err(|err| ContractFailure {
                 check: "determinism",
                 detail: format!("second run: {err}"),
             })?;
@@ -564,14 +615,16 @@ pub mod contract {
 
         // Property 4: capability honesty.
         for feature in Feature::ALL {
-            let supported = engine.capabilities().supports(feature);
-            let graph = feature_graph(feature);
-            match layout_caught(engine, &graph)? {
+            let supported = algorithm.capabilities().supports(feature);
+            let problem = feature_graph(feature);
+            match layout_caught(algorithm, &problem)? {
                 Ok(result) => {
                     if !supported {
                         return Err(ContractFailure {
                             check: "capability-honesty",
-                            detail: format!("engine claims !{feature:?} but accepted the graph"),
+                            detail: format!(
+                                "engine claims !{feature:?} but accepted the graph"
+                            ),
                         });
                     }
                     assert_finite(&result).map_err(|detail| ContractFailure {
@@ -601,8 +654,8 @@ pub mod contract {
         }
 
         // Property 3: bad inputs rejected as InvalidInput, never panic/Ok.
-        for (name, graph) in bad_inputs() {
-            match layout_caught(engine, &graph)? {
+        for (name, problem) in bad_inputs() {
+            match layout_caught(algorithm, &problem)? {
                 Err(LayoutError::InvalidInput(_)) => {}
                 Err(err) => {
                     return Err(ContractFailure {
@@ -621,8 +674,8 @@ pub mod contract {
 
         // Property 1: baseline graph succeeds finitely.
         {
-            let graph = simple_graph();
-            let result = layout_caught(engine, &graph)?.map_err(|err| ContractFailure {
+            let problem = simple_graph();
+            let result = layout_caught(algorithm, &problem)?.map_err(|err| ContractFailure {
                 check: "baseline",
                 detail: format!("simple graph: {err}"),
             })?;
@@ -633,89 +686,14 @@ pub mod contract {
         }
         Ok(())
     }
-}
 
-/// Unified layout-algorithm contract over the SoA problem/state (T-051).
-///
-/// This is the target contract: an algorithm consumes `LayoutProblem`,
-/// mutates typed `LayoutState` columns, and optionally receives the previous
-/// revision's result for continuity.  `EngineAlgorithm` adapts the existing
-/// value-passed [`LayoutEngine`] implementations, so engines can migrate one
-/// at a time without changing their gates.
-pub trait LayoutAlgorithm: Sync {
-    fn id(&self) -> &'static str;
-    fn version(&self) -> &'static str;
-    fn capabilities(&self) -> Capabilities;
-    fn incremental_policy(&self) -> IncrementalPolicy;
 
-    fn layout(
-        &self,
-        problem: &crate::layout_problem::LayoutProblem,
-        options: &LayoutEngineOptions,
-        state: &mut crate::layout_problem::LayoutState,
-        previous: Option<&LayoutResult>,
-    ) -> Result<(), LayoutError>;
-}
-
-/// Transitional adapter: a value-passed [`LayoutEngine`] as a
-/// [`LayoutAlgorithm`].  It rebuilds the bridge graph, runs the engine (using
-/// its native continuity hook when a previous result is supplied), and loads
-/// the result into the typed columns.
-pub struct EngineAlgorithm<E: LayoutEngine> {
-    engine: E,
-}
-
-impl<E: LayoutEngine> EngineAlgorithm<E> {
-    pub fn new(engine: E) -> EngineAlgorithm<E> {
-        EngineAlgorithm { engine }
-    }
-
-    pub fn inner(&self) -> &E {
-        &self.engine
-    }
-}
-
-impl<E: LayoutEngine> LayoutAlgorithm for EngineAlgorithm<E> {
-    fn id(&self) -> &'static str {
-        self.engine.id()
-    }
-
-    fn version(&self) -> &'static str {
-        self.engine.version()
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        self.engine.capabilities()
-    }
-
-    fn incremental_policy(&self) -> IncrementalPolicy {
-        self.engine.incremental_policy()
-    }
-
-    fn layout(
-        &self,
-        problem: &crate::layout_problem::LayoutProblem,
-        options: &LayoutEngineOptions,
-        state: &mut crate::layout_problem::LayoutState,
-        previous: Option<&LayoutResult>,
-    ) -> Result<(), LayoutError> {
-        let graph = problem.to_graph();
-        let result = match previous {
-            Some(previous) => match self.engine.layout_with_previous(&graph, options, previous) {
-                Some(result) => result?,
-                None => self.engine.layout(&graph, options)?,
-            },
-            None => self.engine.layout(&graph, options)?,
-        };
-        *state = crate::layout_problem::LayoutState::from_result(problem, &result);
-        Ok(())
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout_bridge::{PlacedEdge, PlacedNode, Point};
+    use crate::layout_problem::{LayoutEndpoint, Point, ProblemEdge, ProblemNode};
 
     struct Pass {
         name: &'static str,
@@ -731,7 +709,7 @@ mod tests {
         fn apply(
             &self,
             result: &mut LayoutResult,
-            _graph: &LayoutGraph,
+            _problem: &LayoutProblem,
         ) -> Result<(), LayoutError> {
             self.order.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if self.fail {
@@ -746,56 +724,67 @@ mod tests {
 
     struct MockEngine {
         supported: &'static [Feature],
+        require_tree: bool,
     }
 
-    impl LayoutEngine for MockEngine {
+    impl MockEngine {
+        fn new(supported: &'static [Feature]) -> MockEngine {
+            MockEngine {
+                supported,
+                require_tree: false,
+            }
+        }
+    }
+
+    impl LayoutAlgorithm for MockEngine {
         fn id(&self) -> &'static str {
             "mock"
         }
         fn version(&self) -> &'static str {
             "0.1"
         }
+        fn algorithm_name(&self) -> Option<&'static str> {
+            self.require_tree.then_some("tree")
+        }
+        fn requires(&self) -> &'static [&'static str] {
+            if self.require_tree {
+                &["tree_input"]
+            } else {
+                &[]
+            }
+        }
         fn capabilities(&self) -> Capabilities {
             Capabilities::new(self.supported)
         }
         fn layout(
             &self,
-            graph: &LayoutGraph,
+            problem: &LayoutProblem,
             _options: &LayoutEngineOptions,
-        ) -> Result<LayoutResult, LayoutError> {
-            graph
+            state: &mut LayoutState,
+            _previous: Option<&LayoutResult>,
+        ) -> Result<(), LayoutError> {
+            problem
                 .validate()
                 .map_err(|err| LayoutError::InvalidInput(err.to_string()))?;
-            check_capabilities(self, graph)?;
-            let mut nodes = Vec::new();
-            for (idx, node) in graph.nodes.iter().enumerate() {
-                nodes.push(PlacedNode {
-                    id: node.id.clone(),
-                    x: 50.0 + 120.0 * idx as f64,
-                    y: 60.0,
-                    width: node.width.max(10.0),
-                    height: node.height.max(10.0),
-                    xlabel_pos: None,
-                    ports: Vec::new(),
-                });
+            check_capabilities(self, problem)?;
+            for (idx, node) in problem.nodes.iter().enumerate() {
+                state.node_x[idx] = 50.0 + 120.0 * idx as f64;
+                state.node_y[idx] = 60.0;
+                state.node_width[idx] = node.width.max(10.0);
+                state.node_height[idx] = node.height.max(10.0);
             }
-            let edges = graph
-                .edges
-                .iter()
-                .map(|edge| PlacedEdge {
-                    id: edge.id.clone(),
-                    points: vec![Point::new(0.0, 0.0), Point::new(10.0, 10.0)],
-                    label_pos: edge.label.as_ref().map(|_| Point::new(5.0, 5.0)),
-                    ..PlacedEdge::default()
-                })
-                .collect();
-            let graph_size = Point::new(50.0 + 120.0 * graph.nodes.len().max(1) as f64, 120.0);
-            Ok(LayoutResult {
-                nodes,
-                edges,
-                clusters: Vec::new(),
-                graph_size,
-            })
+            for (idx, edge) in problem.edges.iter().enumerate() {
+                let start = state.points.len();
+                state.points.push(Point::new(0.0, 0.0));
+                state.points.push(Point::new(10.0, 10.0));
+                state.edge_points[idx] = crate::CsrRange::new(start, 2);
+                if edge.label.is_some() {
+                    state.edge_label_pos[idx] = Some(Point::new(5.0, 5.0));
+                }
+            }
+            state.graph_width = 50.0 + 120.0 * problem.nodes.len().max(1) as f64;
+            state.graph_height = 120.0;
+            Ok(())
         }
     }
 
@@ -833,26 +822,31 @@ mod tests {
                 fail: false,
             }),
         ]);
-        let graph = LayoutGraph::default();
+        let problem = LayoutProblem::default();
         let mut result = LayoutResult::default();
-        let err = chain.run(&mut result, &graph).unwrap_err();
+        let err = chain.run(&mut result, &problem).unwrap_err();
         assert!(matches!(err, LayoutError::Engine(m) if m == "boom"));
         assert_eq!(N.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]
     fn pipeline_negotiates_capabilities_and_runs_post_passes() {
-        let engine = MockEngine {
-            supported: &[Feature::SelfLoops, Feature::EdgeLabels],
-        };
-        let graph = contract::feature_graph(Feature::EdgeLabels);
-        let mut result = run_layout_pipeline(&engine, &graph, &EngineOptions::default(), None)
-            .expect("supported feature graph");
+        let engine = MockEngine::new(&[Feature::SelfLoops, Feature::EdgeLabels]);
+        let problem = contract::feature_graph(Feature::EdgeLabels);
+        let mut result =
+            run_layout_pipeline(&engine, &problem, &EngineOptions::default(), None, None)
+                .expect("supported feature graph");
         assert_eq!(result.edges[0].label_pos, Some(Point::new(5.0, 5.0)));
 
         let unsupported = contract::feature_graph(Feature::ContainerDimensions);
-        let err = run_layout_pipeline(&engine, &unsupported, &EngineOptions::default(), None)
-            .unwrap_err();
+        let err = run_layout_pipeline(
+            &engine,
+            &unsupported,
+            &EngineOptions::default(),
+            None,
+            None,
+        )
+        .unwrap_err();
         assert!(matches!(err, LayoutError::UnsupportedFeature { .. }));
 
         static M: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -866,6 +860,7 @@ mod tests {
             &engine,
             &contract::simple_graph(),
             &EngineOptions::default(),
+            None,
             Some(&chain),
         )
         .expect("post pass pipeline");
@@ -875,26 +870,23 @@ mod tests {
 
     #[test]
     fn pipeline_rejects_bad_input_before_engine() {
-        let engine = MockEngine {
-            supported: &[Feature::SelfLoops],
-        };
+        let engine = MockEngine::new(&[Feature::SelfLoops]);
         let (_, dup) = contract::bad_inputs().remove(0);
-        let err = run_layout_pipeline(&engine, &dup, &EngineOptions::default(), None).unwrap_err();
+        let err = run_layout_pipeline(&engine, &dup, &EngineOptions::default(), None, None)
+            .unwrap_err();
         assert!(matches!(err, LayoutError::InvalidInput(_)));
     }
 
     #[test]
     fn mock_engine_passes_full_contract_suite() {
-        let engine = MockEngine {
-            supported: &Feature::ALL,
-        };
+        let engine = MockEngine::new(&Feature::ALL);
         assert_eq!(contract::run_full_suite(&engine), Ok(()));
     }
 
     #[test]
     fn mock_engine_dishonest_capability_is_caught() {
         struct AlwaysOkEngine;
-        impl LayoutEngine for AlwaysOkEngine {
+        impl LayoutAlgorithm for AlwaysOkEngine {
             fn id(&self) -> &'static str {
                 "dishonest"
             }
@@ -906,22 +898,16 @@ mod tests {
             }
             fn layout(
                 &self,
-                graph: &LayoutGraph,
+                problem: &LayoutProblem,
                 _options: &LayoutEngineOptions,
-            ) -> Result<LayoutResult, LayoutError> {
-                Ok(LayoutResult {
-                    nodes: graph
-                        .nodes
-                        .iter()
-                        .map(|n| PlacedNode {
-                            id: n.id.clone(),
-                            width: n.width,
-                            height: n.height,
-                            ..PlacedNode::default()
-                        })
-                        .collect(),
-                    ..LayoutResult::default()
-                })
+                state: &mut LayoutState,
+                _previous: Option<&LayoutResult>,
+            ) -> Result<(), LayoutError> {
+                for (idx, node) in problem.nodes.iter().enumerate() {
+                    state.node_width[idx] = node.width;
+                    state.node_height[idx] = node.height;
+                }
+                Ok(())
             }
         }
         let err = contract::run_full_suite(&AlwaysOkEngine).unwrap_err();
@@ -929,19 +915,157 @@ mod tests {
     }
 
     #[test]
+    fn registry_requires_are_negotiated_at_runtime() {
+        let mut engine = MockEngine::new(&Feature::ALL);
+        engine.require_tree = true;
+        let cyclic = LayoutProblem {
+            nodes: vec![
+                ProblemNode {
+                    id: "a".into(),
+                    ..ProblemNode::default()
+                },
+                ProblemNode {
+                    id: "b".into(),
+                    ..ProblemNode::default()
+                },
+                ProblemNode {
+                    id: "c".into(),
+                    ..ProblemNode::default()
+                },
+            ],
+            edges: vec![
+                ProblemEdge {
+                    id: "ab".into(),
+                    source: LayoutEndpoint::Node(0),
+                    target: LayoutEndpoint::Node(1),
+                    ..ProblemEdge::default()
+                },
+                ProblemEdge {
+                    id: "bc".into(),
+                    source: LayoutEndpoint::Node(1),
+                    target: LayoutEndpoint::Node(2),
+                    ..ProblemEdge::default()
+                },
+                ProblemEdge {
+                    id: "ca".into(),
+                    source: LayoutEndpoint::Node(2),
+                    target: LayoutEndpoint::Node(0),
+                    ..ProblemEdge::default()
+                },
+            ],
+            ..LayoutProblem::default()
+        };
+        let err = negotiate(&engine, &cyclic).unwrap_err();
+        assert!(
+            matches!(err, LayoutError::UnsupportedFeature { feature: Feature::Capability("tree_input"), .. }),
+            "{err:?}"
+        );
+        let tree = problem_with_edges(&[(0, 1), (1, 2)]);
+        negotiate(&engine, &tree).expect("tree satisfies tree_input");
+        assert_eq!(engine.requires(), &["tree_input"]);
+        assert_eq!(engine.provides(), &["tree"]);
+    }
+
+    fn problem_with_edges(edges: &[(u32, u32)]) -> LayoutProblem {
+        let n = edges.iter().flat_map(|&(a, b)| [a, b]).max().unwrap_or(0) + 1;
+        LayoutProblem {
+            nodes: (0..n)
+                .map(|i| ProblemNode {
+                    id: format!("n{i}"),
+                    ..ProblemNode::default()
+                })
+                .collect(),
+            edges: edges
+                .iter()
+                .enumerate()
+                .map(|(i, &(a, b))| ProblemEdge {
+                    id: format!("e{i}"),
+                    source: LayoutEndpoint::Node(a),
+                    target: LayoutEndpoint::Node(b),
+                    ..ProblemEdge::default()
+                })
+                .collect(),
+            ..LayoutProblem::default()
+        }
+    }
+
+    struct StagedAlgorithm {
+        id: &'static str,
+        requires: &'static [&'static str],
+        provides: &'static [&'static str],
+    }
+
+    impl LayoutAlgorithm for StagedAlgorithm {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn version(&self) -> &'static str {
+            "1"
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::new(&Feature::ALL)
+        }
+        fn requires(&self) -> &'static [&'static str] {
+            self.requires
+        }
+        fn provides(&self) -> &'static [&'static str] {
+            self.provides
+        }
+        fn layout(
+            &self,
+            problem: &LayoutProblem,
+            _options: &LayoutEngineOptions,
+            state: &mut LayoutState,
+            _previous: Option<&LayoutResult>,
+        ) -> Result<(), LayoutError> {
+            *state = LayoutState::for_problem(problem);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn composition_negotiates_requires_against_prior_provides() {
+        let provider = StagedAlgorithm {
+            id: "provider",
+            requires: &[],
+            provides: &["custom_cap"],
+        };
+        let consumer = StagedAlgorithm {
+            id: "consumer",
+            requires: &["custom_cap"],
+            provides: &[],
+        };
+        let problem = LayoutProblem::default();
+        let err = negotiate(&consumer, &problem).unwrap_err();
+        assert!(matches!(
+            err,
+            LayoutError::UnsupportedFeature {
+                feature: Feature::Capability("custom_cap"),
+                ..
+            }
+        ));
+        negotiate_composition(&problem, &[&provider, &consumer])
+            .expect("prior stage provides the capability");
+        let err = negotiate_composition(&problem, &[&consumer, &provider]).unwrap_err();
+        assert!(matches!(
+            err,
+            LayoutError::UnsupportedFeature {
+                feature: Feature::Capability("custom_cap"),
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn layout_diagram_module_emits_verified_layout_ir() {
-        // A small frontend-style diagram module exercised through the shared
-        // layout pipeline and bridge.
         let b = contract::simple_graph();
         let diagram = b.to_diagram_module().expect("diagram module");
-        let engine = MockEngine {
-            supported: &Feature::ALL,
-        };
+        let engine = MockEngine::new(&Feature::ALL);
         let output = layout_diagram_module(&engine, &diagram, &EngineOptions::default(), None)
             .expect("layout pipeline");
         verify_at_boundary(&output.layout_module).expect("layout module verifies");
         assert_eq!(output.result.nodes.len(), 3);
-        assert_eq!(output.graph.nodes.len(), 3);
+        assert_eq!(output.problem.nodes.len(), 3);
         let ops: Vec<&str> = output
             .layout_module
             .ops

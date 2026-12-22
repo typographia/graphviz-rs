@@ -1657,6 +1657,7 @@ pub(crate) fn solve(
     g_in: &Graph,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
+    ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     if nlist.is_empty() {
         return Ok(());
@@ -1690,6 +1691,6 @@ pub(crate) fn solve(
             }
         }
     }
-    supply_routes(g_in, &routes, &vec![None; g_in.edges.len()]);
+    supply_routes(g_in, &routes, &vec![None; g_in.edges.len()], ctx);
     Ok(())
 }

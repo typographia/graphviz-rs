@@ -101,13 +101,13 @@ parallel-safe.
 |---|---|---|
 | `layout/neato/ports.rs:59` `PENDING_ENDS` | d2-ports endpoint snapshot handed from the engine wrapper into `d2_ports_solve` | **Removed in T-141.** Snapshot now travels in `LayoutCtx::port_ends` and is passed explicitly to `d2_ports_solve`. |
 | `layout/neato/elk_layered.rs:48` `PORT_ENDS` | elk-layered endpoint snapshot | **Removed in T-141.** Same explicit `LayoutCtx::port_ends` channel. |
-| `layout/mod.rs:157` `SUPPLIED_ROUTES` | opt-in engines publish splines/labels to the neato scaffold | cross-engine parameter channel. Convert to `LayoutCtx` (T-054); the producers are many deep `solve` functions. Deferred. |
-| `layout/neato/state.rs:10` `PSINPUTSCALE`, `REDUCE` | CLI/engine parameters read by neato and fdp | cross-engine run parameters. Move to `LayoutCtx` with the other T-054 parameters. Deferred. |
-| `layout/fdp/mod.rs:28` `FDP_PARMS` | `--fdpparams`/`FdpParams`, set by the CLI and read across fdp modules | cross-engine run parameter. T-054 candidate. Deferred. |
+| `layout/mod.rs` `SUPPLIED_ROUTES` | opt-in engines publish splines/labels to the neato scaffold | **Removed in T-054.** Routes travel in `LayoutCtx::supplied_routes`; producers take `&mut LayoutCtx`. |
+| `layout/neato/state.rs` `PSINPUTSCALE`, `REDUCE` | CLI/engine parameters read by neato and fdp | **Removed in T-054.** Explicit `LayoutCtx::psinputscale` / `LayoutCtx::reduce`; CLI `-s`/`-x` populate the per-run context. |
+| `layout/fdp/mod.rs` `FDP_PARMS` | `--fdpparams`/`FdpParams`, set by the CLI and read across fdp modules | **Removed in T-054.** Explicit `LayoutCtx::fdp_parms`, populated by the CLI per run. |
 | `layout/fdp/layout.rs:993` `REAL_TAIL`, `REAL_HEAD`, `LEVEL_EPOCH` | fdp edge endpoints and level-generation scratch | engine-local, serial fdp (③). Quarantine until fdp is restructured. |
 | `layout/fdp/xlayout.rs:153` `X_PARAMS` | fdp overlap-removal scratch | engine-local, serial fdp (③). Could become a local struct, but no parallel benefit today. Deferred. |
 | `layout/fdp/cshadow.rs:48` `SHADOW`, `NODE_CHUNKS` | simulated allocator replay | order-sensitive engine-local state (③); must stay serial. |
-| `layout/dagre/mod.rs:23` `PENDING_EDGE_LABELS` | dagre edge-label scratch consumed by the wrapper | engine-internal (not cross-engine), dagre is ③. Quarantine per run. |
+| `layout/dagre/mod.rs` `PENDING_EDGE_LABELS` | dagre edge-label scratch consumed by the wrapper | **Removed in T-054.** Explicit `LayoutCtx::pending_edge_labels`. |
 | `layout/support/nodeinit.rs:17` `SILENT_INIT` | warning mute counter around node init | diagnostics-only. Quarantine as per-run diagnostic state. |
 | `layout/support/pathplan.rs:919` `MEMO` | memo cache for `solve3` keyed by coefficient bits | pure cache of a deterministic function; safe if thread-local or context-owned, bytes unchanged. Keep; document as a pure cache. |
 
@@ -153,12 +153,9 @@ This is a complete conversion of those channels, not a half-change: no
 state for exactly one synchronous layout call.  Bytes are unchanged because
 the same snapshot is consumed in the same call.
 
-Deferred with precise reasons:
+T-054 subsequently converted the remaining cross-engine parameter channels
+(see §3.1).  Deferred with precise reasons:
 
-- `SUPPLIED_ROUTES`, `FDP_PARMS`, `PSINPUTSCALE`/`REDUCE`: these are the
-  remaining cross-engine parameters.  Converting them requires the full
-  T-054 `LayoutCtx` migration because they are written/read by many deep
-  engine functions that do not take a context today.
 - rich device settings and output id counters: PLAN.md §15 requires them to
   become explicit parameters; that touches every rich emit function and is a
   dedicated change, not a mechanical T-141 edit.
@@ -174,6 +171,29 @@ Deferred with precise reasons:
 - `pathplan::MEMO`: a pure cache, safe per thread/context; keep.
 - `EPSF CONTENTS` and `USER_SHAPES`: per-run registries; move with the render
   context, not with a mechanical thread-local removal.
+
+## 3.1 What T-054 changed
+
+Converted every cross-engine parameter channel to explicit `LayoutCtx`:
+
+1. `SUPPLIED_ROUTES` -> `LayoutCtx::supplied_routes`; all route producers
+   (tala/sequence/sequence2/grid/ports/d2-ports/elk-layered/elk-*/dagre)
+   take `&mut LayoutCtx`, `geometry_stage` consumes it from the context.
+2. `FDP_PARMS` -> `LayoutCtx::fdp_parms`; CLI `-L...` options populate the
+   per-run context and `fdp_layout` reads `Fdp::new(ctx.fdp_parms.clone())`.
+3. `PSINPUTSCALE`/`REDUCE` -> `LayoutCtx::psinputscale`/`LayoutCtx::reduce`;
+   `get_inputscale(g, ps_override)` takes the explicit scale and
+   `scan_graph_mode_scoped(..., reduce, ...)` takes the flag.
+4. `PENDING_EDGE_LABELS` -> `LayoutCtx::pending_edge_labels`; dagre writes and
+   the neato wrapper consumes it from the same context.
+5. `gvc::layout_with_ctx` / `Job::layout_with_ctx` accept the explicit context;
+   the CLI builds one context from its parsed options.
+
+Only engine-local C-global simulations (`X_PARAMS`, `REAL_TAIL`/`REAL_HEAD`/
+`LEVEL_EPOCH`, `SHADOW`/`NODE_CHUNKS`), the pure `pathplan::MEMO` cache and
+diagnostics-only mute switches remain thread-local, as permitted by PLAN.md
+§6 T-054.  Layout results are byte-identical (layout-oracle, conformance,
+SVG snapshots and default/opt-in tests).
 
 ## 4. Exact cleanup order
 
