@@ -254,9 +254,12 @@ pub fn class_members(node: &Operation) -> Vec<ClassMember> {
         push_member_value(member, &mut out);
     }
     let body = dict_at(&node.attrs, "body");
+    let d2_node = dict_at(&node.attrs, "d2_node");
+    let members = d2_node
+        .and_then(|map| map.get("class_members"))
+        .or_else(|| body.and_then(|map| map.get("d2_class_members")));
     if out.is_empty()
-        && let Some(body) = body
-        && let Some(Attr::Array(items)) = body.get("d2_class_members")
+        && let Some(Attr::Array(items)) = members
     {
         for item in items {
             if let Some(map) = as_dict(item) {
@@ -390,9 +393,12 @@ pub fn entity_fields(node: &Operation) -> Vec<EntityField> {
         }
     }
     let body = dict_at(&node.attrs, "body");
+    let d2_node = dict_at(&node.attrs, "d2_node");
+    let d2_columns = d2_node
+        .and_then(|map| map.get("columns"))
+        .or_else(|| body.and_then(|map| map.get("d2_columns")));
     if out.is_empty()
-        && let Some(body) = body
-        && let Some(attr) = body.get("d2_columns")
+        && let Some(attr) = d2_columns
     {
         push_fields_from_array(attr, &mut out);
     }
@@ -1182,10 +1188,12 @@ pub fn label_format(op: &Operation) -> Option<LabelFormat> {
     let metadata = dict_at(&op.attrs, "metadata");
     let dot_node = dict_at(&op.attrs, "dot_node");
     let dot_edge = dict_at(&op.attrs, "dot_edge");
+    let d2_node = dict_at(&op.attrs, "d2_node");
     let body = dict_at(&op.attrs, "body");
     let raw = key(metadata, &["dot_label_kind", "label_kind", "label_format"])
         .or_else(|| key(dot_node, &["label_kind"]))
         .or_else(|| key(dot_edge, &["label_kind"]))
+        .or_else(|| key(d2_node, &["label_kind"]))
         .or_else(|| {
             key(
                 body,

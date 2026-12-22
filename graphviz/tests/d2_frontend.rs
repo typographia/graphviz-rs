@@ -74,20 +74,27 @@ fn op_dict<'a>(op: &'a Operation, key: &str) -> &'a BTreeMap<String, Attr> {
 }
 
 fn body_dict<'a>(op: &'a Operation) -> &'a BTreeMap<String, Attr> {
-    op_dict(op, "body")
+    let attr = match op.name.as_str() {
+        "diagram.cluster" => "d2_cluster",
+        "diagram.node" => "d2_node",
+        "diagram.edge" => "d2_edge",
+        "diagram.extension" => "d2_extension",
+        _ => "body",
+    };
+    op_dict(op, attr)
 }
 
 fn node_by_key<'a>(module: &'a Module, key: &str) -> &'a Operation {
     named(module, "diagram.node")
         .into_iter()
-        .find(|op| dict_str(body_dict(op), "d2_key") == Some(key))
+        .find(|op| dict_str(body_dict(op), "key") == Some(key))
         .unwrap_or_else(|| panic!("node with d2_key '{key}' not found"))
 }
 
 fn cluster_by_key<'a>(module: &'a Module, key: &str) -> &'a Operation {
     named(module, "diagram.cluster")
         .into_iter()
-        .find(|op| dict_str(body_dict(op), "d2_key") == Some(key))
+        .find(|op| dict_str(body_dict(op), "key") == Some(key))
         .unwrap_or_else(|| panic!("cluster with d2_key '{key}' not found"))
 }
 
@@ -100,7 +107,7 @@ fn extension<'a>(module: &'a Module, kind: &str) -> Vec<&'a Operation> {
 
 fn column_names(op: &Operation) -> Vec<(String, String, Vec<String>)> {
     let body = body_dict(op);
-    let Some(Attr::Array(cols)) = body.get("d2_columns") else {
+    let Some(Attr::Array(cols)) = body.get("columns") else {
         return Vec::new();
     };
     cols.iter()
@@ -225,8 +232,8 @@ a -> b: go {style.stroke-dash: 3; style.stroke: "#ff0000"}
             .contains("stroke-dash=3")
     );
     let edge_body = body_dict(edge);
-    assert_eq!(dict_str(edge_body, "d2_arrow"), Some("->"));
-    let Some(Attr::Dict(props)) = edge_body.get("d2_props") else {
+    assert_eq!(dict_str(edge_body, "arrow"), Some("->"));
+    let Some(Attr::Dict(props)) = edge_body.get("props") else {
         panic!("edge props missing");
     };
     assert_eq!(dict_str(props, "style.stroke-dash"), Some("3"));
@@ -382,7 +389,7 @@ card.style.fill: "#abcdef"
     assert_eq!(dict_str(style, "fill"), Some("#abcdef"));
     assert_eq!(dict_str(style, "stroke"), Some("#123456"));
     let body = body_dict(top);
-    match body.get("d2_classes") {
+    match body.get("classes") {
         Some(Attr::Array(items)) => {
             assert_eq!(items, &vec![Attr::str("highlight")]);
         }
@@ -463,7 +470,7 @@ server -> client: response
     let cluster = cluster_by_key(&nested, "s");
     assert_eq!(op_str(cluster, "cluster_kind"), Some("group"));
     assert_eq!(
-        dict_str(body_dict(cluster), "d2_shape"),
+        dict_str(body_dict(cluster), "shape"),
         Some("sequence_diagram")
     );
     let alice = node_by_key(&nested, "s.alice");
@@ -477,7 +484,7 @@ server -> client: response
     assert_eq!(ext.len(), 1);
     let nested_payload = op_dict(ext[0], "payload");
     assert_eq!(dict_str(nested_payload, "scope"), op_str(cluster, "id"));
-    assert_eq!(dict_str(nested_payload, "d2_key"), Some("s"));
+    assert_eq!(dict_str(body_dict(ext[0]), "key"), Some("s"));
     assert_eq!(
         nested_payload.get("participants"),
         Some(&Attr::Array(vec![
@@ -556,11 +563,11 @@ html_label: |html <b>Hi</b> |
     assert_eq!(op_str(single, "label"), Some("it's ok"));
     let md = node_by_key(&module, "md");
     assert_eq!(op_str(md, "label"), Some("# Heading\n\nBody text"));
-    assert_eq!(dict_str(body_dict(md), "d2_label_kind"), Some("markdown"));
+    assert_eq!(dict_str(body_dict(md), "label_kind"), Some("markdown"));
     let html_node = node_by_key(&module, "html_label");
     assert_eq!(op_str(html_node, "label"), Some("<b>Hi</b>"));
     assert_eq!(
-        dict_str(body_dict(html_node), "d2_label_kind"),
+        dict_str(body_dict(html_node), "label_kind"),
         Some("block:html")
     );
     let texts = named(&module, "diagram.text");
@@ -840,5 +847,5 @@ a -> b
     assert!(named(&module, "diagram.node").len() >= 3);
     let edges = named(&module, "diagram.edge");
     assert!(!edges.is_empty());
-    assert!(body_dict(edges[0]).contains_key("d2_props"));
+    assert!(body_dict(edges[0]).contains_key("props"));
 }
