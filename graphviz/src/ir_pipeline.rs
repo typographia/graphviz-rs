@@ -944,10 +944,10 @@ fn diagram_cluster_labels(text_module: &Module) -> BTreeMap<String, String> {
         if matches!(
             schema_gen::op_kind(&op.name),
             Some(schema_gen::OpKind::DiagramCluster)
-        ) && let (Some(Attr::Str(id)), Some(Attr::Str(label))) =
-            (op.attrs.get("id"), op.attrs.get("label"))
+        ) && let Some(Attr::Str(id)) = op.attrs.get("id")
+            && let Some(label) = drawing_ir::semantics::cluster_label(op)
         {
-            out.insert(id.clone(), label.clone());
+            out.insert(id.clone(), label.to_string());
         }
     });
     out

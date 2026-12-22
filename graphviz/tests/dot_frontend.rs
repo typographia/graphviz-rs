@@ -80,6 +80,46 @@ fn body_str<'a>(op: &'a Operation, key: &str) -> &'a str {
     }
 }
 
+fn dot_attr<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
+    let map = body(op);
+    let Attr::Array(items) = map.get("attributes")? else {
+        return None;
+    };
+    for item in items {
+        let Attr::Dict(entry) = item else {
+            continue;
+        };
+        if matches!(entry.get("name"), Some(Attr::Str(name)) if name == key) {
+            return match entry.get("value") {
+                Some(Attr::Str(value)) => Some(value),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+fn dot_graph_attr<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
+    let map = body(op);
+    for bucket in ["own_attributes", "graph_attributes"] {
+        let Attr::Array(items) = map.get(bucket)? else {
+            continue;
+        };
+        for item in items {
+            let Attr::Dict(entry) = item else {
+                continue;
+            };
+            if matches!(entry.get("name"), Some(Attr::Str(name)) if name == key) {
+                return match entry.get("value") {
+                    Some(Attr::Str(value)) => Some(value),
+                    _ => None,
+                };
+            }
+        }
+    }
+    None
+}
+
 fn attr_str<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
     match op.attrs.get(key) {
         Some(Attr::Str(value)) => Some(value),
@@ -248,7 +288,7 @@ fn minimal_graph_projects_document_page_node_edge() {
     );
     assert_eq!(attr_str(edge, "name"), Some("%1"));
     let a = node_by_name(&module, "a");
-    assert_eq!(attr_str(a, "label"), Some("\\N"));
+    assert_eq!(dot_attr(a, "label"), Some("\\N"));
     assert_eq!(body_str(a, "dot_name"), "a");
     assert_eq!(a.attrs.get("parent_id"), Some(&Attr::str("graph:root")));
 }
@@ -294,7 +334,7 @@ fn attrs_defaults_and_print_flags_roundtrip() {
     assert!(names.contains(&"shape".to_string()));
     assert!(names.contains(&"color".to_string()));
     let a = node_by_name(&module, "a");
-    assert_eq!(attr_str(a, "shape"), Some("box"));
+    assert_eq!(dot_attr(a, "shape"), Some("box"));
     assert_eq!(
         a.attrs.get("style"),
         Some(&Attr::Dict({
@@ -304,11 +344,10 @@ fn attrs_defaults_and_print_flags_roundtrip() {
         }))
     );
     let b = node_by_name(&module, "b");
-    assert_eq!(attr_str(b, "shape"), Some("box"));
+    assert_eq!(dot_attr(b, "shape"), Some("box"));
     let edge = ops_named(&module, "diagram.edge")[0];
-    assert_eq!(attr_str(edge, "label"), Some("e"));
-    let constraints = attr_dict(edge, "constraints");
-    assert_eq!(constraints.get("weight"), Some(&Attr::int(2)));
+    assert_eq!(dot_attr(edge, "label"), Some("e"));
+    assert_eq!(dot_attr(edge, "weight"), Some("2"));
     // Verify the parse-produced graph default tables carry print flags.
     let shape = original.attrs.node.def("shape").expect("shape default def");
     assert!(shape.print);
@@ -323,10 +362,14 @@ fn quoted_and_escaped_labels_roundtrip() {
     let (original, module, _) = roundtrip(source);
     let node = node_by_name(&module, "a");
     let raw = original.node(0).attrs.get("label").unwrap().to_string();
-    assert_eq!(attr_str(node, "label"), Some(raw.as_str()));
+    assert_eq!(dot_attr(node, "label"), Some(raw.as_str()));
     assert!(raw.contains("line1"));
     assert!(raw.contains("q"));
-    assert_eq!(node.attrs.get("label"), Some(&Attr::str(raw)));
+    assert_eq!(
+        node.attrs.get("label"),
+        None,
+        "DOT label lives in the typed attribute table, not a duplicate top-level attr"
+    );
 }
 
 #[test]
@@ -372,7 +415,7 @@ fn edge_ports_are_mapped_and_roundtrip() {
     let edge = ops_named(&module, "diagram.edge")[0];
     assert_eq!(attr_str(edge, "source_port"), Some("p:n"));
     assert_eq!(attr_str(edge, "target_port"), Some("q"));
-    assert_eq!(attr_str(edge, "label"), Some("p"));
+    assert_eq!(dot_attr(edge, "label"), Some("p"));
 }
 
 #[test]
@@ -392,11 +435,11 @@ fn clusters_and_nested_subgraphs_preserve_tree_and_membership() {
     assert_eq!(attr_str(clusters[0], "id"), Some("graph:root"));
     assert_eq!(attr_str(clusters[1], "id"), Some("graph:0"));
     assert_eq!(attr_str(clusters[1], "parent_id"), Some("graph:root"));
-    assert_eq!(attr_str(clusters[1], "label"), Some("outer"));
+    assert_eq!(dot_graph_attr(clusters[1], "label"), Some("outer"));
     assert_eq!(attr_str(clusters[1], "cluster_kind"), Some("group"));
     assert_eq!(attr_str(clusters[2], "id"), Some("graph:0.0"));
     assert_eq!(attr_str(clusters[2], "parent_id"), Some("graph:0"));
-    assert_eq!(attr_str(clusters[2], "label"), Some("inner"));
+    assert_eq!(dot_graph_attr(clusters[2], "label"), Some("inner"));
     let a = node_by_name(&module, "a");
     let b = node_by_name(&module, "b");
     let c = node_by_name(&module, "c");
@@ -438,11 +481,10 @@ fn rank_constraints_minlen_weight_and_edge_labels() {
     };
     assert!(own.iter().any(|item| matches!(item, Attr::Dict(m) if m.get("name") == Some(&Attr::str("rank")) && m.get("value") == Some(&Attr::str("same")))));
     let edge = ops_named(&module, "diagram.edge")[0];
-    let constraints = attr_dict(edge, "constraints");
-    assert_eq!(constraints.get("constraint"), Some(&Attr::str("false")));
-    assert_eq!(constraints.get("minlen"), Some(&Attr::int(2)));
-    assert_eq!(constraints.get("weight"), Some(&Attr::int(3)));
-    assert_eq!(attr_str(edge, "label"), Some("rel"));
+    assert_eq!(dot_attr(edge, "constraint"), Some("false"));
+    assert_eq!(dot_attr(edge, "minlen"), Some("2"));
+    assert_eq!(dot_attr(edge, "weight"), Some("3"));
+    assert_eq!(dot_attr(edge, "label"), Some("rel"));
     let md = attr_dict(edge, "metadata");
     assert_eq!(md.get("headlabel"), Some(&Attr::str("h")));
     assert_eq!(md.get("taillabel"), Some(&Attr::str("t")));
@@ -523,7 +565,7 @@ fn graph_module_graph_semantic_roundtrip_is_lossless_for_mapped_fields() {
     let (original, module, restored) = roundtrip(source);
     // Explicitly check a few mapped fields.
     let c = node_by_name(&module, "c");
-    assert_eq!(attr_str(c, "shape"), Some("ellipse"));
+    assert_eq!(dot_attr(c, "shape"), Some("ellipse"));
     let node_defaults = body(cluster_by_id(&module, "graph:root"))
         .get("node_attributes")
         .cloned()

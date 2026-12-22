@@ -900,7 +900,9 @@ impl LayoutGraph {
                         value_ids.insert(*value, id.clone());
                     }
                     let parent = optional_str(op, "parent_id")?;
-                    let label = optional_str(op, "label")?;
+                    let label = optional_str(op, "label")?.or_else(|| {
+                        crate::semantics::dot_node_attribute(op, "label").map(str::to_string)
+                    });
                     let (width, height) = if let Some(map) = dict_field(op, "size")? {
                         parse_size_map(op, "size", map)?
                     } else if let Some(map) = dict_field(op, "geometry")? {
@@ -936,6 +938,15 @@ impl LayoutGraph {
                             }
                             None => 0.0,
                         };
+                        (width, height)
+                    } else if let (Some(width), Some(height)) = (
+                        crate::semantics::dot_node_attribute(op, "width")
+                            .and_then(|v| v.trim().parse::<f64>().ok())
+                            .filter(|v| v.is_finite()),
+                        crate::semantics::dot_node_attribute(op, "height")
+                            .and_then(|v| v.trim().parse::<f64>().ok())
+                            .filter(|v| v.is_finite()),
+                    ) {
                         (width, height)
                     } else {
                         (0.0, 0.0)
@@ -994,7 +1005,9 @@ impl LayoutGraph {
             let name = optional_str(op, "name")?;
             let source_port = optional_str(op, "source_port")?;
             let target_port = optional_str(op, "target_port")?;
-            let label = match optional_str(op, "label")? {
+            let label = match optional_str(op, "label")?
+                .or_else(|| crate::semantics::dot_edge_attribute(op, "label").map(str::to_string))
+            {
                 Some(text) => {
                     let (width, height) = dict_field(op, "metadata")?
                         .and_then(|map| map.get(META_LABEL_SIZE))

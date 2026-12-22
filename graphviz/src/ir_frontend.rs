@@ -253,14 +253,6 @@ fn node_attr_id(index: NodeId) -> String {
     format!("node:{index}")
 }
 
-fn graph_label(graph: &Graph) -> Option<&str> {
-    graph
-        .attrs
-        .own
-        .get("label")
-        .or_else(|| graph.attrs.graph.get("label"))
-}
-
 fn label_kind(attrs: &AttrList) -> Option<&'static str> {
     let label = attrs.get("label")?;
     if attrs.is_html("label") {
@@ -300,15 +292,6 @@ fn record_ports(label: &str) -> Vec<String> {
 fn parse_finite_f64(text: &str) -> Option<f64> {
     let value = text.trim().parse::<f64>().ok()?;
     value.is_finite().then_some(value)
-}
-
-fn node_size(attrs: &AttrList) -> Option<Attr> {
-    let width = parse_finite_f64(attrs.get("width")?)?;
-    let height = parse_finite_f64(attrs.get("height")?)?;
-    Some(attr_dict(vec![
-        ("width", Attr::float(width)),
-        ("height", Attr::float(height)),
-    ]))
 }
 
 fn node_geometry(graph: &Graph, id: NodeId) -> Option<Attr> {
@@ -354,19 +337,6 @@ fn layout_options(attrs: &AttrList) -> Option<Attr> {
     for key in ["nodesep", "ranksep"] {
         if let Some(value) = attrs.get(key).and_then(parse_finite_f64) {
             map.insert(key.to_string(), Attr::float(value));
-        }
-    }
-    (!map.is_empty()).then_some(Attr::Dict(map))
-}
-
-fn edge_constraints(attrs: &AttrList) -> Option<Attr> {
-    let mut map = BTreeMap::new();
-    if let Some(value) = attrs.get("constraint") {
-        map.insert("constraint".to_string(), Attr::str(value));
-    }
-    for key in ["minlen", "weight"] {
-        if let Some(value) = attrs.get(key).and_then(|s| s.trim().parse::<i64>().ok()) {
-            map.insert(key.to_string(), Attr::int(value));
         }
     }
     (!map.is_empty()).then_some(Attr::Dict(map))
@@ -515,9 +485,6 @@ pub fn graph_to_module(graph: &Graph) -> Module {
         if let Some(parent) = parent {
             op = op.with_attr("parent_id", Attr::str(parent));
         }
-        if let Some(label) = graph_label(g) {
-            op = op.with_attr("label", Attr::str(label));
-        }
         if let Some(options) =
             layout_options(&g.attrs.own).or_else(|| layout_options(&g.attrs.graph))
         {
@@ -584,15 +551,6 @@ pub fn graph_to_module(graph: &Graph) -> Module {
         if let Some(metadata) = node_metadata(node) {
             op = op.with_attr("metadata", metadata);
         }
-        if let Some(label) = label {
-            op = op.with_attr("label", Attr::str(label));
-        }
-        if let Some(shape) = node.attrs.get("shape") {
-            op = op.with_attr("shape", Attr::str(shape));
-        }
-        if let Some(size) = node_size(&node.attrs) {
-            op = op.with_attr("size", size);
-        }
         if let Some(geometry) = node_geometry(graph, id) {
             op = op.with_attr("geometry", geometry);
         }
@@ -637,9 +595,6 @@ pub fn graph_to_module(graph: &Graph) -> Module {
             if let Some(metadata) = edge_metadata(attrs) {
                 op = op.with_attr("metadata", metadata);
             }
-            if let Some(label) = attrs.get("label") {
-                op = op.with_attr("label", Attr::str(label));
-            }
             if let Some(style) = attrs.get("style") {
                 op = op.with_attr("style", Attr::str(style));
             }
@@ -648,9 +603,6 @@ pub fn graph_to_module(graph: &Graph) -> Module {
             }
             if let Some(port) = attrs.get("headport") {
                 op = op.with_attr("target_port", Attr::str(port));
-            }
-            if let Some(constraints) = edge_constraints(attrs) {
-                op = op.with_attr("constraints", constraints);
             }
             builder.emit(op, "diagram.edge");
         }

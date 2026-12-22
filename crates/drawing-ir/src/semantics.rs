@@ -539,7 +539,7 @@ fn sequence_participant(node: &Operation) -> Option<SequenceParticipant> {
         });
     let kind = raw_kind.map(normalize_participant_kind);
     let id = str_at(&node.attrs, "id").unwrap_or("").to_string();
-    let label = str_at(&node.attrs, "label").unwrap_or(&id).to_string();
+    let label = node_label(node).unwrap_or(&id).to_string();
     Some(SequenceParticipant {
         id,
         label,
@@ -1085,6 +1085,78 @@ pub enum LabelFormat {
     Record,
     /// Dialect-specific block/markup tag (e.g. D2 `block:tex`).
     Other(String),
+}
+
+/// Look up one resolved DOT attribute value from a typed bridge dictionary
+/// (`dot_node`/`dot_edge`).  The bridge stores the original cgraph AttrList as
+/// an array of `{name,value,print,html}` records, preserving defaults and
+/// flags; this accessor is the derived read path for semantic fields.
+pub fn dot_attribute<'a>(
+    op: &'a crate::model::Operation,
+    bridge: &str,
+    key: &str,
+) -> Option<&'a str> {
+    let map = dict_at(&op.attrs, bridge)?;
+    let Attr::Array(items) = map.get("attributes")? else {
+        return None;
+    };
+    for item in items {
+        let Attr::Dict(entry) = item else {
+            continue;
+        };
+        if str_at(entry, "name") == Some(key) {
+            return str_at(entry, "value");
+        }
+    }
+    None
+}
+
+fn dot_attribute_in<'a>(attr: Option<&'a Attr>, key: &str) -> Option<&'a str> {
+    let Attr::Array(items) = attr? else {
+        return None;
+    };
+    for item in items {
+        let Attr::Dict(entry) = item else {
+            continue;
+        };
+        if str_at(entry, "name") == Some(key) {
+            return str_at(entry, "value");
+        }
+    }
+    None
+}
+
+/// Resolved cluster/graph attribute (`dot_graph.own_attributes` then
+/// `dot_graph.graph_attributes`).
+pub fn dot_graph_attribute<'a>(op: &'a crate::model::Operation, key: &'a str) -> Option<&'a str> {
+    let map = dict_at(&op.attrs, "dot_graph")?;
+    dot_attribute_in(map.get("own_attributes"), key)
+        .or_else(|| dot_attribute_in(map.get("graph_attributes"), key))
+}
+
+/// Semantic cluster label: the explicit attr, else the resolved DOT graph label.
+pub fn cluster_label(op: &crate::model::Operation) -> Option<&str> {
+    str_at(&op.attrs, "label").or_else(|| dot_graph_attribute(op, "label"))
+}
+
+/// Resolved node attribute (`dot_node.attributes`).
+pub fn dot_node_attribute<'a>(op: &'a crate::model::Operation, key: &'a str) -> Option<&'a str> {
+    dot_attribute(op, "dot_node", key)
+}
+
+/// Resolved edge attribute (`dot_edge.attributes`).
+pub fn dot_edge_attribute<'a>(op: &'a crate::model::Operation, key: &'a str) -> Option<&'a str> {
+    dot_attribute(op, "dot_edge", key)
+}
+
+/// Semantic node label: the explicit attr, else the resolved DOT `label`.
+pub fn node_label(op: &crate::model::Operation) -> Option<&str> {
+    str_at(&op.attrs, "label").or_else(|| dot_node_attribute(op, "label"))
+}
+
+/// Semantic edge label: the explicit attr, else the resolved DOT `label`.
+pub fn edge_label(op: &crate::model::Operation) -> Option<&str> {
+    str_at(&op.attrs, "label").or_else(|| dot_edge_attribute(op, "label"))
 }
 
 fn parse_label_format(raw: &str) -> LabelFormat {
