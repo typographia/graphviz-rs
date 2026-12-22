@@ -2363,7 +2363,7 @@ fn preview_text(id: &str, x: f64, y: f64, label: &str) -> Operation {
                     Attr::Array(
                         label
                             .lines()
-                            .map(|line| Attr::str(line.to_string()))
+                            .map(|line| Attr::dict([("text", Attr::str(line.to_string()))]))
                             .collect::<Vec<_>>(),
                     ),
                 ),

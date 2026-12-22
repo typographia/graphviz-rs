@@ -3492,7 +3492,10 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
         let mut layout = BTreeMap::new();
         layout.insert(
             "lines".to_string(),
-            Attr::Array(vec![Attr::str(cluster.label.clone())]),
+            Attr::Array(vec![Attr::dict([(
+                "text",
+                Attr::str(cluster.label.clone()),
+            )])]),
         );
         layout.insert("x".to_string(), Attr::float(cx + 10.0));
         layout.insert("y".to_string(), Attr::float(cy + 16.0));
@@ -3551,7 +3554,7 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
                 let mut layout = BTreeMap::new();
                 layout.insert(
                     "lines".to_string(),
-                    Attr::Array(vec![Attr::str(label.clone())]),
+                    Attr::Array(vec![Attr::dict([("text", Attr::str(label.clone()))])]),
                 );
                 layout.insert("x".to_string(), Attr::float(mx));
                 layout.insert("y".to_string(), Attr::float(my));
@@ -3597,9 +3600,12 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
             );
         children.push(with_result_for(shape, &mut em));
         let lines_attr: Vec<Attr> = if lines.is_empty() {
-            vec![Attr::str(" ")]
+            vec![Attr::dict([("text", Attr::str(" "))])]
         } else {
-            lines.iter().map(|l| Attr::str(l.clone())).collect()
+            lines
+                .iter()
+                .map(|l| Attr::dict([("text", Attr::str(l.clone()))]))
+                .collect()
         };
         let extent = block_extents[i];
         let cx = x + box_w / 2.0;

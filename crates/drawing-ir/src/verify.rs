@@ -400,12 +400,22 @@ fn check_struct(key: &str, value: &Attr, t: &AttrTypeInfo, errors: &mut Vec<Veri
         )));
         return;
     };
+    check_struct_map(key, key, map, t, errors);
+}
+
+fn check_struct_map(
+    attr: &str,
+    key: &str,
+    map: &BTreeMap<String, Attr>,
+    t: &AttrTypeInfo,
+    errors: &mut Vec<VerifyError>,
+) {
     for (k, v) in map {
         match t.keys.iter().find(|ki| ki.name == k.as_str()) {
             Some(ki) => check_key_value(key, k, v, ki, errors),
             None if t.open => {
                 if contains_non_finite(v) {
-                    check_finite(&format!("{key}.{k}"), v, errors);
+                    check_finite(&format!("{attr}.{key}.{k}"), v, errors);
                 }
             }
             None => errors.push(err(&format!(
@@ -429,6 +439,76 @@ fn check_struct(key: &str, value: &Attr, t: &AttrTypeInfo, errors: &mut Vec<Veri
     }
 }
 
+fn check_list_element(
+    attr: &str,
+    key: &str,
+    index: usize,
+    value: &Attr,
+    inner: &str,
+    errors: &mut Vec<VerifyError>,
+) {
+    if let Some(t) = schema_gen::attr_type(inner) {
+        match t.shape {
+            Shape::Enum => {
+                if let Attr::Str(s) = value {
+                    if !t.open && !t.values.contains(&s.as_str()) {
+                        errors.push(err(&format!(
+                            "attribute '{attr}' key '{key}' element {index} value '{s}' is not a declared {} (declared: {})",
+                            t.name,
+                            t.values.join(", ")
+                        )));
+                    }
+                } else {
+                    errors.push(err(&format!(
+                        "attribute '{attr}' key '{key}' element {index} expects {} (string enum), got {value:?}",
+                        t.name
+                    )));
+                }
+            }
+            Shape::Struct => match value {
+                Attr::Dict(map) => check_struct_map(key, key, map, t, errors),
+                other => errors.push(err(&format!(
+                    "attribute '{attr}' key '{key}' element {index} expects a dictionary with keys of {} ({}), got {other:?}",
+                    t.name,
+                    t.keys.iter().map(|k| k.name).collect::<Vec<_>>().join(", ")
+                ))),
+            },
+            Shape::Opaque => {
+                if contains_non_finite(value) {
+                    check_finite(key, value, errors);
+                }
+            }
+        }
+        return;
+    }
+    if !check_primitive_kind(inner, value) {
+        errors.push(err(&format!(
+            "attribute '{attr}' key '{key}' element {index} expects {inner}, got {value:?}"
+        )));
+    }
+    if contains_non_finite(value) {
+        check_finite(key, value, errors);
+    }
+}
+
+fn check_primitive_kind(kind: &str, value: &Attr) -> bool {
+    match kind {
+        "str" => matches!(value, Attr::Str(_)),
+        "bytes" => matches!(value, Attr::Bytes(_)),
+        "bool" => matches!(value, Attr::Bool(_)),
+        "i64" => matches!(value, Attr::Int(_)),
+        "f64" => matches!(value, Attr::Float(_)),
+        "unit" => matches!(value, Attr::Unit),
+        "type" => matches!(value, Attr::Type(_)),
+        "list" | "dict" | "any" => true,
+        k if k.starts_with("list<") => matches!(value, Attr::Array(_)),
+        _ => matches!(
+            value,
+            Attr::Dict(_) | Attr::Str(_) | Attr::Array(_) | Attr::Bytes(_)
+        ),
+    }
+}
+
 fn check_key_value(
     attr: &str,
     key: &str,
@@ -436,6 +516,27 @@ fn check_key_value(
     ki: &KeyInfo,
     errors: &mut Vec<VerifyError>,
 ) {
+    if let Some(inner) = ki
+        .kind
+        .strip_prefix("list<")
+        .and_then(|s| s.strip_suffix('>'))
+    {
+        match value {
+            Attr::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    check_list_element(attr, key, index, item, inner, errors);
+                }
+                return;
+            }
+            other => {
+                errors.push(err(&format!(
+                    "attribute '{attr}' key '{key}' expects {}, got {other:?}",
+                    ki.kind
+                )));
+                return;
+            }
+        }
+    }
     let ok = match ki.kind {
         "str" => matches!(value, Attr::Str(_)),
         "i64" => matches!(value, Attr::Int(_)),

@@ -431,7 +431,7 @@ fn text_lines_runs_anchor_font_and_escaping() {
                 (
                     "lines",
                     Attr::Array(vec![
-                        Attr::str("Hello <world>"),
+                        vd(vec![("text", Attr::str("Hello <world>"))]),
                         vd(vec![(
                             "runs",
                             Attr::Array(vec![
@@ -445,7 +445,7 @@ fn text_lines_runs_anchor_font_and_escaping() {
                                         ]),
                                     ),
                                 ]),
-                                Attr::str(" tail"),
+                                vd(vec![("text", Attr::str(" tail"))]),
                             ]),
                         )]),
                     ]),
@@ -492,7 +492,7 @@ fn text_lines_runs_anchor_font_and_escaping() {
                                 ]),
                             ),
                         ]),
-                        Attr::str("small"),
+                        vd(vec![("text", Attr::str("small"))]),
                     ]),
                 )])]),
             )]),
@@ -644,7 +644,7 @@ fn id_sanitization_escaping_and_determinism() {
                 "text_layout",
                 vd(vec![(
                     "lines",
-                    Attr::Array(vec![Attr::str("R&D <x> \"q\" 'a'")]),
+                    Attr::Array(vec![vd(vec![("text", Attr::str("R&D <x> \"q\" 'a'"))])]),
                 )]),
             ),
         &mut next,
@@ -957,7 +957,10 @@ fn sample_module() -> Module {
             .with_attr("id", Attr::str("t1"))
             .with_attr(
                 "text_layout",
-                vd(vec![("lines", Attr::Array(vec![Attr::str("label")]))]),
+                vd(vec![(
+                    "lines",
+                    Attr::Array(vec![vd(vec![("text", Attr::str("label"))])]),
+                )]),
             ),
         &mut next,
     );

@@ -98,7 +98,10 @@ fn mock_draw_module(label: &str) -> Module {
         &mut next,
     );
     let text_layout = vd(vec![
-        ("lines", Attr::Array(vec![Attr::str(label)])),
+        (
+            "lines",
+            Attr::Array(vec![Attr::dict([("text", Attr::str(label))])]),
+        ),
         ("x", Attr::float(1.0)),
         ("y", Attr::float(2.0)),
         ("width", Attr::float(30.0)),

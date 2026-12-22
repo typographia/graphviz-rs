@@ -1559,7 +1559,10 @@ fn ppt_master_drawingml_content_is_encodable() {
             .with_attr(
                 "text_layout",
                 vd(&[
-                    ("lines", Attr::Array(vec![Attr::str("Title")])),
+                    (
+                        "lines",
+                        Attr::Array(vec![Attr::dict([("text", Attr::str("Title"))])]),
+                    ),
                     ("text_flow", Attr::str("split")),
                     ("overflow", Attr::str("reflow")),
                 ]),
@@ -2851,7 +2854,10 @@ fn draw_ops_carry_layer_attribution() {
             )],
             "draw.text" => vec![(
                 "text_layout",
-                vd(&[("lines", Attr::Array(vec![Attr::str("t")]))]),
+                vd(&[(
+                    "lines",
+                    Attr::Array(vec![Attr::dict([("text", Attr::str("t"))])]),
+                )]),
             )],
             "draw.image" => vec![("source", Attr::str("img.png")), ("bbox", bbox())],
             "draw.table" => vec![

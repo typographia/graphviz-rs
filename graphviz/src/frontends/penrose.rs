@@ -3918,7 +3918,10 @@ fn push_pending_text(
     let id = format!("text-{}", *next_text);
     *next_text += 1;
     let mut layout_entries = vec![
-        ("lines".to_string(), Attr::Array(vec![Attr::str(label)])),
+        (
+            "lines".to_string(),
+            Attr::Array(vec![Attr::dict([("text", Attr::str(label))])]),
+        ),
         ("x".to_string(), Attr::float(x)),
         ("y".to_string(), Attr::float(y)),
         ("anchor".to_string(), Attr::str("middle")),

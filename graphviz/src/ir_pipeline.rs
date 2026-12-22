@@ -1384,7 +1384,7 @@ fn text_op(
     let mut layout = BTreeMap::new();
     layout.insert(
         "lines".to_string(),
-        Attr::Array(vec![Attr::str(text.to_string())]),
+        Attr::Array(vec![Attr::dict([("text", Attr::str(text.to_string()))])]),
     );
     layout.insert("overflow".to_string(), Attr::str("clip"));
     layout.insert("text_flow".to_string(), Attr::str("left-to-right"));

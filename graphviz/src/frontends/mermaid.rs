@@ -1413,7 +1413,7 @@ fn preview_text(id: &str, x: f64, y: f64, label: &str) -> Operation {
                     Attr::Array(
                         label
                             .lines()
-                            .map(|l| Attr::str(l.to_string()))
+                            .map(|l| Attr::dict([("text", Attr::str(l.to_string()))]))
                             .collect::<Vec<_>>(),
                     ),
                 ),

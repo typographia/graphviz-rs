@@ -2665,7 +2665,12 @@ impl DrawBuilder {
                 Attr::dict([
                     (
                         "lines",
-                        Attr::Array(lines.iter().map(|l| Attr::str(l.clone())).collect()),
+                        Attr::Array(
+                            lines
+                                .iter()
+                                .map(|l| Attr::dict([("text", Attr::str(l.clone()))]))
+                                .collect(),
+                        ),
                     ),
                     ("x", Attr::float(x)),
                     ("y", Attr::float(y)),

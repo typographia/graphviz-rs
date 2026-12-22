@@ -455,7 +455,7 @@ fn draw_ir_scene_contains_expected_primitives() {
         let Attr::Dict(layout) = t.attrs.get("text_layout").expect("text_layout") else {
             panic!("text_layout not dict");
         };
-        matches!(layout.get("lines"), Some(Attr::Array(lines)) if lines.iter().any(|l| matches!(l, Attr::Str(s) if s == "Inner")))
+        matches!(layout.get("lines"), Some(Attr::Array(lines)) if lines.iter().any(|l| matches!(l, Attr::Dict(d) if matches!(d.get("text"), Some(Attr::Str(s)) if s == "Inner"))))
     }));
     assert!(shapes.iter().any(|s| {
         matches!(s.attrs.get("geometry"), Some(Attr::Dict(g)) if matches!(g.get("width"), Some(Attr::Float(w)) if *w > 0.0))
