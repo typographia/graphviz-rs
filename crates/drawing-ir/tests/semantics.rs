@@ -173,9 +173,9 @@ fn entity_fields_normalize_er_sql_conventions() {
     let d2 = node(
         "node:d",
         &[(
-            "d2_node",
+            "entity",
             dict(&[(
-                "columns",
+                "fields",
                 Attr::Array(vec![dict(&[
                     ("name", Attr::str("name")),
                     ("type", Attr::str("string")),
@@ -187,19 +187,16 @@ fn entity_fields_normalize_er_sql_conventions() {
     let textusm = node(
         "node:t",
         &[(
-            "body",
-            dict(&[
-                ("kind", Attr::str("textusm-er-table")),
-                (
-                    "columns",
-                    Attr::Array(vec![dict(&[
-                        ("name", Attr::str("name")),
-                        ("data_type", Attr::str("string")),
-                        ("qualifiers", Attr::Array(vec![Attr::str("PK")])),
-                        ("raw", Attr::str("name string PK")),
-                    ])]),
-                ),
-            ]),
+            "entity",
+            dict(&[(
+                "fields",
+                Attr::Array(vec![dict(&[
+                    ("name", Attr::str("name")),
+                    ("data_type", Attr::str("string")),
+                    ("qualifiers", Attr::Array(vec![Attr::str("PK")])),
+                    ("raw", Attr::str("name string PK")),
+                ])]),
+            )]),
         )],
     );
     let m = entity_fields(&mermaid);

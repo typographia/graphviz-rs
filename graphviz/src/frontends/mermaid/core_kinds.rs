@@ -2766,7 +2766,7 @@ fn ensure_er_entity(
             .unwrap_or_else(|| Attr::Array(Vec::new()));
         node.extra_attrs.insert(
             "entity".to_string(),
-            dict_from([("name", Attr::str(name)), ("attributes", attrs)]),
+            dict_from([("name", Attr::str(name)), ("fields", attrs)]),
         );
     }
 }
@@ -2780,7 +2780,7 @@ fn set_er_entity_attributes(diagram: &mut SemanticDiagram, name: &str, attrs: Ve
             "entity".to_string(),
             dict_from([
                 ("name", Attr::str(name)),
-                ("attributes", Attr::Array(attrs)),
+                ("fields", Attr::Array(attrs)),
                 ("field_count", Attr::int(count as i64)),
             ]),
         );

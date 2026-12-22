@@ -470,7 +470,7 @@ fn er_diagram_semantics() {
         .expect("CUSTOMER");
     assert_eq!(attr_str(customer, "element_kind"), Some("entity"));
     let entity = attr_dict(customer, "entity").expect("entity attr");
-    let attrs = match entity.get("attributes") {
+    let attrs = match entity.get("fields") {
         Some(Attr::Array(items)) => items,
         other => panic!("attributes {other:?}"),
     };

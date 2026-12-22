@@ -2655,6 +2655,15 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
                 op = op.with_attr("member", Attr::Array(items));
             }
         }
+        if !node.columns.is_empty() {
+            op = op.with_attr(
+                "entity",
+                Attr::dict([
+                    ("name", Attr::str(node.label.clone())),
+                    ("fields", columns_payload(&node.columns)),
+                ]),
+            );
+        }
         if let Some(style) = style_to_attr(&node.style) {
             op = op.with_attr("style", style);
         }

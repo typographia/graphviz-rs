@@ -1659,6 +1659,13 @@ fn emit_er(
             .with_attr("label", Attr::str(table.name.clone()))
             .with_attr("element_kind", Attr::str("entity"))
             .with_attr("shape", Attr::str("table"))
+            .with_attr(
+                "entity",
+                Attr::dict([
+                    ("name", Attr::str(table.name.clone())),
+                    ("fields", Attr::Array(table.columns.clone())),
+                ]),
+            )
             .with_attr("body", Attr::Dict(body))
             .with_attr("provenance", provenance(table.node.no, table.node.col));
         op.span = op_span(table.node.no, table.node.col);

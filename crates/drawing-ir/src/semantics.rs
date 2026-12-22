@@ -390,20 +390,6 @@ pub fn entity_fields(node: &Operation) -> Vec<EntityField> {
             push_fields_from_array(attr, &mut out);
         }
     }
-    let body = dict_at(&node.attrs, "body");
-    let d2_node = dict_at(&node.attrs, "d2_node");
-    let d2_columns = d2_node.and_then(|map| map.get("columns"));
-    if out.is_empty()
-        && let Some(attr) = d2_columns
-    {
-        push_fields_from_array(attr, &mut out);
-    }
-    if out.is_empty()
-        && let Some(body) = body
-        && let Some(attr) = body.get("columns")
-    {
-        push_fields_from_array(attr, &mut out);
-    }
     out
 }
 

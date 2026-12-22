@@ -77,7 +77,7 @@
 - [ ] T-081 IR→Graph 三份转换（`ir_frontend.rs:897`、`d2.rs:3702`、`layout_adapter.rs:37`）合一；T-003 之后 `Graph` 是 IR storage 的 façade，它们退化为视图构造。
 - [ ] T-082 前端 emitter 合一：生成 builder 取代 `ModuleBuilder`×2、`Emitter`×2、`DrawBuilder`、`BodyBuilder`；`attr_str`×6、`provenance`×5、`JsonParser`×2 收敛。
 - [x] T-083 facade 分派表驱动：落地 `BUILTIN_FRONTENDS` 静态表（canonical id/aliases/dialect/constructor/render route，DOT 的 rich-parity 作为 `BuiltinRender::RichParityDot` 路由项），`frontends::register`、`compiled_external_frontend_ids`、`render_module_svg` 与 `text2ir::register_builtin_frontends`/`render_text_with_registry` 全部改为查表；保留 reserved aliases 对 compiled-out 特性的识别、自定义 registry 的 DrawIR 通用渲染回退。新增 id/alias/重复/空 id/DOT 路由测试；默认与全部 text 特性 text2ir/dialect_alignment 全绿，clippy 两套 feature 通过。
-- [~] T-084 同类图型共享语义 lowering：序列 / 类 / ER 的"解析后 → 共享 diagram 语义"只有一份。当前进度（P1）：Mermaid 类成员 canonical 化（`kind:"field"`、`return_type`），D2 class 节点补 canonical `member` 数组，Mermaid/TextUSM 序列参与者补 canonical `sequence{kind:"participant",participant}`；dialect_alignment/mermaid/d2/textusm 测试通过。
+- [~] T-084 同类图型共享语义 lowering：序列 / 类 / ER 的"解析后 → 共享 diagram 语义"只有一份。当前进度：P1 已落地（Mermaid 类成员 `kind:"field"`/`return_type`、D2 canonical `member`、Mermaid/TextUSM canonical participant）；P2 已开始：D2/TextUSM 发出 canonical `entity{name,fields}`，Mermaid entity 统一为 `fields`，`semantics::entity_fields` 删除 D2/body 方言回退，四方言 ER 字段走同一 canonical 形状；dialect_alignment/mermaid/d2/textusm/semantics 测试通过。
 
 ## A-09 增量计算
 
