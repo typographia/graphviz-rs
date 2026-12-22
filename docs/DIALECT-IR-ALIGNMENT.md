@@ -90,10 +90,9 @@
 
 ## 5. 后续迁移建议（在保证语义一致前提下）
 
-- **P1（低风险）**：修复 Mermaid 类成员发射的 `kind="member"`→`field` 与 `return`→`return_type`
-  （或保留别名同时发射 canonical），使 `member` 与 PlantUML 数组同形；给 D2 class 节点补
-  canonical `member` 数组（来源 `d2_class_members`，原 body 保留）；给 Mermaid/TextUSM 序列参与者补
-  canonical `sequence` attr（`{kind:"participant", participant:<kind>}`），D2/PlantUML 已具备。
+- **P1（已落地）**：Mermaid 类成员已发射 `kind="field"` 与 `return_type`；D2 class 节点已补
+  canonical `member` 数组（来源 `d2_class_members`）；Mermaid/TextUSM 序列参与者已补
+  canonical `sequence` attr（`{kind:"participant", participant:<kind>}`），D2/PlantUML 原本具备。
 - **P2（存储统一）**：在 `diagram.edge`/`diagram.cluster` 上为共享基数/片段/参与者字段增加 typed
   schema（可沿用现有 `SequenceAttr`/`FragmentAttr`/`MultiplicityAttr`），新前端直接发射 canonical key，
   旧 key 作为读取兼容别名保留一段时间；不迁移 ER `relation_kind` 与方言专属数据。

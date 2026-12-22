@@ -955,7 +955,7 @@ fn parse_class_member(raw: &str) -> Attr {
     let rest = rest.trim();
     let mut map = BTreeMap::new();
     map.insert("raw".to_string(), Attr::str(raw.trim()));
-    map.insert("kind".to_string(), Attr::str("member"));
+    map.insert("kind".to_string(), Attr::str("field"));
     map.insert("static".to_string(), Attr::bool(is_static));
     map.insert("abstract".to_string(), Attr::bool(is_abstract));
     if let Some(vis) = visibility {
@@ -970,7 +970,7 @@ fn parse_class_member(raw: &str) -> Attr {
             map.insert("params".to_string(), Attr::str(params));
             let ret = rest.get(close + 1..).unwrap_or("").trim();
             if !ret.is_empty() {
-                map.insert("return".to_string(), Attr::str(ret));
+                map.insert("return_type".to_string(), Attr::str(ret));
             }
         } else {
             let params = rest.get(open + 1..).unwrap_or("").trim();
@@ -2031,6 +2031,13 @@ fn ensure_participant(
             node.body
                 .insert("mermaid_participant_kind".to_string(), Attr::str(kind));
         }
+        node.extra_attrs.insert(
+            "sequence".to_string(),
+            dict_from([
+                ("kind", Attr::str("participant")),
+                ("participant", Attr::str(kind)),
+            ]),
+        );
     }
     id.to_string()
 }

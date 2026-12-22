@@ -2149,6 +2149,13 @@ fn emit_sequence(
             .with_attr("parent_id", Attr::str("cluster:participants"))
             .with_attr("label", Attr::str(participant.name.clone()))
             .with_attr("element_kind", Attr::str("lifeline"))
+            .with_attr(
+                "sequence",
+                Attr::dict([
+                    ("kind", Attr::str("participant")),
+                    ("participant", Attr::str("lifeline")),
+                ]),
+            )
             .with_attr("body", Attr::Dict(body))
             .with_attr(
                 "provenance",
@@ -2174,6 +2181,13 @@ fn emit_sequence(
             .with_attr("id", Attr::str(id.clone()))
             .with_attr("label", Attr::str("external"))
             .with_attr("element_kind", Attr::str("lifeline"))
+            .with_attr(
+                "sequence",
+                Attr::dict([
+                    ("kind", Attr::str("participant")),
+                    ("participant", Attr::str("lifeline")),
+                ]),
+            )
             .with_attr("body", Attr::Dict(body))
             .with_attr("provenance", provenance(message.node.no, message.node.col));
         op.span = op_span(message.node.no, message.node.col);

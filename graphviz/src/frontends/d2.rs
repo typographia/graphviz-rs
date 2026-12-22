@@ -2650,6 +2650,11 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
                 Attr::dict([("width", Attr::float(w)), ("height", Attr::float(h))]),
             );
         }
+        if !node.class_members.is_empty() {
+            if let Attr::Array(items) = columns_payload(&node.class_members) {
+                op = op.with_attr("member", Attr::Array(items));
+            }
+        }
         if let Some(style) = style_to_attr(&node.style) {
             op = op.with_attr("style", style);
         }
