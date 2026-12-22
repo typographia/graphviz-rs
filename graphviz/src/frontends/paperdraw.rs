@@ -36,7 +36,7 @@ use crate::common::text_metrics::{DEFAULT_FONT_FAMILY, GraphvizTextMetrics};
 use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics, TextMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, ValueId, render_svg, verify_module,
+    Type, ValueId, render_svg, verify_at_boundary,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2066,7 +2066,7 @@ fn build_module(
         ));
     }
     let module = Module::new(builder.ops);
-    verify_module(&module).map_err(|errors| {
+    verify_at_boundary(&module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -2149,7 +2149,7 @@ fn attr_dict<'a>(
 }
 
 fn verify_paperdraw_module(module: &Module) -> Result<(), FrontendError> {
-    verify_module(module).map_err(|errors| {
+    verify_at_boundary(module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -2582,7 +2582,7 @@ pub fn lower_paperdraw_to_diagram(module: &Module) -> Result<Module, FrontendErr
         .with_region(inner_ops);
     document.results.push((0, Type::new("diagram.document")));
     let diagram = Module::new(vec![document]);
-    verify_module(&diagram).map_err(|errors| {
+    verify_at_boundary(&diagram).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -2946,7 +2946,7 @@ pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError>
         .with_region(draw.children);
     scene.results.push((scene_id, Type::new("draw.scene")));
     let scene_module = Module::new(vec![scene]);
-    verify_module(&scene_module).map_err(|errors| {
+    verify_at_boundary(&scene_module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)

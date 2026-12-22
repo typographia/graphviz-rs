@@ -363,7 +363,7 @@ impl<'a> BitReader<'a> {
 }
 
 pub fn encode(module: &Module) -> Result<Vec<u8>, String> {
-    if let Err(errs) = crate::verify::verify_module(module) {
+    if let Err(errs) = crate::verify::verify_at_boundary(module) {
         return Err(format!(
             "refusing to encode invalid Drawing IR: {}",
             errs.iter()

@@ -25,7 +25,7 @@ use crate::pass::{Anchor, ChangeLog, Entry, Pass, PassOptions, Schedule, TraceKi
 use crate::schema_gen;
 use crate::schema_gen::{OpKind, op_kind};
 use crate::text::semantic_hash;
-use crate::verify::{VerifyError, verify_module};
+use crate::verify::{VerifyError, verify_at_boundary};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
@@ -585,7 +585,7 @@ impl LoweringRuleRegistry {
         let before_hash = semantic_hash(module);
         let legality = rule.check_legality(module)?;
         let lowered = rule.run_body(module)?;
-        verify_module(&lowered).map_err(|errors| PipelineError::LoweringVerification {
+        verify_at_boundary(&lowered).map_err(|errors| PipelineError::LoweringVerification {
             rule: rule.name.clone(),
             errors,
         })?;

@@ -116,6 +116,6 @@ pub use tween::{
     ClusterFrame, Easing, EdgeFrame, MAX_RESAMPLE_SEGMENTS, NodeFrame, TweenFrame,
     interpolate_route, resample_polyline, sanitize_progress, tween_layouts,
 };
-pub use verify::{VerifyError, verify_module};
+pub use verify::{VerifyError, debug_assert_valid, verify_at_boundary, verify_module};
 
 pub const FORMAT_VERSION: u32 = bitcode::FORMAT_VERSION;

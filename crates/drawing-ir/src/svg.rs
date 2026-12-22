@@ -26,7 +26,7 @@
 
 use crate::model::{Attr, Module, Operation};
 use crate::schema_gen::{OpKind, op_kind};
-use crate::verify::{VerifyError, verify_module};
+use crate::verify::{VerifyError, verify_at_boundary};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -121,7 +121,7 @@ pub fn render_svg(module: &Module) -> Result<Vec<u8>, SvgRenderError> {
 
 /// Render a verified DrawIR module to a deterministic SVG string.
 pub fn render_svg_str(module: &Module) -> Result<String, SvgRenderError> {
-    verify_module(module).map_err(SvgRenderError::Verify)?;
+    verify_at_boundary(module).map_err(SvgRenderError::Verify)?;
     let mut renderer = Renderer::new();
     let mut roots: Vec<&Operation> = Vec::new();
     let mut loose: Vec<&Operation> = Vec::new();

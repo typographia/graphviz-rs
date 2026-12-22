@@ -2,7 +2,7 @@
 
 use crate::model::{Attr, Module, Operation, Type, ValueId};
 use crate::schema_gen::{self, AttrTypeInfo, KeyInfo, OpInfo, PortInfo, Shape};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifyError {
@@ -17,14 +17,17 @@ impl std::fmt::Display for VerifyError {
 }
 impl std::error::Error for VerifyError {}
 
-pub fn verify_module(module: &Module) -> Result<(), Vec<VerifyError>> {
+/// Verify a module at a trust boundary: parse output, decoded artifact, or
+/// external input.  Hot internal paths use [`debug_assert_valid`] instead so
+/// release builds do not pay repeated full validation.
+pub fn verify_at_boundary(module: &Module) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
     // Every SSA id must be unique across the whole module …
-    let mut defined: BTreeMap<ValueId, Type> = BTreeMap::new();
+    let mut defined: BTreeMap<ValueId, &Type> = BTreeMap::new();
     // … but a use is only legal when the definition precedes it in the same
     // block or in an enclosing region (no use-before-def, no sibling/parent
     // escape of region-scoped values).
-    let mut scope: Scope = BTreeMap::new();
+    let mut scope: Scope<'_> = BTreeMap::new();
     verify_block(&module.ops, &mut scope, &mut defined, &mut errors);
     if errors.is_empty() {
         Ok(())
@@ -33,14 +36,32 @@ pub fn verify_module(module: &Module) -> Result<(), Vec<VerifyError>> {
     }
 }
 
+/// Backwards-compatible name for [`verify_at_boundary`].
+pub fn verify_module(module: &Module) -> Result<(), Vec<VerifyError>> {
+    verify_at_boundary(module)
+}
+
+/// Debug-only invariant check for already-validated modules.  No-op in
+/// release builds; panics with the verifier diagnostics in debug builds.
+#[inline]
+pub fn debug_assert_valid(module: &Module) {
+    #[cfg(debug_assertions)]
+    if let Err(errors) = verify_at_boundary(module) {
+        panic!("drawing-ir: module failed verification: {errors:?}");
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = module;
+}
+
 /// Values visible in a block: their type and, when the defining op has an
 /// `id` attr, that id (used to cross-check id references against operands).
-pub(crate) type Scope = BTreeMap<ValueId, (Type, Option<String>)>;
+/// Borrowed from the module so verification clones no types or ids.
+pub(crate) type Scope<'a> = BTreeMap<ValueId, (&'a Type, Option<&'a str>)>;
 
-fn verify_block(
-    ops: &[Operation],
-    scope: &mut Scope,
-    defined: &mut BTreeMap<ValueId, Type>,
+fn verify_block<'a>(
+    ops: &'a [Operation],
+    scope: &mut Scope<'a>,
+    defined: &mut BTreeMap<ValueId, &'a Type>,
     errors: &mut Vec<VerifyError>,
 ) {
     // Definitions made by this block are rolled back when it returns, which
@@ -48,16 +69,14 @@ fn verify_block(
     // enclosing block" semantics as cloning the scope per region — without
     // cloning the whole scope for every nested region.
     let mut introduced: Vec<ValueId> = Vec::new();
-    let mut identities: BTreeMap<(String, String), ()> = BTreeMap::new();
+    let mut identities: BTreeSet<(&'a str, &'a str)> = BTreeSet::new();
     for op in ops {
         let own_id = match op.attrs.get("id") {
-            Some(Attr::Str(s)) => Some(s.clone()),
+            Some(Attr::Str(s)) => Some(s.as_str()),
             _ => None,
         };
-        if let Some(id) = &own_id
-            && identities
-                .insert((op.name.clone(), id.clone()), ())
-                .is_some()
+        if let Some(id) = own_id
+            && !identities.insert((op.name.as_str(), id))
         {
             errors.push(VerifyError {
                 op: op.name.clone(),
@@ -78,13 +97,13 @@ fn verify_block(
         // Results become visible only after the op itself has been checked:
         // an op cannot consume its own results.
         for (id, ty) in &op.results {
-            if defined.insert(*id, ty.clone()).is_some() {
+            if defined.insert(*id, ty).is_some() {
                 errors.push(VerifyError {
                     op: op.name.clone(),
                     message: format!("duplicate SSA value %{id}"),
                 });
             }
-            scope.insert(*id, (ty.clone(), own_id.clone()));
+            scope.insert(*id, (ty, own_id));
             introduced.push(*id);
         }
         for region in &op.regions {
@@ -98,9 +117,9 @@ fn verify_block(
     }
 }
 
-pub(crate) fn verify_op_with_schema(
+pub(crate) fn verify_op_with_schema<'a>(
     op: &Operation,
-    scope: &Scope,
+    scope: &Scope<'a>,
     info: &'static OpInfo,
     storage: &'static [schema_gen::AttrInfo],
     errors: &mut Vec<VerifyError>,
@@ -115,9 +134,9 @@ pub(crate) fn verify_op_with_schema(
     }
 }
 
-fn verify_op(
+fn verify_op<'a>(
     op: &Operation,
-    scope: &Scope,
+    scope: &Scope<'a>,
     info: &OpInfo,
     storage: Option<&'static [schema_gen::AttrInfo]>,
 ) -> Result<(), Vec<VerifyError>> {
@@ -133,7 +152,7 @@ fn verify_op(
             ))),
             Some((actual, _)) => {
                 if let Some(ty) = op.operand_types.get(i)
-                    && ty != actual
+                    && ty != *actual
                 {
                     errors.push(err(&format!(
                         "operand %{id} type {} does not match definition {}",
@@ -540,7 +559,12 @@ fn option_kind_ok(kind: &str, value: &Attr) -> bool {
 ///
 /// Generic rule for every such op: an id reference never points at the op
 /// itself (a node cannot be its own parent, a slide cannot sit on itself).
-fn verify_op_hooks(op: &Operation, info: &OpInfo, _scope: &Scope, errors: &mut Vec<VerifyError>) {
+fn verify_op_hooks(
+    op: &Operation,
+    info: &OpInfo,
+    _scope: &Scope<'_>,
+    errors: &mut Vec<VerifyError>,
+) {
     if !info.has_verifier {
         return;
     }

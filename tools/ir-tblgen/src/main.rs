@@ -1232,12 +1232,12 @@ pub struct AttrTypeInfo {
         );
     }
     out.push_str("];\n\n#[rustfmt::skip]\npub fn lookup(name: &str) -> Option<&'static OpInfo> {\n    OPS.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| &OPS[i])\n}\n");
-    out.push_str("\n#[rustfmt::skip]\npub type OpVerifier = fn(&crate::model::Operation, &crate::verify::Scope, &mut Vec<crate::verify::VerifyError>);\n");
+    out.push_str("\n#[rustfmt::skip]\npub type OpVerifier = fn(&crate::model::Operation, &crate::verify::Scope<'_>, &mut Vec<crate::verify::VerifyError>);\n");
     for (index, op) in schema.ops.iter().enumerate() {
         let id = ident(&op.name);
         let _ = writeln!(
             out,
-            "#[rustfmt::skip]\nfn verify_op_{index}(op: &crate::model::Operation, scope: &crate::verify::Scope, errors: &mut Vec<crate::verify::VerifyError>) {{\n    crate::verify::verify_op_with_schema(op, scope, &OPS[{index}], OP_{id}_ATTRS, errors);\n}}"
+            "#[rustfmt::skip]\nfn verify_op_{index}(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {{\n    crate::verify::verify_op_with_schema(op, scope, &OPS[{index}], OP_{id}_ATTRS, errors);\n}}"
         );
     }
     out.push_str("\n#[rustfmt::skip]\npub static OP_VERIFIERS: &[OpVerifier] = &[\n");

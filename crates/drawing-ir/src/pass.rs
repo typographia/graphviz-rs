@@ -661,7 +661,7 @@ impl PassManager<Module> {
     /// trust-boundary callback.
     pub fn set_module_verifier(&mut self) {
         self.set_verifier(Box::new(|module| {
-            crate::verify::verify_module(module)
+            crate::verify::verify_at_boundary(module)
                 .map_err(|errors| errors.into_iter().map(|error| error.to_string()).collect())
         }));
     }

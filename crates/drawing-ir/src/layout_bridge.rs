@@ -18,7 +18,7 @@
 
 use crate::model::{Attr, Module, Operation, Type, ValueId};
 use crate::schema_gen::{OpInterfaceId, OpKind, has_interface, op_kind};
-use crate::verify::verify_module;
+use crate::verify::verify_at_boundary;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -780,7 +780,7 @@ fn collect_ops<'a>(ops: &'a [Operation], out: &mut Vec<&'a Operation>) {
 }
 
 fn verify_generated(module: &Module) -> Result<(), LayoutBridgeError> {
-    verify_module(module).map_err(|errors| LayoutBridgeError::InvalidModule {
+    verify_at_boundary(module).map_err(|errors| LayoutBridgeError::InvalidModule {
         message: errors
             .iter()
             .map(ToString::to_string)

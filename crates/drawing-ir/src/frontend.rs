@@ -9,11 +9,11 @@
 //! Invariants enforced by the registry façade:
 //! - frontend ids and aliases are matched case-insensitively after trimming;
 //! - registration is atomic and rejects duplicate names/aliases;
-//! - every parsed module passes [`crate::verify_module`] before being returned
+//! - every parsed module passes [`crate::verify_at_boundary`] before being returned
 //!   (fail-closed: syntactically parsed but schema-invalid IR never escapes).
 
 use crate::model::{Module, Span};
-use crate::verify::verify_module;
+use crate::verify::verify_at_boundary;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -197,7 +197,7 @@ impl FrontendRegistry {
             ));
         };
         let module = frontend.parse(source, options)?;
-        if let Err(errors) = verify_module(&module) {
+        if let Err(errors) = verify_at_boundary(&module) {
             let details = errors
                 .iter()
                 .map(ToString::to_string)

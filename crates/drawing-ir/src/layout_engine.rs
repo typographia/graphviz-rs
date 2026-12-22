@@ -11,7 +11,7 @@
 
 use crate::layout_bridge::{LayoutEngineOptions, LayoutGraph, LayoutResult};
 use crate::model::Module;
-use crate::verify::verify_module;
+use crate::verify::verify_at_boundary;
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -349,7 +349,7 @@ pub fn layout_diagram_module(
     options: &LayoutEngineOptions,
     post_passes: Option<&PostPassChain>,
 ) -> Result<LayoutPipelineOutput, LayoutError> {
-    verify_module(diagram).map_err(|errors| {
+    verify_at_boundary(diagram).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -939,7 +939,7 @@ mod tests {
         };
         let output = layout_diagram_module(&engine, &diagram, &EngineOptions::default(), None)
             .expect("layout pipeline");
-        verify_module(&output.layout_module).expect("layout module verifies");
+        verify_at_boundary(&output.layout_module).expect("layout module verifies");
         assert_eq!(output.result.nodes.len(), 3);
         assert_eq!(output.graph.nodes.len(), 3);
         let ops: Vec<&str> = output

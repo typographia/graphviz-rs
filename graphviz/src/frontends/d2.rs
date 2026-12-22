@@ -84,7 +84,7 @@ use drawing_ir::pass::{IrModulePass, IrPassManager, Pass, PassContext, PassError
 use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, ValueId, render_svg_str, verify_module,
+    Type, ValueId, render_svg_str, verify_at_boundary,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -3156,7 +3156,7 @@ fn parse_source(source: &str, options: &FrontendOptions) -> Result<Module, Front
     let mut lowerer = Lowerer::new(&ast, options)?;
     lowerer.lower_root(&ast)?;
     let module = build_module(&lowerer);
-    verify_module(&module).map_err(|errors| {
+    verify_at_boundary(&module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -3242,7 +3242,7 @@ struct VisualCluster {
 /// Lower a verified D2 (diagram.*) module into a verified DrawIR draw.scene
 /// with deterministic grid placement. This is the shared SVG smoke path.
 pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
-    verify_module(module).map_err(|errors| {
+    verify_at_boundary(module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -3632,7 +3632,7 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
         .with_region(children)
         .with_result(scene_id, Type::new("draw.scene"));
     let draw_module = Module::new(vec![scene]);
-    verify_module(&draw_module).map_err(|errors| {
+    verify_at_boundary(&draw_module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -3680,7 +3680,7 @@ impl IrModulePass for D2VerifyDiagramPass {
     }
 
     fn run(&mut self, module: &mut Module, _ctx: &mut PassContext<'_>) -> Result<(), PassError> {
-        verify_module(module).map_err(|errors| PassError::Verification {
+        verify_at_boundary(module).map_err(|errors| PassError::Verification {
             pass: self.name().to_string(),
             errors: errors.iter().map(ToString::to_string).collect(),
         })
@@ -3823,7 +3823,7 @@ fn apply_style_to_graph_attrs(attrs: &mut AttrList, props: &BTreeMap<String, Str
 /// nodes as cgraph nodes, and node-to-node edges (container-ended edges stay
 /// in the IR but are skipped here because cgraph edges require node endpoints).
 pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
-    verify_module(module).map_err(|errors| {
+    verify_at_boundary(module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)

@@ -1,7 +1,7 @@
 use drawing_ir::schema_gen::{self, Shape};
 use drawing_ir::{
     Attr, Module, Operation, Type, decode_bitcode, encode_bitcode, parse_generic, print_generic,
-    semantic_hash, verify_module,
+    semantic_hash, verify_at_boundary, verify_module,
 };
 
 fn demo_document() -> Module {
@@ -150,6 +150,17 @@ fn llvm_bitstream_style_roundtrip() {
     assert_eq!(semantic_hash(&module), semantic_hash(&decoded));
     let bad_magic = [0u8; 8];
     assert!(decode_bitcode(&bad_magic).is_err());
+}
+
+#[test]
+fn boundary_and_debug_verifier_apis() {
+    let valid = demo_document();
+    verify_at_boundary(&valid).expect("valid module passes boundary verification");
+    drawing_ir::debug_assert_valid(&valid);
+    let invalid = Module::new(vec![Operation::new("diagram.nope")]);
+    assert!(verify_at_boundary(&invalid).is_err());
+    #[cfg(debug_assertions)]
+    assert!(std::panic::catch_unwind(|| drawing_ir::debug_assert_valid(&invalid)).is_err());
 }
 
 #[test]
