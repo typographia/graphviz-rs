@@ -580,8 +580,9 @@ fn sequence_message(
     let raw_kind = str_at(seq, "kind").map(str::to_string);
     let reply = bool_at(seq, "reply").unwrap_or(false);
     let destroy = bool_at(seq, "destroy").is_some() || raw_kind.as_deref() == Some("destroy");
-    let fragment_id = body
-        .and_then(|b| str_at(b, "fragment_id").map(str::to_string))
+    let fragment_id = str_at(&edge.attrs, "fragment_id")
+        .map(str::to_string)
+        .or_else(|| body.and_then(|b| str_at(b, "fragment_id").map(str::to_string)))
         .or_else(|| {
             mermaid
                 .and_then(|b| str_at(b, "scope"))

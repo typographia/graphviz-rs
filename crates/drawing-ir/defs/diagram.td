@@ -109,6 +109,7 @@ def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry], [IdentifiedOp, Elemen
                             OptionalAttr<StrAttr>:$style,
                             OptionalAttr<StrAttr>:$source_multiplicity,
                             OptionalAttr<StrAttr>:$target_multiplicity,
+                            OptionalAttr<StrAttr>:$fragment_id,
                             OptionalAttr<ElementKindAttr>:$edge_kind,
                             OptionalAttr<RelationKindAttr>:$relation_kind,
                             OptionalAttr<PayloadAttr>:$body,

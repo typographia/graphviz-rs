@@ -1252,6 +1252,9 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
         if let Some(Attr::Str(card)) = edge.body.get("cardinality_target") {
             op = op.with_attr("target_multiplicity", Attr::str(card.clone()));
         }
+        if let Some(Attr::Str(fragment)) = edge.body.get("mermaid_scope") {
+            op = op.with_attr("fragment_id", Attr::str(fragment.clone()));
+        }
         if let Some(style) = &edge.style {
             op = op.with_attr("style", Attr::str(style.clone()));
         }

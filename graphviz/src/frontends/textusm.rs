@@ -2258,6 +2258,12 @@ fn emit_sequence(
             .with_attr("sequence", Attr::Dict(sequence))
             .with_attr("body", Attr::Dict(body))
             .with_attr("provenance", provenance(message.node.no, message.node.col));
+        if let Some(fragment) = message.fragment {
+            op = op.with_attr(
+                "fragment_id",
+                Attr::str(format!("cluster:fragment-{fragment}")),
+            );
+        }
         if let Some(label) = &message.label {
             op = op.with_attr("label", Attr::str(label.clone()));
         }
