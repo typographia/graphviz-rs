@@ -298,32 +298,47 @@ fn check_ports<'a>(
         )));
         return;
     }
-    // Variadic ports have no fixed index; fall back to the union for them.
-    let union: Vec<&'static str> = if unbounded {
-        let mut u: Vec<&'static str> = Vec::new();
-        for p in specs {
-            for t in p.types {
-                if !u.contains(t) {
-                    u.push(t);
+    for (i, ty) in actual_types.enumerate() {
+        if unbounded {
+            // Variadic ports have no fixed index; the element is legal when
+            // any declared port accepts it.  This stays allocation-free on
+            // the happy path (the union is only formatted for diagnostics).
+            let allowed_any = specs.iter().any(|p| {
+                p.types.contains(&"any") || p.types.contains(&"*") || p.types.contains(&ty.name())
+            });
+            if allowed_any {
+                continue;
+            }
+            let mut union: Vec<&'static str> = Vec::new();
+            for p in specs {
+                for t in p.types {
+                    if !union.contains(t) {
+                        union.push(t);
+                    }
                 }
             }
+            if union.is_empty() {
+                continue;
+            }
+            errors.push(err(&format!(
+                "{what} type !{} not allowed at #{i} (variadic allows: {})",
+                ty.name(),
+                union.join(", ")
+            )));
+            continue;
         }
-        u
-    } else {
-        Vec::new()
-    };
-    for (i, ty) in actual_types.enumerate() {
-        let (allowed, port) = match specs.get(i) {
-            Some(p) if !unbounded => (p.types, p.name),
-            _ => (union.as_slice(), "variadic"),
+        let Some(port) = specs.get(i) else {
+            continue;
         };
+        let allowed = port.types;
         if allowed.is_empty() || allowed.contains(&"any") || allowed.contains(&"*") {
             continue;
         }
         if !allowed.contains(&ty.name()) {
             errors.push(err(&format!(
-                "{what} type !{} not allowed at #{i} (port '{port}' allows: {})",
+                "{what} type !{} not allowed at #{i} (port '{}' allows: {})",
                 ty.name(),
+                port.name,
                 allowed.join(", ")
             )));
         }
