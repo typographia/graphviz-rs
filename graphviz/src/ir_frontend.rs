@@ -870,13 +870,13 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         .first()
         .ok_or_else(|| fe("diagram.document has no body region"))?;
 
-    let cluster_ops: Vec<(&Operation, BTreeMap<String, Attr>, Vec<usize>)> = region
+    let cluster_ops: Vec<(&Operation, &BTreeMap<String, Attr>, Vec<usize>)> = region
         .ops
         .iter()
         .filter(|op| op.name == "diagram.cluster")
         .map(|op| {
-            let dot = dot_dict(op, "dot_graph")?.clone();
-            let path = get_int_array(&dot, "path")?;
+            let dot = dot_dict(op, "dot_graph")?;
+            let path = get_int_array(dot, "path")?;
             Ok((op, dot, path))
         })
         .collect::<Result<_, FrontendError>>()?;
@@ -905,7 +905,7 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
     let mut subgraph_ops: Vec<(&Operation, &BTreeMap<String, Attr>, &Vec<usize>)> = cluster_ops
         .iter()
         .filter(|(_, _, path)| !path.is_empty())
-        .map(|(op, body, path)| (*op, body, path))
+        .map(|(op, body, path)| (*op, *body, path))
         .collect();
     subgraph_ops.sort_by(|a, b| a.2.cmp(b.2));
 
@@ -932,13 +932,13 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
     }
 
     // Nodes in dot_index order (left-to-right creation order).
-    let mut node_ops: Vec<(&Operation, BTreeMap<String, Attr>, i64)> = region
+    let mut node_ops: Vec<(&Operation, &BTreeMap<String, Attr>, i64)> = region
         .ops
         .iter()
         .filter(|op| op.name == "diagram.node")
         .map(|op| {
-            let dot = dot_dict(op, "dot_node")?.clone();
-            let index = get_int(&dot, "index")?;
+            let dot = dot_dict(op, "dot_node")?;
+            let index = get_int(dot, "index")?;
             Ok((op, dot, index))
         })
         .collect::<Result<_, FrontendError>>()?;
