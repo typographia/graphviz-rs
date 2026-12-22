@@ -2,7 +2,7 @@
 
 use crate::model::{Attr, Module, Operation, Type, ValueId};
 use crate::schema_gen::{self, AttrTypeInfo, KeyInfo, OpInfo, PortInfo, Shape};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifyError {
@@ -23,11 +23,11 @@ impl std::error::Error for VerifyError {}
 pub fn verify_at_boundary(module: &Module) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
     // Every SSA id must be unique across the whole module …
-    let mut defined: BTreeMap<ValueId, &Type> = BTreeMap::new();
+    let mut defined: DenseMap<&Type> = DenseMap::default();
     // … but a use is only legal when the definition precedes it in the same
     // block or in an enclosing region (no use-before-def, no sibling/parent
     // escape of region-scoped values).
-    let mut scope: Scope<'_> = BTreeMap::new();
+    let mut scope: Scope<'_> = Scope::default();
     verify_block(&module.ops, &mut scope, &mut defined, &mut errors);
     if errors.is_empty() {
         Ok(())
@@ -56,12 +56,59 @@ pub fn debug_assert_valid(module: &Module) {
 /// Values visible in a block: their type and, when the defining op has an
 /// `id` attr, that id (used to cross-check id references against operands).
 /// Borrowed from the module so verification clones no types or ids.
-pub(crate) type Scope<'a> = BTreeMap<ValueId, (&'a Type, Option<&'a str>)>;
+pub(crate) type Scope<'a> = DenseMap<(&'a Type, Option<&'a str>)>;
+
+/// Sparse-or-dense map keyed by SSA value id.  Frontend modules number values
+/// densely, so an indexed `Vec` avoids one BTreeMap allocation per value; ids
+/// beyond the dense cap fall back to a small sparse map.
+const DENSE_ID_LIMIT: usize = 1 << 20;
+pub struct DenseMap<T> {
+    dense: Vec<Option<T>>,
+    sparse: BTreeMap<ValueId, T>,
+}
+
+impl<T> Default for DenseMap<T> {
+    fn default() -> Self {
+        DenseMap {
+            dense: Vec::new(),
+            sparse: BTreeMap::new(),
+        }
+    }
+}
+
+impl<T: Copy> DenseMap<T> {
+    pub(crate) fn get(&self, id: &ValueId) -> Option<&T> {
+        let index = *id as usize;
+        if index < DENSE_ID_LIMIT {
+            return self.dense.get(index).and_then(|slot| slot.as_ref());
+        }
+        self.sparse.get(id)
+    }
+
+    pub(crate) fn insert(&mut self, id: ValueId, value: T) -> Option<T> {
+        let index = id as usize;
+        if index < DENSE_ID_LIMIT {
+            if self.dense.len() <= index {
+                self.dense.resize(index + 1, None);
+            }
+            return self.dense[index].replace(value);
+        }
+        self.sparse.insert(id, value)
+    }
+
+    pub(crate) fn remove(&mut self, id: &ValueId) -> Option<T> {
+        let index = *id as usize;
+        if index < DENSE_ID_LIMIT {
+            return self.dense.get_mut(index).and_then(|slot| slot.take());
+        }
+        self.sparse.remove(id)
+    }
+}
 
 fn verify_block<'a>(
     ops: &'a [Operation],
     scope: &mut Scope<'a>,
-    defined: &mut BTreeMap<ValueId, &'a Type>,
+    defined: &mut DenseMap<&'a Type>,
     errors: &mut Vec<VerifyError>,
 ) {
     // Definitions made by this block are rolled back when it returns, which
@@ -69,19 +116,16 @@ fn verify_block<'a>(
     // enclosing block" semantics as cloning the scope per region — without
     // cloning the whole scope for every nested region.
     let mut introduced: Vec<ValueId> = Vec::new();
-    let mut identities: BTreeSet<(&'a str, &'a str)> = BTreeSet::new();
+    // Collect identities and check duplicates after the walk: one Vec instead
+    // of a per-op tree node, while the error path still names the op/id.
+    let mut identities: Vec<(&'a str, &'a str)> = Vec::new();
     for op in ops {
         let own_id = match op.attrs.get("id") {
             Some(Attr::Str(s)) => Some(s.as_str()),
             _ => None,
         };
-        if let Some(id) = own_id
-            && !identities.insert((op.name.as_str(), id))
-        {
-            errors.push(VerifyError {
-                op: op.name.clone(),
-                message: format!("duplicate identity id '{id}' in the same scope"),
-            });
+        if let Some(id) = own_id {
+            identities.push((op.name.as_str(), id));
         }
         if let Some((info, verifier)) = schema_gen::op_schema(&op.name) {
             verifier(op, scope, errors);
@@ -114,6 +158,15 @@ fn verify_block<'a>(
     }
     for id in introduced {
         scope.remove(&id);
+    }
+    identities.sort_unstable();
+    for pair in identities.windows(2) {
+        if pair[0] == pair[1] {
+            errors.push(VerifyError {
+                op: pair[0].0.to_string(),
+                message: format!("duplicate identity id '{}' in the same scope", pair[0].1),
+            });
+        }
     }
 }
 
