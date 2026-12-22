@@ -960,20 +960,10 @@ fn discover_clusters(g: &Graph, nlist: &[usize], local_of: &[usize]) -> Vec<Clus
         raw.sort_unstable();
         raw.dedup();
         c.all_nodes = raw;
-        let raw_label = g
-            .subgraph(&c.path)
-            .attrs
-            .own
-            .get("label")
-            .unwrap_or("")
-            .to_string();
-        if !raw_label.is_empty() {
-            let font = crate::common::shape::text::graph_font_at(g, &c.path);
-            let mut quiet = crate::common::shape::html::HtmlDiag::new(false);
-            let label = crate::common::shape::text::make_graph_label_at(
-                g, &c.path, &raw_label, &font, &mut quiet,
-            );
-            c.label_dimen = Some(label.dimen);
+        if let Some((raw_label, dimen)) =
+            crate::common::shape::text::bootstrap_cluster_label(g, &c.path)
+        {
+            c.label_dimen = Some(dimen);
             c.label_text = Some(raw_label);
         }
     }

@@ -198,6 +198,18 @@ struct Opt {
     default: String,
 }
 
+#[derive(Clone, Debug)]
+enum ScheduleEntry {
+    Pass {
+        name: String,
+        options: Vec<(String, String)>,
+    },
+    Nested {
+        anchor: String,
+        entries: Vec<ScheduleEntry>,
+    },
+}
+
 struct Algorithm {
     name: String,
     family: String,
@@ -209,6 +221,7 @@ struct Algorithm {
     options: Vec<Opt>,
     requires: Vec<String>,
     provides: Vec<String>,
+    schedule: Vec<ScheduleEntry>,
 }
 
 struct StorageRecord {
@@ -304,6 +317,125 @@ fn enum_attr_names(root: &Map<String, Value>) -> Result<BTreeSet<String>, String
     Ok(out)
 }
 
+fn schedule_arg_string(pair: &Value) -> Option<String> {
+    pair.as_array()
+        .and_then(|p| p.first())
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn parse_schedule_entry(dag: &Value, algorithm: &str) -> Result<ScheduleEntry, String> {
+    let kind = dag.get("kind").and_then(Value::as_str).unwrap_or("");
+    if kind != "dag" {
+        return Err(format!(
+            "algorithm {algorithm}: layout schedule entry is not a dag"
+        ));
+    }
+    let operator = dag
+        .get("operator")
+        .and_then(|op| op.get("def"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("algorithm {algorithm}: layout schedule entry has no operator"))?;
+    let args = dag
+        .get("args")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("algorithm {algorithm}: layout schedule entry has no args"))?;
+    let first = args
+        .first()
+        .and_then(schedule_arg_string)
+        .ok_or_else(|| format!("algorithm {algorithm}: schedule entry needs a string head"))?;
+    match operator {
+        "schedPass" => {
+            let mut options = Vec::new();
+            for arg in &args[1..] {
+                let opt_dag = arg.as_array().and_then(|p| p.first());
+                let Some(opt_dag) = opt_dag else {
+                    return Err(format!(
+                        "algorithm {algorithm}: pass '{first}' option is not a dag"
+                    ));
+                };
+                let op = opt_dag
+                    .get("operator")
+                    .and_then(|op| op.get("def"))
+                    .and_then(Value::as_str);
+                if op != Some("schedOpt") {
+                    return Err(format!(
+                        "algorithm {algorithm}: pass '{first}' expects (schedOpt \"key\", \"value\")"
+                    ));
+                }
+                let oargs = opt_dag
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| format!("algorithm {algorithm}: malformed schedOpt"))?;
+                if oargs.len() != 2 {
+                    return Err(format!(
+                        "algorithm {algorithm}: schedOpt needs key and value"
+                    ));
+                }
+                let key = schedule_arg_string(&oargs[0]).ok_or_else(|| {
+                    format!("algorithm {algorithm}: schedOpt key must be a string")
+                })?;
+                let value = schedule_arg_string(&oargs[1]).ok_or_else(|| {
+                    format!("algorithm {algorithm}: schedOpt value must be a string")
+                })?;
+                if options.iter().any(|(k, _): &(String, String)| k == &key) {
+                    return Err(format!(
+                        "algorithm {algorithm}: pass '{first}' duplicate option '{key}'"
+                    ));
+                }
+                options.push((key, value));
+            }
+            Ok(ScheduleEntry::Pass {
+                name: first,
+                options,
+            })
+        }
+        "schedNested" => {
+            if !matches!(first.as_str(), "module" | "page" | "cluster" | "component") {
+                return Err(format!(
+                    "algorithm {algorithm}: schedule anchor '{first}' is not module/page/cluster/component"
+                ));
+            }
+            if args.len() < 2 {
+                return Err(format!(
+                    "algorithm {algorithm}: nested schedule '{first}' has no entries"
+                ));
+            }
+            let mut entries = Vec::new();
+            for arg in &args[1..] {
+                let child = arg.as_array().and_then(|p| p.first()).ok_or_else(|| {
+                    format!("algorithm {algorithm}: nested schedule child is not a dag")
+                })?;
+                entries.push(parse_schedule_entry(child, algorithm)?);
+            }
+            Ok(ScheduleEntry::Nested {
+                anchor: first,
+                entries,
+            })
+        }
+        other => Err(format!(
+            "algorithm {algorithm}: unknown layout schedule operator '{other}'"
+        )),
+    }
+}
+
+fn parse_schedule(rec: &Map<String, Value>, algorithm: &str) -> Result<Vec<ScheduleEntry>, String> {
+    let Some(value) = rec.get("schedule") else {
+        return Ok(Vec::new());
+    };
+    let list = value
+        .as_array()
+        .ok_or_else(|| format!("algorithm {algorithm}: schedule is not a list"))?;
+    if list.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::with_capacity(list.len());
+    for dag in list {
+        out.push(parse_schedule_entry(dag, algorithm)?);
+    }
+    Ok(out)
+}
+
 fn parse_algorithms(
     root: &Map<String, Value>,
     enum_kinds: &BTreeSet<String>,
@@ -392,6 +524,7 @@ fn parse_algorithms(
             }
             seen.push((key.clone(), name.clone()));
         }
+        let schedule = parse_schedule(rec, &name)?;
         out.push(Algorithm {
             name,
             family,
@@ -419,6 +552,7 @@ fn parse_algorithms(
             options,
             requires,
             provides,
+            schedule,
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -963,6 +1097,52 @@ fn ident(s: &str) -> String {
     out
 }
 
+fn emit_schedule_entries(out: &mut String, id: &mut usize, entries: &[ScheduleEntry]) -> String {
+    let mut lines = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match entry {
+            ScheduleEntry::Pass { name, options } => {
+                let opts = if options.is_empty() {
+                    "&[]".to_string()
+                } else {
+                    format!(
+                        "&[{}]",
+                        options
+                            .iter()
+                            .map(|(k, v)| format!("({}, {})", rstr(k), rstr(v)))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                lines.push(format!(
+                    "AlgorithmScheduleEntry::Pass {{ name: {}, options: {} }}",
+                    rstr(name),
+                    opts
+                ));
+            }
+            ScheduleEntry::Nested { anchor, entries } => {
+                let child = emit_schedule_entries(out, id, entries);
+                lines.push(format!(
+                    "AlgorithmScheduleEntry::Nested {{ anchor: {}, entries: {} }}",
+                    rstr(anchor),
+                    child
+                ));
+            }
+        }
+    }
+    let name = format!("ALG_SCHEDULE_{}", *id);
+    *id += 1;
+    let _ = writeln!(
+        out,
+        "\n#[rustfmt::skip]\nstatic {name}: &[AlgorithmScheduleEntry] = &["
+    );
+    for line in lines {
+        let _ = writeln!(out, "    {line},");
+    }
+    let _ = writeln!(out, "];");
+    name
+}
+
 fn render(schema: &Schema) -> String {
     let mut out = String::new();
     out.push_str(
@@ -1052,6 +1232,19 @@ pub struct OptInfo {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, Copy)]
+pub enum AlgorithmScheduleEntry {
+    Pass {
+        name: &'static str,
+        options: &'static [(&'static str, &'static str)],
+    },
+    Nested {
+        anchor: &'static str,
+        entries: &'static [AlgorithmScheduleEntry],
+    },
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
 pub struct AlgorithmInfo {
     pub name: &'static str,
     pub family: &'static str,
@@ -1064,6 +1257,8 @@ pub struct AlgorithmInfo {
     pub open: bool,
     /// Engine can reuse the previous revision's layout chunk (T-093/T-097).
     pub continuity: bool,
+    /// Optional layout-level sub-schedule (T-064); empty = one atomic pass.
+    pub schedule: &'static [AlgorithmScheduleEntry],
     pub options: &'static [OptInfo],
     pub requires: &'static [&'static str],
     pub provides: &'static [&'static str],
@@ -1253,8 +1448,18 @@ pub type AttrInfo = StorageColumnInfo;
         }
         out.push_str("];\n");
     }
-    out.push_str("\n#[rustfmt::skip]\npub static ALGORITHMS: &[AlgorithmInfo] = &[\n");
+    let mut schedule_id = 0usize;
+    let mut schedule_refs: Vec<String> = Vec::with_capacity(schema.algorithms.len());
     for a in &schema.algorithms {
+        let schedule = if a.schedule.is_empty() {
+            "&[]".to_string()
+        } else {
+            emit_schedule_entries(&mut out, &mut schedule_id, &a.schedule)
+        };
+        schedule_refs.push(schedule);
+    }
+    out.push_str("\n#[rustfmt::skip]\npub static ALGORITHMS: &[AlgorithmInfo] = &[\n");
+    for (a, schedule) in schema.algorithms.iter().zip(schedule_refs.iter()) {
         let options = if a.options.is_empty() {
             "&[]".to_string()
         } else {
@@ -1262,7 +1467,7 @@ pub type AttrInfo = StorageColumnInfo;
         };
         let _ = writeln!(
             out,
-            "    AlgorithmInfo {{ name: {}, family: {}, aliases: &[{}], summary: {}, provider: {}, open: {}, continuity: {}, options: {}, requires: &[{}], provides: &[{}] }},",
+            "    AlgorithmInfo {{ name: {}, family: {}, aliases: &[{}], summary: {}, provider: {}, open: {}, continuity: {}, schedule: {}, options: {}, requires: &[{}], provides: &[{}] }},",
             rstr(&a.name),
             rstr(&a.family),
             slist(&a.aliases),
@@ -1270,6 +1475,7 @@ pub type AttrInfo = StorageColumnInfo;
             rstr(&a.provider),
             a.open,
             a.continuity,
+            schedule,
             options,
             slist(&a.requires),
             slist(&a.provides)

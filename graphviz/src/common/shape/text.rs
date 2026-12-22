@@ -55,6 +55,20 @@ impl Default for TextLabel {
         }
     }
 }
+/// Shared cluster-label bootstrap for layout engines that only need the raw
+/// label text and its measured dimensions.  An absent or empty label yields
+/// `None`; diagnostics are collected quietly because these engines publish
+/// their own warnings elsewhere.
+pub fn bootstrap_cluster_label(graph: &Graph, path: &[usize]) -> Option<(String, (f64, f64))> {
+    let raw = graph.subgraph(path).attrs.own.get("label")?.to_string();
+    if raw.is_empty() {
+        return None;
+    }
+    let font = graph_font_at(graph, path);
+    let mut quiet = crate::common::shape::html::HtmlDiag::new(false);
+    let label = make_graph_label_at(graph, path, &raw, &font, &mut quiet);
+    Some((raw, label.dimen))
+}
 pub fn note_cluster_label_metrics(graph: &Graph, path: &[usize]) -> Option<String> {
     let text = graph.subgraph(path).attrs.own.get("label")?;
     if text.is_empty() {
@@ -1090,3 +1104,21 @@ fn subst_obj_graph_name(graph_name: &str, s: &str) -> String {
     out
 }
 use crate::common::iter::IteratorExt as _;
+
+#[cfg(test)]
+mod bootstrap_tests {
+    use super::bootstrap_cluster_label;
+
+    #[test]
+    fn cluster_label_bootstrap_measures_and_skips_empty_labels() {
+        let g = crate::cgraph::parser::parse_dot(
+            "digraph G { subgraph cluster_a { label=\"Hello\"; a; } subgraph cluster_b { b; } }",
+        )
+        .expect("parse dot");
+        let (raw, dimen) = bootstrap_cluster_label(&g, &[0]).expect("cluster_a label");
+        assert_eq!(raw, "Hello");
+        assert!(dimen.0 > 0.0 && dimen.1 > 0.0);
+        assert!(bootstrap_cluster_label(&g, &[1]).is_none());
+        assert!(bootstrap_cluster_label(&g, &[]).is_none());
+    }
+}

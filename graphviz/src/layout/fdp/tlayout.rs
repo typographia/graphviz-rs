@@ -2,7 +2,7 @@
 use super::grid::Grid;
 use super::layout::{DerivedGraph, XParams};
 use super::{Fdp, P_FIX, P_SET, Port, ProcessStreams};
-use crate::cgraph::model::{AttrCat, Graph};
+use crate::cgraph::model::Graph;
 use crate::common::rng::Lcg48;
 use crate::layout::{DiagLevel, LayoutCtx};
 const EXPFACTOR: f64 = 1.2;
@@ -98,19 +98,7 @@ pub(crate) fn fdp_init_params(g: &mut Graph, st: &mut Fdp, ctx: &mut LayoutCtx) 
         p.cell = 3.0 * p.k;
     }
 }
-pub(crate) fn late_double_graph_attr(g: &Graph, name: &str, dflt: f64, min: f64) -> f64 {
-    if g.attr_def(&[], AttrCat::Graph, name).is_none() {
-        return dflt;
-    }
-    match g.attr(&[], AttrCat::Graph, name) {
-        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtod(raw) {
-            Some((v, _)) if v < min => min,
-            Some((v, _)) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
-}
+pub(crate) use crate::layout::support::attrs::late_double_graph as late_double_graph_attr;
 fn init_params(members: &[usize], p: &mut TParm, xpms: &mut XParams) -> bool {
     let mut ret = false;
     if p.t0 == -1.0 {

@@ -344,7 +344,13 @@ use crate::common::rng::Lcg48;
 use crate::common::shape::POINTS_PER_INCH;
 use crate::layout::neato::router::RouterTables;
 use crate::layout::{LayoutFailure, SuppliedCluster, SuppliedRoutes};
-use drawing_ir::tween::{Easing as SharedEasing, resample_polyline as shared_resample_polyline};
+use drawing_ir::tween::{
+    Easing as SharedEasing, TweenChunkError, enter_exit_opacity,
+    interpolate_box as shared_interpolate_box, interpolate_optional_point,
+    interpolate_point as shared_interpolate_point, interpolate_value as shared_interpolate_value,
+    resample_polyline as shared_resample_polyline,
+    tween_layout_chunks as shared_tween_layout_chunks,
+};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap};
 
@@ -634,6 +640,13 @@ pub enum TweenEasing {
     EaseInOut,
 }
 
+fn shared_easing(easing: TweenEasing) -> SharedEasing {
+    match easing {
+        TweenEasing::Linear => SharedEasing::Linear,
+        TweenEasing::EaseInOut => SharedEasing::EaseInOut,
+    }
+}
+
 impl TweenEasing {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -655,11 +668,7 @@ impl TweenEasing {
     /// Delegates to the shared, engine-independent tween easing so TALA and
     /// the shared pass stay numerically identical.
     pub fn fraction(self, progress: f64) -> f64 {
-        let shared = match self {
-            Self::Linear => SharedEasing::Linear,
-            Self::EaseInOut => SharedEasing::EaseInOut,
-        };
-        shared.fraction(progress)
+        shared_easing(self).fraction(progress)
     }
 }
 
@@ -705,11 +714,16 @@ fn validate_tween_progress(progress: f64) -> Result<(), LayoutFailure> {
 }
 
 fn lerp_f64(a: f64, b: f64, u: f64) -> f64 {
-    a + (b - a) * u
+    shared_interpolate_value(a, b, u)
 }
 
 fn lerp_pt(a: Pt, b: Pt, u: f64) -> Pt {
-    (lerp_f64(a.0, b.0, u), lerp_f64(a.1, b.1, u))
+    let p = shared_interpolate_point(
+        drawing_ir::Point::new(a.0, a.1),
+        drawing_ir::Point::new(b.0, b.1),
+        u,
+    );
+    (p.x, p.y)
 }
 
 fn lerp_box(
@@ -717,16 +731,23 @@ fn lerp_box(
     b: ((f64, f64), (f64, f64)),
     u: f64,
 ) -> ((f64, f64), (f64, f64)) {
-    (lerp_pt(a.0, b.0, u), lerp_pt(a.1, b.1, u))
+    let (p, q) = shared_interpolate_box(
+        (
+            drawing_ir::Point::new(a.0.0, a.0.1),
+            drawing_ir::Point::new(a.1.0, a.1.1),
+        ),
+        (
+            drawing_ir::Point::new(b.0.0, b.0.1),
+            drawing_ir::Point::new(b.1.0, b.1.1),
+        ),
+        u,
+    );
+    ((p.x, p.y), (q.x, q.y))
 }
 
 fn lerp_opt_pt(a: Option<Pt>, b: Option<Pt>, u: f64) -> Option<Pt> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(lerp_pt(a, b, u)),
-        (None, Some(b)) => Some(b),
-        (Some(a), None) => Some(a),
-        (None, None) => None,
-    }
+    let opt = |p: Option<Pt>| p.map(|(x, y)| drawing_ir::Point::new(x, y));
+    interpolate_optional_point(opt(a), opt(b), u).map(|p| (p.x, p.y))
 }
 
 fn lerp_opt_f64(a: Option<f64>, b: Option<f64>, u: f64) -> Option<f64> {
@@ -1502,14 +1523,8 @@ fn collect_enter_exit(
     let mut entering = Vec::new();
     let mut exiting = Vec::new();
     let mut exiting_edges = Vec::new();
-    let enter_opacity = {
-        let t = (progress / 0.32).clamp(0.0, 1.0);
-        TweenEasing::EaseInOut.fraction(t)
-    };
-    let exit_opacity = {
-        let t = ((1.0 - progress) / 0.32).clamp(0.0, 1.0);
-        TweenEasing::EaseInOut.fraction(t)
-    };
+    let enter_opacity = enter_exit_opacity(progress, SharedEasing::EaseInOut, true);
+    let exit_opacity = enter_exit_opacity(progress, SharedEasing::EaseInOut, false);
     for eid in 0..end.iter_nodes().count() {
         let Some(sid) = matches.end_to_start_node[eid] else {
             let Some(geom) = end_layout.node_geom.get(eid).copied().flatten() else {
@@ -1626,6 +1641,19 @@ pub fn tween_layouts(
     easing: TweenEasing,
 ) -> Result<Layout, LayoutFailure> {
     Ok(tween_geometry(start, end, progress, easing)?.layout)
+}
+
+/// Tween two completed layout chunks with the shared chunk-level tween pass
+/// (T-096).  Chunks are decoded, aligned by element id, interpolated with the
+/// shared easing/geometry rules and re-encoded; TALA's easing names map onto
+/// the shared `Easing` values.
+pub fn tween_chunks(
+    before: &drawing_ir::LayoutChunk,
+    after: &drawing_ir::LayoutChunk,
+    progress: f64,
+    easing: TweenEasing,
+) -> Result<drawing_ir::LayoutChunk, TweenChunkError> {
+    shared_tween_layout_chunks(before, after, progress, shared_easing(easing))
 }
 
 /// Like [\`tween_layouts\`], also returning entering/exiting geometry.
@@ -1906,7 +1934,7 @@ fn tween_layout_geometries(
     out.node_label_channel.assign_filled(n_nodes, None);
     out.node_label_anchor.assign_filled(n_nodes, None);
     out.node_xlabel_anchor.assign_filled(n_nodes, None);
-    let enter_opacity = TweenEasing::EaseInOut.fraction((progress / 0.32).clamp(0.0, 1.0));
+    let enter_opacity = enter_exit_opacity(progress, SharedEasing::EaseInOut, true);
     for eid in 0..n_nodes {
         let end_pos = end_layout.pos.get(eid).copied().flatten();
         let end_geom = end_layout.node_geom.get(eid).copied().flatten();

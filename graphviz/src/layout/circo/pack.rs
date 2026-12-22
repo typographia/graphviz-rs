@@ -1,22 +1,11 @@
 //! The circo multi-CC pack — `circularinit.c:206-221` over the landed
 use super::{CompView, Derived};
-use crate::cgraph::model::{AttrCat, Graph};
+use crate::cgraph::model::Graph;
 use crate::layout::LayoutFailure;
 use crate::layout::support::pack::{self, NodePackGraph, PackInfo, PackMode};
 const CL_OFFSET: i32 = 8;
 fn get_pack_info_circo(g: &Graph, pinfo: &mut PackInfo) -> PackMode {
-    let margin = match g.attr(&[], AttrCat::Graph, "pack") {
-        Some(p) => pack::get_pack_from_attr(Some(p), CL_OFFSET, CL_OFFSET),
-        None => CL_OFFSET,
-    };
-    pinfo.margin = margin as u32;
-    pinfo.do_splines = false;
-    pinfo.fixed = None;
-    pack::parse_pack_mode_info(
-        g.attr(&[], AttrCat::Graph, "packmode"),
-        PackMode::Node,
-        pinfo,
-    )
+    pack::get_pack_info_graph(g, &[], PackMode::Node, CL_OFFSET, pinfo)
 }
 pub(crate) fn pack_subgraphs_circo(
     g: &Graph,

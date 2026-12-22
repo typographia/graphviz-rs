@@ -136,7 +136,7 @@ verifier 校验。verifier 是 fail-closed 的：
   `fidelity.level`、`spline.kind`）；`open = 1` 的结构体允许额外键，但已声明的
   键仍然校验种类；
 - **枚举**：封闭的 `EnumAttr` 拒绝未声明的值，开放枚举只记录已知值；
-- **布局算法注册表**：`layout.graph.engine` 和 `pipeline.layout.engine` 是 `AlgorithmAttr`，只接受 `defs/algorithms.td` 里登记过的算法名（枚举值由生成器从注册表填出，别名只在工具查询时解析，不是 IR 值）；选项按被引用算法的参数表校验：已声明的参数检查类型，未声明的参数对封闭算法报错、对开放算法（graphviz/ELK/dagre 这类属性繁多但语义开放的引擎）放行；
+- **布局算法注册表**：`layout.graph.engine` 和 `pipeline.layout.engine` 是 `AlgorithmAttr`，只接受 `defs/algorithms.td` 里登记过的算法名（枚举值由生成器从注册表填出，别名只在工具查询时解析，不是 IR 值）；选项按被引用算法的参数表校验：已声明的参数检查类型，未声明的参数对封闭算法报错、对开放算法（graphviz/ELK/dagre 这类属性繁多但语义开放的引擎）放行；`layoutSchedule` 生成 `AlgorithmScheduleEntry` 表（`schedPass`/`schedNested`/`schedOpt`），声明布局子调度表，空表表示单个原子 pass；
 - **三态形状**：每个命名属性恰好是 `Opaque`（普通 `Attr`，只校验基础种类）、
   `Enum` 或 `Struct` 之一。`EnumAttr`/`StructAttr` 即使没有声明任何值/键也是
   严格的，不会退回宽松字典；

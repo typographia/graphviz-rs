@@ -1059,6 +1059,66 @@ pub fn component_schedule(layout: Schedule, pack: Pass) -> Schedule {
     Schedule::new().with_nested(Anchor::component("components"), layout.with_pass(pack))
 }
 
+/// Convert a generated algorithm schedule declaration into an executable
+/// layout-level [`Schedule`] (T-064).  Nested entries use the same
+/// placeholder anchors as [`component_schedule`]; the scope's anchor
+/// provider supplies the concrete anchors.
+pub fn schedule_from_algorithm_entries(
+    entries: &[crate::schema_gen::AlgorithmScheduleEntry],
+) -> Schedule {
+    use crate::schema_gen::AlgorithmScheduleEntry;
+    let mut schedule = Schedule::new();
+    for entry in entries {
+        match entry {
+            AlgorithmScheduleEntry::Pass { name, options } => {
+                let mut pass = Pass::new(*name);
+                for (key, value) in *options {
+                    pass.options.insert(*key, *value);
+                }
+                schedule.push(Entry::Pass(pass));
+            }
+            AlgorithmScheduleEntry::Nested { anchor, entries } => {
+                let anchor = match *anchor {
+                    "module" => Anchor::Module,
+                    "page" => Anchor::page("pages"),
+                    "cluster" => Anchor::cluster("clusters"),
+                    "component" => Anchor::component("components"),
+                    other => unreachable!("tblgen validates schedule anchors: {other}"),
+                };
+                schedule.push(Entry::Nested {
+                    anchor,
+                    schedule: schedule_from_algorithm_entries(entries),
+                });
+            }
+        }
+    }
+    schedule
+}
+
+/// Expanded layout sub-schedule declared by `algorithms.td` for `name`
+/// (T-064).  `None` means the algorithm is a single atomic pass.
+pub fn algorithm_layout_schedule(name: &str) -> Option<Schedule> {
+    let info = crate::schema_gen::algorithm(name)?;
+    if info.schedule.is_empty() {
+        None
+    } else {
+        Some(schedule_from_algorithm_entries(info.schedule))
+    }
+}
+
+/// Expand a `layout(<engine>{...})` pass entry when its algorithm declares a
+/// sub-schedule; otherwise return the atomic pass unchanged as a one-entry
+/// schedule.
+pub fn expand_layout_entry(pass: &Pass) -> Schedule {
+    if pass.name == "layout"
+        && let Some(engine) = pass.options.get("engine")
+        && let Some(schedule) = algorithm_layout_schedule(engine)
+    {
+        return schedule;
+    }
+    Schedule::new().with_pass(pass.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

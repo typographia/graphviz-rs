@@ -143,9 +143,10 @@ render 后端的统一输入，与解析/布局引擎完全解耦：
 - DOT rich-parity 默认路由的内置调度表由 Rust 表数据给出
   （`pipeline::dot_default_schedule`）：
   `normalize(dot→diagram) → lower(diagram→layout) → layout(<engine>{…}) →
-  materialize → render(<backend>, svg)`；布局条目目前是原子 pass，T-074 会把它
-  展开为布局级 phase 子调度表。调度表文本形式（ir-opt 的 pass-pipeline）可加载
-  同一数据结构。
+  materialize → render(<backend>, svg)`；`algorithms.td` 声明的算法（当前 dot /
+  neato / sfdp）通过 `expand_layout_entry` 展开为布局级 phase 子调度表，未声明的
+  算法仍是单个原子 pass。调度表文本形式（ir-opt 的 pass-pipeline）可加载同一
+  数据结构。
 - `DotPipelineArtifacts` 返回 `schedule` + `trace`（以及真实 IR artifacts），不再
   返回 `pipeline.document` 模块；默认/渲染路径不再调用
   `verify_stage(pipeline_module)`。

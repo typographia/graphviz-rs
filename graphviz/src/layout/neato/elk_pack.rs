@@ -1,5 +1,6 @@
 //! ELK 0.12.0 packing engines: fixed, box, random and dispatch to the
 //! SPOrE and rectangle-packing ports.
+#![cfg_attr(not(feature = "layout-elk-pack"), allow(dead_code, unused_imports))]
 use crate::cgraph::model::Graph;
 use crate::layout::LayoutFailure;
 use crate::layout::neato::elk_common::{

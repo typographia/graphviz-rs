@@ -80,10 +80,16 @@ def key;
 // `provider` is the graphviz-rs feature that implements it ("core" for
 // always-built engines, "" = registered but not implemented).  Closed
 // algorithms reject options they do not declare.
+//
+// `layoutSchedule` declares the algorithm as an ordered layout sub-schedule
+// (T-064).  Each entry is `(schedPass "name")`, optionally followed by
+// `(schedOpt "key", "value")` dags, or `(schedNested "anchor", ...entries)`
+// where anchor is module/page/cluster/component.  An empty schedule means
+// the algorithm is one atomic layout pass.
 class Algorithm<string name, string family, list<string> aliases = [],
                 list<dag> options = [], list<string> requires = [],
                 list<string> provides = [], string provider = "", bit open = 0,
-                bit continuity = 0> {
+                bit continuity = 0, list<dag> layoutSchedule = []> {
   string algName = name;
   string algFamily = family;
   string summary = "";
@@ -96,8 +102,14 @@ class Algorithm<string name, string family, list<string> aliases = [],
   // T-093/T-097: the engine can consume the previous revision's layout chunk
   // and reuse geometry for surviving elements (GOAL.md D-04 tier 3).
   bit supportsContinuity = continuity;
+  list<dag> schedule = layoutSchedule;
 }
 def opt;
+// Schedule entry operators (T-064): schedPass, schedNested and schedOpt are
+// dags decoded by drawing-ir-tblgen into AlgorithmScheduleEntry.
+def schedPass;
+def schedNested;
+def schedOpt;
 
 // Reference to a registered algorithm.  The generator fills the value list
 // with every registered Algorithm name, so there is one source of truth.

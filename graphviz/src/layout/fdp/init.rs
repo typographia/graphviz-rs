@@ -1,6 +1,7 @@
 //! fdpinit.c — the init boilerplate: `initialPositions` (:34-65, the
 use super::{Fdp, P_PIN, P_SET, ProcessStreams, has_pos};
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
+use crate::layout::support::attrs::late_double_edge;
 use crate::layout::{LayoutCtx, LayoutFailure};
 fn initial_positions(g: &Graph, st: &mut Fdp) {
     if g.attr_def(&[], AttrCat::Node, "pos").is_none() {
@@ -71,19 +72,6 @@ fn init_edge(g: &Graph, ei: usize, st: &mut Fdp, diag: &mut crate::layout::Diagn
         let raw = g.edge_attr(&[], ei, "labelfloat").unwrap_or("false");
         declared && crate::common::map_bool(raw)
     };
-}
-pub(crate) fn late_double_edge(g: &Graph, ei: usize, name: &str, dflt: f64, min: f64) -> f64 {
-    if g.attr_def(&[], AttrCat::Edge, name).is_none() {
-        return dflt;
-    }
-    match g.edge_attr(&[], ei, name) {
-        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtod(raw) {
-            Some((v, _)) if v < min => min,
-            Some((v, _)) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
 }
 pub(crate) fn fdp_init_node_edge(
     g: &mut Graph,

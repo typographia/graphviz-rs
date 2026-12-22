@@ -46,6 +46,8 @@ pub mod radial;
 #[cfg(feature = "layout-tree-extra")]
 pub(crate) mod radial_tree;
 pub mod router;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod schedule;
 pub mod sequence;
 #[cfg(feature = "layout-sequence2")]
 pub mod sequence2;

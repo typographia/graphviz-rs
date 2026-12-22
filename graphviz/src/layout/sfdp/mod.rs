@@ -3,10 +3,12 @@
 pub(crate) mod multilevel;
 pub(crate) mod postprocess;
 pub(crate) mod quadtree;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod schedule;
 pub(crate) mod sparse;
 pub(crate) mod spring_electrical;
 use crate::cgraph::model::{AttrCat, Graph};
-use crate::common::rng::{GlibcRand, store_process_streams, take_process_streams};
+use crate::common::rng::{GlibcRand, Lcg48, store_process_streams, take_process_streams};
 use crate::layout::neato::adjust::{self, AdjustData};
 use crate::layout::neato::engine::{
     GeometryOutcome, NodeInit, compute_bb_at, edge_key_map, geometry_stage, get_pack_mode_info,
@@ -287,7 +289,40 @@ fn sfdp_layout_scoped(
         }
     }
 }
-pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+pub(crate) struct SfdpPrep {
+    root_label: (Option<neato_post::LabelPost>, u8, u8),
+    ndim: usize,
+    edge_type: u16,
+    tables: RouterTables,
+    pos: Vec<Vec<f64>>,
+    coords: Vec<Pt>,
+    ctrl: Option<Ctrl>,
+    am: Option<AdjustData>,
+    pad: Pt,
+    do_adjust: bool,
+    non_empty: bool,
+    drand48: Lcg48,
+    rand: GlibcRand,
+    outcomes: Vec<GeometryOutcome>,
+    merged: Option<Merged>,
+}
+
+fn record_sfdp_sink(ctx: &mut LayoutCtx, sink: Vec<(DiagLevel, String)>) {
+    for (level, text) in sink {
+        if text.is_empty() {
+            ctx.diagnostics.record_count_only(level);
+        } else {
+            match level {
+                DiagLevel::Warn => crate::common::warn_stderr(&text),
+                DiagLevel::Err => crate::common::err_stderr(&text),
+                DiagLevel::Raw => crate::common::raw_stderr(&text),
+            }
+            ctx.diagnostics.record_count_only(level);
+        }
+    }
+}
+
+pub(crate) fn sfdp_prepare(g: &mut Graph, ctx: &mut LayoutCtx) -> SfdpPrep {
     ctx.concentrate =
         crate::common::map_bool(g.attr(&[], AttrCat::Graph, "concentrate").unwrap_or(""));
     let root_label = {
@@ -297,18 +332,7 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
         };
         let mut sink: neato_post::DiagSink = Vec::new();
         neato_post::do_graph_label(g, &mut st, &mut sink);
-        for (level, text) in sink {
-            if text.is_empty() {
-                ctx.diagnostics.record_count_only(level);
-            } else {
-                match level {
-                    DiagLevel::Warn => crate::common::warn_stderr(&text),
-                    DiagLevel::Err => crate::common::err_stderr(&text),
-                    DiagLevel::Raw => crate::common::raw_stderr(&text),
-                }
-                ctx.diagnostics.record_count_only(level);
-            }
-        }
+        record_sfdp_sink(ctx, sink);
         (
             st.graphs[0].label.clone(),
             st.graphs[0].label_pos,
@@ -320,15 +344,20 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
     let mut tables = RouterTables::build(g, &mut ctx.diagnostics);
     tables.init_edge_records(g, &mut ctx.diagnostics);
     let n_total = g.iter_nodes().count();
-    let mut pos: Vec<Vec<f64>> = vec![vec![0.0; ndim.max(2)]; n_total];
+    let pos: Vec<Vec<f64>> = vec![vec![0.0; ndim.max(2)]; n_total];
     let mut do_adjust = ndim == 2;
-    let (drand48, mut rand) = take_process_streams();
+    let (drand48, rand) = take_process_streams();
     let non_empty = g.iter_nodes().next().is_some();
-    let mut outcomes: Vec<GeometryOutcome> = Vec::new();
-    let mut coords: Vec<Pt> = vec![(0.0, 0.0); n_total];
+    let coords: Vec<Pt> = vec![(0.0, 0.0); n_total];
+    let mut ctrl = None;
+    let mut am_opt = None;
+    let mut pad: Pt = (
+        adjust::DFLT_MARGIN / crate::common::shape::POINTS_PER_INCH as f64,
+        adjust::DFLT_MARGIN / crate::common::shape::POINTS_PER_INCH as f64,
+    );
     if non_empty {
-        let mut ctrl = spring_electrical::ctrl_new();
-        tune_control(g, &mut ctrl, ctx);
+        let mut c = spring_electrical::ctrl_new();
+        tune_control(g, &mut c, ctx);
         let mut sink: Vec<(DiagLevel, String)> = Vec::new();
         let am: AdjustData = adjust::graph_adjust_mode(
             g,
@@ -336,26 +365,11 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
             Some("prism0"),
             &mut sink,
         );
-        for (level, text) in sink {
-            if text.is_empty() {
-                ctx.diagnostics.record_count_only(level);
-            } else {
-                match level {
-                    DiagLevel::Warn => crate::common::warn_stderr(&text),
-                    DiagLevel::Err => crate::common::err_stderr(&text),
-                    DiagLevel::Raw => crate::common::raw_stderr(&text),
-                }
-                ctx.diagnostics.record_count_only(level);
-            }
-        }
-        let mut pad: Pt = (
-            adjust::DFLT_MARGIN / crate::common::shape::POINTS_PER_INCH as f64,
-            adjust::DFLT_MARGIN / crate::common::shape::POINTS_PER_INCH as f64,
-        );
+        record_sfdp_sink(ctx, sink);
         if am.mode == adjust::AdjustMode::Prism && do_adjust {
             do_adjust = false;
-            ctrl.overlap = am.value;
-            ctrl.initial_scaling = am.scaling;
+            c.overlap = am.value;
+            c.initial_scaling = am.scaling;
             let sep = adjust::sep_factor(
                 g.attr(&[], AttrCat::Graph, "sep"),
                 g.attr(&[], AttrCat::Graph, "esep"),
@@ -367,31 +381,75 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
                 );
             }
         } else {
-            ctrl.overlap = -1;
+            c.overlap = -1;
         }
+        ctrl = Some(c);
+        am_opt = Some(am);
+    }
+    SfdpPrep {
+        root_label,
+        ndim,
+        edge_type,
+        tables,
+        pos,
+        coords,
+        ctrl,
+        am: am_opt,
+        pad,
+        do_adjust,
+        non_empty,
+        drand48,
+        rand,
+        outcomes: Vec::new(),
+        merged: None,
+    }
+}
+
+pub(crate) fn sfdp_layout_core(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    data: &mut SfdpPrep,
+) -> Result<(), LayoutFailure> {
+    let SfdpPrep {
+        ndim,
+        edge_type,
+        tables,
+        pos,
+        coords,
+        ctrl,
+        am,
+        pad,
+        do_adjust,
+        non_empty,
+        drand48,
+        rand,
+        outcomes,
+        ..
+    } = data;
+    if *non_empty {
+        let ctrl = ctrl.as_mut().expect("sfdp prepare built ctrl");
+        let am = am.as_ref().expect("sfdp prepare built adjust");
         let mut marks = MarkStore::new();
         let comps = ccomps::ccomps(g, &[], None, &mut marks);
         let ncc = comps.len();
         if ncc <= 1 {
             let scope = Scope::root(g);
-            sfdp_layout_scoped(
-                g, &scope, &mut ctrl, ndim, &mut pos, &mut rand, &tables, pad, ctx,
-            );
-            if do_adjust {
-                adjust_unit(g, &scope, &am, &mut pos, &tables, &mut rand, ctx)?;
+            sfdp_layout_scoped(g, &scope, ctrl, *ndim, pos, rand, tables, *pad, ctx);
+            if *do_adjust {
+                adjust_unit(g, &scope, am, pos, tables, rand, ctx)?;
             }
             let mut nodeinit = NodeInit {
-                pos,
+                pos: pos.clone(),
                 z: Vec::new(),
                 pins: Vec::new(),
             };
             let outcome = geometry_stage(
                 g,
                 &scope,
-                &mut tables,
-                &mut coords,
+                tables,
+                coords,
                 false,
-                edge_type,
+                *edge_type,
                 &mut nodeinit,
                 ctx,
             )?;
@@ -409,11 +467,9 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
                 };
                 ccomps::node_induce(g, &cc.path, &members, None);
                 let scope = scope_from_path(g, &cc.path);
-                sfdp_layout_scoped(
-                    g, &scope, &mut ctrl, ndim, &mut pos, &mut rand, &tables, pad, ctx,
-                );
-                if do_adjust {
-                    adjust_unit(g, &scope, &am, &mut pos, &tables, &mut rand, ctx)?;
+                sfdp_layout_scoped(g, &scope, ctrl, *ndim, pos, rand, tables, *pad, ctx);
+                if *do_adjust {
+                    adjust_unit(g, &scope, am, pos, tables, rand, ctx)?;
                 }
                 let _ = state::set_edge_type(g, EDGETYPE_LINE);
                 let mut nodeinit = NodeInit {
@@ -424,16 +480,16 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
                 let outcome = geometry_stage(
                     g,
                     &scope,
-                    &mut tables,
-                    &mut coords,
+                    tables,
+                    coords,
                     false,
-                    edge_type,
+                    *edge_type,
                     &mut nodeinit,
                     ctx,
                 )?;
                 outcomes.push(outcome);
             }
-            pack_subgraphs(g, &comps, &tables, &mut coords, &mut pinfo, &mut outcomes);
+            pack_subgraphs(g, &comps, tables, coords, &mut pinfo, outcomes);
         }
         let mut cc_ixs: Vec<usize> = comps.iter().map_collect(|c| c.path[0]);
         crate::common::sort::sort(&mut cc_ixs);
@@ -441,9 +497,41 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
             g.subgraphs.remove(i);
         }
     }
-    store_process_streams(&drand48, &rand);
-    let merged = merge_outcomes(g, &outcomes);
-    build_post_and_attach(g, ctx, &merged, edge_type, &tables, &coords, root_label)?;
+    store_process_streams(drand48, rand);
+    let merged = merge_outcomes(g, outcomes);
+    data.merged = Some(merged);
+    Ok(())
+}
+
+pub(crate) fn sfdp_postprocess_phase(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    data: &SfdpPrep,
+) -> Result<PostState, LayoutFailure> {
+    let merged = data
+        .merged
+        .as_ref()
+        .expect("sfdp layout core ran before postproc");
+    build_post_state(
+        g,
+        ctx,
+        merged,
+        data.edge_type,
+        &data.tables,
+        &data.coords,
+        data.root_label.clone(),
+    )
+}
+
+pub(crate) fn sfdp_publish_phase(g: &mut Graph, data: &SfdpPrep, st: &PostState) {
+    publish_sfdp_state(g, &data.tables, st);
+}
+
+pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let mut data = sfdp_prepare(g, ctx);
+    sfdp_layout_core(g, ctx, &mut data)?;
+    let st = sfdp_postprocess_phase(g, ctx, &data)?;
+    sfdp_publish_phase(g, &data, &st);
     Ok(())
 }
 fn get_pack_sfdp(g: &Graph, dflt: i32) -> i32 {
@@ -659,7 +747,7 @@ struct Merged {
     label_set: Vec<bool>,
     bb: Pt2,
 }
-fn build_post_and_attach(
+fn build_post_state(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
     merged: &Merged,
@@ -667,7 +755,7 @@ fn build_post_and_attach(
     tables: &RouterTables,
     coords: &[Pt],
     root_label: (Option<neato_post::LabelPost>, u8, u8),
-) -> Result<(), LayoutFailure> {
+) -> Result<PostState, LayoutFailure> {
     let n_nodes = g.iter_nodes().count();
     let n_edges = g.edges.len();
     let mut st_has_labels = g.layout.has_labels | root_label.2;
@@ -783,6 +871,12 @@ fn build_post_and_attach(
             ctx.diagnostics.record(level, text);
         }
     }
+    Ok(st)
+}
+
+fn publish_sfdp_state(g: &mut Graph, tables: &RouterTables, st: &PostState) {
+    let n_nodes = st.nodes.len();
+    let n_edges = st.edges.len();
     g.layout.pos.assign_filled(n_nodes, None);
     g.layout.node_geom.assign_filled(n_nodes, None);
     g.layout.polygon.assign_filled(n_nodes, None);
@@ -874,6 +968,6 @@ fn build_post_and_attach(
             }
         }
     }
-    Ok(())
 }
+
 use crate::common::iter::IteratorExt as _;

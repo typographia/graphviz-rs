@@ -105,8 +105,10 @@ pub use op_storage::{
 pub use pages::{PageEntry, PageError, PageKind, PageSize, PagedContainer, encode_paged};
 pub use pass::{
     AnalysisManager, Anchor, AnchorKind, AtomicPass, ChangeLog, Entry, ExecutionScope, IRMapping,
-    IrModulePass, IrPassManager, LayoutPass, LayoutPassManager, LayoutScope, Pass, PassContext,
-    PassError, PassManager, PassOptions, Schedule, TraceKind, TraceNode, layout_scope_hash,
+    IrModulePass, IrPassManager, LayoutPass, LayoutPassManager, LayoutProblem, LayoutScope,
+    LayoutState, Pass, PassContext, PassError, PassManager, PassOptions, Schedule, TraceKind,
+    TraceNode, algorithm_layout_schedule, expand_layout_entry, layout_scope_hash,
+    schedule_from_algorithm_entries,
 };
 pub use pipeline::{
     ArtifactMetadata, FidelityLevel, LayoutOptions, LegalityReport, LoweringBodyFn,
@@ -131,7 +133,9 @@ pub use text::{
 pub use text_metrics::{FontSpec, FontSpecError, MemoizedMetrics, TextMeasurement, TextMetrics};
 pub use tween::{
     ClusterFrame, Easing, EdgeFrame, MAX_RESAMPLE_SEGMENTS, NodeFrame, TweenChunkError, TweenFrame,
-    interpolate_route, resample_polyline, sanitize_progress, tween_layout_chunks, tween_layouts,
+    enter_exit_opacity, interpolate_box, interpolate_optional_point, interpolate_point,
+    interpolate_route, interpolate_value, resample_polyline, sanitize_progress,
+    tween_layout_chunks, tween_layouts,
 };
 pub use verify::{VerifyError, debug_assert_valid, verify_at_boundary, verify_module};
 

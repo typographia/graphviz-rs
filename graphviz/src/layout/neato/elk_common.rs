@@ -6,6 +6,10 @@
 //! inches with y up, so this module centralises the conversions, option
 //! parsing, padding parsing, deterministic java.util.Random and supplied-route
 //! publication used by the ELK engines.
+#![cfg_attr(
+    not(any(feature = "layout-elk-graph", feature = "layout-elk-pack")),
+    allow(dead_code, unused_imports)
+)]
 use crate::cgraph::model::{AttrCat, Graph, Pt, Spline};
 use crate::common::shape::{
     DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH, MIN_NODE_HEIGHT, MIN_NODE_WIDTH, POINTS_PER_INCH,

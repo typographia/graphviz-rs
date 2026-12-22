@@ -182,6 +182,7 @@ pub(crate) struct SuppliedCluster {
     pub label_dimen: Option<(f64, f64)>,
 }
 
+
 #[cfg_attr(
     not(feature = "layout-tala"),
     allow(dead_code, reason = "only called by the opt-in TALA layout feature")

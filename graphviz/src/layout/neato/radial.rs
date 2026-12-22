@@ -4,6 +4,7 @@
 //! wedge/leaf-based angular allocation, overlap removal, radial/wedge
 //! compaction, optional rotation/optimization criteria and straight clipped
 //! edge routing.  Coordinates are ELK points (y down).
+#![cfg_attr(not(feature = "layout-elk-graph"), allow(dead_code, unused_imports))]
 use crate::cgraph::model::Graph;
 use crate::layout::LayoutFailure;
 use crate::layout::neato::elk_common::{

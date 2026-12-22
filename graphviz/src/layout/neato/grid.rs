@@ -69,6 +69,7 @@
 //! `SuppliedRoutes.clusters`; routes are computed after all nested placement
 //! so cross-panel edges use their real endpoint boxes.  As in d2, node sizes
 //! stay natural rather than being stretched to their track.
+#![cfg_attr(not(feature = "layout-structured"), allow(dead_code, unused_imports))]
 use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
 use crate::common::shape::POINTS_PER_INCH;
 use crate::common::shape::text::late_double_node;
@@ -1566,25 +1567,11 @@ fn discover_clusters(g: &Graph, nlist: &[usize], local_of: &[usize]) -> Vec<Clus
     }
     for ci in 0..out.len() {
         out[ci].direct_nodes.clone_from(&direct[ci]);
-        let raw_label = g
-            .subgraph(&out[ci].path)
-            .attrs
-            .own
-            .get("label")
-            .unwrap_or("")
-            .to_string();
-        if !raw_label.is_empty() {
-            let font = crate::common::shape::text::graph_font_at(g, &out[ci].path);
-            let mut quiet = crate::common::shape::html::HtmlDiag::new(false);
-            let label = crate::common::shape::text::make_graph_label_at(
-                g,
-                &out[ci].path,
-                &raw_label,
-                &font,
-                &mut quiet,
-            );
+        if let Some((raw_label, dimen)) =
+            crate::common::shape::text::bootstrap_cluster_label(g, &out[ci].path)
+        {
             out[ci].label = Some(raw_label);
-            out[ci].label_dimen = Some(label.dimen);
+            out[ci].label_dimen = Some(dimen);
         }
     }
     out

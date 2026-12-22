@@ -108,6 +108,32 @@ impl Easing {
     }
 }
 
+/// Interpolate one scalar with the shared finite-geometry guard.
+pub fn interpolate_value(a: f64, b: f64, u: f64) -> f64 {
+    lerp(a, b, u)
+}
+
+/// Interpolate one point with the shared finite-geometry guard.
+pub fn interpolate_point(a: Point, b: Point, u: f64) -> Point {
+    lerp_point(a, b, u)
+}
+
+/// Interpolate a pair of box corners point-wise.
+pub fn interpolate_box(a: (Point, Point), b: (Point, Point), u: f64) -> (Point, Point) {
+    (lerp_point(a.0, b.0, u), lerp_point(a.1, b.1, u))
+}
+
+/// Interpolate optional label/anchor points: an absent side keeps the present
+/// endpoint instead of fading to the origin.
+pub fn interpolate_optional_point(a: Option<Point>, b: Option<Point>, u: f64) -> Option<Point> {
+    lerp_opt_point(a, b, u)
+}
+
+/// Shared enter/exit fade opacity for a raw progress value.
+pub fn enter_exit_opacity(progress: f64, easing: Easing, entering: bool) -> f64 {
+    fade_alpha(progress, easing, entering)
+}
+
 /// Clamp progress into `[0, 1]`, folding NaN to the start of the interval.
 pub fn sanitize_progress(progress: f64) -> f64 {
     if progress.is_nan() {
@@ -924,5 +950,29 @@ mod tests {
             before_chunk.chunks().len(),
             "tweened chunk keeps the fixed layout chunk layout"
         );
+    }
+
+    #[test]
+    fn shared_interpolation_primitives_guard_non_finite_values() {
+        assert_eq!(interpolate_value(2.0, 6.0, 0.25), 3.0);
+        let p = interpolate_point(Point::new(0.0, 0.0), Point::new(4.0, 8.0), 0.5);
+        assert_eq!((p.x, p.y), (2.0, 4.0));
+        let boxed = interpolate_box(
+            (Point::new(0.0, 0.0), Point::new(2.0, 2.0)),
+            (Point::new(2.0, 4.0), Point::new(6.0, 8.0)),
+            0.5,
+        );
+        assert_eq!(
+            (boxed.0.x, boxed.0.y, boxed.1.x, boxed.1.y),
+            (1.0, 2.0, 4.0, 5.0)
+        );
+        assert_eq!(
+            interpolate_optional_point(Some(Point::new(1.0, 1.0)), None, 0.5),
+            Some(Point::new(1.0, 1.0))
+        );
+        let guarded = interpolate_value(f64::NAN, 5.0, 0.5);
+        assert!(guarded.is_finite());
+        assert!((enter_exit_opacity(0.16, Easing::Linear, true) - 0.5).abs() < 1e-12);
+        assert!((enter_exit_opacity(0.84, Easing::Linear, false) - 0.5).abs() < 1e-12);
     }
 }
