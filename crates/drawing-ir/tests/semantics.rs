@@ -247,7 +247,13 @@ fn sequence_model_aligns_participants_messages_and_fragments() {
         &[
             ("label", Attr::str("Alice")),
             ("element_kind", Attr::str("actor")),
-            ("mermaid", dict(&[("participant_kind", Attr::str("actor"))])),
+            (
+                "sequence",
+                dict(&[
+                    ("kind", Attr::str("participant")),
+                    ("participant", Attr::str("actor")),
+                ]),
+            ),
         ],
     );
     let d2_actor = node(
@@ -270,8 +276,11 @@ fn sequence_model_aligns_participants_messages_and_fragments() {
             ("label", Attr::str("Bob")),
             ("element_kind", Attr::str("lifeline")),
             (
-                "mermaid",
-                dict(&[("participant_kind", Attr::str("lifeline"))]),
+                "sequence",
+                dict(&[
+                    ("kind", Attr::str("participant")),
+                    ("participant", Attr::str("lifeline")),
+                ]),
             ),
         ],
     );
@@ -281,8 +290,11 @@ fn sequence_model_aligns_participants_messages_and_fragments() {
             ("label", Attr::str("Bob")),
             ("element_kind", Attr::str("lifeline")),
             (
-                "body",
-                dict(&[("kind", Attr::str("textusm-sequence-participant"))]),
+                "sequence",
+                dict(&[
+                    ("kind", Attr::str("participant")),
+                    ("participant", Attr::str("lifeline")),
+                ]),
             ),
         ],
     );

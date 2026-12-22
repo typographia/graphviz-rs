@@ -503,29 +503,14 @@ fn activation_events(
 
 fn sequence_participant(node: &Operation) -> Option<SequenceParticipant> {
     let body = dict_at(&node.attrs, "body");
-    let mermaid = dict_at(&node.attrs, "mermaid");
     let seq = node.attrs.get("sequence").and_then(as_dict);
-    let seq_kind = seq.and_then(|map| str_at(map, "kind"));
-    let body_kind = body.and_then(|map| str_at(map, "kind"));
-    let is_participant = seq_kind == Some("participant")
-        || seq.is_some_and(|map| map.contains_key("participant_kind"))
-        || mermaid
-            .and_then(|map| str_at(map, "participant_kind"))
-            .is_some()
-        || body_kind == Some("textusm-sequence-participant");
-    if !is_participant {
+    if seq.and_then(|map| str_at(map, "kind")) != Some("participant") {
         return None;
     }
-    let raw_kind = seq
-        .and_then(|map| str_at(map, "participant_kind"))
-        .or_else(|| body.and_then(|map| str_at(map, "participant_kind")))
-        .or_else(|| mermaid.and_then(|map| str_at(map, "participant_kind")))
-        .or_else(|| {
-            node.attrs.get("element_kind").and_then(|attr| match attr {
-                Attr::Str(kind) => Some(kind.as_str()),
-                _ => None,
-            })
-        });
+    let raw_kind = node.attrs.get("element_kind").and_then(|attr| match attr {
+        Attr::Str(kind) => Some(kind.as_str()),
+        _ => None,
+    });
     let kind = raw_kind.map(normalize_participant_kind);
     let id = str_at(&node.attrs, "id").unwrap_or("").to_string();
     let label = node_label(node).unwrap_or(&id).to_string();
