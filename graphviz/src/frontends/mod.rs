@@ -10,6 +10,7 @@
 //! matching on frontend names.
 
 pub(crate) mod common;
+mod json;
 
 #[cfg(feature = "text-plantuml")]
 pub mod plantuml;
