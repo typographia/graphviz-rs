@@ -221,15 +221,11 @@ fn node_labels(module: &Module) -> Vec<String> {
 }
 
 fn extension_payload(module: &Module) -> &BTreeMap<String, Attr> {
-    let ext = document_ops(module, "diagram.extension")
+    let ext = document_ops(module, "textusm.source")
         .into_iter()
         .next()
-        .expect("extension op");
-    assert!(
-        attr_str(ext, "kind").unwrap_or("").starts_with("textusm."),
-        "extension kind must be namespaced"
-    );
-    attr_dict(ext, "payload")
+        .expect("textusm source op");
+    attr_dict(ext, "source")
 }
 
 #[test]
@@ -351,7 +347,7 @@ fn user_story_map_tree_clusters_nodes_edges_and_metadata() {
     assert_eq!(payload.get("lines"), Some(&Attr::int(10)));
     let raw = dict_str(payload, "raw").expect("raw payload");
     assert!(raw.contains("#userstorymap"));
-    let payload_map = attr_dict(document_ops(&module, "diagram.extension")[0], "payload");
+    let payload_map = attr_dict(document_ops(&module, "textusm.source")[0], "source");
     let properties = map_dict(payload_map, "properties");
     assert_eq!(dict_str(properties, "title"), Some("Checkout Story Map"));
 }

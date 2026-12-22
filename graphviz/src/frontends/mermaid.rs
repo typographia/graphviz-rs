@@ -8,7 +8,7 @@
 //!   one `diagram.page`, explicit `diagram.cluster` groups, `diagram.node`
 //!   constructs in first-appearance order, `diagram.edge` constructs in source
 //!   order, semantic `diagram.chart` payloads for chart-like diagrams, and a
-//!   final `diagram.extension` (`kind="mermaid.<kind>"`) carrying the raw body,
+//!   final `mermaid.source` op carrying the raw body,
 //!   directives and header metadata for lossless provenance.
 //! - all 23 Mermaid diagram kinds detected by the reference mmdr family are
 //!   recognized: flowchart/graph, classDiagram, stateDiagram(-v2),
@@ -1090,6 +1090,137 @@ impl ModuleBuilder {
     }
 }
 
+fn is_mermaid_feature_attr(key: &str) -> bool {
+    matches!(
+        key,
+        "gitgraph" | "packet" | "note" | "requirement" | "architecture"
+    )
+}
+
+fn mermaid_feature_op(
+    key: &str,
+    value: &Attr,
+    node: &NodeSpec,
+    target: ValueId,
+    node_ssa: &BTreeMap<String, ValueId>,
+    cluster_ssa: &BTreeMap<String, ValueId>,
+    kind: &MermaidKind,
+) -> Option<Operation> {
+    let Attr::Dict(map) = value else {
+        return None;
+    };
+    let provenance_attr = provenance(node.line, node.col);
+    match key {
+        "gitgraph" => Some(
+            Operation::new("mermaid.gitgraph")
+                .with_operand(target, Type::new("diagram.node"))
+                .with_attr("gitgraph", Attr::Dict(map.clone()))
+                .with_attr("provenance", provenance_attr),
+        ),
+        "packet" => Some(
+            Operation::new("mermaid.packet")
+                .with_operand(target, Type::new("diagram.node"))
+                .with_attr("packet", Attr::Dict(map.clone()))
+                .with_attr("provenance", provenance_attr),
+        ),
+        "requirement" => {
+            let mut requirement = BTreeMap::new();
+            let mut fields = Vec::new();
+            for (k, v) in map {
+                if k != "kind" {
+                    fields.push(dict_from([
+                        ("key", Attr::str(k.clone())),
+                        ("value", v.clone()),
+                    ]));
+                }
+                if matches!(
+                    k.as_str(),
+                    "kind"
+                        | "id"
+                        | "text"
+                        | "risk"
+                        | "verify_method"
+                        | "verifyMethod"
+                        | "rationale"
+                ) {
+                    requirement.insert(k.clone(), v.clone());
+                }
+            }
+            requirement.insert("fields".to_string(), Attr::Array(fields));
+            // `kind` is required by the typed schema; the parser always emits it.
+            requirement
+                .entry("kind".to_string())
+                .or_insert_with(|| Attr::str("requirement"));
+            Some(
+                Operation::new("mermaid.requirement")
+                    .with_operand(target, Type::new("diagram.node"))
+                    .with_attr("requirement", Attr::Dict(requirement))
+                    .with_attr("provenance", provenance_attr),
+            )
+        }
+        "architecture" => {
+            let mut architecture = BTreeMap::new();
+            for (k, v) in map {
+                if matches!(k.as_str(), "c4_type" | "args" | "kind" | "icon") {
+                    architecture.insert(k.clone(), v.clone());
+                }
+            }
+            let mut op = Operation::new("mermaid.architecture")
+                .with_operand(target, Type::new("diagram.node"))
+                .with_attr("architecture", Attr::Dict(architecture))
+                .with_attr("provenance", provenance_attr);
+            if let Some(Attr::Str(group)) = map.get("group")
+                && let Some(&ssa) = cluster_ssa.get(&format!("arch-group:{group}"))
+            {
+                op = op.with_operand(ssa, Type::new("diagram.cluster"));
+            }
+            Some(op)
+        }
+        "note" => {
+            let mut note = BTreeMap::new();
+            for (k, v) in map {
+                if matches!(k.as_str(), "text" | "position" | "index") {
+                    note.insert(k.clone(), v.clone());
+                }
+            }
+            if !note.contains_key("text") {
+                note.insert("text".to_string(), Attr::str(node.label.clone()));
+            }
+            let mut op = Operation::new("mermaid.note")
+                .with_operand(target, Type::new("diagram.node"))
+                .with_attr("note", Attr::Dict(note))
+                .with_attr("provenance", provenance_attr);
+            let mut targets: Vec<&str> = Vec::new();
+            match map.get("target") {
+                Some(Attr::Str(t)) if !t.is_empty() => targets.push(t),
+                _ => {}
+            }
+            if let Some(Attr::Array(items)) = map.get("targets") {
+                for item in items {
+                    if let Attr::Str(t) = item
+                        && !t.is_empty()
+                    {
+                        targets.push(t);
+                    }
+                }
+            }
+            for target_key in targets {
+                let resolved = node_ssa
+                    .get(target_key)
+                    .or_else(|| node_ssa.get(&format!("{target_key}")));
+                if let Some(&ssa) = resolved {
+                    op = op.with_operand(ssa, Type::new("diagram.node"));
+                }
+            }
+            Some(op)
+        }
+        _ => {
+            let _ = kind;
+            None
+        }
+    }
+}
+
 fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, FrontendError> {
     let mut builder = ModuleBuilder::new();
     let page_id = builder.emit(
@@ -1107,6 +1238,7 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
         op.span = op_span(diagram.header_line, diagram.header_col);
     }
 
+    let mut cluster_ssa: BTreeMap<String, ValueId> = BTreeMap::new();
     for cluster in &diagram.clusters {
         if let Some(parent) = &cluster.parent
             && !diagram.cluster_index.contains_key(parent)
@@ -1153,7 +1285,8 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
             );
         }
         op.span = op_span(cluster.line, cluster.col);
-        builder.emit(op, "diagram.cluster");
+        let ssa = builder.emit(op, "diagram.cluster");
+        cluster_ssa.insert(cluster.key.clone(), ssa);
     }
 
     let mut node_ssa: BTreeMap<String, ValueId> = BTreeMap::new();
@@ -1189,11 +1322,38 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
             op = op.with_attr("shape", Attr::str(shape.clone()));
         }
         for (key, value) in &node.extra_attrs {
-            op = op.with_attr(key.clone(), value.clone());
+            if !is_mermaid_feature_attr(key) {
+                op = op.with_attr(key.clone(), value.clone());
+            }
         }
         op.span = op_span(node.line, node.col);
         let ssa = builder.emit(op, "diagram.node");
         node_ssa.insert(node.key.clone(), ssa);
+    }
+
+    for node in &diagram.nodes {
+        let Some(&target) = node_ssa.get(&node.key) else {
+            continue;
+        };
+        for (key, value) in &node.extra_attrs {
+            if !is_mermaid_feature_attr(key) {
+                continue;
+            }
+            if let Some(op) = mermaid_feature_op(
+                key,
+                value,
+                node,
+                target,
+                &node_ssa,
+                &cluster_ssa,
+                &diagram.kind,
+            ) {
+                let mut op = op;
+                op.span = op_span(node.line, node.col);
+                let ty = op.name.clone();
+                builder.emit(op, &ty);
+            }
+        }
     }
 
     for (idx, edge) in diagram.edges.iter().enumerate() {
@@ -1291,27 +1451,27 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
         }
     }
 
-    // Lossless raw source / directives / header metadata extension.
-    let mut payload = BTreeMap::new();
-    payload.insert(
+    // Lossless raw source / directives / header metadata (mermaid.source op).
+    let mut source = BTreeMap::new();
+    source.insert(
         "kind".to_string(),
         Attr::str(diagram.kind.extension_token()),
     );
-    payload.insert("raw_body".to_string(), Attr::str(raw_body));
+    source.insert("raw_body".to_string(), Attr::str(raw_body));
     if let Some(title) = &diagram.title {
-        payload.insert("title".to_string(), Attr::str(title.clone()));
+        source.insert("title".to_string(), Attr::str(title.clone()));
     }
     if let Some(direction) = &diagram.direction {
-        payload.insert("direction".to_string(), Attr::str(direction.clone()));
+        source.insert("direction".to_string(), Attr::str(direction.clone()));
     }
     if !diagram.header_rest.is_empty() {
-        payload.insert(
+        source.insert(
             "header_rest".to_string(),
             Attr::str(diagram.header_rest.clone()),
         );
     }
     if !diagram.directives.is_empty() {
-        payload.insert(
+        source.insert(
             "attributes".to_string(),
             Attr::Array(
                 diagram
@@ -1323,23 +1483,19 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
         );
     }
     if !diagram.metadata.is_empty() {
-        payload.insert(
-            "mermaid_metadata".to_string(),
+        source.insert(
+            "metadata".to_string(),
             Attr::Dict(diagram.metadata.clone()),
         );
     }
-    let mut ext = Operation::new("diagram.extension")
-        .with_attr(
-            "kind",
-            Attr::str(format!("mermaid.{}", diagram.kind.extension_token())),
-        )
-        .with_attr("payload", Attr::Dict(payload))
+    let mut source_op = Operation::new("mermaid.source")
+        .with_attr("source", Attr::Dict(source))
         .with_attr(
             "provenance",
             provenance(diagram.header_line, diagram.header_col),
         );
-    ext.span = op_span(diagram.header_line, diagram.header_col);
-    builder.emit(ext, "diagram.extension");
+    source_op.span = op_span(diagram.header_line, diagram.header_col);
+    builder.emit(source_op, "mermaid.source");
 
     let doc_id = builder.next;
     let doc_name = diagram

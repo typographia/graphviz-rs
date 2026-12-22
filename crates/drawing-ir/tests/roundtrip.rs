@@ -98,7 +98,7 @@ fn demo_document() -> Module {
 #[test]
 fn tablegen_schema_registry_is_generated() {
     assert_eq!(schema_gen::SCHEMA_VERSION, 1);
-    assert_eq!(schema_gen::OPS.len(), 97);
+    assert_eq!(schema_gen::OPS.len(), 112);
     for name in [
         "plan.deck",
         "diagram.node",
@@ -107,6 +107,10 @@ fn tablegen_schema_registry_is_generated() {
         "draw.text",
         "pptx.slide",
         "pptx.native_object",
+        "d2.image",
+        "mermaid.source",
+        "plantuml.extension",
+        "textusm.source",
     ] {
         assert!(schema_gen::lookup(name).is_some(), "missing op {name}");
     }
@@ -118,6 +122,56 @@ fn tablegen_schema_registry_is_generated() {
             .iter()
             .any(|a| a.name == "zero" || a.name == "str")
     );
+}
+
+#[test]
+fn diagram_graph_ops_have_no_dialect_specific_semantic_columns() {
+    let forbidden = [
+        "gitgraph",
+        "journey",
+        "timeline",
+        "packet",
+        "ebnf",
+        "regex",
+        "note",
+        "annotation",
+        "category",
+        "screen",
+        "timing",
+        "requirement",
+        "architecture",
+    ];
+    for op in ["diagram.node", "diagram.edge", "diagram.cluster"] {
+        let info = schema_gen::lookup(op).unwrap_or_else(|| panic!("missing {op}"));
+        for attr in info.attrs {
+            assert!(
+                !forbidden.contains(&attr.name),
+                "{op} still exposes dialect column '{}'",
+                attr.name
+            );
+        }
+    }
+    assert!(schema_gen::lookup("diagram.extension").is_none());
+    for op in [
+        "d2.metadata",
+        "d2.image",
+        "d2.sql_table",
+        "d2.class",
+        "d2.sequence",
+        "mermaid.source",
+        "mermaid.gitgraph",
+        "mermaid.packet",
+        "mermaid.note",
+        "mermaid.requirement",
+        "mermaid.architecture",
+        "plantuml.note",
+        "plantuml.architecture",
+        "plantuml.metadata",
+        "plantuml.extension",
+        "textusm.source",
+    ] {
+        assert!(schema_gen::lookup(op).is_some(), "missing dialect op {op}");
+    }
 }
 
 #[test]
@@ -641,31 +695,18 @@ fn verifier_declarations_are_consistent_and_every_attr_is_classified() {
     // asserted for them yet.
     let opaque = [
         "activity",
-        "annotation",
-        "architecture",
-        "category",
         "class_member",
-        "ebnf",
         "entity",
-        "gitgraph",
-        "journey",
-        "note",
         "opm_attributes",
         "opm_sentence",
         "opm_state_marker",
-        "packet",
         "path_data",
         "penrose_labels",
         "penrose_selector",
         "pipeline_stage",
         "qualified_name",
-        "regex",
-        "requirement",
-        "screen",
         "state",
         "text_run",
-        "timeline",
-        "timing",
     ];
     let mut unclassified = Vec::new();
     let mut schema_count = 0;

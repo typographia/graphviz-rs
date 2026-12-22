@@ -11,9 +11,9 @@ use drawing_ir::{
     LoweringRuleRegistry, Module, Operation, PipelineError, Type,
 };
 
-fn extension(kind: &str, id: u32) -> Operation {
+fn retired_extension(id: u32) -> Operation {
     Operation::new("diagram.extension")
-        .with_attr("kind", Attr::str(kind))
+        .with_attr("kind", Attr::str("d2.image"))
         .with_result(id, Type::new("diagram.extension"))
 }
 
@@ -28,7 +28,7 @@ fn text_op(id: u32) -> Operation {
 #[test]
 fn dialect_tag_rule_is_a_deterministic_no_op() {
     let registry = LoweringRuleRegistry::with_builtin_patterns();
-    let module = Module::new(vec![extension("d2.image", 1)]);
+    let module = Module::new(vec![text_op(1)]);
     let out = registry.apply("dot-to-diagram", &module).expect("tag rule");
 
     assert_eq!(out.module, module);
@@ -42,58 +42,12 @@ fn dialect_tag_rule_is_a_deterministic_no_op() {
 }
 
 #[test]
-fn extension_alias_rule_rewrites_exactly_and_preserves_other_ops() {
+fn retired_extension_guard_rejects_and_names_the_rule() {
     let registry = LoweringRuleRegistry::with_builtin_patterns();
-    let module = Module::new(vec![
-        extension("d2.sql-table", 1),
-        extension("d2.image", 2),
-        text_op(3),
-    ]);
-
-    let out = registry
-        .apply("diagram-extension-kind-alias", &module)
-        .expect("alias rule");
-
-    let kinds: Vec<&str> = out
-        .module
-        .ops
-        .iter()
-        .map(|op| match op.attrs.get("kind") {
-            Some(Attr::Str(kind)) => kind.as_str(),
-            _ => "",
-        })
-        .collect();
-    assert_eq!(kinds, vec!["d2.sql_table", "d2.image", ""]);
-
-    // Ops the rule does not recognise are preserved byte-for-byte.
-    assert_eq!(out.module.ops[1], module.ops[1]);
-    assert_eq!(out.module.ops[2], module.ops[2]);
-    assert_eq!(
-        out.steps[0].legality.accepted_ops,
-        vec!["diagram.extension".to_string()]
-    );
-}
-
-#[test]
-fn extension_alias_legality_accepts_canonical_and_rejects_malformed() {
-    let registry = LoweringRuleRegistry::with_builtin_patterns();
-
-    // Canonical plus alias values are legal.
-    let legal = Module::new(vec![
-        extension("d2.sql_table", 1),
-        extension("sql_table", 2),
-    ]);
-    registry
-        .apply("diagram-extension-kind-alias", &legal)
-        .expect("canonical and alias kinds are legal");
-
-    // Missing `kind` fails closed with the offending op and dialect.
-    let missing = Module::new(vec![
-        Operation::new("diagram.extension").with_result(1, Type::new("diagram.extension")),
-    ]);
+    let module = Module::new(vec![retired_extension(1)]);
     let err = registry
-        .apply("diagram-extension-kind-alias", &missing)
-        .expect_err("missing kind must fail");
+        .apply("reject-retired-diagram-extension", &module)
+        .expect_err("diagram.extension must be rejected");
     match err {
         PipelineError::LoweringIllegal {
             rule,
@@ -101,13 +55,20 @@ fn extension_alias_legality_accepts_canonical_and_rejects_malformed() {
             op,
             message,
         } => {
-            assert_eq!(rule, "diagram-extension-kind-alias");
+            assert_eq!(rule, "reject-retired-diagram-extension");
             assert_eq!(dialect, "diagram");
             assert_eq!(op, "diagram.extension");
-            assert!(message.contains("kind"), "message: {message}");
+            assert!(message.contains("retired"), "message: {message}");
         }
         other => panic!("expected LoweringIllegal, got {other:?}"),
     }
+
+    // A clean diagram module passes the guard unchanged.
+    let clean = Module::new(vec![text_op(1)]);
+    let out = registry
+        .apply("reject-retired-diagram-extension", &clean)
+        .expect("guard accepts clean module");
+    assert_eq!(out.module, clean);
 }
 
 #[test]
@@ -130,7 +91,7 @@ fn retired_pipeline_guard_fails_legality_and_names_the_rule() {
     }
 
     // A clean diagram module passes the guard unchanged.
-    let clean = Module::new(vec![extension("d2.image", 1)]);
+    let clean = Module::new(vec![text_op(1)]);
     let out = registry
         .apply("reject-retired-pipeline-dialect", &clean)
         .expect("guard accepts clean module");
@@ -140,13 +101,13 @@ fn retired_pipeline_guard_fails_legality_and_names_the_rule() {
 #[test]
 fn application_is_deterministic() {
     let registry = LoweringRuleRegistry::with_builtin_patterns();
-    let module = Module::new(vec![extension("d2.sqlTable", 1), text_op(2)]);
+    let module = Module::new(vec![text_op(1), text_op(2)]);
 
     let first = registry
-        .apply("diagram-extension-kind-alias", &module)
+        .apply("reject-retired-diagram-extension", &module)
         .expect("first");
     let second = registry
-        .apply("diagram-extension-kind-alias", &module)
+        .apply("reject-retired-diagram-extension", &module)
         .expect("second");
     assert_eq!(first, second);
     assert_eq!(first.steps[0].before_hash, semantic_hash(&module));
@@ -164,7 +125,7 @@ fn mark_letter(module: &Module, letter: &str) -> Module {
         ops.iter()
             .map(|op| {
                 let mut next = op.clone();
-                if next.name == "diagram.extension" {
+                if next.name == "diagram.text" {
                     let mut trace = match next.attrs.get("discardable.trace") {
                         Some(Attr::Str(value)) => value.clone(),
                         _ => String::new(),
@@ -220,7 +181,7 @@ fn sequence_respects_order_and_reports_steps_in_execution_order() {
         ))
         .expect("register mark-b");
 
-    let module = Module::new(vec![extension("d2.image", 1)]);
+    let module = Module::new(vec![text_op(1)]);
 
     let ab = registry
         .apply_sequence(["mark-a", "mark-b"], &module)
@@ -263,7 +224,7 @@ fn sequence_stops_on_the_failing_rule() {
 fn lowering_schedule_preserves_rule_order_for_t074() {
     let registry = LoweringRuleRegistry::with_builtin_patterns();
     let schedule = registry
-        .lowering_schedule(&["dot-to-diagram", "diagram-extension-kind-alias"])
+        .lowering_schedule(&["dot-to-diagram", "reject-retired-diagram-extension"])
         .expect("schedule");
 
     let entries: Vec<&Pass> = schedule
@@ -280,7 +241,7 @@ fn lowering_schedule_preserves_rule_order_for_t074() {
             .iter()
             .map(|pass| pass.options.get("rule").unwrap())
             .collect::<Vec<_>>(),
-        vec!["dot-to-diagram", "diagram-extension-kind-alias"]
+        vec!["dot-to-diagram", "reject-retired-diagram-extension"]
     );
     assert_eq!(
         entries

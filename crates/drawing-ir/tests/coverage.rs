@@ -110,7 +110,14 @@ fn graph_case(kind: &str, extra: (&str, Attr)) -> Module {
             ),
         "diagram.node",
     );
-    let z = node(&mut b, "entity", ("category", Attr::str("child")));
+    let z = node(
+        &mut b,
+        "entity",
+        (
+            "body",
+            vd(&[("kind", Attr::str("entity")), ("raw_body", Attr::str("child"))]),
+        ),
+    );
     b.emit(
         Operation::new("diagram.edge")
             .with_operand(a, Type::new("diagram.node"))
@@ -536,7 +543,10 @@ fn mermaid_all_23_kinds_are_encodable() {
                     Operation::new("diagram.node")
                         .with_attr("id", Attr::str("lifeline:2"))
                         .with_attr("element_kind", Attr::str("lifeline"))
-                        .with_attr("category", Attr::str("participant")),
+                        .with_attr(
+                            "sequence",
+                            vd(&[("kind", Attr::str("participant"))]),
+                        ),
                     "diagram.node",
                 );
                 let _frag = b.emit(
@@ -556,13 +566,11 @@ fn mermaid_all_23_kinds_are_encodable() {
                         ),
                     "diagram.cluster",
                 );
-                let _note = node(
-                    &mut b,
-                    "note",
-                    (
-                        "note",
-                        vd(&[("position", Attr::str("over")), ("text", Attr::str("note"))]),
-                    ),
+                let _note = b.emit(
+                    Operation::new("diagram.node")
+                        .with_attr("id", Attr::str("note"))
+                        .with_attr("element_kind", Attr::str("note")),
+                    "diagram.node",
                 );
                 b.emit(
                     Operation::new("diagram.edge")
@@ -677,73 +685,28 @@ fn mermaid_all_23_kinds_are_encodable() {
                     ]),
                 ),
             ),
-            "Requirement" => graph_case(
+            "Requirement" | "GitGraph" | "C4" | "Architecture" | "Mindmap" | "Block" => {
+                graph_case(
+                    kind,
+                    (
+                        "body",
+                        vd(&[
+                            ("kind", Attr::str(kind)),
+                            ("raw_body", Attr::str("semantic payload")),
+                        ]),
+                    ),
+                )
+            }
+            _ => graph_case(
                 kind,
                 (
-                    "requirement",
+                    "body",
                     vd(&[
-                        ("req_id", Attr::str("R1")),
-                        ("text", Attr::str("must")),
-                        ("risk", Attr::str("high")),
-                        ("verify_method", Attr::str("test")),
-                        ("rationale", Attr::str("safe")),
+                        ("kind", Attr::str(kind)),
+                        ("raw_body", Attr::str("semantic payload")),
                     ]),
                 ),
             ),
-            "GitGraph" => graph_case(
-                kind,
-                (
-                    "gitgraph",
-                    vd(&[
-                        ("branch", Attr::str("main")),
-                        ("commit", Attr::str("c1")),
-                        ("type", Attr::str("merge")),
-                        ("tags", Attr::Array(vec![Attr::str("v1")])),
-                    ]),
-                ),
-            ),
-            "C4" => graph_case(
-                kind,
-                (
-                    "architecture",
-                    vd(&[
-                        ("kind", Attr::str("container")),
-                        ("technology", Attr::str("Rust")),
-                        ("boundary", Attr::str("system")),
-                        ("icon", Attr::str("icon.svg")),
-                    ]),
-                ),
-            ),
-            "Architecture" => graph_case(
-                kind,
-                (
-                    "architecture",
-                    vd(&[
-                        ("kind", Attr::str("service")),
-                        ("group", Attr::str("g")),
-                        ("junction", Attr::bool(false)),
-                    ]),
-                ),
-            ),
-            "Mindmap" => graph_case(
-                kind,
-                (
-                    "category",
-                    vd(&[
-                        ("branch", Attr::str("root")),
-                        ("depth", Attr::int(1)),
-                        ("icon", Attr::str("star")),
-                    ]),
-                ),
-            ),
-            "Block" => graph_case(
-                kind,
-                (
-                    "category",
-                    vd(&[("columns", Attr::int(2)), ("block", Attr::str("A"))]),
-                ),
-            ),
-            _ => graph_case(kind, ("category", vd(&[("kind", Attr::str(kind))]))),
         };
         check(&format!("mermaid:{kind}"), m);
     }
@@ -799,11 +762,10 @@ fn plantuml_all_supported_kinds_are_encodable() {
                     &mut b,
                     "participant",
                     (
-                        "timing",
+                        "sequence",
                         vd(&[
-                            ("lifeline", Attr::bool(true)),
-                            ("interval", Attr::str("0..10")),
-                            ("value", Attr::str("0")),
+                            ("kind", Attr::str("participant")),
+                            ("participant", Attr::str("lifeline")),
                         ]),
                     ),
                 );
@@ -952,7 +914,16 @@ fn plantuml_all_supported_kinds_are_encodable() {
                     ]),
                 ),
             ),
-            _ => graph_case(kind, ("category", vd(&[("kind", Attr::str(kind))]))),
+            _ => graph_case(
+                kind,
+                (
+                    "body",
+                    vd(&[
+                        ("kind", Attr::str(kind)),
+                        ("raw_body", Attr::str("semantic payload")),
+                    ]),
+                ),
+            ),
         };
         check(&format!("plantuml:{kind}"), m);
     }
@@ -1017,22 +988,15 @@ fn d2_content_is_encodable() {
         "diagram.node",
     );
     let img = b.emit(
-        Operation::new("diagram.extension")
-            .with_attr("kind", Attr::str("d2.image"))
-            .with_attr(
-                "payload",
-                vd(&[
-                    ("href", Attr::str("img.png")),
-                    ("width", Attr::int(64)),
-                    ("height", Attr::int(64)),
-                ]),
-            ),
-        "diagram.extension",
+        Operation::new("diagram.node")
+            .with_attr("id", Attr::str("image"))
+            .with_attr("element_kind", Attr::str("task")),
+        "diagram.node",
     );
     b.emit(
         Operation::new("diagram.edge")
             .with_operand(n, Type::new("diagram.node"))
-            .with_operand(img, Type::new("diagram.extension"))
+            .with_operand(img, Type::new("diagram.node"))
             .with_attr("id", Attr::str("conn"))
             .with_attr("edge_kind", Attr::str("connection"))
             .with_attr("relation_kind", Attr::str("association"))
@@ -1048,6 +1012,232 @@ fn d2_content_is_encodable() {
         "diagram.edge",
     );
     check("d2", b.module());
+}
+
+#[test]
+fn dialect_feature_ops_are_encodable() {
+    let mut b = B::new();
+    let node = b.emit(
+        Operation::new("diagram.node")
+            .with_attr("id", Attr::str("n"))
+            .with_attr("element_kind", Attr::str("task")),
+        "diagram.node",
+    );
+    b.emit(
+        Operation::new("d2.metadata").with_attr(
+            "metadata",
+            vd(&[
+                ("direction", Attr::str("right")),
+                ("vars", vd(&[("accent", Attr::str("#fff"))])),
+                ("classes", vd(&[])),
+                ("root_props", vd(&[("grid-rows", Attr::str("2"))])),
+            ]),
+        ),
+        "d2.metadata",
+    );
+    b.emit(
+        Operation::new("d2.image")
+            .with_operand(node, Type::new("diagram.node"))
+            .with_attr(
+                "image",
+                vd(&[
+                    ("key", Attr::str("n")),
+                    ("href", Attr::str("img.png")),
+                    ("width", Attr::float(64.0)),
+                    ("height", Attr::float(64.0)),
+                ]),
+            ),
+        "d2.image",
+    );
+    b.emit(
+        Operation::new("d2.sql_table")
+            .with_operand(node, Type::new("diagram.node"))
+            .with_attr(
+                "table",
+                vd(&[
+                    ("name", Attr::str("Users")),
+                    ("key", Attr::str("users")),
+                    ("columns", Attr::Array(vec![])),
+                ]),
+            ),
+        "d2.sql_table",
+    );
+    b.emit(
+        Operation::new("d2.class")
+            .with_operand(node, Type::new("diagram.node"))
+            .with_attr(
+                "class",
+                vd(&[
+                    ("name", Attr::str("C")),
+                    ("key", Attr::str("c")),
+                    ("members", Attr::Array(vec![])),
+                ]),
+            ),
+        "d2.class",
+    );
+    b.emit(
+        Operation::new("d2.sequence")
+            .with_operand(node, Type::new("diagram.node"))
+            .with_attr(
+                "sequence",
+                vd(&[
+                    ("shape", Attr::str("sequence_diagram")),
+                    ("key", Attr::str("seq")),
+                ]),
+            ),
+        "d2.sequence",
+    );
+    b.emit(
+        Operation::new("mermaid.source").with_attr(
+            "source",
+            vd(&[
+                ("kind", Attr::str("flowchart")),
+                ("raw_body", Attr::str("flowchart TD")),
+                ("direction", Attr::str("TD")),
+                (
+                    "attributes",
+                    Attr::Array(vec![Attr::str("1: autonumber")]),
+                ),
+                ("metadata", vd(&[("autonumber", Attr::bool(true))])),
+            ]),
+        ),
+        "mermaid.source",
+    );
+    b.emit(
+        Operation::new("mermaid.gitgraph")
+            .with_operand(node, Type::new("diagram.node"))
+            .with_attr(
+                "gitgraph",
+                vd(&[
+                    ("id", Attr::str("c1")),
+                    ("type", Attr::str("normal")),
+                    ("branch", Attr::str("main")),
+                    ("kind", Attr::str("commit")),
+                    ("order", Attr::int(0)),
+                    ("parents", Attr::Array(vec![])),
+                    ("tags", Attr::Array(vec![Attr::str("v1")])),
+                ]),
+            ),
+        "mermaid.gitgraph",
+    );
+    b.emit(
+        Operation::new("mermaid.packet")
+            .with_operand(node, Type::new("diagram.node"))
+            .with_attr(
+                "packet",
+                vd(&[
+                    ("kind", Attr::str("packet-beta")),
+                    ("title", Attr::str("TCP")),
+                    ("bits", Attr::int(16)),
+                    ("fields", Attr::Array(vec![])),
+                ]),
+            ),
+        "mermaid.packet",
+    );
+    b.emit(
+        Operation::new("mermaid.note")
+            .with_operand(node, Type::new("diagram.node"))
+            .with_attr(
+                "note",
+                vd(&[
+                    ("text", Attr::str("note")),
+                    ("position", Attr::str("over")),
+                ]),
+            ),
+        "mermaid.note",
+    );
+    b.emit(
+        Operation::new("mermaid.requirement")
+            .with_operand(node, Type::new("diagram.node"))
+            .with_attr(
+                "requirement",
+                vd(&[
+                    ("kind", Attr::str("requirement")),
+                    ("id", Attr::str("1")),
+                    ("text", Attr::str("must")),
+                    ("risk", Attr::str("high")),
+                    ("verify_method", Attr::str("test")),
+                    ("verifyMethod", Attr::str("test")),
+                    ("fields", Attr::Array(vec![])),
+                ]),
+            ),
+        "mermaid.requirement",
+    );
+    b.emit(
+        Operation::new("mermaid.architecture")
+            .with_operand(node, Type::new("diagram.node"))
+            .with_attr(
+                "architecture",
+                vd(&[
+                    ("c4_type", Attr::str("Person")),
+                    ("args", Attr::Array(vec![Attr::str("Customer")])),
+                ]),
+            ),
+        "mermaid.architecture",
+    );
+    b.emit(
+        Operation::new("plantuml.note")
+            .with_operand(node, Type::new("diagram.node"))
+            .with_attr(
+                "note",
+                vd(&[
+                    ("kind", Attr::str("sequence_note")),
+                    ("text", Attr::str("note")),
+                    ("position", Attr::str("right")),
+                ]),
+            ),
+        "plantuml.note",
+    );
+    b.emit(
+        Operation::new("plantuml.architecture")
+            .with_operand(node, Type::new("diagram.node"))
+            .with_attr(
+                "architecture",
+                vd(&[
+                    ("kind", Attr::str("archimate")),
+                    ("layer", Attr::str("tech")),
+                ]),
+            ),
+        "plantuml.architecture",
+    );
+    b.emit(
+        Operation::new("plantuml.metadata").with_attr(
+            "metadata",
+            vd(&[
+                ("diagram_kind", Attr::str("class")),
+                ("direction", Attr::str("left")),
+                ("title", Attr::str("T")),
+            ]),
+        ),
+        "plantuml.metadata",
+    );
+    b.emit(
+        Operation::new("plantuml.extension").with_attr(
+            "extension",
+            vd(&[
+                ("kind", Attr::str("ditaa")),
+                ("source", Attr::str("+---+")),
+                ("diagram_kind", Attr::str("ditaa")),
+            ]),
+        ),
+        "plantuml.extension",
+    );
+    b.emit(
+        Operation::new("textusm.source").with_attr(
+            "source",
+            vd(&[
+                ("kind", Attr::str("userstorymap")),
+                ("raw", Attr::str("#userstorymap")),
+                ("body", Attr::str("")),
+                ("lines", Attr::int(1)),
+                ("header_line", Attr::int(1)),
+                ("comments", Attr::Array(vec![])),
+                ("properties", vd(&[("title", Attr::str("Map"))])),
+            ]),
+        ),
+        "textusm.source",
+    );
+    check("dialect-feature-ops", b.module());
 }
 
 #[test]

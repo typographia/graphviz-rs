@@ -15,10 +15,10 @@
 //!   width, height, tooltip, link, ... } become diagram.node with typed
 //!   attrs shape/icon/size/style/body/sequence/metadata
 //! - sql_table: shape=sql_table columns become node body d2_columns plus a
-//!   diagram.extension kind=d2.sql_table payload (columns/constraints)
+//!   typed d2.sql_table op (target node operand, columns/constraints)
 //! - class shape: members become body d2_class_members plus a
-//!   diagram.extension kind=d2.class payload
-//! - images/icons: node.icon plus optional diagram.extension kind=d2.image
+//!   typed d2.class op (target node operand, members/name/key)
+//! - images/icons: node.icon plus optional typed d2.image op
 //! - connections: ->, <-, <->, --, <--, ->*, --* etc, chains a -> b -> c,
 //!   labels after colon and modifier blocks (style/source-arrowhead/
 //!   target-arrowhead/...): diagram.edge with edge_kind/relation_kind,
@@ -28,7 +28,7 @@
 //! - sequence diagrams: root or nested shape=sequence_diagram; actors become
 //!   diagram.node element_kind=actor, messages become diagram.edge
 //!   edge_kind=message with sequence {kind: message, arrow, number, reply},
-//!   and a diagram.extension kind=d2.sequence payload lists participants
+//!   and a typed d2.sequence op references participants/messages/cluster operands
 //!   and messages
 //! - vars and classes: top-level vars/classes maps with dollar-brace name
 //!   substitution in labels, property values, class values and edge labels;
@@ -38,7 +38,7 @@
 //!   double/single quoted strings, |md / |tag block strings (markdown
 //!   emitted as diagram.text text_kind=markdown), arrays, unicode
 //! - root metadata: vars/classes/direction/layout/shape/root props emitted
-//!   as diagram.extension kind=d2.metadata
+//!   as a typed d2.metadata op
 //!
 //! # Layout/render bridge
 //!
@@ -2682,6 +2682,7 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
         node_ssa.push(ssa);
     }
 
+    let mut edge_ssa: Vec<ValueId> = Vec::with_capacity(lower.edges.len());
     for edge in &lower.edges {
         let mut d2 = BTreeMap::new();
         d2.insert("arrow".to_string(), Attr::str(edge.arrow.clone()));
@@ -2749,7 +2750,7 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
             }
         }
         let op = with_span(op, edge.line, edge.col);
-        em.push(op, "diagram.edge");
+        edge_ssa.push(em.push(op, "diagram.edge"));
     }
 
     for text in &lower.texts {
@@ -2766,141 +2767,137 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
         em.push(op, "diagram.text");
     }
 
-    // Root metadata extension.
-    let mut meta_payload = BTreeMap::new();
-    for key in ["direction", "layout", "shape", "width", "height"] {
-        if let Some(value) = lower.root_props.get(key) {
-            meta_payload.insert(key.to_string(), Attr::str(value.clone()));
-        }
+    // Root metadata: semantic values live on a typed d2.metadata op.
+    let mut meta_attrs = BTreeMap::new();
+    if let Some(direction) = lower.root_props.get("direction") {
+        meta_attrs.insert("direction".to_string(), Attr::str(direction.clone()));
+    }
+    if let Some(layout) = lower.root_props.get("layout") {
+        meta_attrs.insert("layout".to_string(), Attr::str(layout.clone()));
+    }
+    if let Some(shape) = lower.root_props.get("shape") {
+        meta_attrs.insert("shape".to_string(), Attr::str(shape.clone()));
+    }
+    if let Some(width) = lower.root_props.get("width") {
+        meta_attrs.insert("width".to_string(), Attr::str(width.clone()));
+    }
+    if let Some(height) = lower.root_props.get("height") {
+        meta_attrs.insert("height".to_string(), Attr::str(height.clone()));
     }
     if !lower.var_attrs.is_empty() {
-        meta_payload.insert("vars".to_string(), Attr::Dict(lower.var_attrs.clone()));
+        meta_attrs.insert("vars".to_string(), Attr::Dict(lower.var_attrs.clone()));
     }
     if !lower.classes.is_empty() {
         let mut classes = BTreeMap::new();
         for (name, props) in &lower.classes {
             classes.insert(name.clone(), attr_map_from_strings(props));
         }
-        meta_payload.insert("classes".to_string(), Attr::Dict(classes));
+        meta_attrs.insert("classes".to_string(), Attr::Dict(classes));
     }
-    if !meta_payload.is_empty() {
-        let mut op = Operation::new("diagram.extension")
-            .with_attr("kind", Attr::str("d2.metadata"))
-            .with_attr("payload", Attr::Dict(meta_payload))
-            .with_attr("provenance", provenance(1, 1));
-        if !lower.root_props.is_empty() {
-            op = op.with_attr(
-                "d2_extension",
-                Attr::Dict(BTreeMap::from([(
-                    "root_props".to_string(),
-                    attr_map_from_strings(&lower.root_props),
-                )])),
-            );
-        }
-        let op = with_span(op, 1, 1);
-        em.push(op, "diagram.extension");
+    if !lower.root_props.is_empty() {
+        meta_attrs.insert(
+            "root_props".to_string(),
+            attr_map_from_strings(&lower.root_props),
+        );
+    }
+    if !meta_attrs.is_empty() {
+        let op = with_span(
+            Operation::new("d2.metadata")
+                .with_attr("metadata", Attr::Dict(meta_attrs))
+                .with_attr("provenance", provenance(1, 1)),
+            1,
+            1,
+        );
+        em.push(op, "d2.metadata");
     }
 
-    for node in &lower.nodes {
+    for (node_idx, node) in lower.nodes.iter().enumerate() {
         let shape = node.shape.as_deref().unwrap_or("");
+        let target_ssa = node_ssa[node_idx];
         if shape == "sql_table" {
-            let mut payload = BTreeMap::new();
-            payload.insert("node_id".to_string(), Attr::str(node.id.clone()));
-            payload.insert("name".to_string(), Attr::str(node.label.clone()));
-            payload.insert("key".to_string(), Attr::str(node.key.clone()));
-            payload.insert("columns".to_string(), columns_payload(&node.columns));
+            let mut table = BTreeMap::new();
+            table.insert("name".to_string(), Attr::str(node.label.clone()));
+            table.insert("key".to_string(), Attr::str(node.key.clone()));
+            table.insert("columns".to_string(), columns_payload(&node.columns));
             let op = with_span(
-                Operation::new("diagram.extension")
-                    .with_attr("kind", Attr::str("d2.sql_table"))
-                    .with_attr("payload", Attr::Dict(payload))
+                Operation::new("d2.sql_table")
+                    .with_operand(target_ssa, Type::new("diagram.node"))
+                    .with_attr("table", Attr::Dict(table))
                     .with_attr("provenance", provenance(node.line, node.col)),
                 node.line,
                 node.col,
             );
-            em.push(op, "diagram.extension");
+            em.push(op, "d2.sql_table");
         } else if shape == "class" {
-            let mut payload = BTreeMap::new();
-            payload.insert("node_id".to_string(), Attr::str(node.id.clone()));
-            payload.insert("name".to_string(), Attr::str(node.label.clone()));
-            payload.insert("key".to_string(), Attr::str(node.key.clone()));
-            payload.insert("members".to_string(), columns_payload(&node.class_members));
+            let mut class = BTreeMap::new();
+            class.insert("name".to_string(), Attr::str(node.label.clone()));
+            class.insert("key".to_string(), Attr::str(node.key.clone()));
+            class.insert(
+                "members".to_string(),
+                columns_payload(&node.class_members),
+            );
             let op = with_span(
-                Operation::new("diagram.extension")
-                    .with_attr("kind", Attr::str("d2.class"))
-                    .with_attr("payload", Attr::Dict(payload))
+                Operation::new("d2.class")
+                    .with_operand(target_ssa, Type::new("diagram.node"))
+                    .with_attr("class", Attr::Dict(class))
                     .with_attr("provenance", provenance(node.line, node.col)),
                 node.line,
                 node.col,
             );
-            em.push(op, "diagram.extension");
+            em.push(op, "d2.class");
         }
         if node.icon.is_some() || shape == "image" {
-            let mut payload = BTreeMap::new();
-            payload.insert("node_id".to_string(), Attr::str(node.id.clone()));
-            payload.insert("key".to_string(), Attr::str(node.key.clone()));
+            let mut image = BTreeMap::new();
+            image.insert("key".to_string(), Attr::str(node.key.clone()));
             let href = node.icon.clone().unwrap_or_else(|| node.label.clone());
-            payload.insert("href".to_string(), Attr::str(href));
+            image.insert("href".to_string(), Attr::str(href));
             if let Some(icon) = &node.icon {
-                payload.insert("icon".to_string(), Attr::str(icon.clone()));
+                image.insert("icon".to_string(), Attr::str(icon.clone()));
             }
-            let mut d2_ext = BTreeMap::new();
             if let Some(w) = node.width {
-                d2_ext.insert("width".to_string(), Attr::float(w));
+                image.insert("width".to_string(), Attr::float(w));
             }
             if let Some(h) = node.height {
-                d2_ext.insert("height".to_string(), Attr::float(h));
+                image.insert("height".to_string(), Attr::float(h));
             }
-            let mut op = Operation::new("diagram.extension")
-                .with_attr("kind", Attr::str("d2.image"))
-                .with_attr("payload", Attr::Dict(payload))
-                .with_attr("provenance", provenance(node.line, node.col));
-            if !d2_ext.is_empty() {
-                op = op.with_attr("d2_extension", Attr::Dict(d2_ext));
-            }
-            let op = with_span(op, node.line, node.col);
-            em.push(op, "diagram.extension");
+            let op = with_span(
+                Operation::new("d2.image")
+                    .with_operand(target_ssa, Type::new("diagram.node"))
+                    .with_attr("image", Attr::Dict(image))
+                    .with_attr("provenance", provenance(node.line, node.col)),
+                node.line,
+                node.col,
+            );
+            em.push(op, "d2.image");
         }
     }
 
     for group in &lower.seq_groups {
-        let mut payload = BTreeMap::new();
-        payload.insert(
-            "scope".to_string(),
-            Attr::str(
-                group
-                    .cluster_id
-                    .clone()
-                    .unwrap_or_else(|| "root".to_string()),
-            ),
-        );
-        payload.insert("shape".to_string(), Attr::str("sequence_diagram"));
-        let mut d2_ext = BTreeMap::new();
+        let mut sequence = BTreeMap::new();
+        sequence.insert("shape".to_string(), Attr::str("sequence_diagram"));
         if let Some(key) = &group.key {
-            d2_ext.insert("key".to_string(), Attr::str(key.clone()));
+            sequence.insert("key".to_string(), Attr::str(key.clone()));
         }
-        let participants: Vec<Attr> = group
-            .participants
-            .iter()
-            .filter_map(|idx| lower.nodes.get(*idx))
-            .map(|node| Attr::str(node.id.clone()))
-            .collect();
-        let messages: Vec<Attr> = group
-            .messages
-            .iter()
-            .filter_map(|idx| lower.edges.get(*idx))
-            .map(|edge| Attr::str(edge.id.clone()))
-            .collect();
-        payload.insert("participants".to_string(), Attr::Array(participants));
-        payload.insert("messages".to_string(), Attr::Array(messages));
-        let mut op = Operation::new("diagram.extension")
-            .with_attr("kind", Attr::str("d2.sequence"))
-            .with_attr("payload", Attr::Dict(payload))
+        let mut op = Operation::new("d2.sequence")
+            .with_attr("sequence", Attr::Dict(sequence))
             .with_attr("provenance", provenance(group.line, group.col));
-        if !d2_ext.is_empty() {
-            op = op.with_attr("d2_extension", Attr::Dict(d2_ext));
+        for idx in &group.participants {
+            if let Some(ssa) = node_ssa.get(*idx) {
+                op = op.with_operand(*ssa, Type::new("diagram.node"));
+            }
+        }
+        for idx in &group.messages {
+            if let Some(ssa) = edge_ssa.get(*idx) {
+                op = op.with_operand(*ssa, Type::new("diagram.edge"));
+            }
+        }
+        if let Some(cluster_id) = &group.cluster_id
+            && let Some(ssa) = cluster_ssa.get(cluster_id)
+        {
+            op = op.with_operand(*ssa, Type::new("diagram.cluster"));
         }
         let op = with_span(op, group.line, group.col);
-        em.push(op, "diagram.extension");
+        em.push(op, "d2.sequence");
     }
 
     let doc_result = em.next;
@@ -3193,7 +3190,6 @@ fn body_dict<'a>(op: &'a Operation) -> Option<&'a BTreeMap<String, Attr>> {
         "diagram.cluster" => "d2_cluster",
         "diagram.node" => "d2_node",
         "diagram.edge" => "d2_edge",
-        "diagram.extension" => "d2_extension",
         _ => "body",
     };
     match op.attrs.get(attr) {
@@ -3902,10 +3898,8 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         graph.declare_attr(&[], AttrCat::Edge, name);
     }
 
-    if let Some(meta) = body.iter().find(|op| {
-        op.name == "diagram.extension" && attr_str(op.attrs.get("kind")) == Some("d2.metadata")
-    }) {
-        if let Some(Attr::Dict(payload)) = meta.attrs.get("payload") {
+    if let Some(meta) = body.iter().find(|op| op.name == "d2.metadata") {
+        if let Some(Attr::Dict(payload)) = meta.attrs.get("metadata") {
             if let Some(direction) = attr_str(payload.get("direction")) {
                 let rankdir = match direction.trim().to_ascii_lowercase().as_str() {
                     "right" | "lr" => "LR",
@@ -3919,8 +3913,7 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
             if let Some(layout) = attr_str(payload.get("layout")) {
                 graph.set_local_graph_attr(&[], "layout", layout, false);
             }
-            if let Some(Attr::Dict(root_props)) = body_dict(meta).and_then(|d| d.get("root_props"))
-            {
+            if let Some(Attr::Dict(root_props)) = payload.get("root_props") {
                 for key in ["grid-rows", "grid-columns", "grid-gap"] {
                     if let Some(value) = attr_str(root_props.get(key)) {
                         graph.set_local_graph_attr(&[], &key.replace('-', "_"), value, false);

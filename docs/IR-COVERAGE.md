@@ -1,7 +1,7 @@
 # Drawing IR 覆盖论证与验证
 
 > 结论：`crates/drawing-ir` 的 TableGen 方言（`plan/diagram/layout/draw/pptx/sysml/opm/
-> penrose/paperdraw/pipeline/layer`，97 ops / 94 named types / 126 named attrs）可以编码
+> penrose/paperdraw/pipeline/layer`，112 ops / 109 named types / 183 named attrs）可以编码
 > 当前本地生态中各类 text2graph / 建模 / PPT 绘图的**全部语义内容**，以及统一流水线
 > 与图层管理本身。本文件给出逐类映射论证与自动化验证入口；
 > 验证测试见 `crates/drawing-ir/tests/coverage.rs` 与 `tests/roundtrip.rs`。
@@ -22,7 +22,8 @@
 
 | 测试 | 范围 |
 |---|---|
-| `roundtrip.rs: tablegen_schema_registry_is_generated` | generated schema 有 97 ops；关键 dialect/type/attr 可查 |
+| `roundtrip.rs: tablegen_schema_registry_is_generated` | generated schema 有 112 ops；关键 dialect/type/attr 可查 |
+| `roundtrip.rs: diagram_graph_ops_have_no_dialect_specific_semantic_columns` | `diagram.node/edge/cluster` 无 Mermaid/PlantUML 专属语义列；`diagram.extension` 退役、方言 feature op 已登记 |
 | `roundtrip.rs: verifier_checks_port_types_positionally` | 端口约束按位置检查（并集成员不够） |
 | `roundtrip.rs: verifier_enforces_definition_before_use` | 定义先于使用 |
 | `roundtrip.rs: verifier_scopes_values_to_enclosing_regions` | region 内定义不外泄 |
@@ -82,11 +83,11 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 | Er | node `entity`（fields/keys/types/nullable/relationships）+ edge cardinality/role + attribute/relationship shapes |
 | Pie / XYChart / Quadrant / Sankey / Radar / Treemap / Journey | `diagram.chart` + `chart_kind` + `chart`（categories/series/points/axes/quadrants/flows/hierarchy/journey sections/values/colors） |
 | Gantt / Timeline | `diagram.chart`（tasks/start/duration/status/after/milestone/sections/events/periods） |
-| Requirement | node `requirement`（req_id/text/risk/verify_method/rationale/relationships）+ cluster container |
-| GitGraph | node/edge `gitgraph`（branch/commit/parents/merge/cherry-pick/tags/type） + `category` |
-| C4 / Architecture | node/edge/cluster `architecture`（person/system/container/component/service/group/junction/technology/icon/boundary） |
-| Mindmap / Block | node/cluster `category`（root/branch/depth/icon/columns/block） + tree parent/edge |
-| Packet | `diagram.table`（columns/rows/packet fields/width） |
+| Requirement | node/`mermaid.requirement`（req_id/text/risk/verify_method/rationale/relationships，目标 node 为 operand）+ cluster container |
+| GitGraph | node/edge + `mermaid.gitgraph` op（branch/commit/parents/merge/cherry-pick/tags/type，目标 node 为 operand） |
+| C4 / Architecture | node/edge/cluster + `mermaid.architecture` op（c4_type/args/kind/icon，group cluster 为 operand） |
+| Mindmap / Block | node/cluster（root/branch/depth/icon/columns/block）+ tree parent/edge |
+| Packet | `diagram.table`（columns/rows/packet fields/width）+ `mermaid.packet` op |
 | Kanban | `diagram.board`（columns/cards/actions） |
 
 所有 23 个字符串在 `tests/coverage.rs` 中逐一构造、verify、text/bitcode round-trip。
@@ -98,25 +99,25 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 | PlantUML 行列 | IR 编码 |
 |---|---|
 | Class / Object / ERD (Chen) | graph ops + `member/entity/relation_kind/body`（字段、方法、可见性、多重度、泛化/组合/聚合/依赖、注释） |
-| Sequence / Timing | lifeline/participant node + message edge `sequence` + `timing`（lanes/intervals/values）+ fragment/note |
+| Sequence / Timing | lifeline/participant node + message edge `sequence` + chart/table timing（lanes/intervals/values）+ fragment/`plantuml.note` |
 | Activity v3 / BPM | node `activity`（action/decision/merge/fork/join/start/end/event/gateway/partition） + edge guard/effect + cluster swimlane |
 | State | `state/transition`（entry/do/exit/trigger/guard/effect/history/choice/composite） |
-| Component/Deployment / UseCase / NWDiag / Flow / Archimate / DOT | graph node/edge/cluster + `architecture/body/relation_kind`（component/interface/artifact/node/database/actor/usecase/system boundary/network/group/icon） |
-| Mindmap / WBS / Files | tree/cluster hierarchy + `category/body`（WBS parent/child/order/icon；files tree；mindmap branch/icon） |
+| Component/Deployment / UseCase / NWDiag / Flow / Archimate / DOT | graph node/edge/cluster + `plantuml.architecture`/body/relation_kind（component/interface/artifact/node/database/actor/usecase/system boundary/network/group/icon） |
+| Mindmap / WBS / Files | tree/cluster hierarchy + `body`（WBS parent/child/order/icon；files tree；mindmap branch/icon） |
 | Gantt / Chronology / Chart / Pie | `diagram.chart`（tasks/dates/dependencies/sections/events/series/pie slices） |
-| JSON / YAML / HCL / EBNF / Regex / Creole / Def | `diagram.text`（`text_kind`、content/language/style；EBNF/Regex 也可携带结构化 `ebnf/regex`） |
+| JSON / YAML / HCL / EBNF / Regex / Creole / Def | `diagram.text`（`text_kind`、content/language/style）或 `plantuml.extension` |
 | Salt/Wireframe / Wire | `diagram.ui`（`ui` 树：fields/tabs/buttons/trees/scroll/wireframe 元素） |
 | Board | `diagram.board` |
 | Packet | `diagram.table`（packet fields/offset/width） |
 | Math / LaTeX | `diagram.formula`（source/engine/display） |
-| Git | node/edge `gitgraph` + timeline |
-| DITAA / JCCKit / Project（上游不支持项） | `diagram.text` / `diagram.extension`（保留原始文本或错误说明，不静默丢弃） |
+| Git | `plantuml.extension` + timeline chart |
+| DITAA / JCCKit / Project（上游不支持项） | `diagram.text` / `plantuml.extension`（保留原始文本或错误说明，不静默丢弃） |
 
 ## 5. D2（d2-rs v0.8.1）
 
 | D2 内容 | IR 编码 |
 |---|---|
-| board/pages、容器（container/class/package） | `diagram.document/pages/cluster`（cluster_kind/body/layer） |
+| board/pages、容器（container/class/package） | `diagram.document/pages/cluster`（cluster_kind/body/layer）+ `d2.metadata` |
 | 187 shapes/自定义形状、style/theme/class/vars | `diagram.node.shape/style/body` + `draw.shape geometry/style/theme` |
 | connection/arrowhead/multiplicity/ports/labels/sequence/class 图 | `diagram.edge.relation_kind/body/source_port/target_port`（箭头、1..1、方向、label、sequence message） |
 | markdown/code/text/icon/image | `diagram.node.label/icon` + `diagram.text` + `draw.text/image`（crop/scale） |

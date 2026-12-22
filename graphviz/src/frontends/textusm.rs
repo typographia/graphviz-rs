@@ -26,7 +26,7 @@
 //!
 //! Every element carries provenance and source line/raw metadata; the raw
 //! source, fence-stripped body, comments and properties are preserved in the
-//! final diagram.extension payload.  Syntax, indentation, unknown-kind and
+//! final textusm.source payload.  Syntax, indentation, unknown-kind and
 //! unclosed-fragment/fence errors return structured FrontendError values with
 //! line/column spans (never panics).  Output is deterministic.
 //!
@@ -1009,16 +1009,16 @@ fn emit_extension(
     origin_line: u32,
     origin_col: u32,
 ) {
-    let mut payload = BTreeMap::new();
-    payload.insert("kind".to_string(), Attr::str(kind.canonical()));
-    payload.insert("raw".to_string(), Attr::str(parsed.raw_source.clone()));
-    payload.insert("body".to_string(), Attr::str(parsed.body_raw.clone()));
-    payload.insert("lines".to_string(), Attr::int(parsed.line_count as i64));
+    let mut source = BTreeMap::new();
+    source.insert("kind".to_string(), Attr::str(kind.canonical()));
+    source.insert("raw".to_string(), Attr::str(parsed.raw_source.clone()));
+    source.insert("body".to_string(), Attr::str(parsed.body_raw.clone()));
+    source.insert("lines".to_string(), Attr::int(parsed.line_count as i64));
     if let Some((line, _)) = parsed.declared_line {
-        payload.insert("header_line".to_string(), Attr::int(line as i64));
+        source.insert("header_line".to_string(), Attr::int(line as i64));
     }
     if !parsed.comments.is_empty() {
-        payload.insert(
+        source.insert(
             "comments".to_string(),
             Attr::Array(
                 parsed
@@ -1034,14 +1034,13 @@ fn emit_extension(
         for (key, value) in &parsed.properties {
             props.insert(key.clone(), Attr::str(value.clone()));
         }
-        payload.insert("properties".to_string(), Attr::Dict(props));
+        source.insert("properties".to_string(), Attr::Dict(props));
     }
-    let mut ext = Operation::new("diagram.extension")
-        .with_attr("kind", Attr::str(format!("textusm.{}", kind.canonical())))
-        .with_attr("payload", Attr::Dict(payload))
+    let mut source_op = Operation::new("textusm.source")
+        .with_attr("source", Attr::Dict(source))
         .with_attr("provenance", provenance(origin_line, origin_col));
-    ext.span = op_span(origin_line, origin_col);
-    builder.emit(ext, "diagram.extension");
+    source_op.span = op_span(origin_line, origin_col);
+    builder.emit(source_op, "textusm.source");
 }
 
 // ---------------------------------------------------------------------------

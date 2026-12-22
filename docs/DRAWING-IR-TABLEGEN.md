@@ -30,11 +30,12 @@ crates/drawing-ir/
     base.td           # ODS-like 基类：Op/Dialect/Type/Attr/Variadic/Optional/AnyOf/ListAttr...
                        #   + StructAttr（键 schema）/EnumAttr（枚举）
     types.td          # 值类型 + TypeGroup（按语义家族命名的类型组，端口引用组而非逐个枚举）
-    dialects.td       # plan / diagram / layout / draw / pptx / sysml / opm / penrose / paperdraw / pipeline / layer
+    dialects.td       # plan / d2 / mermaid / plantuml / textusm / diagram / layout / draw / pptx / sysml / opm / penrose / paperdraw / pipeline / layer
     attrs.td          # primitive + structured drawing/PPT attributes
                        #   + 共享参数片段 Fragment（arg_id/arg_provenance/arg_parent_id/…，op 用 !con 组合）
     plan.td           # PlanIR ops（deck/slide/theme/resource/binding）
-    diagram.td        # DiagramIR/GraphIR（document/page/node/edge/cluster/text/chart/table/formula/board/ui/extension）
+    diagram.td        # DiagramIR/GraphIR（document/page/node/edge/cluster/text/chart/table/formula/board/ui）
+    dialect_features.td # 方言专属 feature op（d2.*/mermaid.*/plantuml.*/textusm.*，同 module + SSA operand 引用）
     layout.td         # LayoutIR（graph/node/edge/cluster/page/diagnostic）
     draw.td           # DrawIR/SceneIR（scene/page/group/shape/path/text/image/connector/table/chart/formula/media/metadata；全部图元统一 `layer` 归属）
     pptx.td           # PPTX/DrawingML package（deck/slide/master/layout/placeholder/native_object/notes/motion/hyperlink/transition/media/theme）
@@ -70,8 +71,8 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
   --out crates/drawing-ir/src/schema_gen.rs --check
 ```
 
-当前生成规模：**97 ops / 94 named types / 178 named attrs**，schema hash
-`0xc86a95a6`（改写 `.td` 后 hash 与生成物都会更新）。
+当前生成规模：**112 ops / 109 named types / 183 named attrs**，schema hash
+`0x91991f37`（改写 `.td` 后 hash 与生成物都会更新）。
 
 ## 3. 方言与 lowering 契约
 
@@ -259,8 +260,9 @@ string literals:
   ops using `OpKind::*.name()`; the names are byte-identical to the previous
   literals.
 - `pipeline.rs` (drawing-ir) and `graphviz/src/ir_pipeline.rs` recognize and
-  construct `diagram.extension`, `diagram.node`, `diagram.cluster`,
-  `layout.*` and `draw.*` through `op_kind` / `OpKind::*.name()`.
+  construct `diagram.node`, `diagram.cluster`, `layout.*` and `draw.*`
+  through `op_kind` / `OpKind::*.name()`; `diagram.extension` was retired by
+  T-040 in favor of typed `d2.*`/`mermaid.*`/`plantuml.*`/`textusm.*` ops.
 - `verify.rs` and `semantics.rs` already used the schema tables/interfaces
   from T-024.
 - `tests/dispatch_consistency.rs` pins name-table/enum/`OPS` agreement,
@@ -271,12 +273,9 @@ Intentionally remaining op-name literals:
 
 - `graphviz/src/frontends/{d2,mermaid,plantuml,textusm,penrose,paperdraw}.rs`
   are producers (and local recognizers) of dialect operations. They construct
-  dialect ops and open extension kinds by name (`d2.*`, `mermaid.*`,
-  `penrose.*`, `paperdraw.*`, `plantuml.*`, `textusm-*`), many of which are not
-  closed schema kinds (open `diagram.extension.kind` values per T-033/T-034).
-  Their names are the dialect contract they emit, and the modules they build
-  are verified afterwards; replacing only the generic literals would make the
-  emitters half-generated without changing bytes or safety.
+  typed dialect ops (`d2.*`, `mermaid.*`, `plantuml.*`, `textusm.source`,
+  `penrose.*`, `paperdraw.*`) whose results the verifier checks afterwards;
+  the generic `diagram.extension` payload is retired (T-040).
 - `text.rs` and `bitcode.rs` still write `op.name` / `ty.name()` verbatim:
   the canonical text and bitcode wire formats are name-based and must not
   change bytes, so there is no name-free dispatch to generate here.

@@ -23,7 +23,7 @@
 //! - salt/packet tables (diagram.table)
 //!
 //! Every other recognized PlantUML diagram kind (the complete 29-kind matrix)
-//! is still accepted and encoded as a verified \`diagram.extension\` carrying
+//! is still accepted and encoded as a verified \`plantuml.extension\` carrying
 //! the canonical kind name, title/direction metadata and raw body.  The three
 //! passthrough start tags (ditaa, jcckit, project) are preserved as
 //! verified diagram extension payloads; unknown start tags return a structured
@@ -2176,11 +2176,67 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
             op = op.with_attr("style", style.clone());
         }
         for (key, value) in &node.semantic {
-            op = op.with_attr(key.clone(), value.clone());
+            if !matches!(key.as_str(), "note" | "architecture") {
+                op = op.with_attr(key.clone(), value.clone());
+            }
         }
         let op = with_span(op, node.line, node.col);
         let ssa = em.push(op, "diagram.node");
         node_ssa.insert(node.key.clone(), (id, ssa));
+    }
+
+    for node in &d.nodes {
+        let Some(&(_, target_ssa)) = node_ssa.get(&node.key) else {
+            continue;
+        };
+        if let Some(Attr::Dict(note_map)) = node.semantic.get("note") {
+            let mut note = BTreeMap::new();
+            for (k, v) in note_map {
+                if matches!(k.as_str(), "kind" | "text" | "position" | "floating" | "line") {
+                    note.insert(k.clone(), v.clone());
+                }
+            }
+            if !note.contains_key("text") {
+                note.insert("text".to_string(), Attr::str(node.label.clone()));
+            }
+            let mut op = Operation::new("plantuml.note")
+                .with_operand(target_ssa, Type::new("diagram.node"))
+                .with_attr("note", Attr::Dict(note))
+                .with_attr("provenance", provenance(node.line, node.col));
+            if let Some(Attr::Array(items)) = note_map.get("targets") {
+                for item in items {
+                    let Some(Attr::Str(raw)) = Some(item) else {
+                        continue;
+                    };
+                    let key = d.resolve_key(raw);
+                    if let Some(&(_, ssa)) = node_ssa.get(&key) {
+                        op = op.with_operand(ssa, Type::new("diagram.node"));
+                    }
+                }
+            }
+            let op = with_span(op, node.line, node.col);
+            em.push(op, "plantuml.note");
+        }
+        if let Some(Attr::Dict(arch_map)) = node.semantic.get("architecture") {
+            let mut architecture = BTreeMap::new();
+            for (k, v) in arch_map {
+                if matches!(k.as_str(), "kind" | "layer" | "stereotype") {
+                    architecture.insert(k.clone(), v.clone());
+                }
+            }
+            if !architecture.contains_key("kind") {
+                architecture.insert("kind".to_string(), Attr::str("archimate"));
+            }
+            let op = with_span(
+                Operation::new("plantuml.architecture")
+                    .with_operand(target_ssa, Type::new("diagram.node"))
+                    .with_attr("architecture", Attr::Dict(architecture))
+                    .with_attr("provenance", provenance(node.line, node.col)),
+                node.line,
+                node.col,
+            );
+            em.push(op, "plantuml.architecture");
+        }
     }
 
     for (idx, edge) in d.edges.iter().enumerate() {
@@ -2287,28 +2343,41 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
     }
 
     for ext in &d.extensions {
-        let op = Operation::new("diagram.extension")
-            .with_attr("kind", Attr::str(ext.kind.clone()))
-            .with_attr("payload", Attr::Dict(ext.payload.clone()))
+        let kind = ext
+            .kind
+            .strip_prefix("plantuml.")
+            .unwrap_or(&ext.kind)
+            .to_string();
+        let mut extension = BTreeMap::new();
+        extension.insert("kind".to_string(), Attr::str(kind));
+        for (k, v) in &ext.payload {
+            if matches!(
+                k.as_str(),
+                "source" | "diagram_kind" | "title" | "direction" | "separator" | "text" | "line"
+            ) {
+                extension.insert(k.clone(), v.clone());
+            }
+        }
+        let op = Operation::new("plantuml.extension")
+            .with_attr("extension", Attr::Dict(extension))
             .with_attr("provenance", provenance(ext.line, ext.col));
         let op = with_span(op, ext.line, ext.col);
-        em.push(op, "diagram.extension");
+        em.push(op, "plantuml.extension");
     }
 
     if d.direction.is_some() || d.title.is_some() {
-        let mut payload = BTreeMap::new();
-        payload.insert("diagram_kind".to_string(), Attr::str(d.kind.clone()));
+        let mut metadata = BTreeMap::new();
+        metadata.insert("diagram_kind".to_string(), Attr::str(d.kind.clone()));
         if let Some(direction) = &d.direction {
-            payload.insert("direction".to_string(), Attr::str(direction.clone()));
+            metadata.insert("direction".to_string(), Attr::str(direction.clone()));
         }
         if let Some(title) = &d.title {
-            payload.insert("title".to_string(), Attr::str(title.clone()));
+            metadata.insert("title".to_string(), Attr::str(title.clone()));
         }
-        let op = Operation::new("diagram.extension")
-            .with_attr("kind", Attr::str("plantuml.metadata"))
-            .with_attr("payload", Attr::Dict(payload))
+        let op = Operation::new("plantuml.metadata")
+            .with_attr("metadata", Attr::Dict(metadata))
             .with_attr("provenance", provenance(page_line, 1));
-        em.push(op, "diagram.extension");
+        em.push(op, "plantuml.metadata");
     }
 
     let doc_result = em.next;
@@ -2478,14 +2547,16 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
                     extras.push(lines);
                 }
             }
-            "diagram.extension" => {
-                let kind = attr_str(op.attrs.get("kind")).unwrap_or("extension");
-                let mut lines = vec![format!("[{kind}]")];
-                if let Some(Attr::Dict(payload)) = op.attrs.get("payload") {
-                    if let Some(kind2) = attr_str(payload.get("diagram_kind")) {
+            "plantuml.extension" => {
+                let mut lines = vec!["[extension]".to_string()];
+                if let Some(Attr::Dict(extension)) = op.attrs.get("extension") {
+                    if let Some(kind) = attr_str(extension.get("kind")) {
+                        lines[0] = format!("[{kind}]");
+                    }
+                    if let Some(kind2) = attr_str(extension.get("diagram_kind")) {
                         lines.push(format!("kind: {kind2}"));
                     }
-                    if let Some(source) = attr_str(payload.get("source")) {
+                    if let Some(source) = attr_str(extension.get("source")) {
                         for l in source.lines().take(8) {
                             lines.push(l.trim().to_string());
                         }
