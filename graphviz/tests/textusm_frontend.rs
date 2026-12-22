@@ -170,6 +170,10 @@ fn body_dict<'a>(op: &'a Operation) -> &'a BTreeMap<String, Attr> {
     attr_dict(op, "body")
 }
 
+fn textusm_dict<'a>(op: &'a Operation) -> &'a BTreeMap<String, Attr> {
+    attr_dict(op, "textusm")
+}
+
 fn map_dict<'a>(map: &'a BTreeMap<String, Attr>, key: &str) -> &'a BTreeMap<String, Attr> {
     match map.get(key) {
         Some(Attr::Dict(inner)) => inner,
@@ -318,7 +322,7 @@ fn user_story_map_tree_clusters_nodes_edges_and_metadata() {
     assert_eq!(body_dict(root_node).get("line"), Some(&Attr::int(3)));
     assert_eq!(body_dict(root_node).get("raw"), Some(&Attr::str("TextUSM")));
     assert_eq!(
-        body_dict(root_node).get("textusm_role"),
+        textusm_dict(root_node).get("role"),
         Some(&Attr::str("activity"))
     );
     let story = find_op(&module, "diagram.node", "node:0.0.0");
@@ -370,7 +374,7 @@ fn mindmap_attributes_and_branch_clusters() {
         attr_str(leaf, "label"),
         Some("Draw diagrams without leaving the keyboard.")
     );
-    let attrs = map_dict(body_dict(leaf), "textusm_attributes");
+    let attrs = map_dict(textusm_dict(leaf), "attributes");
     assert_eq!(dict_str(attrs, "bg"), Some("#CEE5F2"));
     assert_eq!(attrs.get("font_size"), Some(&Attr::int(9)));
     let edges = document_ops(&module, "diagram.edge");
@@ -653,7 +657,7 @@ fn kanban_lanes_cards_and_board() {
     let prioritized = find_op(&module, "diagram.node", "node:card-0-1");
     assert_eq!(attr_str(prioritized, "label"), Some("task2"));
     assert_eq!(attr_str(prioritized, "parent_id"), Some("cluster:lane-0"));
-    let attrs = map_dict(body_dict(prioritized), "textusm_attributes");
+    let attrs = map_dict(textusm_dict(prioritized), "attributes");
     assert_eq!(dict_str(attrs, "priority"), Some("high"));
     let boards = document_ops(&module, "diagram.board");
     assert_eq!(boards.len(), 1);

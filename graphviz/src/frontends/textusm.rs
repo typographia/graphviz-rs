@@ -134,7 +134,8 @@ impl TextFrontend for TextUsmFrontend {
             .declared_line
             .or_else(|| parsed.roots.first().map(|r| (r.no, r.col)))
             .unwrap_or((1, 1));
-        let module = build_module(&parsed, kind, origin_line, origin_col)?;
+        let mut module = build_module(&parsed, kind, origin_line, origin_col)?;
+        migrate_textusm_payloads(&mut module.ops);
         if let Err(errors) = verify_module(&module) {
             let details = errors
                 .iter()
@@ -164,6 +165,32 @@ pub fn parse_textusm_to_module(source: &str) -> Result<Module, FrontendError> {
 pub fn parse_and_render_svg(source: &str) -> Result<String, FrontendError> {
     let module = parse_textusm_to_module(source)?;
     render_preview_svg(&module)
+}
+
+fn migrate_textusm_payloads(ops: &mut [Operation]) {
+    for op in ops {
+        if let Some(Attr::Dict(mut body)) = op.attrs.remove("body") {
+            let mut textusm = BTreeMap::new();
+            for (source, target) in [
+                ("textusm_kind", "kind"),
+                ("textusm_role", "role"),
+                ("textusm_attributes", "attributes"),
+            ] {
+                if let Some(value) = body.remove(source) {
+                    textusm.insert(target.to_string(), value);
+                }
+            }
+            if !textusm.is_empty() {
+                op.attrs.insert("textusm".to_string(), Attr::Dict(textusm));
+            }
+            if !body.is_empty() {
+                op.attrs.insert("body".to_string(), Attr::Dict(body));
+            }
+        }
+        for region in &mut op.regions {
+            migrate_textusm_payloads(&mut region.ops);
+        }
+    }
 }
 
 fn parse_error(line: u32, col: u32, message: impl Into<String>) -> FrontendError {
