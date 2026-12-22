@@ -1142,21 +1142,15 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
             op = op.with_attr("label", Attr::str(label.clone()));
         }
         if let Some(fkind) = &cluster.fragment_kind {
-            let mut fmap = BTreeMap::new();
-            fmap.insert("kind".to_string(), Attr::str(fkind.clone()));
-            if !cluster.fragment_guards.is_empty() {
-                fmap.insert(
-                    "guards".to_string(),
-                    Attr::Array(
-                        cluster
-                            .fragment_guards
-                            .iter()
-                            .map(|g| Attr::str(g.clone()))
-                            .collect(),
-                    ),
-                );
-            }
-            op = op.with_attr("fragment", Attr::Dict(fmap));
+            let operands = cluster.fragment_guards.len().max(1) as i64;
+            op = op.with_attr(
+                "fragment",
+                drawing_ir::features::fragment(
+                    fkind.clone(),
+                    cluster.fragment_guards.clone(),
+                    operands,
+                ),
+            );
         }
         op.span = op_span(cluster.line, cluster.col);
         builder.emit(op, "diagram.cluster");
