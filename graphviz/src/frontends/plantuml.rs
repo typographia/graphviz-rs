@@ -208,7 +208,8 @@ fn parse_source(source: &str, _options: &FrontendOptions) -> Result<Module, Fron
             extension_payload(&src, other.canonical()),
         ),
     }
-    let module = build_module(&diagram, &src);
+    let mut module = build_module(&diagram, &src);
+    migrate_plantuml_payloads(&mut module.ops);
     verify_module(&module).map_err(|errors| {
         let details = errors
             .iter()
@@ -221,6 +222,35 @@ fn parse_source(source: &str, _options: &FrontendOptions) -> Result<Module, Fron
         )
     })?;
     Ok(module)
+}
+
+fn migrate_plantuml_payloads(ops: &mut [Operation]) {
+    for op in ops {
+        if let Some(Attr::Dict(mut body)) = op.attrs.remove("body") {
+            let mut plantuml = BTreeMap::new();
+            for (source, target) in [
+                ("plantuml_key", "key"),
+                ("plantuml_line", "line"),
+                ("plantuml_from", "from"),
+                ("plantuml_to", "to"),
+                ("plantuml_kind", "kind"),
+            ] {
+                if let Some(value) = body.remove(source) {
+                    plantuml.insert(target.to_string(), value);
+                }
+            }
+            if !plantuml.is_empty() {
+                op.attrs
+                    .insert("plantuml".to_string(), Attr::Dict(plantuml));
+            }
+            if !body.is_empty() {
+                op.attrs.insert("body".to_string(), Attr::Dict(body));
+            }
+        }
+        for region in &mut op.regions {
+            migrate_plantuml_payloads(&mut region.ops);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
