@@ -188,12 +188,14 @@ impl LayoutChunk {
         }
 
         let mut edges = ChunkBuilder::new(ChunkKind::Layout, EDGE_COLUMNS);
-        let mut points = ChunkBuilder::new(ChunkKind::Layout, POINT_COLUMNS);
-        let mut point_rows = 0u32;
+        let mut all_points: Vec<(f64, f64)> = Vec::new();
         for edge in &result.edges {
             edges.begin_row()?;
             edges.set_u32("id", strings.intern(&edge.id))?;
-            edges.set_u32("point_start", point_rows)?;
+            edges.set_u32(
+                "point_start",
+                u32::try_from(all_points.len()).map_err(|_| LayoutChunkError::BadGeometry)?,
+            )?;
             edges.set_u32("point_count", edge.points.len() as u32)?;
             set_optional_point(
                 &mut edges,
@@ -239,14 +241,13 @@ impl LayoutChunk {
                 },
             )?;
             edges.end_row()?;
+            all_points.reserve(edge.points.len());
             for point in &edge.points {
-                points.begin_row()?;
-                points.set_f64("x", point.x)?;
-                points.set_f64("y", point.y)?;
-                points.end_row()?;
-                point_rows += 1;
+                all_points.push((point.x, point.y));
             }
         }
+        let mut points = ChunkBuilder::new(ChunkKind::Layout, POINT_COLUMNS);
+        points.append_f64_row_pairs("x", "y", all_points)?;
 
         let mut clusters = ChunkBuilder::new(ChunkKind::Layout, CLUSTER_COLUMNS);
         for cluster in &result.clusters {
@@ -295,20 +296,21 @@ impl LayoutChunk {
         graph.end_row()?;
 
         let mut string_index = ChunkBuilder::new(ChunkKind::Extension, STRING_INDEX_COLUMNS);
-        let mut string_bytes = ChunkBuilder::new(ChunkKind::Extension, BYTE_COLUMNS);
+        let mut blob = Vec::new();
         let mut byte_offset = 0u32;
         for value in &strings.values {
+            let len = u32::try_from(value.len()).map_err(|_| LayoutChunkError::BadGeometry)?;
             string_index.begin_row()?;
             string_index.set_u32("start", byte_offset)?;
-            string_index.set_u32("len", value.len() as u32)?;
+            string_index.set_u32("len", len)?;
             string_index.end_row()?;
-            for byte in value.as_bytes() {
-                string_bytes.begin_row()?;
-                string_bytes.set_u8("byte", *byte)?;
-                string_bytes.end_row()?;
-            }
-            byte_offset += value.len() as u32;
+            blob.extend_from_slice(value.as_bytes());
+            byte_offset = byte_offset
+                .checked_add(len)
+                .ok_or(LayoutChunkError::BadGeometry)?;
         }
+        let mut string_bytes = ChunkBuilder::new(ChunkKind::Extension, BYTE_COLUMNS);
+        string_bytes.append_u8_rows("byte", &blob)?;
 
         let chunks = vec![
             string_index.finish()?,
@@ -578,19 +580,19 @@ fn spline_from_u8(value: u8) -> Result<Option<SplineKind>, LayoutChunkError> {
 }
 
 #[derive(Default)]
-struct StringTable {
-    values: Vec<String>,
-    lookup: BTreeMap<String, u32>,
+struct StringTable<'a> {
+    values: Vec<&'a str>,
+    lookup: BTreeMap<&'a str, u32>,
 }
 
-impl StringTable {
-    fn intern(&mut self, value: &str) -> u32 {
+impl<'a> StringTable<'a> {
+    fn intern(&mut self, value: &'a str) -> u32 {
         if let Some(id) = self.lookup.get(value) {
             return *id;
         }
         let id = self.values.len() as u32;
-        self.values.push(value.to_string());
-        self.lookup.insert(value.to_string(), id);
+        self.values.push(value);
+        self.lookup.insert(value, id);
         id
     }
 }

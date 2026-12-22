@@ -6,7 +6,7 @@
 //! and reads the accumulated nanoseconds of the phases that exist only because
 //! the render goes through Drawing IR:
 //!
-//! - `graph_to_module` (semantic graph projection),
+//! - `diagram_chunk` (graph -> diagram chunk write + façade attach),
 //! - `verify_text` (Drawing IR verification),
 //! - `build_layout_module` (LayoutIR materialization),
 //! - `verify_layout` (LayoutIR verification),
@@ -22,7 +22,7 @@ use std::cell::Cell;
 /// IR-only phases recorded on the default SVG path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
-    /// cgraph semantic graph -> Drawing IR module.
+    /// cgraph semantic graph -> diagram chunk write.
     GraphToModule,
     /// Drawing IR verification.
     VerifyText,
@@ -39,7 +39,7 @@ pub const PHASE_COUNT: usize = 5;
 
 /// Stable phase names, index-aligned with [`Phase`].
 pub const PHASE_NAMES: [&str; PHASE_COUNT] = [
-    "graph_to_module",
+    "diagram_chunk",
     "verify_text",
     "build_layout_module",
     "verify_layout",

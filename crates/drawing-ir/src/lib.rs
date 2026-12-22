@@ -23,6 +23,7 @@ pub mod continuity;
 pub mod delta;
 pub mod delta_chunk;
 pub mod dense;
+pub mod diagram_chunk;
 pub mod diff;
 pub mod emit;
 pub mod features;
@@ -33,6 +34,7 @@ pub mod layout_bridge;
 pub mod layout_chunk;
 pub mod layout_engine;
 pub mod layout_problem;
+pub mod layout_state;
 pub mod model;
 pub mod op_storage;
 pub mod pages;
@@ -59,6 +61,10 @@ pub use continuity::{ContinuityOutput, ContinuityRequest, layout_with_continuity
 pub use delta::{ElementDelta, ElementGeometry, ElementKind, LayoutDelta};
 pub use delta_chunk::LayoutDeltaChunk;
 pub use dense::{DenseBytes, DenseF64, DenseI64, DenseU32};
+pub use diagram_chunk::{
+    AttrRow, AttrValue, DiagramChunk, DiagramChunkBuilder, DiagramChunkError, DiagramEdge,
+    DiagramEvent, DiagramGraph, DiagramHeader, DiagramNode, GraphRecord,
+};
 pub use diff::{
     ChunkDiff, OpLocation, PathStep, StructuralChange, StructuralDiff, chunk_content_hash,
 };
@@ -80,6 +86,10 @@ pub use layout_engine::{
     Capabilities, EngineOptions, Feature, IncrementalPolicy, LayoutEngine, LayoutError,
     LayoutPipelineOutput, PostPass, PostPassChain, check_capabilities, layout_diagram_module,
     required_features, run_layout_pipeline, validate_input,
+};
+pub use layout_state::{
+    LayoutStateChunk, LayoutStateData, StateAnchor, StateBezier, StateBox, StateChannel,
+    StateCluster, StateNodeGeom, StatePoint, StatePolygon, StateSpline,
 };
 pub use model::{Attr, Module, Operation, Region, Span, Type, ValueId};
 pub use op_storage::{

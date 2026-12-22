@@ -82,6 +82,71 @@ pub const FRONTEND_ALIASES: &[&str] = &["graphviz", "gv"];
 /// DOT frontend IR dialect family.
 pub const FRONTEND_DIALECT: &str = "diagram";
 
+/// Parse DOT into the chunk-backed cgraph `Graph` (T-014).
+pub fn parse_dot_graph(source: &str) -> Result<Graph, FrontendError> {
+    let generated = crate::dot_syntax::parse_dot_syntax(source);
+    let mut warnings = Vec::new();
+    match parse_dot_with_warnings(source, &mut warnings) {
+        Ok(Some(graph)) => Ok(graph),
+        Ok(None) => Err(FrontendError::at(
+            FRONTEND_ID,
+            "no graph found in DOT input",
+            Span {
+                file: None,
+                line: 1,
+                column: 1,
+            },
+        )),
+        Err(err) => {
+            if let Err(syntax) = generated {
+                return Err(FrontendError::at(
+                    FRONTEND_ID,
+                    syntax.message,
+                    Span {
+                        file: None,
+                        line: syntax.line.max(1),
+                        column: syntax.column.max(1),
+                    },
+                ));
+            }
+            let message = if err.msg.is_empty() {
+                "DOT syntax error".to_string()
+            } else {
+                err.msg
+            };
+            Err(FrontendError::at(
+                FRONTEND_ID,
+                message,
+                Span {
+                    file: None,
+                    line: err.line.min(u32::MAX as usize) as u32,
+                    column: err.col.min(u32::MAX as usize) as u32,
+                },
+            ))
+        }
+    }
+}
+
+/// Parse DOT into the chunk-backed cgraph `Graph` and its verified Drawing IR
+/// projection in one pass.  Pipeline callers keep the graph instead of
+/// reconstructing it from the module (T-015).
+pub fn parse_dot_graph_and_module(source: &str) -> Result<(Graph, Module), FrontendError> {
+    let graph = parse_dot_graph(source)?;
+    let module = graph_to_module(&graph);
+    verify_module(&module).map_err(|errors| {
+        let details = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        FrontendError::new(
+            FRONTEND_ID,
+            format!("dot frontend produced invalid Drawing IR: {details}"),
+        )
+    })?;
+    Ok((graph, module))
+}
+
 /// The DOT text2ir frontend.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DotFrontend;
@@ -100,66 +165,7 @@ impl TextFrontend for DotFrontend {
     }
 
     fn parse(&self, source: &str, _options: &FrontendOptions) -> Result<Module, FrontendError> {
-        // Generated grammar pre-scan (committed dot_syntax_gen tables + generic
-        // PEG interpreter): validate tokens/spans before the cgraph parser.
-        // cgraph remains the byte-parity and semantic authority: a pre-scan
-        // rejection only supplies the diagnostic span when cgraph rejects too.
-        let generated = crate::dot_syntax::parse_dot_syntax(source);
-        let mut warnings = Vec::new();
-        let graph = match parse_dot_with_warnings(source, &mut warnings) {
-            Ok(Some(graph)) => graph,
-            Ok(None) => {
-                return Err(FrontendError::at(
-                    FRONTEND_ID,
-                    "no graph found in DOT input",
-                    Span {
-                        file: None,
-                        line: 1,
-                        column: 1,
-                    },
-                ));
-            }
-            Err(err) => {
-                if let Err(syntax) = generated {
-                    return Err(FrontendError::at(
-                        FRONTEND_ID,
-                        syntax.message,
-                        Span {
-                            file: None,
-                            line: syntax.line.max(1),
-                            column: syntax.column.max(1),
-                        },
-                    ));
-                }
-                let message = if err.msg.is_empty() {
-                    "DOT syntax error".to_string()
-                } else {
-                    err.msg
-                };
-                return Err(FrontendError::at(
-                    FRONTEND_ID,
-                    message,
-                    Span {
-                        file: None,
-                        line: err.line.min(u32::MAX as usize) as u32,
-                        column: err.col.min(u32::MAX as usize) as u32,
-                    },
-                ));
-            }
-        };
-        let module = graph_to_module(&graph);
-        verify_module(&module).map_err(|errors| {
-            let details = errors
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; ");
-            FrontendError::new(
-                FRONTEND_ID,
-                format!("dot frontend produced invalid Drawing IR: {details}"),
-            )
-        })?;
-        Ok(module)
+        parse_dot_graph_and_module(source).map(|(_, module)| module)
     }
 }
 

@@ -72,13 +72,13 @@
 
 - [~] **A-00** 所有路径继续经 IR；建立 CPU 时间门禁，并在 IR 内核落地前先去掉无谓的重复工作 — 规模 S
   - 问题：P1；回归对所有现有门禁不可见。D-01 已决策为 A，所以修法是把 IR 做快，不是绕开。
-  - 验收：新增门禁在人为注入 50% 劣化时失败；默认 SVG 路径每个不可变 module 每次渲染只 verify 一次，不构建不被消费的产物；以 T-001 基准度量端到端下降：T-001/T-002/T-122 已交付，cpu-perf 15433.789 → 10251.102 ms（-33.6%）；T-003（zero-conversion 切片）待做，届时 A-00 收口。
+  - 验收：新增门禁在人为注入 50% 劣化时失败；默认 SVG 路径每个不可变 module 每次渲染只 verify 一次，不构建不被消费的产物；以 T-001 基准度量端到端下降：T-001/T-002/T-122 已交付，cpu-perf 15433.789 → 10251.102 ms（-33.6%）；T-003 已移除默认 SVG 的整图投影/重建并达到 SC-A1 目标（ir-overhead 实测 TOTAL IR 2.0%、分配 1.012x），但解析器直写 chunk 与默认路径消费 layout chunk 仍未完成，A-00 待其收口。
 
 ## A-01 arena 原生的 IR 存储
 
 - [~] **A-01** IR 本身就是 chunk：IR 由不可变 chunk 组成，每个 chunk 是按线格式存放的同类记录，内存来自 pool/arena；读取零拷贝、纯安全（借用字节、按元素解码，不用 `unsafe`、不涉及所有权）；op 种类、属性键、字符串值驻留为整数 id；引擎在 typed 工作列上计算，阶段边界从 chunk 读入、向 chunk 写出；`Graph`/`Layout` 退化为 chunk 的读取 façade（运行期写入走覆盖层） — 规模 XL
   - 问题：P3、P1、P15、P16。
-  - 验收：进程内不存在 Graph↔IR 的整图转换，也不存在阶段间的逐元素重建——整表数据通过只剩三次：解析写入 chunk、chunk 读入工作列、工作列写出 chunk；默认 `dot -Tsvg` 的 IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；二进制写出 = chunk 直出（wideflat-m 三个 module ≤ 20 ms），解码 = 包装 + 建索引（≤ 10 ms），corpus 全量可往返，体积 ≤ 现有 bitcode 的 1/3；`drawing_ir` 读取路径 `#![forbid(unsafe_code)]`；进展：T-010 chunk 内核、T-011 StorageModule 适配器、T-012 结构哈希、T-016 容器/零拷贝视图、T-017 只追加修订（整修订粒度）已交付并有测试；T-013/T-014 facade 迁移、T-003 收口、T-015 拷贝审计仍待做。
+  - 验收：进程内不存在 Graph↔IR 的整图转换，也不存在阶段间的逐元素重建——整表数据通过只剩三次：解析写入 chunk、chunk 读入工作列、工作列写出 chunk；默认 `dot -Tsvg` 的 IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；二进制写出 = chunk 直出（wideflat-m 三个 module ≤ 20 ms），解码 = 包装 + 建索引（≤ 10 ms），corpus 全量可往返，体积 ≤ 现有 bitcode 的 1/3；`drawing_ir` 读取路径 `#![forbid(unsafe_code)]`；进展：T-010 chunk 内核、T-011 StorageModule 适配器、T-012 结构哈希、T-016 容器/零拷贝视图、T-017 只追加修订（整修订粒度）已交付并有测试；T-013/T-014 facade 迁移已落地 `drawing_ir::diagram_chunk`（11 列 chunk）与 `drawing_ir::layout_state`（39 列 chunk）及 chunk-backed `AttrList` overlay，T-015 拷贝审计清单落在 `docs/ARCHITECTURE-IR.md` §2.6；仍待解析器直写 chunk、Graph 拓扑借用与 plain 逐元素借用，T-003 收口。
   - 依赖：A-00。
 
 ## A-02 ODS 代码生成
@@ -90,10 +90,10 @@
 
 ## A-03 权威数据上移
 
-- [ ] **A-03** 清除 opaque payload 与引擎私有 blob：`graphviz_layout_state` / `graphviz_attrs_state` / `body.attributes` / `dot_*` / 约 93 个方言私有 key 全部成为一等 typed 字段或该方言自己声明的 op；typed 字段是派生 accessor 而非重复副本 — 规模 L
+- [~] **A-03** 清除 opaque payload 与引擎私有 blob：`graphviz_layout_state` / `graphviz_attrs_state` / `body.attributes` / `dot_*` / 约 93 个方言私有 key 全部成为一等 typed 字段或该方言自己声明的 op；typed 字段是派生 accessor 而非重复副本 — 规模 L
   - 问题：P2、P9。
   - 验收：`layout.*` op 的 metadata 不再承载引擎私有状态（verifier 规则强制）；`.td` 中每个被下游读取的 key 都有声明；`semantics.rs` 与各 lowering 不再出现方言私有字符串字面量；Graphviz 字节基线不变。
-  - 依赖：A-01、A-02。其中 T-030/T-031（删除 blob 与属性状态编码）提前并入纵向切片 T-003。
+  - 依赖：A-01、A-02。其中 T-030/T-031 已完成（删除 `GraphState`/blob 与属性状态编解码，改用 layout/diagram chunk 存储）；T-032/T-033/T-034 已完成于 TODO，剩余 DOT `body.attributes` 等字段收敛待后续。
 
 ## A-04 方言整理
 
@@ -148,7 +148,7 @@
 
 - [ ] **A-11** 所有渲染后端与 CLI 工具经 IR storage（随 A-01 的 façade 迁移自然成立）；rich 清理重复解析；DrawIR 渲染器与 rich 共用发射层，parity profile 下两后端字节一致 — 规模 L
   - 问题：P7（`rich::NodeRt/EdgeRt` 是第五套表示）、P16、P1。
-  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B；T-110 已缩小 NodeRt/EdgeRt 并去掉重复解析（完整借用仍被 T-003/T-014 façade 阻塞，4 项 ignore 断言）；T-111 共享发射原语与 T-112 直接写缓冲已落地（字节基线不变）。
+  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B，解析后 Graph 为 chunk-backed 属性 façade，非 SVG/CLI 断言全部启用；wasm 默认 `render_text` 走零整图转换路径（release 优化体积 2,222,667 B ≤ 2.3 MB）；T-110 已缩小 NodeRt/EdgeRt（960/1160 B）并去掉重复解析；T-111 共享发射原语与 T-112 直接写缓冲已落地（字节基线不变）。唯一剩余显式 ignore 为 plain `NodeGeom/EdgeGeom`（480/544 B）逐元素工作副本借用，待 T-110/T-014 后续。
   - 依赖：A-03。
 
 ## A-12 门禁与预算

@@ -25,10 +25,11 @@
 //! full Bezier control points, label anchors and cluster boxes.  The rich SVG
 //! backend also consumes cgraph layout channels (record rects, polygons,
 //! anchors, opacity/visibility channels) that have no first-class layout op;
-//! those additive fields live in the out-of-IR `GraphState` sidecar (T-030/
-//! T-031), not in IR metadata blobs.  Reconstructing the graph from Text IR
-//! + LayoutIR + GraphState therefore restores 'Graph::layout' exactly and
-//! yields byte-identical SVG to parse_dot + gvc::layout + render_svg.
+//! those fields are stored as fixed columns in the layout-state chunk (T-030)
+//! and post-layout attribute tables live in the diagram chunk (T-031), not in
+//! IR metadata blobs.  Reconstructing the graph from the diagram and layout
+//! chunks therefore restores 'Graph::layout' exactly and yields byte-identical
+//! SVG to parse_dot + gvc::layout + render_svg.
 //!
 //! ## Render backends
 //!
@@ -54,21 +55,26 @@
     reason = "structured DOT IR frontend/pipeline errors carry rich spans and context; the cold error path is not hot"
 )]
 
-use crate::cgraph::model::{AttrDef, AttrList, Bezier, Boxf, Graph, Layout, NodeGeom, Pt, Spline};
+use crate::cgraph::model::{Bezier, Boxf, Graph, NodeGeom, Pt, Spline};
+use crate::diagram_storage::{graph_from_diagram_chunk, graph_to_diagram_chunk};
 use crate::gvc::{self, Engine};
-use crate::ir_frontend::{graph_to_module, module_to_graph, register_dot_frontend};
+use crate::ir_frontend::{graph_to_module, parse_dot_graph_and_module};
+use crate::layout_storage::{layout_from_state, layout_to_state};
 use crate::render::svg::render_svg_raw;
+use drawing_ir::diagram_chunk::{DiagramChunk, DiagramChunkError};
+use drawing_ir::layout_state::LayoutStateChunk;
 use drawing_ir::pipeline::{
     ArtifactMetadata, LayoutOptions, PipelineError, PipelineStage, StageCallback, StageHashes,
     dot_default_schedule, trace_schedule, validate_layout_options,
 };
 use drawing_ir::schema_gen;
 use drawing_ir::{
-    Attr, ChangeLog, FrontendError, FrontendOptions, FrontendRegistry, LayoutBridgeError,
-    LayoutResult, Module, Operation, Schedule, Type, ValueId, semantic_hash, verify_module,
+    Attr, ChangeLog, FrontendError, LayoutBridgeError, LayoutResult, Module, Operation, Schedule,
+    Type, ValueId, semantic_hash, verify_module,
 };
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 /// Time one IR-only phase when the `ir-stats` feature is enabled; expand to
 /// the expression unchanged otherwise (zero default-path overhead).
@@ -316,19 +322,10 @@ pub struct DotPipelineArtifacts {
     pub layout: LayoutResult,
     /// Stage artifact metadata reported by the pipeline driver.
     pub stages: Vec<ArtifactMetadata>,
-    /// Out-of-IR state for exact Graph reconstruction (layout columns +
-    /// post-layout attribute tables).
-    pub graph_state: GraphState,
-}
-
-/// Sidecar state needed to reconstruct a cgraph Graph from verified IR
-/// artifacts.  It lives outside IR (T-030/T-031): layout working columns are
-/// published as a layout chunk, and post-layout attribute tables are carried
-/// here rather than encoded into `layout.page` metadata blobs.
-#[derive(Clone, Debug, PartialEq)]
-pub struct GraphState {
-    pub layout: Layout,
-    pub attrs: Attr,
+    /// Chunk-backed diagram storage (post-layout attribute tables, T-031).
+    pub diagram_chunk: DiagramChunk,
+    /// Fixed-column layout working-state chunk (T-030).
+    pub layout_state: LayoutStateChunk,
 }
 
 /// SVG output plus every intermediate artifact from the IR pipeline.
@@ -497,11 +494,7 @@ pub fn render_from_artifacts_with_backend(
             // The artifacts come from the verified pipeline (`run_dot_pipeline*`
             // / `project_layered_graph_through_ir`); do not re-verify an
             // immutable module on the hot render path (T-002).
-            let graph = reconstruct_graph_verified(
-                &artifacts.text_module,
-                &artifacts.layout_module,
-                &artifacts.graph_state,
-            )?;
+            let graph = reconstruct_graph(&artifacts.diagram_chunk, &artifacts.layout_state)?;
             let mut bytes = Vec::new();
             render_svg_raw(&graph, &mut bytes, inline_svg)?;
             String::from_utf8(bytes).map_err(|err| IrPipelineError::Render {
@@ -554,17 +547,17 @@ pub struct GraphIrProjection {
     pub trace: ChangeLog,
     /// Stage artifact metadata reported by the pipeline driver.
     pub stages: Vec<ArtifactMetadata>,
-    /// Out-of-IR state for exact Graph reconstruction.
-    pub graph_state: GraphState,
+    /// Chunk-backed diagram storage (post-layout attribute tables, T-031).
+    pub diagram_chunk: DiagramChunk,
+    /// Fixed-column layout working-state chunk (T-030).
+    pub layout_state: LayoutStateChunk,
 }
 
 impl GraphIrProjection {
     /// Reconstruct the cgraph Graph from the verified Text IR + LayoutIR
     /// artifacts (lossless layout and post-layout attribute state).
     pub fn reconstruct_graph(&self) -> Result<Graph, IrPipelineError> {
-        // `project_layered_graph_through_ir` verified both modules before
-        // returning this projection; skip the duplicate verification.
-        reconstruct_graph_verified(&self.text_module, &self.layout_module, &self.graph_state)
+        reconstruct_graph(&self.diagram_chunk, &self.layout_state)
     }
 }
 
@@ -609,10 +602,11 @@ pub fn project_layered_graph_through_ir(
     let text_module = graph_to_module(graph);
     verify_stage(&text_module)?;
 
-    // Stage 2: post-layout geometry/state -> verified LayoutIR.
-    let (layout_module, graph_state) =
+    // Stage 2: post-layout geometry/state -> verified LayoutIR + layout state chunk.
+    let (layout_module, layout_state) =
         build_layout_module(graph, &text_module, &options.layout_options, &algorithm)?;
     verify_stage(&layout_module)?;
+    let diagram_chunk = graph_to_diagram_chunk(graph).map_err(diagram_error)?;
 
     // Stage 3: verified DrawIR/SceneIR materialization.
     let draw_module = build_draw_module(graph, &text_module)?;
@@ -630,7 +624,8 @@ pub fn project_layered_graph_through_ir(
         schedule,
         trace,
         stages,
-        graph_state,
+        diagram_chunk,
+        layout_state,
     })
 }
 
@@ -661,30 +656,26 @@ pub fn render_svg_through_ir(
     render_svg_raw(graph, w, inline_svg).map_err(IrPipelineError::from)
 }
 
-/// Reconstruct the cgraph Graph from a DOT Drawing IR module and a LayoutIR
-/// module (restores the lossless layout state stored on layout.page).
+/// Reconstruct the cgraph Graph from the chunk-backed diagram and layout
+/// state artifacts.  Both chunks are validated at their boundary constructors;
+/// decoding fails closed on malformed rows.
 pub fn reconstruct_graph(
-    text_module: &Module,
-    layout_module: &Module,
-    state: &GraphState,
+    diagram_chunk: &DiagramChunk,
+    layout_state: &LayoutStateChunk,
 ) -> Result<Graph, IrPipelineError> {
-    verify_stage(text_module)?;
-    verify_stage(layout_module)?;
-    reconstruct_graph_verified(text_module, layout_module, state)
+    let chunk = Arc::new(diagram_chunk.clone());
+    let mut graph = graph_from_diagram_chunk(&chunk).map_err(diagram_error)?;
+    let state = layout_state
+        .decode()
+        .map_err(|err| invalid_ir(format!("layout state chunk: {err}")))?;
+    graph.layout = layout_from_state(&state).map_err(invalid_ir)?;
+    Ok(graph)
 }
 
-/// Reconstruct a Graph from modules that the caller already verified (or that
-/// were produced and verified by this module).  Kept private so the trust
-/// boundary (`reconstruct_graph`) remains fail-closed for external callers.
-fn reconstruct_graph_verified(
-    text_module: &Module,
-    _layout_module: &Module,
-    state: &GraphState,
-) -> Result<Graph, IrPipelineError> {
-    let mut graph = module_to_graph(text_module).map_err(IrPipelineError::Frontend)?;
-    graph.layout = state.layout.clone();
-    apply_attrs_state(&mut graph, &state.attrs)?;
-    Ok(graph)
+fn diagram_error(err: DiagramChunkError) -> IrPipelineError {
+    IrPipelineError::InvalidIr {
+        message: format!("diagram chunk: {err}"),
+    }
 }
 
 fn verify_stage(module: &Module) -> Result<(), IrPipelineError> {
@@ -702,36 +693,27 @@ fn run_pipeline_impl(
     validate_layout_options(&resolved.algorithm, &options.layout_options)
         .map_err(IrPipelineError::Pipeline)?;
 
-    // Stage 1: Text -> verified Drawing IR via the registered DOT frontend.
-    let mut registry = FrontendRegistry::new();
-    register_dot_frontend(&mut registry).map_err(IrPipelineError::Frontend)?;
-    let frontend_options = FrontendOptions {
-        deterministic: true,
-        strict: true,
-    };
-    // `FrontendRegistry::parse` already runs `verify_module` fail-closed on
-    // the returned module; a second verify here is redundant (T-002).
-    let text_module = registry
-        .parse(DOT_FRONTEND, source, &frontend_options)
-        .map_err(IrPipelineError::Frontend)?;
+    // Stage 1: parse directly into the chunk-backed cgraph Graph plus the
+    // verified Drawing IR module (no module_to_graph round-trip, T-015).
+    let (mut graph, text_module) =
+        parse_dot_graph_and_module(source).map_err(IrPipelineError::Frontend)?;
 
-    // Stage 2: lower to cgraph Graph and run the authoritative layout
-    // registry/profile.
-    let mut graph = module_to_graph(&text_module).map_err(IrPipelineError::Frontend)?;
+    // Stage 2: run the authoritative layout registry/profile on that graph.
     if options.subgraph_layouts {
         gvc::layout_with_options(&mut graph, resolved.engine, true)?;
     } else {
         gvc::layout(&mut graph, resolved.engine)?;
     }
 
-    // Stage 3: LayoutIR.
-    let (layout_module, graph_state) = build_layout_module(
+    // Stage 3: LayoutIR + layout state chunk.
+    let (layout_module, layout_state) = build_layout_module(
         &graph,
         &text_module,
         &options.layout_options,
         &resolved.algorithm,
     )?;
     verify_stage(&layout_module)?;
+    let diagram_chunk = graph_to_diagram_chunk(&graph).map_err(diagram_error)?;
     let layout = LayoutResult::from_layout_module(&layout_module)?;
 
     // Stage 4: DrawIR/SceneIR materialization.
@@ -764,7 +746,8 @@ fn run_pipeline_impl(
         trace,
         layout,
         stages,
-        graph_state,
+        diagram_chunk,
+        layout_state,
     })
 }
 
@@ -1034,7 +1017,7 @@ fn build_layout_module(
     text_module: &Module,
     layout_options: &LayoutOptions,
     algorithm: &str,
-) -> Result<(Module, GraphState), IrPipelineError> {
+) -> Result<(Module, LayoutStateChunk), IrPipelineError> {
     let mut next_ssa: ValueId = 2;
     let mut alloc = || {
         let id = next_ssa;
@@ -1044,7 +1027,8 @@ fn build_layout_module(
     let mut children: Vec<Operation> = Vec::new();
 
     // layout.page carries canvas/bbox and engine metadata; the lossless
-    // layout/attribute state is a sidecar (GraphState), not an IR blob.
+    // The full layout state is published as typed columns (T-030), and
+    // post-layout attributes live in the diagram chunk (T-031).
     let mut page_meta = BTreeMap::new();
     page_meta.insert(META_ENGINE.to_string(), Attr::str(algorithm));
     page_meta.insert(META_ENGINE_VERSION.to_string(), Attr::str(crate::VERSION));
@@ -1257,10 +1241,8 @@ fn build_layout_module(
         .with_result(0, Type::new(schema_gen::OpKind::LayoutGraph.name()));
     let module = Module::new(vec![graph_op]);
     verify_stage(&module)?;
-    let state = GraphState {
-        layout: graph.layout.clone(),
-        attrs: encode_attrs_state(graph),
-    };
+    let state = LayoutStateChunk::encode(&layout_to_state(&graph.layout))
+        .map_err(|err| invalid_ir(format!("layout state chunk encode failed: {err}")))?;
     Ok((module, state))
 }
 
@@ -1678,203 +1660,4 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
     let module = Module::new(vec![scene_op]);
     verify_stage(&module)?;
     Ok(module)
-}
-
-// ---------------------------------------------------------------------------
-// Lossless layout state encoding (open metadata payload)
-// ---------------------------------------------------------------------------
-
-// -- decoding ---------------------------------------------------------------
-
-fn dec_dict<'a>(
-    value: &'a Attr,
-    what: &str,
-) -> Result<&'a BTreeMap<String, Attr>, IrPipelineError> {
-    match value {
-        Attr::Dict(map) => Ok(map),
-        other => Err(invalid_ir(format!("{what}: expected dict, got {other:?}"))),
-    }
-}
-
-fn dec_array<'a>(value: &'a Attr, what: &str) -> Result<&'a [Attr], IrPipelineError> {
-    match value {
-        Attr::Array(items) => Ok(items),
-        other => Err(invalid_ir(format!("{what}: expected array, got {other:?}"))),
-    }
-}
-
-fn dec_usize(value: &Attr, what: &str) -> Result<usize, IrPipelineError> {
-    match value {
-        Attr::Int(v) if *v >= 0 => Ok(*v as usize),
-        other => Err(invalid_ir(format!(
-            "{what}: expected non-negative int, got {other:?}"
-        ))),
-    }
-}
-
-fn dec_bool(value: &Attr, what: &str) -> Result<bool, IrPipelineError> {
-    match value {
-        Attr::Bool(v) => Ok(*v),
-        other => Err(invalid_ir(format!("{what}: expected bool, got {other:?}"))),
-    }
-}
-
-fn field<'a>(
-    map: &'a BTreeMap<String, Attr>,
-    key: &str,
-    what: &str,
-) -> Result<&'a Attr, IrPipelineError> {
-    map.get(key)
-        .ok_or_else(|| invalid_ir(format!("{what}: missing key '{key}'")))
-}
-
-fn dec_vec<T>(
-    value: &Attr,
-    what: &str,
-    f: impl Fn(&Attr, &str) -> Result<T, IrPipelineError>,
-) -> Result<Vec<T>, IrPipelineError> {
-    dec_array(value, what)?
-        .iter()
-        .enumerate()
-        .map(|(i, item)| f(item, &format!("{what}[{i}]")))
-        .collect()
-}
-
-// ---------------------------------------------------------------------------
-// Post-layout attribute state (layout engines may mutate cgraph attrs)
-// ---------------------------------------------------------------------------
-
-fn encode_attrlist(list: &AttrList) -> Attr {
-    Attr::Array(
-        list.iter()
-            .map(|def| {
-                Attr::dict([
-                    ("name", Attr::str(def.name.clone())),
-                    ("value", Attr::str(def.defval.clone())),
-                    ("print", Attr::bool(def.print)),
-                    ("html", Attr::bool(def.html)),
-                ])
-            })
-            .collect(),
-    )
-}
-
-fn decode_attrlist(value: &Attr, what: &str) -> Result<AttrList, IrPipelineError> {
-    let items = dec_array(value, what)?;
-    let mut defs = Vec::with_capacity(items.len());
-    for (i, item) in items.iter().enumerate() {
-        let w = format!("{what}[{i}]");
-        let map = dec_dict(item, &w)?;
-        let name = match field(map, "name", &w)? {
-            Attr::Str(s) => s.clone(),
-            other => return Err(invalid_ir(format!("{w}.name: expected str, got {other:?}"))),
-        };
-        let defval = match field(map, "value", &w)? {
-            Attr::Str(s) => s.clone(),
-            other => {
-                return Err(invalid_ir(format!(
-                    "{w}.value: expected str, got {other:?}"
-                )));
-            }
-        };
-        let print = dec_bool(field(map, "print", &w)?, &format!("{w}.print"))?;
-        let html = dec_bool(field(map, "html", &w)?, &format!("{w}.html"))?;
-        defs.push(AttrDef {
-            name,
-            defval,
-            print,
-            html,
-        });
-    }
-    Ok(AttrList::from_defs(defs))
-}
-
-fn encode_attrs_state(graph: &Graph) -> Attr {
-    fn walk(g: &Graph, path: &mut Vec<usize>, out: &mut Vec<Attr>) {
-        let mut map = BTreeMap::new();
-        map.insert(
-            "path".to_string(),
-            Attr::Array(path.iter().map(|p| Attr::int(*p as i64)).collect()),
-        );
-        map.insert("graph".to_string(), encode_attrlist(&g.attrs.graph));
-        map.insert("node".to_string(), encode_attrlist(&g.attrs.node));
-        map.insert("edge".to_string(), encode_attrlist(&g.attrs.edge));
-        map.insert("own".to_string(), encode_attrlist(&g.attrs.own));
-        map.insert(
-            "edges".to_string(),
-            Attr::Array(g.edges.iter().map(|e| encode_attrlist(&e.attrs)).collect()),
-        );
-        out.push(Attr::Dict(map));
-        for (i, sub) in g.subgraphs.iter().enumerate() {
-            path.push(i);
-            walk(sub, path, out);
-            path.pop();
-        }
-    }
-    let mut graphs = Vec::new();
-    walk(graph, &mut Vec::new(), &mut graphs);
-    let nodes = graph
-        .iter_nodes()
-        .map(|(_, node)| encode_attrlist(&node.attrs))
-        .collect();
-    Attr::dict([
-        ("graphs", Attr::Array(graphs)),
-        ("nodes", Attr::Array(nodes)),
-    ])
-}
-
-fn apply_attrs_state(graph: &mut Graph, value: &Attr) -> Result<(), IrPipelineError> {
-    let map = dec_dict(value, "attrs_state")?;
-    let graphs = dec_array(field(map, "graphs", "attrs_state")?, "attrs_state.graphs")?;
-    for (gi, item) in graphs.iter().enumerate() {
-        let what = format!("attrs_state.graphs[{gi}]");
-        let gm = dec_dict(item, &what)?;
-        let path = dec_vec(
-            field(gm, "path", &what)?,
-            &format!("{what}.path"),
-            dec_usize,
-        )?;
-        {
-            let mut probe = &*graph;
-            for (depth, p) in path.iter().enumerate() {
-                probe = probe.subgraphs.get(*p).ok_or_else(|| {
-                    invalid_ir(format!("{what}.path[{depth}] = {p} is out of range"))
-                })?;
-            }
-        }
-        let target = if path.is_empty() {
-            &mut *graph
-        } else {
-            graph.subgraph_mut(&path)
-        };
-        target.attrs.graph = decode_attrlist(field(gm, "graph", &what)?, &format!("{what}.graph"))?;
-        target.attrs.node = decode_attrlist(field(gm, "node", &what)?, &format!("{what}.node"))?;
-        target.attrs.edge = decode_attrlist(field(gm, "edge", &what)?, &format!("{what}.edge"))?;
-        target.attrs.own = decode_attrlist(field(gm, "own", &what)?, &format!("{what}.own"))?;
-        let edge_attrs = dec_array(field(gm, "edges", &what)?, &format!("{what}.edges"))?;
-        if edge_attrs.len() != target.edges.len() {
-            return Err(invalid_ir(format!(
-                "{what}.edges: expected {} edges, got {}",
-                target.edges.len(),
-                edge_attrs.len()
-            )));
-        }
-        for (ei, attr) in edge_attrs.iter().enumerate() {
-            target.edges[ei].attrs = decode_attrlist(attr, &format!("{what}.edges[{ei}]"))?;
-        }
-    }
-    let nodes = dec_array(field(map, "nodes", "attrs_state")?, "attrs_state.nodes")?;
-    let node_ids: Vec<usize> = graph.iter_nodes().map(|(id, _)| id).collect();
-    if nodes.len() != node_ids.len() {
-        return Err(invalid_ir(format!(
-            "attrs_state.nodes: expected {} nodes, got {}",
-            node_ids.len(),
-            nodes.len()
-        )));
-    }
-    for (index, item) in nodes.iter().enumerate() {
-        let attrs = decode_attrlist(item, &format!("attrs_state.nodes[{index}]"))?;
-        graph.node_mut(node_ids[index]).attrs = attrs;
-    }
-    Ok(())
 }

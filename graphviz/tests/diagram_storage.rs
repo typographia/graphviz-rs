@@ -1,20 +1,193 @@
-//! T-014 transitional check: a parsed graph projects into chunk storage and
-//! decodes back to the verified diagram module exactly.
+//! T-014/T-031: parser output is backed by the diagram chunk; the Graph reads
+//! attribute tables through the chunk façade and writes go to an overlay, and
+//! the chunk round-trips topology, attribute flags/order, events and headers.
 
 use graphviz::cgraph::parser::parse_dot;
-use graphviz::ir_frontend::{graph_to_module, graph_to_storage};
+use graphviz::cgraph::write::{Mode, agwrite_mode};
+use graphviz::diagram_storage::{
+    attach_diagram_chunk, graph_from_diagram_chunk, graph_to_diagram_chunk,
+};
+use std::sync::Arc;
+
+const SRC: &str = r#"digraph G {
+  graph [rankdir=LR, bgcolor="white"];
+  node [shape=box];
+  edge [color=blue];
+  subgraph cluster_c {
+    label="C";
+    a [label="A", URL="a.html", tooltip="tip"];
+    b [label=<<b>html</b>>];
+    a -> b [label="ab", headlabel="h", taillabel="t"];
+  }
+  c -> a [style=dashed];
+}"#;
+
+fn canonical(graph: &graphviz::cgraph::model::Graph) -> String {
+    let mut out = Vec::new();
+    agwrite_mode(graph, &mut out, Mode::Canon).expect("write canon");
+    String::from_utf8(out).expect("utf8")
+}
 
 #[test]
-fn parsed_graph_projects_to_chunk_storage() {
-    let graph =
-        parse_dot("digraph G { a -> b [label=\"x\"]; subgraph cluster_c { c; } }").expect("parse");
-    let direct = graph_to_module(&graph);
-    let storage = graph_to_storage(&graph).expect("storage");
-    let decoded = storage.to_model().expect("decode");
-    assert_eq!(decoded, direct);
+fn parsed_graph_reads_chunk_and_preserves_canonical_bytes() {
+    let graph = parse_dot(SRC).expect("parse");
+    assert!(graph.has_diagram_chunk());
     assert_eq!(
-        drawing_ir::print_generic(&decoded),
-        drawing_ir::print_generic(&direct)
+        graph.node_attr(0, "label"),
+        Some("A"),
+        "base attribute reads come from the chunk table"
     );
-    assert!(storage.dir.total_bytes() > 0);
+    assert_eq!(
+        graph.attr(&[], graphviz::cgraph::model::AttrCat::Graph, "bgcolor"),
+        Some("white")
+    );
+    let roundtrip =
+        graph_from_diagram_chunk(&Arc::new(graph_to_diagram_chunk(&graph).expect("encode")))
+            .expect("decode");
+    assert!(roundtrip.has_diagram_chunk());
+    assert_eq!(canonical(&graph), canonical(&roundtrip));
+    assert_eq!(
+        graph.nodes.iter().map(|(k, v)| (k, *v)).collect::<Vec<_>>(),
+        roundtrip
+            .nodes
+            .iter()
+            .map(|(k, v)| (k, *v))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(graph.parse_events, roundtrip.parse_events);
+    assert_eq!(graph.cmd_graph_attrs, roundtrip.cmd_graph_attrs);
+}
+
+#[test]
+fn graph_read_facade_uses_overlay_and_republishes_it() {
+    let mut graph = parse_dot(SRC).expect("parse");
+    assert!(graph.has_diagram_chunk());
+    graph.set_node_attr(0, "label", "changed");
+    assert_eq!(graph.node_attr(0, "label"), Some("changed"));
+    graph.set_attr(
+        &[],
+        graphviz::cgraph::model::AttrCat::Graph,
+        "custom",
+        "new",
+    );
+    assert_eq!(
+        graph.attr(&[], graphviz::cgraph::model::AttrCat::Graph, "custom"),
+        Some("new")
+    );
+    assert_eq!(
+        graph.attr(&[], graphviz::cgraph::model::AttrCat::Graph, "bgcolor"),
+        Some("white")
+    );
+    let chunk = Arc::new(graph_to_diagram_chunk(&graph).expect("republish"));
+    let rebuilt = graph_from_diagram_chunk(&chunk).expect("decode");
+    assert_eq!(rebuilt.node_attr(0, "label"), Some("changed"));
+    assert_eq!(
+        rebuilt.attr(&[], graphviz::cgraph::model::AttrCat::Graph, "custom"),
+        Some("new")
+    );
+    assert_eq!(canonical(&graph), canonical(&rebuilt));
+    let mut target = parse_dot(SRC).expect("parse target");
+    attach_diagram_chunk(&mut target, chunk).expect("reattach");
+    assert!(target.has_diagram_chunk());
+}
+
+#[test]
+fn malformed_diagram_chunks_fail_closed() {
+    let graph = parse_dot(SRC).expect("parse");
+    let chunk = graph_to_diagram_chunk(&graph).expect("encode");
+    let bytes = drawing_ir::diagram_chunk::encode_diagram_chunk_bytes(&chunk);
+    assert!(drawing_ir::diagram_chunk::decode_diagram_chunk_bytes(&bytes).is_ok());
+    let mut truncated = bytes.clone();
+    truncated.truncate(bytes.len() - 1);
+    assert!(drawing_ir::diagram_chunk::decode_diagram_chunk_bytes(&truncated).is_err());
+    let mut bad_column = bytes;
+    bad_column[8 + 20] = 0xff;
+    assert!(drawing_ir::diagram_chunk::decode_diagram_chunk_bytes(&bad_column).is_err());
+}
+
+#[test]
+fn overlay_preserves_flags_and_attribute_order_across_republish() {
+    use graphviz::cgraph::model::AttrCat;
+    let mut graph = parse_dot(SRC).expect("parse");
+    assert!(graph.set_attr_html(&[], AttrCat::Graph, "bgcolor", "black", true));
+    graph.set_attr(&[], AttrCat::Graph, "custom", "new");
+    assert_eq!(graph.attrs.graph.get("bgcolor"), Some("black"));
+    assert!(graph.attrs.graph.is_html("bgcolor"));
+    assert_eq!(graph.attrs.graph.get("custom"), Some("new"));
+    assert!(
+        graph
+            .attrs
+            .graph
+            .def("custom")
+            .expect("custom overlay")
+            .print
+    );
+    let encoded: Vec<_> = graph
+        .attrs
+        .graph
+        .iter()
+        .map(|d| (d.name.clone(), d.defval.clone(), d.print, d.html))
+        .collect();
+    let chunk = Arc::new(graph_to_diagram_chunk(&graph).expect("republish"));
+    let rebuilt = graph_from_diagram_chunk(&chunk).expect("decode");
+    let decoded: Vec<_> = rebuilt
+        .attrs
+        .graph
+        .iter()
+        .map(|d| (d.name.clone(), d.defval.clone(), d.print, d.html))
+        .collect();
+    assert_eq!(decoded, encoded);
+    assert_eq!(canonical(&graph), canonical(&rebuilt));
+}
+
+#[test]
+fn attach_diagram_chunk_rejects_mismatched_graphs() {
+    let source = parse_dot(SRC).expect("parse");
+    let chunk = Arc::new(graph_to_diagram_chunk(&source).expect("encode"));
+    let mut target = parse_dot("digraph { x -> y; }").expect("parse target");
+    assert!(matches!(
+        attach_diagram_chunk(&mut target, chunk.clone()),
+        Err(drawing_ir::diagram_chunk::DiagramChunkError::CountMismatch { .. })
+    ));
+    let mut same_count = parse_dot("digraph { p; q; r; s; }").expect("parse same count");
+    assert!(matches!(
+        attach_diagram_chunk(&mut same_count, chunk),
+        Err(drawing_ir::diagram_chunk::DiagramChunkError::CountMismatch { .. })
+    ));
+}
+
+#[test]
+fn diagram_chunk_roundtrips_anonymous_subgraphs_events_and_headers() {
+    let fixtures = [
+        r#"digraph H {
+            rankdir=LR; bgcolor="white";
+            { rank=same; a; b; }
+            subgraph cluster_z { label="z"; c -> d [key="k1"]; }
+            a -> b [key="k1"]; a -> b [key="k2"];
+            "html name" [label=<<b>x</b>>];
+        }"#,
+        r#"strict graph G {
+            a -- b;
+            a -- b;
+            subgraph { node [shape=box]; b -- c; }
+            a [label="{<p1>one|<p2>two}"];
+        }"#,
+    ];
+    for source in fixtures {
+        let graph = parse_dot(source).expect("parse fixture");
+        assert!(graph.has_diagram_chunk(), "parser attaches chunk facade");
+        let chunk = Arc::new(graph_to_diagram_chunk(&graph).expect("encode"));
+        let decoded = graph_from_diagram_chunk(&chunk).expect("decode");
+        assert_eq!(canonical(&graph), canonical(&decoded));
+        assert_eq!(graph.parse_events, decoded.parse_events);
+        assert_eq!(graph.cmd_graph_attrs, decoded.cmd_graph_attrs);
+        assert_eq!(graph.seq, decoded.seq);
+        assert_eq!(graph.strict, decoded.strict);
+        assert_eq!(graph.kind, decoded.kind);
+        assert_eq!(graph.name, decoded.name);
+        assert_eq!(graph.name_html, decoded.name_html);
+        assert_eq!(graph.n_nodes(), decoded.n_nodes());
+        assert_eq!(graph.edges.len(), decoded.edges.len());
+        assert_eq!(graph.subgraphs.len(), decoded.subgraphs.len());
+    }
 }

@@ -499,6 +499,68 @@ pub fn render_text(
     render_text_with_registry(&registry, frontend, source, options)
 }
 
+/// Render `source` to SVG with the default options and no explicit artifact
+/// export.  The DOT rich-parity path runs the zero-conversion IR-storage
+/// pipeline (chunk-backed `Graph` parse, typed layout columns, layout chunk
+/// publication, rich SVG) instead of materializing unconsumed text/layout/draw
+/// modules; other registered frontends use the shared DrawIR renderer.
+pub fn render_text_default(frontend: &str, source: &str) -> Result<RenderedText, Text2IrError> {
+    let registry = default_registry();
+    let options = Text2IrOptions::default();
+    let prepared = prepare_input(&registry, frontend, source, &options)?;
+    let route = builtin_frontend(&prepared.canonical).map(|entry| entry.render);
+    if matches!(route, Some(BuiltinRender::RichParityDot)) {
+        let mut graph = crate::ir_frontend::parse_dot_graph(prepared.body)
+            .map_err(|err| map_frontend_error(err, &prepared.canonical, prepared.line_offset))?;
+        crate::gvc::layout(&mut graph, crate::gvc::Engine::Dot).map_err(|err| {
+            map_pipeline_error(
+                IrPipelineError::from(err),
+                &prepared.canonical,
+                prepared.line_offset,
+            )
+        })?;
+        let mut out = Vec::new();
+        crate::render::svg::render_svg(&graph, &mut out, false).map_err(|err| {
+            map_pipeline_error(
+                IrPipelineError::from(err),
+                &prepared.canonical,
+                prepared.line_offset,
+            )
+        })?;
+        let svg = String::from_utf8(out).map_err(|err| {
+            map_pipeline_error(
+                IrPipelineError::Render {
+                    message: format!("SVG output is not valid UTF-8: {err}"),
+                },
+                &prepared.canonical,
+                prepared.line_offset,
+            )
+        })?;
+        return Ok(RenderedText {
+            frontend: prepared.canonical,
+            svg,
+        });
+    }
+    let module = registry
+        .parse(
+            &prepared.canonical,
+            prepared.body,
+            &options.frontend_options,
+        )
+        .map_err(|err| map_frontend_error(err, &prepared.canonical, prepared.line_offset))?;
+    let svg = match crate::frontends::render_module_svg(&prepared.canonical, &module, false) {
+        Some(result) => result.map_err(|err| {
+            map_render_frontend_error(err, &prepared.canonical, prepared.line_offset)
+        })?,
+        None => render_drawir_module(&module, false)
+            .map_err(|err| map_pipeline_error(err, &prepared.canonical, prepared.line_offset))?,
+    };
+    Ok(RenderedText {
+        frontend: prepared.canonical,
+        svg,
+    })
+}
+
 /// Parse and render `source` to SVG using a caller-provided registry.
 ///
 /// The DOT frontend runs the full IR pipeline (rich parity output by default,

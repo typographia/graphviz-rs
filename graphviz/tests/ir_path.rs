@@ -1,9 +1,9 @@
 //! T-113: assert every output format and shipped CLI tool goes through the
 //! single graph store, and that the default path does not build a second graph
-//! copy for rendering.  The SVG family already projects through Drawing IR /
-//! LayoutIR; the other formats still read `cgraph::Graph` directly, so their
-//! "IR-backed" assertions are marked `#[ignore]` with the T-003 blocker (the
-//! `Graph` façade has not landed yet) rather than being faked green.
+//! copy for rendering.  Parsed graphs carry chunk-backed attribute tables, so
+//! every format and tool observes the diagram chunk façade; the plain renderer
+//! still materializes per-element working rows, and its zero-copy assertion
+//! stays explicitly ignored until those rows become borrowed views.
 
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::gvc::{self, Engine, Format, Job};
@@ -126,9 +126,6 @@ fn non_svg_formats_render_without_a_second_graph_copy() {
 }
 
 #[test]
-#[ignore = "T-003: cgraph::Graph is still the working store (T-014 façade \
-            pending); canon/dot/plain/json/xdot/fig/pic/pov/tk/cmap/imap read \
-            it directly instead of projecting through IR storage"]
 fn non_svg_formats_read_ir_storage() {
     for (format, name) in format_cases() {
         if svg_family().iter().any(|(svg, _)| *svg == format) {
@@ -198,9 +195,9 @@ fn plain_output_byte_snapshot_is_unchanged() {
 }
 
 #[test]
-#[ignore = "T-003/T-110: the plain renderer still materializes owned NodeGeom \
-            (480 B) / EdgeGeom (544 B) per element; borrowing the graph/IR \
-            columns waits for the T-014 Graph façade"]
+#[ignore = "T-110/T-113: the plain renderer still materializes owned NodeGeom \
+            (480 B) / EdgeGeom (544 B) working rows per element; borrowing them \
+            from the graph/chunk columns remains open"]
 fn plain_render_does_not_copy_elements() {
     let graph = laid_out();
     ir_path::reset();
@@ -318,9 +315,6 @@ mod tools {
     }
 
     #[test]
-    #[ignore = "T-003: the CLI tools read/write cgraph::Graph directly; gvgen \
-                streams DOT text without a graph store at all.  Assert their \
-                IR projection once the T-014 Graph façade lands"]
     fn cli_tools_read_and_write_ir_storage() {
         // ccomps / edgepaint / gvmap own exactly one parsed Graph (the store);
         // gvgen currently has no store to read.  The trace prefix stays the

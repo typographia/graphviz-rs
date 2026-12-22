@@ -6,12 +6,11 @@
 //! stable trace line on stderr when `GRAPHVIZ_IR_PATH_TRACE` is set so the
 //! integration tests can prove each shipped binary touched the graph store.
 //!
-//! Today `cgraph::Graph` is still the working store (T-014's façade is not
-//! landed yet), so a "graph store read" is not necessarily an IR read.  The
-//! separate [`IrPathSnapshot::format_ir_reads`] counter records the formats
-//! whose default path actually projected through Drawing IR/LayoutIR; tests
-//! assert that counter for the SVG family and mark the other formats with a
-//! T-003 blocker until the façade exists.
+//! Parsed graphs are backed by the chunk diagram store (`T-014`): attribute
+//! reads go through the chunk façade and runtime writes go to the overlay.
+//! [`IrPathSnapshot::format_ir_reads`] records every format whose default
+//! render path reads that IR-backed graph, and the SVG family additionally
+//! publishes the layout chunk through the IR pipeline.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -73,6 +72,12 @@ pub fn note_format_read(format: &str) {
 pub fn note_format_ir_projection(format: &str) {
     with_state(|state| bump(&mut state.format_ir_reads, format));
     trace(&format!("ir-projection:{format}"));
+}
+
+/// Record that an operation read an IR-backed diagram chunk (used by the
+/// parser and CLI tools whose graph store lives in chunks).
+pub fn note_graph_ir_projection() {
+    trace("ir-projection");
 }
 
 /// Record a successful DOT parse (graph-store read).
