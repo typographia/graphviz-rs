@@ -2217,6 +2217,12 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
         if let Some(relation) = &edge.relation_kind {
             op = op.with_attr("relation_kind", Attr::str(relation.clone()));
         }
+        if let Some(Attr::Str(card)) = edge.body.get("source_multiplicity") {
+            op = op.with_attr("source_multiplicity", Attr::str(card.clone()));
+        }
+        if let Some(Attr::Str(card)) = edge.body.get("target_multiplicity") {
+            op = op.with_attr("target_multiplicity", Attr::str(card.clone()));
+        }
         for (key, value) in &edge.semantic {
             op = op.with_attr(key.clone(), value.clone());
         }

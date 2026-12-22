@@ -1707,6 +1707,8 @@ fn emit_er(
             .with_attr("id", Attr::str(format!("edge:{index}")))
             .with_attr("edge_kind", Attr::str("relation"))
             .with_attr("relation_kind", Attr::str(relation.relation))
+            .with_attr("source_multiplicity", Attr::str(relation.left_cardinality))
+            .with_attr("target_multiplicity", Attr::str(relation.right_cardinality))
             .with_attr("body", Attr::Dict(body))
             .with_attr(
                 "provenance",

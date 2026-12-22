@@ -94,8 +94,9 @@
   canonical `member` 数组（来源 `d2_class_members`）；Mermaid/TextUSM 序列参与者已补
   canonical `sequence` attr（`{kind:"participant", participant:<kind>}`），D2/PlantUML 原本具备。
 - **P2（进行中）**：ER 字段已统一为 canonical `entity{name,fields}`（D2/TextUSM 新增发射，Mermaid 由
-  `attributes` 改为 `fields`，`semantics` 删除 D2/body 回退）；下一步继续收敛 `diagram.edge`/`diagram.cluster`
-  的基数/片段/参与者 canonical 字段。ER `relation_kind` 与方言专属数据仍不迁移。
+  `attributes` 改为 `fields`，`semantics` 删除 D2/body 回退）；关系端点已补 canonical
+  `source_multiplicity`/`target_multiplicity` typed 属性（Mermaid/PlantUML/TextUSM 发射，`relation_info` 优先读取）；
+  下一步继续收敛片段/参与者存储。ER `relation_kind` 与方言专属数据仍不迁移。
 - **P3（工具化）**：把 `semantics` view 作为 layout/materialize/比较测试的统一入口；oracle/对比测试
   可基于 canonical 语义判断跨方言等价而非字符串 diff。
 

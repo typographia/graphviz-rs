@@ -830,28 +830,36 @@ pub fn relation_info(edge: &Operation) -> RelationInfo {
             .contains(&lower.as_str())
             .then_some(lower)
     });
-    let source = first_str(
-        body,
-        &[
-            "source_cardinality",
-            "cardinality_source",
-            "cardinality_from",
-            "source_multiplicity",
-            "left_cardinality",
-        ],
-    )
-    .map(|raw| CardinalityValue::new(&raw));
-    let target = first_str(
-        body,
-        &[
-            "target_cardinality",
-            "cardinality_target",
-            "cardinality_to",
-            "target_multiplicity",
-            "right_cardinality",
-        ],
-    )
-    .map(|raw| CardinalityValue::new(&raw));
+    let source = str_at(&edge.attrs, "source_multiplicity")
+        .map(str::to_string)
+        .or_else(|| {
+            first_str(
+                body,
+                &[
+                    "source_cardinality",
+                    "cardinality_source",
+                    "cardinality_from",
+                    "source_multiplicity",
+                    "left_cardinality",
+                ],
+            )
+        })
+        .map(|raw| CardinalityValue::new(&raw));
+    let target = str_at(&edge.attrs, "target_multiplicity")
+        .map(str::to_string)
+        .or_else(|| {
+            first_str(
+                body,
+                &[
+                    "target_cardinality",
+                    "cardinality_target",
+                    "cardinality_to",
+                    "target_multiplicity",
+                    "right_cardinality",
+                ],
+            )
+        })
+        .map(|raw| CardinalityValue::new(&raw));
     RelationInfo {
         relation_kind,
         uml_relation_kind,
