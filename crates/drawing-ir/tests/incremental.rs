@@ -1,6 +1,7 @@
 use drawing_ir::incremental::{IncrementalError, ModuleEditor, operation_identity};
 use drawing_ir::{
-    Attr, LayoutGraph, LayoutNode, Operation, Type, parse_generic, print_generic, verify_module,
+    Attr, ChunkId, ChunkKind, ElementId, LayoutGraph, LayoutNode, Operation, StorageModule, Type,
+    parse_generic, print_generic, verify_module,
 };
 
 fn canvas() -> Attr {
@@ -322,4 +323,44 @@ fn incremental_editor_large_module_lookups_and_edits_are_fast() {
         lookup_per < 1_000_000.0,
         "lookup average {lookup_per:.0} ns exceeds 1 ms per lookup"
     );
+}
+
+#[test]
+fn editor_edits_append_element_patches_and_preserve_old_chunks() {
+    let mut editor = ModuleEditor::new();
+    let doc_ssa = editor.alloc_value();
+    editor.upsert_root(document_op(doc_ssa));
+    editor
+        .upsert_in_region("diagram.document", "root", 0, page_op())
+        .expect("page");
+    editor
+        .upsert_in_region("diagram.document", "root", 0, node_op("n1", "Alpha"))
+        .expect("node");
+
+    let mut storage = StorageModule::from_model(editor.module()).expect("storage");
+    let chunks_before = storage.dir.len();
+    let first_ptr = storage.dir.get(ChunkId(0)).unwrap().as_bytes().as_ptr();
+    let first_bytes = storage.dir.get(ChunkId(0)).unwrap().as_bytes().to_vec();
+
+    editor
+        .set_attr("diagram.node", "n1", "label", Attr::str("Beta"))
+        .expect("edit");
+    editor.append_to_storage(&mut storage).expect("append");
+    assert_eq!(storage.dir.len(), chunks_before + 1);
+    let patch_id = ChunkId(chunks_before as u32);
+    assert_eq!(
+        storage.dir.get(patch_id).unwrap().kind(),
+        ChunkKind::ElementPatch
+    );
+    assert!(storage.appended_bytes < storage.live_bytes);
+    assert_eq!(
+        storage.dir.get(ChunkId(0)).unwrap().as_bytes().as_ptr(),
+        first_ptr
+    );
+    assert_eq!(storage.dir.get(ChunkId(0)).unwrap().as_bytes(), first_bytes);
+    assert_eq!(storage.to_model().expect("decode"), *editor.module());
+    // Flat preorder: document=0, page=1, node=2.
+    let latest = storage.index.latest(ElementId(2)).expect("node latest");
+    assert_eq!(latest.chunk, patch_id);
+    assert_eq!(latest.row, 0);
 }

@@ -72,28 +72,28 @@
 
 - [~] **A-00** 所有路径继续经 IR；建立 CPU 时间门禁，并在 IR 内核落地前先去掉无谓的重复工作 — 规模 S
   - 问题：P1；回归对所有现有门禁不可见。D-01 已决策为 A，所以修法是把 IR 做快，不是绕开。
-  - 验收：新增门禁在人为注入 50% 劣化时失败；默认 SVG 路径每个不可变 module 每次渲染只 verify 一次，不构建不被消费的产物；以 T-001 基准度量端到端下降：T-001/T-002/T-122 已交付，cpu-perf 15433.789 → 10251.102 ms（-33.6%）；T-003 已移除默认 SVG 的整图投影/重建并达到 SC-A1 目标（ir-overhead 实测 TOTAL IR 2.0%、分配 1.012x），但解析器直写 chunk 与默认路径消费 layout chunk 仍未完成，A-00 待其收口。
+  - 验收：新增门禁在人为注入 50% 劣化时失败；默认 SVG 路径每个不可变 module 每次渲染只 verify 一次，不构建不被消费的产物；以 T-001 基准度量端到端下降：T-001/T-002/T-122 已交付，cpu-perf 15433.789 → 10251.102 ms（-33.6%）；T-003（zero-conversion 切片）待做，届时 A-00 收口。
 
 ## A-01 arena 原生的 IR 存储
 
 - [~] **A-01** IR 本身就是 chunk：IR 由不可变 chunk 组成，每个 chunk 是按线格式存放的同类记录，内存来自 pool/arena；读取零拷贝、纯安全（借用字节、按元素解码，不用 `unsafe`、不涉及所有权）；op 种类、属性键、字符串值驻留为整数 id；引擎在 typed 工作列上计算，阶段边界从 chunk 读入、向 chunk 写出；`Graph`/`Layout` 退化为 chunk 的读取 façade（运行期写入走覆盖层） — 规模 XL
   - 问题：P3、P1、P15、P16。
-  - 验收：进程内不存在 Graph↔IR 的整图转换，也不存在阶段间的逐元素重建——整表数据通过只剩三次：解析写入 chunk、chunk 读入工作列、工作列写出 chunk；默认 `dot -Tsvg` 的 IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；二进制写出 = chunk 直出（wideflat-m 三个 module ≤ 20 ms），解码 = 包装 + 建索引（≤ 10 ms），corpus 全量可往返，体积 ≤ 现有 bitcode 的 1/3；`drawing_ir` 读取路径 `#![forbid(unsafe_code)]`；进展：T-010 chunk 内核、T-011 StorageModule 适配器、T-012 结构哈希、T-016 容器/零拷贝视图、T-017 只追加修订（整修订粒度）已交付并有测试；T-013/T-014 facade 迁移已落地 `drawing_ir::diagram_chunk`（11 列 chunk）与 `drawing_ir::layout_state`（39 列 chunk）及 chunk-backed `AttrList` overlay，T-015 拷贝审计清单落在 `docs/ARCHITECTURE-IR.md` §2.6；仍待解析器直写 chunk、Graph 拓扑借用与 plain 逐元素借用，T-003 收口。
+  - 验收：进程内不存在 Graph↔IR 的整图转换，也不存在阶段间的逐元素重建——整表数据通过只剩三次：解析写入 chunk、chunk 读入工作列、工作列写出 chunk；默认 `dot -Tsvg` 的 IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；二进制写出 = chunk 直出（wideflat-m 三个 module ≤ 20 ms），解码 = 包装 + 建索引（≤ 10 ms），corpus 全量可往返，体积 ≤ 现有 bitcode 的 1/3；`drawing_ir` 读取路径 `#![forbid(unsafe_code)]`；进展：T-010 chunk 内核、T-011 StorageModule 适配器、T-012 结构哈希、T-016 容器/零拷贝视图（符号表借用 + 紧凑属性记录 + dense 数值数组）、T-017 只追加修订（per-element `ElementPatch` + `Index::latest`）与 T-090 编辑器追加集成已交付并有测试；T-013/T-014 facade 迁移、T-003 收口、T-015 拷贝审计仍待做。
   - 依赖：A-00。
 
 ## A-02 ODS 代码生成
 
 - [~] **A-02** `ir-tblgen` 从 `.td` 生成代码而不只是数据表：闭合枚举、chunk 记录的类型化读写访问器、verifier、text printer/parser、op interface；verify 移到信任边界 — 规模 L
   - 问题：P4。
-  - 验收：`ir-schema.sh --check` 通过；wideflat-m 规模 layout module 的 verify < 10 ms（现 552 ms）且零分配；verifier 热路径无 `format!`；进展：T-020 闭合 `OpKindId/AttrKeyId/TypeId`、T-024 op interface traits/dispatch 已生成并有 `--check`/测试；T-022 手写 verifier 已去掉 happy-path `format!` 与每 region scope clone（cpu-perf 再降至 10251 ms）；生成式 storage column schema 已随 T-021 落地，storage column schema 与 canonical printer 的生成表 dispatch 已落地，typed chunk accessor 已落地（op_storage 单/多记录），生成式 schema 校验 parser 已落地，verifier 已用生成 storage 列与排序 `op_attr` 查找做键/类型/required 检查，逐 op 函数表仍待 T-022；稠密数组类型已落地（待接入 op_storage）。T-025 主要消费者迁移已完成。
+  - 验收：`ir-schema.sh --check` 通过；wideflat-m 规模 layout module 的 verify < 10 ms（现 552 ms）且零分配；verifier 热路径无 `format!`；进展：T-020 闭合 `OpKindId/AttrKeyId/TypeId`、T-024 op interface traits/dispatch 已生成并有 `--check`/测试；T-022 手写 verifier 已去掉 happy-path `format!` 与每 region scope clone（cpu-perf 再降至 10251 ms）；T-021 已生成 `StorageKind`/`StorageColumnInfo`/`OP_STORAGE` 并把 `DenseF64/DenseI64/DenseU32/DenseBytes` 接入 op_storage 数值数组列与 StorageModule dense 属性 payload；T-023 已从 `storage.td` 生成 chunk 记录布局与 `ChunkRef`/`ChunkBuilder` typed 读写访问器并迁移内部 codec，canonical printer/parser 继续用生成 op 名与生成列校验；T-022 已生成逐 op verifier（`attr_lookup`/`key_lookup` hash 表、`required_attrs`/`required_keys`、`has_algorithm_options`）、`StorageColumnInfo.attr_type` 直指 schema 与无 happy-path `format!`/临时 Vec 的标量 typed 检查（wideflat-m layout verify ~60 ms CPU，原始 attr 树遍历已 ~24 ms；`<10 ms` 与零分配 scratch 仍待做）；T-025 已完成（wire 名与前端方言字面量有意保留）。
   - 依赖：A-01。
 
 ## A-03 权威数据上移
 
-- [~] **A-03** 清除 opaque payload 与引擎私有 blob：`graphviz_layout_state` / `graphviz_attrs_state` / `body.attributes` / `dot_*` / 约 93 个方言私有 key 全部成为一等 typed 字段或该方言自己声明的 op；typed 字段是派生 accessor 而非重复副本 — 规模 L
+- [ ] **A-03** 清除 opaque payload 与引擎私有 blob：`graphviz_layout_state` / `graphviz_attrs_state` / `body.attributes` / `dot_*` / 约 93 个方言私有 key 全部成为一等 typed 字段或该方言自己声明的 op；typed 字段是派生 accessor 而非重复副本 — 规模 L
   - 问题：P2、P9。
   - 验收：`layout.*` op 的 metadata 不再承载引擎私有状态（verifier 规则强制）；`.td` 中每个被下游读取的 key 都有声明；`semantics.rs` 与各 lowering 不再出现方言私有字符串字面量；Graphviz 字节基线不变。
-  - 依赖：A-01、A-02。其中 T-030/T-031 已完成（删除 `GraphState`/blob 与属性状态编解码，改用 layout/diagram chunk 存储）；T-032/T-033/T-034 已完成于 TODO，剩余 DOT `body.attributes` 等字段收敛待后续。
+  - 依赖：A-01、A-02。其中 T-030/T-031（删除 blob 与属性状态编码）提前并入纵向切片 T-003。
 
 ## A-04 方言整理
 
@@ -134,7 +134,7 @@
 
 - [~] **A-09** 增量是唯一的模式（D-08）：只追加 + 阈值重生成（D-07），产出是 delta 与轨迹（D-04）：修订 = 追加的 chunk，已有 chunk 不改，未变 chunk 在修订之间直接共享；追加的 chunk 序列即变更日志，用于失效缓存（结果与重算逐位相同）；增量状态按会话界定；在此之上提供三档能力——layout delta（移动方案，引擎无关）、tween（轨迹，TALA 已有、提升为共享 pass）、连续性布局（存活元素不动、新元素贴放，TALA 已有，其它引擎按能力声明）；累计追加量达到阈值后整体重生成 — 规模 L
   - 问题：P5。
-  - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。进展：T-095 `LayoutDelta`、T-098 document-scoped `Session`（append-only 修订 + 一次性 API 历史无关）与 T-092 chunk-log 缓存失效已落地；T-090 的 `ModuleEditor` 身份索引把 10k ops 的 lookup/set_attr 降到 µs 级；T-096 的共享 `tween_layouts` 已落地并驱动 TALA 的缓动/重采样原语（tala_tween 11/11）；T-017 的 append-only 修订提供存储基础；T-093/T-094/T-095/T-097/T-098 已落地（layout chunk、Session、增量 SLO 门禁、TALA continuity 接线、delta/tween）；剩余 T-090 chunk-append 与 T-092 调度接线。
+  - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。进展：T-095 `LayoutDelta`、T-098 document-scoped `Session`（append-only 修订 + 一次性 API 历史无关）与 T-092 chunk-log 缓存失效已落地；T-090 的 `ModuleEditor` 身份索引把 10k ops 的 lookup/set_attr 降到 µs 级；T-096 的共享 `tween_layouts` 已落地并驱动 TALA 的缓动/重采样原语（tala_tween 11/11）；T-017 的 append-only 修订提供存储基础；T-093/T-094/T-095/T-097/T-098 已落地（layout chunk、Session、增量 SLO 门禁、TALA continuity 接线、delta/tween）；T-017/T-090 已补齐 per-element append、`Index::latest` 与编辑器追加 chunk；剩余 T-092 调度接线。
   - 依赖：A-01、A-02、A-07。
 
 ## A-10 共享派生计算缓存
@@ -148,7 +148,7 @@
 
 - [ ] **A-11** 所有渲染后端与 CLI 工具经 IR storage（随 A-01 的 façade 迁移自然成立）；rich 清理重复解析；DrawIR 渲染器与 rich 共用发射层，parity profile 下两后端字节一致 — 规模 L
   - 问题：P7（`rich::NodeRt/EdgeRt` 是第五套表示）、P16、P1。
-  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B，解析后 Graph 为 chunk-backed 属性 façade，非 SVG/CLI 断言全部启用；wasm 默认 `render_text` 走零整图转换路径（release 优化体积 2,222,667 B ≤ 2.3 MB）；T-110 已缩小 NodeRt/EdgeRt（960/1160 B）并去掉重复解析；T-111 共享发射原语与 T-112 直接写缓冲已落地（字节基线不变）。唯一剩余显式 ignore 为 plain `NodeGeom/EdgeGeom`（480/544 B）逐元素工作副本借用，待 T-110/T-014 后续。
+  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B；T-110 已缩小 NodeRt/EdgeRt 并去掉重复解析（完整借用仍被 T-003/T-014 façade 阻塞，4 项 ignore 断言）；T-111 共享发射原语与 T-112 直接写缓冲已落地（字节基线不变）。
   - 依赖：A-03。
 
 ## A-12 门禁与预算
@@ -170,4 +170,4 @@
 - [~] **A-14** 确定性的数据并行框架与可并行性分类：只在结果逐位不变的地方并行；前置条件是清除并行路径上的 thread_local / 全局可变状态 — 规模 M
   - 问题：P17。D-05 用户同意并要求考虑数据并行。
   - 验收：并行与串行输出逐字节相同，且与线程数无关（gate：同一输入在 1 / 2 / 4 线程下的三份输出比对）；首批并行点（标签度量、非 ortho 样条路由、按连通分量布局、SVG 发射、IR 校验与 chunk 编码）在 ≥4 核上有可测加速；wasm 与未开 feature 时走串行路径。
-  - 依赖：T-054（跨引擎 thread_local 传参清理）；进展：T-140 `par_map_exact` + T-143 `parallel-parity.sh`/CI、T-141 `docs/PARALLEL-AUDIT.md` 全量审计并清除 neato ports/elk_layered 两个跨引擎 thread_local（改 `LayoutCtx::port_ends`）已落地；T-142 首批真实并行点已落地 plain 渲染节点与边行并加入 1/2/4 线程字节 parity gate；其余并行点待做。
+  - 依赖：T-054（跨引擎 thread_local 传参清理）；进展：T-140 `par_map_exact` + T-143 `parallel-parity.sh`/CI、T-141 `docs/PARALLEL-AUDIT.md` 全量审计并清除 neato ports/elk_layered 两个跨引擎 thread_local（改 `LayoutCtx::port_ends`）已落地；T-142 首批真实并行点已落地 plain 渲染节点/边行与 `measure_label_blocks` 批量标签度量并加入 1/2/4 线程字节 parity gate；其余并行点待做。

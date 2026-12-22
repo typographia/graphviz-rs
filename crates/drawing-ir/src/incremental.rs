@@ -408,7 +408,9 @@ impl ModuleEditor {
         Ok(())
     }
 
-    /// Set/replace one attribute on an existing operation.
+    /// Set/replace one attribute on an existing operation.  Non-identity
+    /// attribute edits address the op directly and leave the identity index
+    /// untouched, so they stay O(log n) even on an op with a huge subtree.
     pub fn set_attr(
         &mut self,
         name: &str,
@@ -417,17 +419,49 @@ impl ModuleEditor {
         value: Attr,
     ) -> Result<(), IncrementalError> {
         let key = key.into();
-        self.edit(name, id, |op| {
-            op.attrs.insert(key, value);
-        })
+        if key == "id" || key == "name" {
+            return self.edit(name, id, |op| {
+                op.attrs.insert(key, value);
+            });
+        }
+        let addr = self
+            .lookup(name, id)
+            .ok_or_else(|| IncrementalError::OpNotFound {
+                name: name.to_string(),
+                id: id.to_string(),
+            })?;
+        let op = resolve_mut(&mut self.module.ops, &addr).expect("indexed address resolves");
+        op.attrs.insert(key, value);
+        Ok(())
     }
 
     /// Remove one attribute from an existing operation; absent keys are a
     /// deterministic no-op.
     pub fn remove_attr(&mut self, name: &str, id: &str, key: &str) -> Result<(), IncrementalError> {
-        self.edit(name, id, |op| {
-            op.attrs.remove(key);
-        })
+        if key == "id" || key == "name" {
+            return self.edit(name, id, |op| {
+                op.attrs.remove(key);
+            });
+        }
+        let addr = self
+            .lookup(name, id)
+            .ok_or_else(|| IncrementalError::OpNotFound {
+                name: name.to_string(),
+                id: id.to_string(),
+            })?;
+        let op = resolve_mut(&mut self.module.ops, &addr).expect("indexed address resolves");
+        op.attrs.remove(key);
+        Ok(())
+    }
+
+    /// Append the editor's current model to an append-only storage log.
+    /// Attribute-only changes become one typed element patch chunk per
+    /// changed element; structural edits append a new revision (T-017/T-090).
+    pub fn append_to_storage(
+        &self,
+        storage: &mut crate::ir::StorageModule,
+    ) -> Result<(), crate::ir::ChunkError> {
+        storage.append_model(&self.module)
     }
 
     /// Remove an operation by `(op name, id/name identity)` anywhere in the

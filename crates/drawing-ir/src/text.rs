@@ -30,20 +30,55 @@ pub fn parse_generic_checked(input: &str) -> Result<Module, String> {
 
 /// Validate an already parsed module against the generated op storage schema.
 pub fn validate_generic_module(module: &Module) -> Result<(), String> {
+    fn check_primitive(
+        key: &str,
+        value: &Attr,
+        storage: crate::schema_gen::StorageKind,
+    ) -> Result<(), String> {
+        use crate::schema_gen::StorageKind;
+        let ok = match storage {
+            StorageKind::I64 => matches!(value, Attr::Int(_)),
+            StorageKind::F64 => matches!(value, Attr::Float(_)),
+            StorageKind::Bool => matches!(value, Attr::Bool(_)),
+            StorageKind::Str => matches!(value, Attr::Str(_)),
+            StorageKind::Bytes => matches!(value, Attr::Bytes(_)),
+            StorageKind::Unit => matches!(value, Attr::Unit),
+            StorageKind::Type => matches!(value, Attr::Type(_)),
+            _ => return Ok(()),
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(format!(
+                "attribute '{key}' has the wrong primitive kind for the generated storage column"
+            ))
+        }
+    }
     fn walk(ops: &[Operation]) -> Result<(), String> {
         for op in ops {
             let columns = crate::schema_gen::op_storage(&op.name)
                 .ok_or_else(|| format!("unknown op '{}' (not in generated schema)", op.name))?;
-            for key in op.attrs.keys() {
+            for column in columns {
+                if !column.optional && !op.attrs.contains_key(column.name) {
+                    return Err(format!(
+                        "op '{}' is missing required attribute '{}'",
+                        op.name, column.name
+                    ));
+                }
+            }
+            for (key, value) in &op.attrs {
                 if key.starts_with("discardable.") {
                     continue;
                 }
-                if !columns.iter().any(|column| column.name == key.as_str()) {
-                    return Err(format!(
-                        "op '{}' has attribute '{}' with no generated storage column",
-                        op.name, key
-                    ));
-                }
+                let index = columns
+                    .binary_search_by(|column| column.name.cmp(key.as_str()))
+                    .map_err(|_| {
+                        format!(
+                            "op '{}' has attribute '{}' with no generated storage column",
+                            op.name, key
+                        )
+                    })?;
+                check_primitive(key, value, columns[index].storage)?;
             }
             for region in &op.regions {
                 walk(&region.ops)?;

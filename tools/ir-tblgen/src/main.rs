@@ -211,6 +211,12 @@ struct Algorithm {
     provides: Vec<String>,
 }
 
+struct StorageRecord {
+    name: String,
+    chunk_kind: String,
+    columns: Vec<(String, String)>,
+}
+
 struct Schema {
     ops: Vec<Op>,
     interfaces: Vec<(String, String)>,
@@ -218,6 +224,7 @@ struct Schema {
     attrs: Vec<AttrType>,
     algorithms: Vec<Algorithm>,
     dialects: Vec<String>,
+    records: Vec<StorageRecord>,
     source_hash: u32,
 }
 
@@ -600,6 +607,42 @@ fn parse_schema(json: &str) -> Result<Schema, String> {
         ops.push(parse_op(root, &rec_name, rec)?);
     }
     ops.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut records = Vec::new();
+    for rec_name in names("StorageRecord")? {
+        let rec = record(root, &rec_name)?;
+        let Some(name) = rec.get("recordName").and_then(Value::as_str) else {
+            continue;
+        };
+        let chunk_kind = rec
+            .get("chunkKind")
+            .and_then(Value::as_str)
+            .unwrap_or("Element")
+            .to_string();
+        let mut columns = Vec::new();
+        if let Some(list) = rec.get("columnSchema").and_then(Value::as_array) {
+            for dag in list {
+                let fields = dag_operand_strings(dag, &format!("record {name}: columnSchema"))?;
+                if fields.len() != 2 {
+                    return Err(format!(
+                        "record {name}: columns are (col \"name\", kind), got {fields:?}"
+                    ));
+                }
+                let col_name = fields[0]
+                    .clone()
+                    .ok_or_else(|| format!("record {name}: column has no name"))?;
+                let col_kind = fields[1]
+                    .clone()
+                    .ok_or_else(|| format!("record {name}: column '{col_name}' has no kind"))?;
+                columns.push((col_name, col_kind));
+            }
+        }
+        records.push(StorageRecord {
+            name: name.to_string(),
+            chunk_kind,
+            columns,
+        });
+    }
+    records.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Schema {
         ops,
         interfaces,
@@ -607,6 +650,7 @@ fn parse_schema(json: &str) -> Result<Schema, String> {
         attrs,
         algorithms,
         dialects,
+        records,
         source_hash: fnv1a(json.as_bytes()),
     })
 }
@@ -641,6 +685,7 @@ fn parse_op(
     for (arg_name, def) in dag_args(rec, "results")? {
         results.push(parse_port(root, &arg_name, &def)?);
     }
+    attrs.sort_by(|a, b| a.name.cmp(&b.name));
     let regions = dag_args(rec, "regions")?
         .into_iter()
         .map(|(name, kind)| Region { name, kind })
@@ -893,6 +938,15 @@ fn dag_args(rec: &Map<String, Value>, field: &str) -> Result<Vec<(String, String
     Ok(out)
 }
 
+fn fnv1a_hash(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 fn rstr(s: &str) -> String {
     format!("{:?}", s)
 }
@@ -938,15 +992,6 @@ pub struct PortInfo {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, Copy)]
-pub struct AttrInfo {
-    pub name: &'static str,
-    pub kind: &'static str,
-    pub optional: bool,
-    pub default: Option<&'static str>,
-}
-
-#[rustfmt::skip]
-#[derive(Debug, Clone, Copy)]
 pub struct RegionInfo {
     pub name: &'static str,
     pub kind: &'static str,
@@ -962,11 +1007,15 @@ pub struct OpInfo {
     pub operands: &'static [PortInfo],
     pub results: &'static [PortInfo],
     pub attrs: &'static [AttrInfo],
+    pub required_attrs: &'static [&'static str],
     pub regions: &'static [RegionInfo],
     pub successors: &'static [RegionInfo],
     pub assembly_format: &'static str,
     pub portability: &'static str,
     pub has_verifier: bool,
+    pub has_algorithm_options: bool,
+    /// Generated per-op attribute lookup (no runtime binary search).
+    pub attr_lookup: fn(&str) -> Option<&'static StorageColumnInfo>,
 }
 
 #[rustfmt::skip]
@@ -1033,7 +1082,43 @@ pub struct AttrTypeInfo {
     pub shape: Shape,
     /// Declared key schema for StructAttr; empty when undeclared.
     pub keys: &'static [KeyInfo],
+    /// Required key names of a StructAttr, sorted; empty when all optional.
+    pub required_keys: &'static [&'static str],
+    /// Generated key lookup for a StructAttr (no runtime binary search).
+    pub key_lookup: fn(&str) -> Option<&'static KeyInfo>,
 }
+
+/// Generated storage classification for one operation attribute column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageKind {
+    I64,
+    F64,
+    Bool,
+    Str,
+    Bytes,
+    Unit,
+    Type,
+    Array,
+    Dict,
+    Any,
+    Complex,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
+pub struct StorageColumnInfo {
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub optional: bool,
+    pub default: Option<&'static str>,
+    pub storage: StorageKind,
+    /// Direct pointer to the declared attr schema, if `kind` names one.
+    pub attr_type: Option<&'static AttrTypeInfo>,
+}
+
+/// Historical name used by the op interface/schema tables; the typed storage
+/// column descriptor is a strict superset of the old attribute descriptor.
+pub type AttrInfo = StorageColumnInfo;
 "#,
     );
     out.push_str("\n#[rustfmt::skip]\npub static DIALECTS: &[&str] = &[\n");
@@ -1066,7 +1151,45 @@ pub struct AttrTypeInfo {
             );
         }
         out.push_str("];\n");
+        let table_len = (a.keys.len() * 2 + 1).next_power_of_two().max(2);
+        let mut table = vec![u16::MAX; table_len];
+        for (index, (name, _, _)) in a.keys.iter().enumerate() {
+            let mut slot = (fnv1a_hash(name.as_bytes()) as usize) & (table_len - 1);
+            while table[slot] != u16::MAX {
+                slot = (slot + 1) & (table_len - 1);
+            }
+            table[slot] = index as u16;
+        }
+        out.push_str("#[rustfmt::skip]\n");
+        let _ = writeln!(out, "static ATTR_KEYS_{id}_HASH: &[u16] = &[");
+        for row in table.chunks(16) {
+            out.push_str("    ");
+            for value in row {
+                if *value == u16::MAX {
+                    out.push_str("u16::MAX, ");
+                } else {
+                    let _ = write!(out, "{value}, ");
+                }
+            }
+            out.push('\n');
+        }
+        out.push_str("];\n#[rustfmt::skip]\n#[allow(non_snake_case)]\n");
+        let _ = writeln!(
+            out,
+            "fn lookup_attr_keys_{id}(key: &str) -> Option<&'static KeyInfo> {{"
+        );
+        let _ = writeln!(out, "    let mask = ATTR_KEYS_{id}_HASH.len() - 1;");
+        out.push_str("    let mut slot = 0xcbf29ce484222325u64;\n    for &byte in key.as_bytes() {\n        slot ^= u64::from(byte);\n        slot = slot.wrapping_mul(0x100000001b3);\n    }\n");
+        out.push_str("    let mut slot = (slot as usize) & mask;\n    loop {\n");
+        let _ = writeln!(out, "        let index = ATTR_KEYS_{id}_HASH[slot];");
+        out.push_str("        if index == u16::MAX {\n            return None;\n        }\n");
+        let _ = writeln!(
+            out,
+            "        let key_info = &ATTR_KEYS_{id}[usize::from(index)];"
+        );
+        out.push_str("        if key_info.name == key {\n            return Some(key_info);\n        }\n        slot = (slot + 1) & mask;\n    }\n}\n");
     }
+    out.push_str("#[rustfmt::skip]\nfn lookup_no_attr_keys(_: &str) -> Option<&'static KeyInfo> { None }\n");
     let _ = writeln!(
         out,
         "\n#[rustfmt::skip]\npub static ATTRS: &[AttrTypeInfo] = &["
@@ -1083,15 +1206,29 @@ pub struct AttrTypeInfo {
         } else {
             format!("ATTR_KEYS_{}", ident(&a.name))
         };
+        let key_lookup = if a.keys.is_empty() {
+            "lookup_no_attr_keys".to_string()
+        } else {
+            format!("lookup_attr_keys_{}", ident(&a.name))
+        };
+        let required_keys = a
+            .keys
+            .iter()
+            .filter(|(_, _, required)| *required)
+            .map(|(name, _, _)| rstr(name))
+            .collect::<Vec<_>>()
+            .join(", ");
         let _ = writeln!(
             out,
-            "    AttrTypeInfo {{ name: {}, summary: {}, values: &[{}], open: {}, shape: Shape::{}, keys: {} }},",
+            "    AttrTypeInfo {{ name: {}, summary: {}, values: &[{}], open: {}, shape: Shape::{}, keys: {}, required_keys: &[{}], key_lookup: {} }},",
             rstr(&a.name),
             rstr(&a.summary),
             values,
             a.open,
             a.shape.unwrap_or("Opaque"),
-            keys
+            keys,
+            required_keys,
+            key_lookup
         );
     }
     out.push_str("];\n\n");
@@ -1168,20 +1305,31 @@ pub struct AttrTypeInfo {
         }
         out.push_str("];\n");
         out.push_str("#[rustfmt::skip]\n");
-        let _ = writeln!(out, "static OP_{id}_ATTRS: &[AttrInfo] = &[");
+        let _ = writeln!(
+            out,
+            "static OP_{id}_ATTRS: &[StorageColumnInfo] = &["
+        );
         for a in &op.attrs {
             let default = a
                 .default
                 .as_ref()
                 .map(|d| format!("Some({})", rstr(d)))
                 .unwrap_or_else(|| "None".to_string());
+            let attr_type = schema
+                .attrs
+                .iter()
+                .position(|attr| attr.name == a.kind)
+                .map(|index| format!("Some(&ATTRS[{index}])"))
+                .unwrap_or_else(|| "None".to_string());
             let _ = writeln!(
                 out,
-                "    AttrInfo {{ name: {}, kind: {}, optional: {}, default: {} }},",
+                "    StorageColumnInfo {{ name: {}, kind: {}, optional: {}, default: {}, storage: StorageKind::{}, attr_type: {} }},",
                 rstr(&a.name),
                 rstr(&a.kind),
                 a.optional,
-                default
+                default,
+                storage_kind(&a.kind),
+                attr_type
             );
         }
         out.push_str("];\n");
@@ -1216,28 +1364,82 @@ pub struct AttrTypeInfo {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
+        out.push_str("#[rustfmt::skip]\n");
+        let required_attrs: Vec<String> = op
+            .attrs
+            .iter()
+            .filter(|a| !a.optional)
+            .map(|a| rstr(&a.name))
+            .collect();
+        let _ = writeln!(
+            out,
+            "static OP_{id}_REQUIRED_ATTRS: &[&str] = &[{}];",
+            required_attrs.join(", ")
+        );
+        let table_len = (op.attrs.len() * 2 + 1).next_power_of_two().max(2);
+        let mut table = vec![u16::MAX; table_len];
+        for (index, attr) in op.attrs.iter().enumerate() {
+            let mut slot = (fnv1a_hash(attr.name.as_bytes()) as usize) & (table_len - 1);
+            while table[slot] != u16::MAX {
+                slot = (slot + 1) & (table_len - 1);
+            }
+            table[slot] = index as u16;
+        }
+        out.push_str("#[rustfmt::skip]\n");
+        let _ = writeln!(out, "static OP_{id}_ATTR_HASH: &[u16] = &[");
+        for row in table.chunks(16) {
+            out.push_str("    ");
+            for value in row {
+                if *value == u16::MAX {
+                    out.push_str("u16::MAX, ");
+                } else {
+                    let _ = write!(out, "{value}, ");
+                }
+            }
+            out.push('\n');
+        }
+        out.push_str("];\n#[rustfmt::skip]\n#[allow(non_snake_case)]\n");
+        let _ = writeln!(
+            out,
+            "fn lookup_{id}_attr(key: &str) -> Option<&'static StorageColumnInfo> {{"
+        );
+        let _ = writeln!(
+            out,
+            "    let mask = OP_{id}_ATTR_HASH.len() - 1;"
+        );
+        out.push_str("    let mut slot = 0xcbf29ce484222325u64;\n    for &byte in key.as_bytes() {\n        slot ^= u64::from(byte);\n        slot = slot.wrapping_mul(0x100000001b3);\n    }\n");
+        out.push_str("    let mut slot = (slot as usize) & mask;\n    loop {\n");
+        let _ = writeln!(out, "        let index = OP_{id}_ATTR_HASH[slot];");
+        out.push_str("        if index == u16::MAX {\n            return None;\n        }\n");
+        let _ = writeln!(out, "        let column = &OP_{id}_ATTRS[usize::from(index)];");
+        out.push_str("        if column.name == key {\n            return Some(column);\n        }\n        slot = (slot + 1) & mask;\n    }\n}\n");
     }
     out.push_str("\n#[rustfmt::skip]\npub static OPS: &[OpInfo] = &[\n");
     for op in &schema.ops {
         let id = ident(&op.name);
+        let has_algorithm_options = op
+            .attrs
+            .iter()
+            .any(|a| a.kind == "algorithm" && a.name == "engine")
+            && op.attrs.iter().any(|a| a.name == "options");
         let _ = writeln!(
             out,
-            "    OpInfo {{ name: {}, dialect: {}, mnemonic: {}, traits: OP_{id}_TRAITS, operands: OP_{id}_OPERANDS, results: OP_{id}_RESULTS, attrs: OP_{id}_ATTRS, regions: OP_{id}_REGIONS, successors: OP_{id}_SUCCESSORS, assembly_format: {}, portability: {}, has_verifier: {} }},",
+            "    OpInfo {{ name: {}, dialect: {}, mnemonic: {}, traits: OP_{id}_TRAITS, operands: OP_{id}_OPERANDS, results: OP_{id}_RESULTS, attrs: OP_{id}_ATTRS, required_attrs: OP_{id}_REQUIRED_ATTRS, regions: OP_{id}_REGIONS, successors: OP_{id}_SUCCESSORS, assembly_format: {}, portability: {}, has_verifier: {}, has_algorithm_options: {}, attr_lookup: lookup_{id}_attr }},",
             rstr(&op.name),
             rstr(&op.dialect),
             rstr(&op.mnemonic),
             rstr(&op.assembly_format),
             rstr(&op.portability),
-            op.has_verifier
+            op.has_verifier,
+            has_algorithm_options
         );
     }
     out.push_str("];\n\n#[rustfmt::skip]\npub fn lookup(name: &str) -> Option<&'static OpInfo> {\n    OPS.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| &OPS[i])\n}\n");
     out.push_str("\n#[rustfmt::skip]\npub type OpVerifier = fn(&crate::model::Operation, &crate::verify::Scope<'_>, &mut Vec<crate::verify::VerifyError>);\n");
-    for (index, op) in schema.ops.iter().enumerate() {
-        let id = ident(&op.name);
+    for index in 0..schema.ops.len() {
         let _ = writeln!(
             out,
-            "#[rustfmt::skip]\nfn verify_op_{index}(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {{\n    crate::verify::verify_op_with_schema(op, scope, &OPS[{index}], OP_{id}_ATTRS, errors);\n}}"
+            "#[rustfmt::skip]\nfn verify_op_{index}(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {{\n    crate::verify::verify_op_with_schema(op, scope, &OPS[{index}], errors);\n}}"
         );
     }
     out.push_str("\n#[rustfmt::skip]\npub static OP_VERIFIERS: &[OpVerifier] = &[\n");
@@ -1248,6 +1450,7 @@ pub struct AttrTypeInfo {
     out.push_str("\n#[rustfmt::skip]\npub fn op_schema(name: &str) -> Option<(&'static OpInfo, OpVerifier)> {\n    let id = OpKindId::from_name(name)?;\n    let index = id.as_u16() as usize - 1;\n    Some((&OPS[index], OP_VERIFIERS[index]))\n}\n");
     out.push_str("\n#[rustfmt::skip]\npub fn attr_type(kind: &str) -> Option<&'static AttrTypeInfo> {\n    ATTRS.binary_search_by(|a| a.name.cmp(kind)).ok().map(|i| &ATTRS[i])\n}\n");
     render_storage_schema(&mut out, schema);
+    render_record_accessors(&mut out, schema);
     render_interned_ids(&mut out, schema);
     render_op_interfaces(&mut out, schema);
     out
@@ -1421,9 +1624,139 @@ fn render_interned_ids(out: &mut String, schema: &Schema) {
     render_id_enum(out, "TypeId", "TYPE", &type_names);
 }
 
+fn storage_kind(kind: &str) -> &'static str {
+    match kind {
+        "i64" => "I64",
+        "f64" => "F64",
+        "bool" => "Bool",
+        "str" => "Str",
+        "bytes" => "Bytes",
+        "unit" => "Unit",
+        "type" => "Type",
+        "dict" => "Dict",
+        "any" => "Any",
+        "list" => "Array",
+        k if k.starts_with("list<") => "Array",
+        _ => "Complex",
+    }
+}
+
 /// Generated typed-storage column schema per op kind (T-021).
-fn render_storage_schema(out: &mut String, _schema: &Schema) {
-    out.push_str("\n#[rustfmt::skip]\npub fn op_storage(name: &str) -> Option<&'static [AttrInfo]> {\n    lookup(name).map(|op| op.attrs)\n}\n\n#[rustfmt::skip]\npub fn op_attr(op_name: &str, key: &str) -> Option<&'static AttrInfo> {\n    lookup(op_name)?.attrs.iter().find(|attr| attr.name == key)\n}\n");
+fn render_storage_schema(out: &mut String, schema: &Schema) {
+    out.push_str("\n#[rustfmt::skip]\npub static OP_STORAGE: &[&[StorageColumnInfo]] = &[\n");
+    for op in &schema.ops {
+        let id = ident(&op.name);
+        let _ = writeln!(out, "    OP_{id}_ATTRS,");
+    }
+    out.push_str("];\n\n#[rustfmt::skip]\npub fn op_storage(name: &str) -> Option<&'static [StorageColumnInfo]> {\n    let id = OpKindId::from_name(name)?;\n    let index = id.as_u16() as usize - 1;\n    OP_STORAGE.get(index).copied()\n}\n\n#[rustfmt::skip]\npub fn op_storage_kind(kind: OpKind) -> &'static [StorageColumnInfo] {\n    let index = OpKindId::from_name(kind.name()).expect(\"generated op kind is registered\") as usize - 1;\n    OP_STORAGE[index]\n}\n\n#[rustfmt::skip]\npub fn op_attr(op_name: &str, key: &str) -> Option<&'static AttrInfo> {\n    let attrs = lookup(op_name)?.attrs;\n    attrs\n        .binary_search_by(|attr| attr.name.cmp(key))\n        .ok()\n        .map(|index| &attrs[index])\n}\n");
+}
+
+fn record_snake(name: &str) -> String {
+    let mut out = String::new();
+    for (index, ch) in name.chars().enumerate() {
+        if ch.is_ascii_uppercase() && index > 0 {
+            out.push('_');
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    out
+}
+
+fn record_column_type(kind: &str) -> &'static str {
+    match kind {
+        "u8" => "U8",
+        "u16" => "U16",
+        "u32" => "U32",
+        "u64" => "U64",
+        "i32" => "I32",
+        "i64" => "I64",
+        "f64" => "F64",
+        "bool" => "Bool",
+        "symbol" => "Symbol",
+        other => panic!("unknown record column kind {other}"),
+    }
+}
+
+fn record_accessor_parts(kind: &str) -> (&'static str, &'static str, &'static str) {
+    match kind {
+        "u8" => ("u8", "u8_at", "set_u8"),
+        "u16" => ("u16", "u16_at", "set_u16"),
+        "u32" => ("u32", "u32_at", "set_u32"),
+        "u64" => ("u64", "u64_at", "set_u64"),
+        "i32" => ("i32", "i32_at", "set_i32"),
+        "i64" => ("i64", "i64_at", "set_i64"),
+        "f64" => ("f64", "f64_at", "set_f64"),
+        "bool" => ("bool", "bool_at", "set_bool"),
+        "symbol" => ("crate::ir::SymbolId", "symbol_at", "set_symbol"),
+        other => panic!("unknown record column kind {other}"),
+    }
+}
+
+/// Generated chunk record layout specs and typed accessors (T-023).
+fn render_record_accessors(out: &mut String, schema: &Schema) {
+    for record in &schema.records {
+        let id = ident(&record.name);
+        let _ = writeln!(
+            out,
+            "#[rustfmt::skip]\npub static {id}_RECORD_COLUMNS: &[crate::ir::ColumnSpec] = &["
+        );
+        for (name, kind) in &record.columns {
+            let _ = writeln!(
+                out,
+                "    crate::ir::ColumnSpec::new({}, crate::ir::ColumnType::{}),",
+                rstr(name),
+                record_column_type(kind)
+            );
+        }
+        out.push_str("];\n");
+    }
+    out.push_str("\n#[rustfmt::skip]\npub fn record_columns(name: &str) -> Option<&'static [crate::ir::ColumnSpec]> {\n    match name {\n");
+    for record in &schema.records {
+        let snake = record_snake(&record.name);
+        let id = ident(&record.name);
+        let _ = writeln!(
+            out,
+            "        {} => Some({id}_RECORD_COLUMNS),",
+            rstr(&snake)
+        );
+    }
+    out.push_str("        _ => None,\n    }\n}\n");
+    out.push_str("\n#[rustfmt::skip]\npub fn record_chunk_kind(name: &str) -> Option<crate::ir::ChunkKind> {\n    match name {\n");
+    for record in &schema.records {
+        let snake = record_snake(&record.name);
+        let _ = writeln!(
+            out,
+            "        {} => Some(crate::ir::ChunkKind::{}),",
+            rstr(&snake),
+            record.chunk_kind
+        );
+    }
+    out.push_str("        _ => None,\n    }\n}\n");
+    out.push_str("\n#[rustfmt::skip]\nimpl<'a> crate::ir::ChunkRef<'a> {\n");
+    for record in &schema.records {
+        let prefix = record_snake(&record.name);
+        for (name, kind) in &record.columns {
+            let (ret, getter, _) = record_accessor_parts(kind);
+            let _ = writeln!(
+                out,
+                "    pub fn {prefix}_record_{name}(&self, row: u32) -> Result<{ret}, crate::ir::ChunkError> {{\n        self.{getter}({}, row)\n    }}",
+                rstr(name)
+            );
+        }
+    }
+    out.push_str("}\n\n#[rustfmt::skip]\nimpl crate::ir::ChunkBuilder {\n");
+    for record in &schema.records {
+        let prefix = record_snake(&record.name);
+        for (name, kind) in &record.columns {
+            let (ret, _, setter) = record_accessor_parts(kind);
+            let _ = writeln!(
+                out,
+                "    pub fn set_{prefix}_record_{name}(&mut self, value: {ret}) -> Result<(), crate::ir::ChunkError> {{\n        self.{setter}({}, value)\n    }}",
+                rstr(name)
+            );
+        }
+    }
+    out.push_str("}\n");
 }
 
 fn render_id_enum(out: &mut String, enum_name: &str, prefix: &str, names: &[impl AsRef<str>]) {

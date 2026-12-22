@@ -5,6 +5,12 @@ render phase for the deterministic `par_map_exact` framework (T-140), and
 inventories all thread-local / global mutable state that a parallel path
 would cross.  It is the map T-142 and T-143 must follow.
 
+T-142 progress (2026-12-22): in addition to the plain-renderer node/edge rows,
+`common::text_metrics::measure_label_blocks` measures pure label blocks in
+input order with `par_map_exact` (serial without `datapar` / on wasm); the
+Mermaid preview uses it and `datapar_parity` now hashes the batch result so the
+1/2/4-thread parity gate covers the point.
+
 Constraints (GOAL.md D-05):
 
 - no data-parallel dependency; only `std::thread::scope`;

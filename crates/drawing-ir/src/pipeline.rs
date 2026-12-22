@@ -61,14 +61,14 @@ impl PipelineStage {
 
     fn result_type(self) -> &'static str {
         match self {
-            PipelineStage::Parse => "pipeline.document",
+            PipelineStage::Parse => OpKind::PipelineDocument.name(),
             PipelineStage::Normalize
             | PipelineStage::Lower
             | PipelineStage::Layout
             | PipelineStage::Render
-            | PipelineStage::Package => "pipeline.artifact",
+            | PipelineStage::Package => OpKind::PipelineArtifact.name(),
             PipelineStage::Layerize => "pipeline.layer_stack",
-            PipelineStage::Materialize => "draw.scene",
+            PipelineStage::Materialize => OpKind::DrawScene.name(),
         }
     }
 }
@@ -433,7 +433,7 @@ fn extension_kind_alias_legality(
         return Err(lowering_illegal(context, op, message));
     }
     Ok(LegalityReport {
-        accepted_ops: vec!["diagram.extension".to_string()],
+        accepted_ops: vec![OpKind::DiagramExtension.name().to_string()],
         required_ops: Vec::new(),
     })
 }
@@ -471,7 +471,9 @@ fn reject_retired_pipeline_legality(
 ) -> Result<LegalityReport, PipelineError> {
     let mut offending: Option<String> = None;
     module.visit(|op| {
-        if offending.is_none() && op.name.starts_with("pipeline.") {
+        if offending.is_none()
+            && crate::schema_gen::lookup(&op.name).is_some_and(|info| info.dialect == "pipeline")
+        {
             offending = Some(op.name.clone());
         }
     });

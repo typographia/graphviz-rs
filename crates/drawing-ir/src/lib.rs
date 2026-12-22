@@ -93,8 +93,10 @@ pub use layout_state::{
 };
 pub use model::{Attr, Module, Operation, Region, Span, Type, ValueId};
 pub use op_storage::{
-    StorageError, decode_operation, decode_operations, encode_operation, encode_operations,
-    op_column_spec,
+    DenseArrayColumn, DenseArrayValues, OperationStorage, OperationView, StorageError,
+    decode_operation, decode_operation_storage, decode_operations, decode_operations_storage,
+    decode_patch, encode_operation, encode_operation_storage, encode_operations,
+    encode_operations_storage, encode_patch, op_column_spec, patch_column_spec,
 };
 pub use pages::{PageEntry, PageError, PageKind, PageSize, PagedContainer, encode_paged};
 pub use pass::{

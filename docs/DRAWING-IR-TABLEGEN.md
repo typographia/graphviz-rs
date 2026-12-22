@@ -29,6 +29,7 @@ crates/drawing-ir/
     ir.td             # 入口（include 所有定义）
     base.td           # ODS-like 基类：Op/Dialect/Type/Attr/Variadic/Optional/AnyOf/ListAttr...
                        #   + StructAttr（键 schema）/EnumAttr（枚举）
+    storage.td        # chunk 内部记录布局（Operation/Value/Type/Result/Attribute/Byte/Region/Successor）
     types.td          # 值类型 + TypeGroup（按语义家族命名的类型组，端口引用组而非逐个枚举）
     dialects.td       # plan / diagram / layout / draw / pptx / sysml / opm / penrose / paperdraw / pipeline / layer
     attrs.td          # primitive + structured drawing/PPT attributes
@@ -71,7 +72,20 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
 ```
 
 当前生成规模：**97 ops / 94 named types / 178 named attrs**，schema hash
-`0xc86a95a6`（改写 `.td` 后 hash 与生成物都会更新）。
+`0x4f8f60a0`（改写 `.td` 后 hash 与生成物都会更新）。
+
+生成器还从 `storage.td` 产出内部 chunk 记录布局与类型化读写访问器（T-021/T-023）：
+`*_RECORD_COLUMNS`、`record_columns(name)`、`record_chunk_kind(name)`，以及
+`ChunkRef`/`ChunkBuilder` 上按记录字段生成的 `*_record_<field>()` /
+`set_*_record_<field>()` 方法；每个 op 生成排序的 `StorageKind` /
+`StorageColumnInfo` / `OP_STORAGE` / `op_storage(name)`，`op_storage_kind(kind)`
+、`op_attr(op, key)`（二分查找），以及 verifier 热路径用的 per-op FNV hash
+`attr_lookup`、`AttrTypeInfo.key_lookup`、`required_attrs`/`required_keys`；
+`StorageColumnInfo.attr_type` 直接指向对应 `AttrTypeInfo`。`drawing-ir::op_storage` 使用它编码 presence
+位图 + 原生 i64/f64/bool 列，并把同质数值数组列放入 `OperationStorage` 的 dense
+侧列（`DenseF64`/`DenseI64`/`DenseU32` 偏移表/`DenseBytes`）；`StorageModule` 的
+属性记录把嵌套数值数组/矩阵压成 dense payload（`ATTR_F64_ARRAY`/`ATTR_I64_ARRAY`/
+`ATTR_U32_ARRAY`/`ATTR_BOOL_ARRAY`/`ATTR_F64_MATRIX`），属性行布局压到 17 B。
 
 ## 3. 方言与 lowering 契约
 

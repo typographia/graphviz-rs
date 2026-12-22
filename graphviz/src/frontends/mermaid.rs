@@ -32,10 +32,8 @@
 mod core_kinds;
 mod extra_kinds;
 
-use crate::common::text_metrics::{
-    DEFAULT_FONT_FAMILY, GraphvizTextMetrics, LabelExtent, measure_label_lines,
-};
-use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
+use crate::common::text_metrics::{DEFAULT_FONT_FAMILY, measure_label_blocks};
+use drawing_ir::text_metrics::FontSpec;
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
     Type, ValueId, render_svg_str, verify_module,
@@ -1497,17 +1495,13 @@ pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
         ));
     }
     let n = nodes.len();
-    let label_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
     let label_font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
         .expect("mermaid preview label font spec is valid");
     let label_lines: Vec<Vec<String>> = nodes
         .iter()
         .map(|(_, label)| label.lines().map(str::to_string).collect())
         .collect();
-    let extents: Vec<LabelExtent> = label_lines
-        .iter()
-        .map(|lines| measure_label_lines(&label_metrics, &label_font, lines))
-        .collect();
+    let extents = measure_label_blocks(&label_lines, &label_font);
     let max_label_w = extents
         .iter()
         .fold(0.0f64, |acc, extent| acc.max(extent.width));
@@ -1598,6 +1592,8 @@ pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
 #[cfg(test)]
 mod label_metrics_tests {
     use super::*;
+    use crate::common::text_metrics::{GraphvizTextMetrics, measure_label_lines};
+    use drawing_ir::text_metrics::MemoizedMetrics;
 
     #[test]
     fn preview_labels_measure_and_reuse_the_shared_memo() {
