@@ -255,9 +255,7 @@ pub fn class_members(node: &Operation) -> Vec<ClassMember> {
     }
     let body = dict_at(&node.attrs, "body");
     let d2_node = dict_at(&node.attrs, "d2_node");
-    let members = d2_node
-        .and_then(|map| map.get("class_members"))
-        .or_else(|| body.and_then(|map| map.get("d2_class_members")));
+    let members = d2_node.and_then(|map| map.get("class_members"));
     if out.is_empty()
         && let Some(Attr::Array(items)) = members
     {
@@ -394,9 +392,7 @@ pub fn entity_fields(node: &Operation) -> Vec<EntityField> {
     }
     let body = dict_at(&node.attrs, "body");
     let d2_node = dict_at(&node.attrs, "d2_node");
-    let d2_columns = d2_node
-        .and_then(|map| map.get("columns"))
-        .or_else(|| body.and_then(|map| map.get("d2_columns")));
+    let d2_columns = d2_node.and_then(|map| map.get("columns"));
     if out.is_empty()
         && let Some(attr) = d2_columns
     {
@@ -530,9 +526,6 @@ fn sequence_participant(node: &Operation) -> Option<SequenceParticipant> {
         || mermaid
             .and_then(|map| str_at(map, "participant_kind"))
             .is_some()
-        || body
-            .and_then(|map| str_at(map, "mermaid_participant_kind"))
-            .is_some()
         || body_kind == Some("textusm-sequence-participant");
     if !is_participant {
         return None;
@@ -541,7 +534,6 @@ fn sequence_participant(node: &Operation) -> Option<SequenceParticipant> {
         .and_then(|map| str_at(map, "participant_kind"))
         .or_else(|| body.and_then(|map| str_at(map, "participant_kind")))
         .or_else(|| mermaid.and_then(|map| str_at(map, "participant_kind")))
-        .or_else(|| body.and_then(|map| str_at(map, "mermaid_participant_kind")))
         .or_else(|| {
             node.attrs.get("element_kind").and_then(|attr| match attr {
                 Attr::Str(kind) => Some(kind.as_str()),
@@ -605,8 +597,8 @@ fn sequence_message(
     let fragment_id = body
         .and_then(|b| str_at(b, "fragment_id").map(str::to_string))
         .or_else(|| {
-            body.and_then(|b| str_at(b, "mermaid_scope"))
-                .or_else(|| mermaid.and_then(|b| str_at(b, "scope")))
+            mermaid
+                .and_then(|b| str_at(b, "scope"))
                 .filter(|scope| fragment_ids.contains(*scope))
                 .map(str::to_string)
         });
@@ -1201,16 +1193,6 @@ pub fn label_format(op: &Operation) -> Option<LabelFormat> {
         .or_else(|| key(dot_node, &["label_kind"]))
         .or_else(|| key(dot_edge, &["label_kind"]))
         .or_else(|| key(d2_node, &["label_kind"]))
-        .or_else(|| {
-            key(
-                body,
-                &[
-                    "dot_label_kind",
-                    "d2_label_kind",
-                    "label_kind",
-                    "label_format",
-                ],
-            )
-        })?;
+        .or_else(|| key(body, &["dot_label_kind", "label_kind", "label_format"]))?;
     Some(parse_label_format(&raw))
 }

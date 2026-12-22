@@ -110,9 +110,9 @@ fn class_members_normalize_mermaid_plantuml_and_d2_conventions() {
     let d2 = node(
         "node:d2",
         &[(
-            "body",
+            "d2_node",
             dict(&[(
-                "d2_class_members",
+                "class_members",
                 Attr::Array(vec![dict(&[
                     ("name", Attr::str("count")),
                     ("type", Attr::str("int")),
@@ -173,9 +173,9 @@ fn entity_fields_normalize_er_sql_conventions() {
     let d2 = node(
         "node:d",
         &[(
-            "body",
+            "d2_node",
             dict(&[(
-                "d2_columns",
+                "columns",
                 Attr::Array(vec![dict(&[
                     ("name", Attr::str("name")),
                     ("type", Attr::str("string")),
@@ -250,10 +250,7 @@ fn sequence_model_aligns_participants_messages_and_fragments() {
         &[
             ("label", Attr::str("Alice")),
             ("element_kind", Attr::str("actor")),
-            (
-                "body",
-                dict(&[("mermaid_participant_kind", Attr::str("actor"))]),
-            ),
+            ("mermaid", dict(&[("participant_kind", Attr::str("actor"))])),
         ],
     );
     let d2_actor = node(
@@ -276,8 +273,8 @@ fn sequence_model_aligns_participants_messages_and_fragments() {
             ("label", Attr::str("Bob")),
             ("element_kind", Attr::str("lifeline")),
             (
-                "body",
-                dict(&[("mermaid_participant_kind", Attr::str("lifeline"))]),
+                "mermaid",
+                dict(&[("participant_kind", Attr::str("lifeline"))]),
             ),
         ],
     );
@@ -338,7 +335,7 @@ fn sequence_model_aligns_participants_messages_and_fragments() {
                     ("number", Attr::int(1)),
                 ]),
             ),
-            ("body", dict(&[("mermaid_scope", Attr::str("cluster:0"))])),
+            ("mermaid", dict(&[("scope", Attr::str("cluster:0"))])),
         ],
     );
     let plantuml_sync = edge(
@@ -736,11 +733,11 @@ fn label_format_normalizes_shared_formats_and_preserves_dialect_specific() {
     );
     let d2_md = node(
         "node:m",
-        &[("body", dict(&[("d2_label_kind", Attr::str("markdown"))]))],
+        &[("d2_node", dict(&[("label_kind", Attr::str("markdown"))]))],
     );
     let d2_block = node(
         "node:b",
-        &[("body", dict(&[("d2_label_kind", Attr::str("block:tex"))]))],
+        &[("d2_node", dict(&[("label_kind", Attr::str("block:tex"))]))],
     );
     assert_eq!(label_format(&dot_html), Some(LabelFormat::Html));
     assert_eq!(label_format(&d2_md), Some(LabelFormat::Markdown));
