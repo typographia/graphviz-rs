@@ -24,9 +24,14 @@ pub fn entity(name: impl Into<String>, fields: Attr) -> Attr {
 
 /// Canonical sequence participant marker (`diagram.node.sequence`).
 pub fn sequence_participant(kind: impl Into<String>) -> Attr {
+    sequence_participant_named("participant", kind)
+}
+
+/// Canonical sequence participant marker with an explicit kind and name.
+pub fn sequence_participant_named(kind: impl Into<String>, participant: impl Into<String>) -> Attr {
     Attr::dict([
-        ("kind", Attr::str("participant")),
-        ("participant", Attr::str(kind)),
+        ("kind", Attr::str(kind)),
+        ("participant", Attr::str(participant)),
     ])
 }
 
@@ -40,6 +45,33 @@ pub fn fragment(kind: impl Into<String>, guards: Vec<String>, operands: i64) -> 
         ),
         ("operands", Attr::int(operands)),
     ])
+}
+
+/// Canonical sequence message attrs (`diagram.edge.sequence`).
+pub fn sequence_message(
+    kind: impl Into<String>,
+    arrow: Option<&str>,
+    reply: bool,
+    number: Option<i64>,
+    activation: Option<&str>,
+    destroy: Option<&str>,
+) -> Attr {
+    let mut map = std::collections::BTreeMap::new();
+    map.insert("kind".to_string(), Attr::str(kind));
+    if let Some(arrow) = arrow {
+        map.insert("arrow".to_string(), Attr::str(arrow));
+    }
+    map.insert("reply".to_string(), Attr::bool(reply));
+    if let Some(number) = number {
+        map.insert("number".to_string(), Attr::int(number));
+    }
+    if let Some(activation) = activation {
+        map.insert("activation".to_string(), Attr::str(activation));
+    }
+    if let Some(destroy) = destroy {
+        map.insert("destroy".to_string(), Attr::str(destroy));
+    }
+    Attr::Dict(map)
 }
 
 #[cfg(test)]
@@ -72,5 +104,23 @@ mod tests {
         assert_eq!(map.get("kind"), Some(&Attr::str("alt")));
         assert!(map.contains_key("guards"));
         assert_eq!(map.get("operands"), Some(&Attr::int(1)));
+
+        let message = sequence_message(
+            "reply",
+            Some("-->>"),
+            true,
+            Some(2),
+            Some("deactivate"),
+            None,
+        );
+        let Attr::Dict(map) = message else {
+            panic!("message is a dict")
+        };
+        assert_eq!(map.get("kind"), Some(&Attr::str("reply")));
+        assert_eq!(map.get("arrow"), Some(&Attr::str("-->>")));
+        assert_eq!(map.get("reply"), Some(&Attr::bool(true)));
+        assert_eq!(map.get("number"), Some(&Attr::int(2)));
+        assert_eq!(map.get("activation"), Some(&Attr::str("deactivate")));
+        assert!(!map.contains_key("destroy"));
     }
 }

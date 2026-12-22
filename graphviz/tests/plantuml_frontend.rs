@@ -58,6 +58,16 @@ fn op_str<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
     }
 }
 
+fn extension_kind<'a>(op: &'a Operation) -> Option<&'a str> {
+    match op.attrs.get("extension") {
+        Some(Attr::Dict(map)) => match map.get("kind") {
+            Some(Attr::Str(kind)) => Some(kind.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn op_body<'a>(op: &'a Operation) -> &'a BTreeMap<String, Attr> {
     match op.attrs.get("body") {
         Some(Attr::Dict(map)) => map,
@@ -296,11 +306,16 @@ deactivate API
 
     let note = find_label(&module, "cache miss");
     assert_eq!(op_str(note, "element_kind"), Some("note"));
-    let note_data = sem_dict(note, "note");
+    let note_id = op_str(note, "id").expect("note id").to_string();
+    let note_op = named(&module, "plantuml.note")
+        .into_iter()
+        .find(|op| endpoint_id(&module, op, 0).as_deref() == Some(note_id.as_str()))
+        .expect("plantuml note op");
+    let note_data = sem_dict(note_op, "note");
     assert_eq!(dict_str(note_data, "kind"), Some("sequence_note"));
     assert_eq!(dict_str(note_data, "position"), Some("right"));
-    let targets = dict_array(note_data, "targets");
-    assert_eq!(targets, &[Attr::str("API")]);
+    let api_id = op_str(api, "id").expect("api id");
+    assert_eq!(endpoint_id(&module, note_op, 1).as_deref(), Some(api_id));
 
     let fragments: Vec<&Operation> = named(&module, "diagram.cluster")
         .into_iter()
@@ -873,10 +888,9 @@ fn all_29_plantuml_kinds_parse_to_verified_ir() {
             }
             "gantt" | "mindmap" | "wbs" | "nwdiag" | "dot" | "ebnf" | "regex" | "bpm" | "board"
             | "chronology" | "hcl" | "flow" | "wire" | "timing" => {
-                let exts = named(&module, "diagram.extension");
+                let exts = named(&module, "plantuml.extension");
                 assert!(
-                    exts.iter()
-                        .any(|op| op_str(op, "kind") == Some(&format!("plantuml.{kind}"))),
+                    exts.iter().any(|op| extension_kind(op) == Some(*kind)),
                     "{kind} should be preserved as extension"
                 );
             }
@@ -901,21 +915,21 @@ fn syntax_and_unsupported_errors_carry_structured_spans() {
 
     let passthrough = parse_plantuml_to_module("@startditaa\n+---+\n@endditaa")
         .expect("ditaa passthrough parses as extension");
-    let pext = named(&passthrough, "diagram.extension");
+    let pext = named(&passthrough, "plantuml.extension");
     assert_eq!(pext.len(), 1);
-    assert_eq!(op_str(pext[0], "kind"), Some("plantuml.ditaa"));
+    assert_eq!(extension_kind(pext[0]), Some("ditaa"));
     let jcckit =
         parse_plantuml_to_module("@startjcckit(320,180)\ndata/curves = curve1\n@endjcckit")
             .expect("jcckit passthrough parses as extension");
     assert_eq!(
-        op_str(named(&jcckit, "diagram.extension")[0], "kind"),
-        Some("plantuml.jcckit")
+        extension_kind(named(&jcckit, "plantuml.extension")[0]),
+        Some("jcckit")
     );
     let project = parse_plantuml_to_module("@startproject\nProject starts 2020-10-15\n@endproject")
         .expect("project passthrough parses as extension");
     assert_eq!(
-        op_str(named(&project, "diagram.extension")[0], "kind"),
-        Some("plantuml.project")
+        extension_kind(named(&project, "plantuml.extension")[0]),
+        Some("project")
     );
 
     let unclosed_class =

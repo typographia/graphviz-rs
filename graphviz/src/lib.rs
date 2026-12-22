@@ -27,6 +27,7 @@ pub mod gvc;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-gvmap"))]
 pub mod gvmap;
 pub mod ir_frontend;
+pub mod ir_lowering;
 pub mod ir_path;
 pub mod ir_pipeline;
 #[cfg(feature = "ir-stats")]

@@ -82,12 +82,16 @@ fn doc(module: &Module) -> &Operation {
 }
 
 fn extension_payload(ops: &[Operation]) -> &BTreeMap<String, Attr> {
-    let extensions = ops_named(ops, "diagram.extension");
-    let ext = extensions
-        .iter()
-        .find(|op| attr_str(op, "kind").is_some_and(|k| k.starts_with("mermaid.")))
-        .expect("mermaid raw extension");
-    attr_dict(ext, "payload").expect("extension payload")
+    let sources = ops_named(ops, "mermaid.source");
+    let source = sources.first().expect("mermaid source op");
+    attr_dict(source, "source").expect("mermaid source payload")
+}
+
+fn feature_op_for<'a>(ops: &'a [Operation], name: &str, target_id: &str) -> &'a Operation {
+    ops_named(ops, name)
+        .into_iter()
+        .find(|op| endpoint_id_in(ops, op, 0).as_deref() == Some(target_id))
+        .unwrap_or_else(|| panic!("{name} for {target_id} not found"))
 }
 
 fn node_by_label<'a>(ops: &'a [Operation], label: &str) -> Option<&'a Operation> {
@@ -217,7 +221,11 @@ fn class_diagram_semantics() {
         other => panic!("fields: {other:?}"),
     };
     assert_eq!(fields.len(), 3);
-    assert!(matches!(animal.attrs.get("member"), Some(Attr::Dict(_))));
+    let members = match animal.attrs.get("member") {
+        Some(Attr::Array(items)) => items,
+        other => panic!("member: {other:?}"),
+    };
+    assert_eq!(members.len(), 3);
     assert!(
         matches!(body_dict(animal).get("annotations"), Some(Attr::Array(a)) if a.contains(&Attr::str("abstract")))
     );
@@ -275,8 +283,11 @@ fn class_diagram_semantics() {
         .iter()
         .find(|n| attr_str(n, "element_kind") == Some("note"))
         .expect("note");
-    assert!(
-        matches!(note.attrs.get("note"), Some(Attr::Dict(m)) if m.get("target") == Some(&Attr::str("Duck")))
+    let note_id = attr_str(note, "id").expect("note id");
+    let note_op = feature_op_for(&ops, "mermaid.note", note_id);
+    assert_eq!(
+        endpoint_id_in(&ops, note_op, 1).as_deref(),
+        Some("node:Duck")
     );
     assert!(matches!(
         body_dict(duck).get("cardinality_source"),
@@ -323,8 +334,14 @@ fn state_diagram_semantics() {
         .iter()
         .find(|n| attr_str(n, "element_kind") == Some("note"))
         .expect("note");
+    let note_id = attr_str(note, "id").expect("note id");
+    let note_op = feature_op_for(&ops, "mermaid.note", note_id);
+    assert_eq!(
+        endpoint_id_in(&ops, note_op, 1).as_deref(),
+        Some("node:Idle")
+    );
     assert!(
-        matches!(note.attrs.get("note"), Some(Attr::Dict(m)) if m.get("position") == Some(&Attr::str("right")))
+        matches!(attr_dict(note_op, "note").and_then(|m| m.get("position")), Some(Attr::Str(p)) if p == "right")
     );
     let edges = ops_named(&ops, "diagram.edge");
     assert_eq!(edges.len(), 5);
@@ -391,9 +408,13 @@ fn sequence_diagram_semantics() {
         .find(|n| attr_str(n, "element_kind") == Some("note"))
         .expect("note");
     assert_eq!(attr_str(note, "label"), Some("shared note"));
+    let note_id = attr_str(note, "id").expect("note id");
+    let note_op = feature_op_for(&ops, "mermaid.note", note_id);
     assert!(
-        matches!(note.attrs.get("note"), Some(Attr::Dict(m)) if m.get("position") == Some(&Attr::str("over")))
+        matches!(attr_dict(note_op, "note").and_then(|m| m.get("position")), Some(Attr::Str(p)) if p == "over")
     );
+    assert_eq!(endpoint_id_in(&ops, note_op, 1).as_deref(), Some("node:A"));
+    assert_eq!(endpoint_id_in(&ops, note_op, 2).as_deref(), Some("node:B"));
     let clusters = ops_named(&ops, "diagram.cluster");
     assert_eq!(clusters.len(), 1);
     assert_eq!(
@@ -435,14 +456,14 @@ fn sequence_diagram_semantics() {
         attr_dict(async_edge, "sequence").expect("seq").get("kind"),
         Some(&Attr::str("async"))
     );
-    let activations = match body_dict(alice).get("activations") {
+    let activations = match attr_dict(alice, "sequence").and_then(|seq| seq.get("activation")) {
         Some(Attr::Array(items)) => items,
         other => panic!("alice activations {other:?}"),
     };
     assert!(activations.len() >= 2);
-    let ext = ops_named(&ops, "diagram.extension")[0];
+    let ext = ops_named(&ops, "mermaid.source")[0];
     assert!(
-        matches!(mermaid_dict(ext).get("metadata"), Some(Attr::Dict(m)) if m.get("autonumber") == Some(&Attr::bool(true)))
+        matches!(attr_dict(ext, "source").and_then(|s| s.get("metadata")), Some(Attr::Dict(m)) if m.get("autonumber") == Some(&Attr::bool(true)))
     );
 }
 
@@ -503,6 +524,9 @@ fn er_diagram_semantics() {
     );
     assert_eq!(body.get("cardinality_to"), Some(&Attr::str("zero_or_more")));
     assert_eq!(body.get("identifying"), Some(&Attr::bool(true)));
+    assert_eq!(attr_str(places, "source_multiplicity"), Some("||"));
+    assert_eq!(attr_str(places, "target_multiplicity"), Some("o{"));
+    assert_eq!(places.attrs.get("identifying"), Some(&Attr::bool(true)));
     let receives = edges
         .iter()
         .find(|e| attr_str(e, "label") == Some("receives"))
@@ -629,8 +653,14 @@ fn mindmap_gitgraph_requirement_semantics() {
         .find(|e| attr_str(e, "edge_kind") == Some("merge"))
         .expect("merge edge");
     assert!(attr_str(merge_edge, "label").is_some_and(|l| l.contains("feature")));
-    assert!(gnodes.iter().any(|n| matches!(n.attrs.get("gitgraph"), Some(Attr::Dict(m)) if m.get("kind") == Some(&Attr::str("merge")))));
-    assert!(gnodes.iter().any(|n| matches!(n.attrs.get("gitgraph"), Some(Attr::Dict(m)) if m.get("kind") == Some(&Attr::str("cherry-pick")))));
+    let gitgraph_ops = ops_named(&gops, "mermaid.gitgraph");
+    assert!(gitgraph_ops.iter().any(|op| matches!(attr_dict(op, "gitgraph").and_then(|m| m.get("kind")), Some(Attr::Str(k)) if k == "merge")));
+    assert!(gitgraph_ops.iter().any(|op| matches!(attr_dict(op, "gitgraph").and_then(|m| m.get("kind")), Some(Attr::Str(k)) if k == "cherry-pick")));
+    assert!(
+        gitgraph_ops
+            .iter()
+            .all(|op| endpoint_id_in(&gops, op, 0).is_some())
+    );
 
     let req = parse(
         "requirementDiagram\n    requirement test_req {\n      id: 1\n      text: the test text.\n      risk: high\n      verifymethod: test\n    }\n    element test_entity {\n      type: simulation\n    }\n    test_entity - verifies -> test_req\n",
@@ -643,8 +673,10 @@ fn mindmap_gitgraph_requirement_semantics() {
         .find(|n| attr_str(n, "label") == Some("test_req"))
         .expect("req");
     assert_eq!(attr_str(requirement, "element_kind"), Some("requirement"));
+    let req_id = attr_str(requirement, "id").expect("requirement id");
+    let req_op = feature_op_for(&rops, "mermaid.requirement", req_id);
     assert!(
-        matches!(requirement.attrs.get("requirement"), Some(Attr::Dict(m)) if m.get("risk") == Some(&Attr::str("high")) && m.get("verifyMethod") == Some(&Attr::str("test")))
+        matches!(attr_dict(req_op, "requirement"), Some(m) if m.get("risk") == Some(&Attr::str("high")) && m.get("verifyMethod") == Some(&Attr::str("test")))
     );
     let element = rnodes
         .iter()
@@ -898,8 +930,8 @@ fn shared_svg_preview_path_for_flowchart_and_sequence() {
     assert!(svg.contains("<svg"));
     assert!(svg.contains("http://www.w3.org/2000/svg"));
     assert!(svg.contains("draw-scene"));
-    assert!(svg.contains("preview-shape-0"));
-    assert!(svg.contains("preview-edge-0"));
+    assert!(svg.contains("draw-shape"));
+    assert!(svg.contains("draw-path") || svg.contains("draw-connector"));
     assert!(svg.contains("Start"));
     assert!(svg.ends_with("</svg>\n"));
 
@@ -908,11 +940,12 @@ fn shared_svg_preview_path_for_flowchart_and_sequence() {
     assert!(svg.contains("draw-scene"));
     assert!(svg.contains("Alice"));
     assert!(svg.contains("Bob"));
-    assert!(svg.contains("preview-text-0"));
+    assert!(svg.contains("draw-text"));
 
     let chart_only = parse("pie\n  \"A\" : 1\n  \"B\" : 2\n");
-    let err = render_preview_svg(&chart_only).expect_err("chart-only preview unsupported");
-    assert!(err.message.contains("at least one diagram node"));
+    let svg = render_preview_svg(&chart_only).expect("chart-only shared lowering svg");
+    assert!(svg.contains("<svg"));
+    assert!(svg.contains("A"));
 }
 
 #[test]
@@ -927,8 +960,11 @@ fn extended_kinds_semantic_details() {
         .find(|n| attr_str(n, "id") == Some("node:customer"))
         .expect("customer");
     assert_eq!(attr_str(customer, "element_kind"), Some("actor"));
-    assert!(
-        matches!(customer.attrs.get("architecture"), Some(Attr::Dict(m)) if m.get("c4_type") == Some(&Attr::str("Person")))
+    let customer_id = attr_str(customer, "id").expect("customer id");
+    let customer_arch = feature_op_for(&c4ops, "mermaid.architecture", customer_id);
+    assert_eq!(
+        attr_dict(customer_arch, "architecture").and_then(|m| m.get("c4_type")),
+        Some(&Attr::str("Person"))
     );
     let web = c4nodes
         .iter()
@@ -979,7 +1015,7 @@ fn extended_kinds_semantic_details() {
     assert_eq!(attr_str(cn, "parent_id"), Some("cluster:block:grp"));
     assert_eq!(ops_named(&bops, "diagram.edge").len(), 1);
     assert_eq!(
-        mermaid_dict(ops_named(&bops, "diagram.extension")[0]).get("metadata"),
+        attr_dict(ops_named(&bops, "mermaid.source")[0], "source").and_then(|s| s.get("metadata")),
         Some(&Attr::Dict(BTreeMap::from([(
             "columns".to_string(),
             Attr::int(2)
@@ -989,7 +1025,9 @@ fn extended_kinds_semantic_details() {
     let packet = parse("packet-beta\n  title TCP\n  0-7: \"Type\"\n  8-15: \"Flags\"\n");
     let pops = all_ops(&packet);
     let pnode = ops_named(&pops, "diagram.node")[0];
-    let packet_attr = attr_dict(pnode, "packet").expect("packet attr");
+    let pnode_id = attr_str(pnode, "id").expect("packet node id");
+    let packet_op = feature_op_for(&pops, "mermaid.packet", pnode_id);
+    let packet_attr = attr_dict(packet_op, "packet").expect("packet attr");
     assert_eq!(packet_attr.get("bits"), Some(&Attr::int(16)));
     assert!(matches!(packet_attr.get("fields"), Some(Attr::Array(f)) if f.len() == 2));
 
@@ -1017,6 +1055,12 @@ fn extended_kinds_semantic_details() {
         .find(|n| attr_str(n, "id") == Some("node:db"))
         .expect("db");
     assert_eq!(attr_str(adb, "parent_id"), Some("cluster:arch-group:api"));
+    let adb_id = attr_str(adb, "id").expect("db id");
+    let adb_arch = feature_op_for(&aops, "mermaid.architecture", adb_id);
+    assert_eq!(
+        endpoint_id_in(&aops, adb_arch, 1).as_deref(),
+        Some("cluster:arch-group:api")
+    );
     let aedge = ops_named(&aops, "diagram.edge")[0];
     assert_eq!(endpoint_id_in(&aops, aedge, 0).as_deref(), Some("node:db"));
     assert_eq!(endpoint_id_in(&aops, aedge, 1).as_deref(), Some("node:srv"));

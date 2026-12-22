@@ -15,10 +15,10 @@
 //!   width, height, tooltip, link, ... } become diagram.node with typed
 //!   attrs shape/icon/size/style/body/sequence/metadata
 //! - sql_table: shape=sql_table columns become node body d2_columns plus a
-//!   diagram.extension kind=d2.sql_table payload (columns/constraints)
+//!   typed d2.sql_table op (target node operand, columns/constraints)
 //! - class shape: members become body d2_class_members plus a
-//!   diagram.extension kind=d2.class payload
-//! - images/icons: node.icon plus optional diagram.extension kind=d2.image
+//!   typed d2.class op (target node operand, members/name/key)
+//! - images/icons: node.icon plus optional typed d2.image op
 //! - connections: ->, <-, <->, --, <--, ->*, --* etc, chains a -> b -> c,
 //!   labels after colon and modifier blocks (style/source-arrowhead/
 //!   target-arrowhead/...): diagram.edge with edge_kind/relation_kind,
@@ -28,7 +28,7 @@
 //! - sequence diagrams: root or nested shape=sequence_diagram; actors become
 //!   diagram.node element_kind=actor, messages become diagram.edge
 //!   edge_kind=message with sequence {kind: message, arrow, number, reply},
-//!   and a diagram.extension kind=d2.sequence payload lists participants
+//!   and a typed d2.sequence op references participants/messages/cluster operands
 //!   and messages
 //! - vars and classes: top-level vars/classes maps with dollar-brace name
 //!   substitution in labels, property values, class values and edge labels;
@@ -38,7 +38,7 @@
 //!   double/single quoted strings, |md / |tag block strings (markdown
 //!   emitted as diagram.text text_kind=markdown), arrays, unicode
 //! - root metadata: vars/classes/direction/layout/shape/root props emitted
-//!   as diagram.extension kind=d2.metadata
+//!   as a typed d2.metadata op
 //!
 //! # Layout/render bridge
 //!
@@ -75,13 +75,9 @@
 )]
 
 use crate::cgraph::model::{AttrCat, AttrList, Edge, Graph, GraphKind};
-use crate::common::text_metrics::{
-    DEFAULT_FONT_FAMILY, GraphvizTextMetrics, LabelExtent, measure_label_lines,
-};
 use crate::gvc::{self, Engine};
 use crate::render::svg::render_svg as render_cgraph_svg;
 use drawing_ir::pass::{IrModulePass, IrPassManager, Pass, PassContext, PassError, Schedule};
-use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
     Type, ValueId, render_svg_str, verify_at_boundary,
@@ -1615,8 +1611,11 @@ impl<'a> Lowerer<'a> {
         let mut sequence = BTreeMap::new();
         if seq_group.is_some() {
             element_kind = Some("actor".to_string());
-            sequence.insert("kind".to_string(), Attr::str("participant"));
-            sequence.insert("participant".to_string(), Attr::str(label.clone()));
+            if let Attr::Dict(map) =
+                drawing_ir::features::sequence_participant_named("participant", label.clone())
+            {
+                sequence = map;
+            }
         }
         let label_kind = match explicit_label_kind {
             Some(ValueKind::Block(tag)) => block_label_kind(tag),
@@ -2469,12 +2468,10 @@ fn classify_arrow(arrow: &str) -> (String, String) {
     }
 }
 
+use crate::frontends::common::{ModuleBuilder, attr_str, provenance as shared_provenance};
+
 fn provenance(line: u32, col: u32) -> Attr {
-    Attr::dict([
-        ("frontend", Attr::str(FRONTEND_ID)),
-        ("line", Attr::int(line as i64)),
-        ("col", Attr::int(col as i64)),
-    ])
+    shared_provenance(FRONTEND_ID, line, col)
 }
 
 fn default_canvas(width: f64, height: f64) -> Attr {
@@ -2493,28 +2490,6 @@ fn with_span(mut op: Operation, line: u32, col: u32) -> Operation {
         column: col,
     });
     op
-}
-
-struct Emitter {
-    next: ValueId,
-    ops: Vec<Operation>,
-}
-
-impl Emitter {
-    fn new() -> Self {
-        Emitter {
-            next: 1,
-            ops: Vec::new(),
-        }
-    }
-
-    fn push(&mut self, mut op: Operation, ty: &str) -> ValueId {
-        let id = self.next;
-        self.next += 1;
-        op.results.push((id, Type::new(ty)));
-        self.ops.push(op);
-        id
-    }
 }
 
 fn columns_payload(columns: &[ColumnRec]) -> Attr {
@@ -2562,7 +2537,7 @@ fn edge_style_string(props: &BTreeMap<String, String>) -> Option<String> {
 fn build_module(lower: &Lowerer<'_>) -> Module {
     let page_id = "page:0";
     let canvas = default_canvas(lower.width, lower.height);
-    let mut em = Emitter::new();
+    let mut em = ModuleBuilder::new(1);
 
     let page = with_span(
         Operation::new("diagram.page")
@@ -2682,6 +2657,7 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
         node_ssa.push(ssa);
     }
 
+    let mut edge_ssa: Vec<ValueId> = Vec::with_capacity(lower.edges.len());
     for edge in &lower.edges {
         let mut d2 = BTreeMap::new();
         d2.insert("arrow".to_string(), Attr::str(edge.arrow.clone()));
@@ -2736,20 +2712,21 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
             op = op.with_attr("style", Attr::str(style));
         }
         if edge.seq_group.is_some() {
-            let mut seq = BTreeMap::new();
-            seq.insert("kind".to_string(), Attr::str("message"));
-            seq.insert("arrow".to_string(), Attr::str(edge.arrow.clone()));
-            if let Some(number) = edge.sequence_number {
-                seq.insert("number".to_string(), Attr::int(number));
-            }
-            seq.insert("reply".to_string(), Attr::bool(edge.arrow.starts_with('<')));
-            op = op.with_attr("sequence", Attr::Dict(seq));
+            let seq = drawing_ir::features::sequence_message(
+                "message",
+                Some(edge.arrow.as_str()),
+                edge.arrow.starts_with('<'),
+                edge.sequence_number,
+                None,
+                None,
+            );
+            op = op.with_attr("sequence", seq);
             if edge.edge_kind == "directed" {
                 op = op.with_attr("edge_kind", Attr::str("message"));
             }
         }
         let op = with_span(op, edge.line, edge.col);
-        em.push(op, "diagram.edge");
+        edge_ssa.push(em.push(op, "diagram.edge"));
     }
 
     for text in &lower.texts {
@@ -2766,141 +2743,134 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
         em.push(op, "diagram.text");
     }
 
-    // Root metadata extension.
-    let mut meta_payload = BTreeMap::new();
-    for key in ["direction", "layout", "shape", "width", "height"] {
-        if let Some(value) = lower.root_props.get(key) {
-            meta_payload.insert(key.to_string(), Attr::str(value.clone()));
-        }
+    // Root metadata: semantic values live on a typed d2.metadata op.
+    let mut meta_attrs = BTreeMap::new();
+    if let Some(direction) = lower.root_props.get("direction") {
+        meta_attrs.insert("direction".to_string(), Attr::str(direction.clone()));
+    }
+    if let Some(layout) = lower.root_props.get("layout") {
+        meta_attrs.insert("layout".to_string(), Attr::str(layout.clone()));
+    }
+    if let Some(shape) = lower.root_props.get("shape") {
+        meta_attrs.insert("shape".to_string(), Attr::str(shape.clone()));
+    }
+    if let Some(width) = lower.root_props.get("width") {
+        meta_attrs.insert("width".to_string(), Attr::str(width.clone()));
+    }
+    if let Some(height) = lower.root_props.get("height") {
+        meta_attrs.insert("height".to_string(), Attr::str(height.clone()));
     }
     if !lower.var_attrs.is_empty() {
-        meta_payload.insert("vars".to_string(), Attr::Dict(lower.var_attrs.clone()));
+        meta_attrs.insert("vars".to_string(), Attr::Dict(lower.var_attrs.clone()));
     }
     if !lower.classes.is_empty() {
         let mut classes = BTreeMap::new();
         for (name, props) in &lower.classes {
             classes.insert(name.clone(), attr_map_from_strings(props));
         }
-        meta_payload.insert("classes".to_string(), Attr::Dict(classes));
+        meta_attrs.insert("classes".to_string(), Attr::Dict(classes));
     }
-    if !meta_payload.is_empty() {
-        let mut op = Operation::new("diagram.extension")
-            .with_attr("kind", Attr::str("d2.metadata"))
-            .with_attr("payload", Attr::Dict(meta_payload))
-            .with_attr("provenance", provenance(1, 1));
-        if !lower.root_props.is_empty() {
-            op = op.with_attr(
-                "d2_extension",
-                Attr::Dict(BTreeMap::from([(
-                    "root_props".to_string(),
-                    attr_map_from_strings(&lower.root_props),
-                )])),
-            );
-        }
-        let op = with_span(op, 1, 1);
-        em.push(op, "diagram.extension");
+    if !lower.root_props.is_empty() {
+        meta_attrs.insert(
+            "root_props".to_string(),
+            attr_map_from_strings(&lower.root_props),
+        );
+    }
+    if !meta_attrs.is_empty() {
+        let op = with_span(
+            Operation::new("d2.metadata")
+                .with_attr("metadata", Attr::Dict(meta_attrs))
+                .with_attr("provenance", provenance(1, 1)),
+            1,
+            1,
+        );
+        em.push(op, "d2.metadata");
     }
 
-    for node in &lower.nodes {
+    for (node_idx, node) in lower.nodes.iter().enumerate() {
         let shape = node.shape.as_deref().unwrap_or("");
+        let target_ssa = node_ssa[node_idx];
         if shape == "sql_table" {
-            let mut payload = BTreeMap::new();
-            payload.insert("node_id".to_string(), Attr::str(node.id.clone()));
-            payload.insert("name".to_string(), Attr::str(node.label.clone()));
-            payload.insert("key".to_string(), Attr::str(node.key.clone()));
-            payload.insert("columns".to_string(), columns_payload(&node.columns));
+            let mut table = BTreeMap::new();
+            table.insert("name".to_string(), Attr::str(node.label.clone()));
+            table.insert("key".to_string(), Attr::str(node.key.clone()));
+            table.insert("columns".to_string(), columns_payload(&node.columns));
             let op = with_span(
-                Operation::new("diagram.extension")
-                    .with_attr("kind", Attr::str("d2.sql_table"))
-                    .with_attr("payload", Attr::Dict(payload))
+                Operation::new("d2.sql_table")
+                    .with_operand(target_ssa, Type::new("diagram.node"))
+                    .with_attr("table", Attr::Dict(table))
                     .with_attr("provenance", provenance(node.line, node.col)),
                 node.line,
                 node.col,
             );
-            em.push(op, "diagram.extension");
+            em.push(op, "d2.sql_table");
         } else if shape == "class" {
-            let mut payload = BTreeMap::new();
-            payload.insert("node_id".to_string(), Attr::str(node.id.clone()));
-            payload.insert("name".to_string(), Attr::str(node.label.clone()));
-            payload.insert("key".to_string(), Attr::str(node.key.clone()));
-            payload.insert("members".to_string(), columns_payload(&node.class_members));
+            let mut class = BTreeMap::new();
+            class.insert("name".to_string(), Attr::str(node.label.clone()));
+            class.insert("key".to_string(), Attr::str(node.key.clone()));
+            class.insert("members".to_string(), columns_payload(&node.class_members));
             let op = with_span(
-                Operation::new("diagram.extension")
-                    .with_attr("kind", Attr::str("d2.class"))
-                    .with_attr("payload", Attr::Dict(payload))
+                Operation::new("d2.class")
+                    .with_operand(target_ssa, Type::new("diagram.node"))
+                    .with_attr("class", Attr::Dict(class))
                     .with_attr("provenance", provenance(node.line, node.col)),
                 node.line,
                 node.col,
             );
-            em.push(op, "diagram.extension");
+            em.push(op, "d2.class");
         }
         if node.icon.is_some() || shape == "image" {
-            let mut payload = BTreeMap::new();
-            payload.insert("node_id".to_string(), Attr::str(node.id.clone()));
-            payload.insert("key".to_string(), Attr::str(node.key.clone()));
+            let mut image = BTreeMap::new();
+            image.insert("key".to_string(), Attr::str(node.key.clone()));
             let href = node.icon.clone().unwrap_or_else(|| node.label.clone());
-            payload.insert("href".to_string(), Attr::str(href));
+            image.insert("href".to_string(), Attr::str(href));
             if let Some(icon) = &node.icon {
-                payload.insert("icon".to_string(), Attr::str(icon.clone()));
+                image.insert("icon".to_string(), Attr::str(icon.clone()));
             }
-            let mut d2_ext = BTreeMap::new();
             if let Some(w) = node.width {
-                d2_ext.insert("width".to_string(), Attr::float(w));
+                image.insert("width".to_string(), Attr::float(w));
             }
             if let Some(h) = node.height {
-                d2_ext.insert("height".to_string(), Attr::float(h));
+                image.insert("height".to_string(), Attr::float(h));
             }
-            let mut op = Operation::new("diagram.extension")
-                .with_attr("kind", Attr::str("d2.image"))
-                .with_attr("payload", Attr::Dict(payload))
-                .with_attr("provenance", provenance(node.line, node.col));
-            if !d2_ext.is_empty() {
-                op = op.with_attr("d2_extension", Attr::Dict(d2_ext));
-            }
-            let op = with_span(op, node.line, node.col);
-            em.push(op, "diagram.extension");
+            let op = with_span(
+                Operation::new("d2.image")
+                    .with_operand(target_ssa, Type::new("diagram.node"))
+                    .with_attr("image", Attr::Dict(image))
+                    .with_attr("provenance", provenance(node.line, node.col)),
+                node.line,
+                node.col,
+            );
+            em.push(op, "d2.image");
         }
     }
 
     for group in &lower.seq_groups {
-        let mut payload = BTreeMap::new();
-        payload.insert(
-            "scope".to_string(),
-            Attr::str(
-                group
-                    .cluster_id
-                    .clone()
-                    .unwrap_or_else(|| "root".to_string()),
-            ),
-        );
-        payload.insert("shape".to_string(), Attr::str("sequence_diagram"));
-        let mut d2_ext = BTreeMap::new();
+        let mut sequence = BTreeMap::new();
+        sequence.insert("shape".to_string(), Attr::str("sequence_diagram"));
         if let Some(key) = &group.key {
-            d2_ext.insert("key".to_string(), Attr::str(key.clone()));
+            sequence.insert("key".to_string(), Attr::str(key.clone()));
         }
-        let participants: Vec<Attr> = group
-            .participants
-            .iter()
-            .filter_map(|idx| lower.nodes.get(*idx))
-            .map(|node| Attr::str(node.id.clone()))
-            .collect();
-        let messages: Vec<Attr> = group
-            .messages
-            .iter()
-            .filter_map(|idx| lower.edges.get(*idx))
-            .map(|edge| Attr::str(edge.id.clone()))
-            .collect();
-        payload.insert("participants".to_string(), Attr::Array(participants));
-        payload.insert("messages".to_string(), Attr::Array(messages));
-        let mut op = Operation::new("diagram.extension")
-            .with_attr("kind", Attr::str("d2.sequence"))
-            .with_attr("payload", Attr::Dict(payload))
+        let mut op = Operation::new("d2.sequence")
+            .with_attr("sequence", Attr::Dict(sequence))
             .with_attr("provenance", provenance(group.line, group.col));
-        if !d2_ext.is_empty() {
-            op = op.with_attr("d2_extension", Attr::Dict(d2_ext));
+        for idx in &group.participants {
+            if let Some(ssa) = node_ssa.get(*idx) {
+                op = op.with_operand(*ssa, Type::new("diagram.node"));
+            }
+        }
+        for idx in &group.messages {
+            if let Some(ssa) = edge_ssa.get(*idx) {
+                op = op.with_operand(*ssa, Type::new("diagram.edge"));
+            }
+        }
+        if let Some(cluster_id) = &group.cluster_id
+            && let Some(ssa) = cluster_ssa.get(cluster_id)
+        {
+            op = op.with_operand(*ssa, Type::new("diagram.cluster"));
         }
         let op = with_span(op, group.line, group.col);
-        em.push(op, "diagram.extension");
+        em.push(op, "d2.sequence");
     }
 
     let doc_result = em.next;
@@ -3181,19 +3151,11 @@ fn parse_source(source: &str, options: &FrontendOptions) -> Result<Module, Front
 // Shared DrawIR materializer + SVG smoke path
 // ===========================================================================
 
-fn attr_str<'a>(attr: Option<&'a Attr>) -> Option<&'a str> {
-    match attr {
-        Some(Attr::Str(s)) => Some(s),
-        _ => None,
-    }
-}
-
 fn body_dict<'a>(op: &'a Operation) -> Option<&'a BTreeMap<String, Attr>> {
     let attr = match op.name.as_str() {
         "diagram.cluster" => "d2_cluster",
         "diagram.node" => "d2_node",
         "diagram.edge" => "d2_edge",
-        "diagram.extension" => "d2_extension",
         _ => "body",
     };
     match op.attrs.get(attr) {
@@ -3202,59 +3164,8 @@ fn body_dict<'a>(op: &'a Operation) -> Option<&'a BTreeMap<String, Attr>> {
     }
 }
 
-fn node_lines(op: &Operation) -> Vec<String> {
-    let id = attr_str(op.attrs.get("id")).unwrap_or("node");
-    let label = attr_str(op.attrs.get("label")).unwrap_or(id);
-    let mut lines: Vec<String> = if label.is_empty() {
-        vec!["(unnamed)".to_string()]
-    } else {
-        label.split('\n').map(str::to_string).collect()
-    };
-    if let Some(body) = body_dict(op) {
-        if let Some(Attr::Array(columns)) = body.get("columns") {
-            for col in columns {
-                if let Attr::Dict(map) = col {
-                    let name = attr_str(map.get("name")).unwrap_or("col");
-                    let ty = attr_str(map.get("type")).unwrap_or("");
-                    if ty.is_empty() {
-                        lines.push(name.to_string());
-                    } else {
-                        lines.push(format!("{name}: {ty}"));
-                    }
-                }
-            }
-        }
-        if let Some(Attr::Array(members)) = body.get("class_members") {
-            for member in members {
-                if let Attr::Dict(map) = member {
-                    let name = attr_str(map.get("name")).unwrap_or("member");
-                    let ty = attr_str(map.get("type")).unwrap_or("");
-                    if ty.is_empty() {
-                        lines.push(name.to_string());
-                    } else {
-                        lines.push(format!("{name}: {ty}"));
-                    }
-                }
-            }
-        }
-    }
-    lines
-}
-
-struct VisualEdge {
-    from: String,
-    to: String,
-    label: Option<String>,
-}
-
-struct VisualCluster {
-    id: String,
-    parent: Option<String>,
-    label: String,
-}
-
 /// Lower a verified D2 (diagram.*) module into a verified DrawIR draw.scene
-/// with deterministic grid placement. This is the shared SVG smoke path.
+/// through the shared diagram -> layout -> draw lowering (T-080).
 pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
     verify_at_boundary(module).map_err(|errors| {
         let details = errors
@@ -3272,406 +3183,27 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
         .iter()
         .find(|op| op.name == "diagram.document")
         .ok_or_else(|| FrontendError::new(FRONTEND_ID, "module has no diagram.document root"))?;
-    if let Some(kind) = attr_str(doc.attrs.get("kind")) {
-        if kind != FRONTEND_ID {
-            return Err(FrontendError::new(
-                FRONTEND_ID,
-                format!("diagram.document kind '{kind}' is not d2"),
-            ));
-        }
-    }
-    let body = doc.regions.first().map(|r| r.ops.as_slice()).unwrap_or(&[]);
-    let mut ids = std::collections::BTreeMap::new();
-    drawing_ir::semantics::collect_value_ids(&module.ops, &mut ids);
-    let mut nodes: Vec<(String, Vec<String>, Option<String>)> = Vec::new();
-    let mut edges: Vec<VisualEdge> = Vec::new();
-    let mut extras: Vec<Vec<String>> = Vec::new();
-    let mut clusters: Vec<VisualCluster> = Vec::new();
-    for op in body {
-        match op.name.as_str() {
-            "diagram.cluster" => {
-                let id = attr_str(op.attrs.get("id"))
-                    .unwrap_or("cluster")
-                    .to_string();
-                let parent = attr_str(op.attrs.get("parent_id")).map(str::to_string);
-                let label = attr_str(op.attrs.get("label")).unwrap_or(&id).to_string();
-                clusters.push(VisualCluster { id, parent, label });
-            }
-            "diagram.node" => {
-                let id = attr_str(op.attrs.get("id")).unwrap_or("node").to_string();
-                let parent = attr_str(op.attrs.get("parent_id")).map(str::to_string);
-                nodes.push((id, node_lines(op), parent));
-            }
-            "diagram.edge" => {
-                let from = drawing_ir::semantics::edge_endpoint_id(op, 0, &ids)
-                    .unwrap_or("")
-                    .to_string();
-                let to = drawing_ir::semantics::edge_endpoint_id(op, 1, &ids)
-                    .unwrap_or("")
-                    .to_string();
-                let label = attr_str(op.attrs.get("label")).map(str::to_string);
-                if !from.is_empty() && !to.is_empty() {
-                    edges.push(VisualEdge { from, to, label });
-                }
-            }
-            "diagram.text" => {
-                let content = attr_str(op.attrs.get("content")).unwrap_or("");
-                let lines: Vec<String> = content.lines().take(16).map(str::to_string).collect();
-                if lines.is_empty() {
-                    extras.push(vec!["[text]".to_string()]);
-                } else {
-                    extras.push(lines);
-                }
-            }
-            "diagram.table" => {
-                let mut lines = Vec::new();
-                if let Some(Attr::Dict(table)) = op.attrs.get("table") {
-                    if let Some(Attr::Array(cols)) = table.get("columns") {
-                        let cells: Vec<String> = cols
-                            .iter()
-                            .map(|v| match v {
-                                Attr::Str(s) => s.clone(),
-                                other => format!("{other:?}"),
-                            })
-                            .collect();
-                        lines.push(cells.join(" | "));
-                    }
-                    if let Some(Attr::Array(rows)) = table.get("rows") {
-                        for row in rows {
-                            if let Attr::Array(cells) = row {
-                                let cells: Vec<String> = cells
-                                    .iter()
-                                    .map(|v| match v {
-                                        Attr::Str(s) => s.clone(),
-                                        other => format!("{other:?}"),
-                                    })
-                                    .collect();
-                                lines.push(cells.join(" | "));
-                            }
-                        }
-                    }
-                }
-                if lines.is_empty() {
-                    lines.push("[table]".to_string());
-                }
-                extras.push(lines);
-            }
-            _ => {}
-        }
-    }
-
-    let node_count = nodes.len();
-    let total = node_count + extras.len();
-    let label_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
-    let label_font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
-        .expect("d2 preview label font spec is valid");
-    let edge_font = FontSpec::new(DEFAULT_FONT_FAMILY, 10.0, false, false)
-        .expect("d2 preview edge font spec is valid");
-    let cluster_font = FontSpec::new(DEFAULT_FONT_FAMILY, 11.0, false, false)
-        .expect("d2 preview cluster font spec is valid");
-    let mut block_extents: Vec<LabelExtent> = Vec::with_capacity(total);
-    for (_, lines, _) in &nodes {
-        block_extents.push(measure_label_lines(&label_metrics, &label_font, lines));
-    }
-    for lines in &extras {
-        block_extents.push(measure_label_lines(&label_metrics, &label_font, lines));
-    }
-    let max_label_w = block_extents
-        .iter()
-        .fold(0.0f64, |acc, extent| acc.max(extent.width));
-    let max_label_h = block_extents
-        .iter()
-        .fold(0.0f64, |acc, extent| acc.max(extent.height));
-    let cols = if total <= 1 {
-        1
-    } else if total <= 4 {
-        2
-    } else if total <= 9 {
-        3
-    } else {
-        (total as f64).sqrt().ceil() as usize
-    }
-    .max(1);
-    let rows = total.div_ceil(cols).max(1);
-    let box_w = (max_label_w + 24.0).max(200.0);
-    let box_h = (max_label_h + 16.0).max(76.0);
-    let gap_x = 50.0f64;
-    let gap_y = 60.0f64;
-    let margin = 40.0f64;
-    let width =
-        (margin * 2.0 + cols as f64 * box_w + cols.saturating_sub(1) as f64 * gap_x).max(320.0);
-    let height =
-        (margin * 2.0 + rows as f64 * box_h + rows.saturating_sub(1) as f64 * gap_y).max(200.0);
-    let mut positions: Vec<(f64, f64)> = Vec::with_capacity(total);
-    for i in 0..total {
-        let col = i % cols;
-        let row = i / cols;
-        positions.push((
-            margin + col as f64 * (box_w + gap_x),
-            margin + row as f64 * (box_h + gap_y),
+    if let Some(kind) = attr_str(doc.attrs.get("kind"))
+        && kind != FRONTEND_ID
+    {
+        return Err(FrontendError::new(
+            FRONTEND_ID,
+            format!("diagram.document kind '{kind}' is not d2"),
         ));
     }
-    let mut pos_by_id: BTreeMap<String, (f64, f64)> = BTreeMap::new();
-    for (i, (id, _, _)) in nodes.iter().enumerate() {
-        pos_by_id.insert(id.clone(), positions[i]);
-    }
-
-    let parent_of_node: BTreeMap<String, String> = nodes
-        .iter()
-        .filter_map(|(id, _, parent)| parent.clone().map(|p| (id.clone(), p)))
-        .collect();
-    let mut cluster_bounds: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
-    for (node_id, _, _) in &nodes {
-        let Some(&(x, y)) = pos_by_id.get(node_id) else {
-            continue;
-        };
-        let mut cur = parent_of_node.get(node_id).cloned();
-        let mut guard = 0usize;
-        while let Some(cluster_id) = cur {
-            guard += 1;
-            if guard > clusters.len() + 1 {
-                break;
-            }
-            let entry =
-                cluster_bounds
-                    .entry(cluster_id.clone())
-                    .or_insert((x, y, x + box_w, y + box_h));
-            entry.0 = entry.0.min(x);
-            entry.1 = entry.1.min(y);
-            entry.2 = entry.2.max(x + box_w);
-            entry.3 = entry.3.max(y + box_h);
-            cur = clusters
-                .iter()
-                .find(|c| c.id == cluster_id)
-                .and_then(|c| c.parent.clone());
-        }
-    }
-
-    let mut em = Emitter::new();
-    let mut children: Vec<Operation> = Vec::new();
-    let mut cluster_order: Vec<&VisualCluster> = clusters.iter().collect();
-    cluster_order.sort_by_key(|c| {
-        let mut depth = 0usize;
-        let mut cur = c.parent.as_deref();
-        while let Some(parent) = cur {
-            depth += 1;
-            cur = clusters
-                .iter()
-                .find(|x| x.id == parent)
-                .and_then(|x| x.parent.as_deref());
-            if depth > clusters.len() {
-                break;
-            }
-        }
-        depth
-    });
-    for cluster in cluster_order {
-        let Some(&(x0, y0, x1, y1)) = cluster_bounds.get(&cluster.id) else {
-            continue;
-        };
-        let pad = 18.0;
-        let cx = x0 - pad;
-        let cy = y0 - pad;
-        let cluster_label = measure_label_lines(
-            &label_metrics,
-            &cluster_font,
-            std::slice::from_ref(&cluster.label),
-        );
-        let cw = ((x1 - x0) + pad * 2.0).max(cluster_label.width + 20.0);
-        let ch = (y1 - y0) + pad * 2.0;
-        let shape = Operation::new("draw.shape")
-            .with_attr("id", Attr::str(format!("cluster-{}", cluster.id)))
-            .with_attr(
-                "geometry",
-                Attr::dict([
-                    ("shape", Attr::str("rect")),
-                    ("x", Attr::float(cx)),
-                    ("y", Attr::float(cy)),
-                    ("width", Attr::float(cw)),
-                    ("height", Attr::float(ch)),
-                ]),
-            )
-            .with_attr(
-                "fill",
-                Attr::dict([
-                    ("kind", Attr::str("solid")),
-                    ("color", Attr::str("#eef3f8")),
-                ]),
-            )
-            .with_attr(
-                "stroke",
-                Attr::dict([("color", Attr::str("#667788")), ("width", Attr::float(1.2))]),
-            );
-        children.push(with_result_for(shape, &mut em));
-        let mut layout = BTreeMap::new();
-        layout.insert(
-            "lines".to_string(),
-            Attr::Array(vec![Attr::dict([(
-                "text",
-                Attr::str(cluster.label.clone()),
-            )])]),
-        );
-        layout.insert("x".to_string(), Attr::float(cx + 10.0));
-        layout.insert("y".to_string(), Attr::float(cy + 16.0));
-        layout.insert("align".to_string(), Attr::str("start"));
-        layout.insert("size".to_string(), Attr::float(11.0));
-        let text = Operation::new("draw.text")
-            .with_attr("id", Attr::str(format!("cluster-label-{}", cluster.id)))
-            .with_attr("text_layout", Attr::Dict(layout));
-        children.push(with_result_for(text, &mut em));
-    }
-
-    let mut cluster_centers: BTreeMap<String, (f64, f64)> = BTreeMap::new();
-    for (id, &(x0, y0, x1, y1)) in &cluster_bounds {
-        cluster_centers.insert(id.clone(), ((x0 + x1) / 2.0, (y0 + y1) / 2.0));
-    }
-    for (idx, edge) in edges.iter().enumerate() {
-        let from_center = pos_by_id
-            .get(&edge.from)
-            .map(|&(x, y)| (x + box_w / 2.0, y + box_h / 2.0))
-            .or_else(|| cluster_centers.get(&edge.from).copied());
-        let to_center = pos_by_id
-            .get(&edge.to)
-            .map(|&(x, y)| (x + box_w / 2.0, y + box_h / 2.0))
-            .or_else(|| cluster_centers.get(&edge.to).copied());
-        let (Some((x1, y1)), Some((x2, y2))) = (from_center, to_center) else {
-            continue;
-        };
-        let segments = if edge.from == edge.to {
-            vec![
-                drawing_ir::path::PathSegment::new('M', vec![x1, y1]),
-                drawing_ir::path::PathSegment::new(
-                    'C',
-                    vec![x1 + 48.0, y1 - 48.0, x1 + 70.0, y1 + 24.0, x1, y1],
-                ),
-            ]
-        } else {
-            vec![
-                drawing_ir::path::PathSegment::new('M', vec![x1, y1]),
-                drawing_ir::path::PathSegment::new('L', vec![x2, y2]),
-            ]
-        };
-        let path = Operation::new("draw.path")
-            .with_attr("id", Attr::str(format!("edge-{idx}")))
-            .with_attr("d", drawing_ir::path::encode(&segments))
-            .with_attr(
-                "stroke",
-                Attr::dict([("color", Attr::str("#555555")), ("width", Attr::float(1.5))]),
-            );
-        children.push(with_result_for(path, &mut em));
-        if let Some(label) = &edge.label {
-            if !label.is_empty() {
-                let edge_label =
-                    measure_label_lines(&label_metrics, &edge_font, std::slice::from_ref(label));
-                let mx = (x1 + x2) / 2.0;
-                let my = (y1 + y2) / 2.0 - edge_label.height / 2.0 + edge_label.ascent;
-                let mut layout = BTreeMap::new();
-                layout.insert(
-                    "lines".to_string(),
-                    Attr::Array(vec![Attr::dict([("text", Attr::str(label.clone()))])]),
-                );
-                layout.insert("x".to_string(), Attr::float(mx));
-                layout.insert("y".to_string(), Attr::float(my));
-                layout.insert("align".to_string(), Attr::str("middle"));
-                layout.insert("size".to_string(), Attr::float(10.0));
-                let text = Operation::new("draw.text")
-                    .with_attr("id", Attr::str(format!("edge-label-{idx}")))
-                    .with_attr("text_layout", Attr::Dict(layout));
-                children.push(with_result_for(text, &mut em));
-            }
-        }
-    }
-
-    for i in 0..total {
-        let (x, y) = positions[i];
-        let lines: &[String] = if i < node_count {
-            &nodes[i].1
-        } else {
-            &extras[i - node_count]
-        };
-        let shape = Operation::new("draw.shape")
-            .with_attr("id", Attr::str(format!("box-{i}")))
-            .with_attr(
-                "geometry",
-                Attr::dict([
-                    ("shape", Attr::str("rect")),
-                    ("x", Attr::float(x)),
-                    ("y", Attr::float(y)),
-                    ("width", Attr::float(box_w)),
-                    ("height", Attr::float(box_h)),
-                ]),
-            )
-            .with_attr(
-                "fill",
-                Attr::dict([
-                    ("kind", Attr::str("solid")),
-                    ("color", Attr::str("#f7f9fc")),
-                ]),
-            )
-            .with_attr(
-                "stroke",
-                Attr::dict([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
-            );
-        children.push(with_result_for(shape, &mut em));
-        let lines_attr: Vec<Attr> = if lines.is_empty() {
-            vec![Attr::dict([("text", Attr::str(" "))])]
-        } else {
-            lines
-                .iter()
-                .map(|l| Attr::dict([("text", Attr::str(l.clone()))]))
-                .collect()
-        };
-        let extent = block_extents[i];
-        let cx = x + box_w / 2.0;
-        let cy = y + (box_h - extent.height) / 2.0 + extent.ascent;
-        let mut layout = BTreeMap::new();
-        layout.insert("lines".to_string(), Attr::Array(lines_attr));
-        layout.insert("x".to_string(), Attr::float(cx));
-        layout.insert("y".to_string(), Attr::float(cy));
-        layout.insert("align".to_string(), Attr::str("middle"));
-        layout.insert("size".to_string(), Attr::float(12.0));
-        let text = Operation::new("draw.text")
-            .with_attr("id", Attr::str(format!("box-label-{i}")))
-            .with_attr("text_layout", Attr::Dict(layout));
-        children.push(with_result_for(text, &mut em));
-    }
-
-    let mut canvas = BTreeMap::new();
-    canvas.insert("width".to_string(), Attr::float(width));
-    canvas.insert("height".to_string(), Attr::float(height));
-    canvas.insert("unit".to_string(), Attr::str("px"));
-    canvas.insert(
-        "viewBox".to_string(),
-        Attr::str(format!("0 0 {width} {height}")),
-    );
-    let scene_id = em.next;
-    em.next += 1;
-    let scene = Operation::new("draw.scene")
-        .with_attr("id", Attr::str("d2-scene"))
-        .with_attr("canvas", Attr::Dict(canvas))
-        .with_region(children)
-        .with_result(scene_id, Type::new("draw.scene"));
-    let draw_module = Module::new(vec![scene]);
-    verify_at_boundary(&draw_module).map_err(|errors| {
-        let details = errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
+    let engine = crate::ir_lowering::default_layout_engine().ok_or_else(|| {
         FrontendError::new(
             FRONTEND_ID,
-            format!("materializer produced invalid DrawIR: {details}"),
+            "no layout engine compiled into this build for D2 lowering",
         )
     })?;
-    Ok(draw_module)
-}
-
-fn with_result_for(mut op: Operation, em: &mut Emitter) -> Operation {
-    let id = em.next;
-    em.next += 1;
-    let ty = op.name.clone();
-    op.results.push((id, Type::new(ty)));
-    op
+    crate::ir_lowering::lower_diagram_module(
+        module,
+        engine,
+        &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
+    )
+    .map(|lowered| lowered.draw_module)
+    .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 
 /// Parse D2 source and return its DrawIR smoke materialization.
@@ -3902,10 +3434,8 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         graph.declare_attr(&[], AttrCat::Edge, name);
     }
 
-    if let Some(meta) = body.iter().find(|op| {
-        op.name == "diagram.extension" && attr_str(op.attrs.get("kind")) == Some("d2.metadata")
-    }) {
-        if let Some(Attr::Dict(payload)) = meta.attrs.get("payload") {
+    if let Some(meta) = body.iter().find(|op| op.name == "d2.metadata") {
+        if let Some(Attr::Dict(payload)) = meta.attrs.get("metadata") {
             if let Some(direction) = attr_str(payload.get("direction")) {
                 let rankdir = match direction.trim().to_ascii_lowercase().as_str() {
                     "right" | "lr" => "LR",
@@ -3919,8 +3449,7 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
             if let Some(layout) = attr_str(payload.get("layout")) {
                 graph.set_local_graph_attr(&[], "layout", layout, false);
             }
-            if let Some(Attr::Dict(root_props)) = body_dict(meta).and_then(|d| d.get("root_props"))
-            {
+            if let Some(Attr::Dict(root_props)) = payload.get("root_props") {
                 for key in ["grid-rows", "grid-columns", "grid-gap"] {
                     if let Some(value) = attr_str(root_props.get(key)) {
                         graph.set_local_graph_attr(&[], &key.replace('-', "_"), value, false);
@@ -4134,6 +3663,10 @@ pub fn render_d2_module_with_engine(
 #[cfg(test)]
 mod label_metrics_tests {
     use super::*;
+    use crate::common::text_metrics::{
+        DEFAULT_FONT_FAMILY, GraphvizTextMetrics, measure_label_lines,
+    };
+    use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 
     #[test]
     fn preview_labels_measure_and_reuse_the_shared_memo() {
@@ -4165,13 +3698,13 @@ mod label_metrics_tests {
             }
             if let (Some(Attr::Str(id)), Some(Attr::Dict(geom))) =
                 (op.attrs.get("id"), op.attrs.get("geometry"))
-                && id.starts_with("box-")
+                && id.starts_with("node-shape")
                 && let Some(Attr::Float(width)) = geom.get("width")
             {
                 return *width;
             }
         }
-        panic!("no preview box shape");
+        panic!("no node shape");
     }
 
     #[test]

@@ -40,8 +40,7 @@ def DiagramClusterOp : Op<DiagramDialect, "cluster", [Geometry], [IdentifiedOp, 
                             OptionalAttr<D2ClusterAttr>:$d2_cluster,
                             OptionalAttr<TextusmAttr>:$textusm,
                             OptionalAttr<PlantumlAttr>:$plantuml,
-                            OptionalAttr<MermaidAttr>:$mermaid,
-                            OptionalAttr<ScreenAttr>:$screen),
+                            OptionalAttr<MermaidAttr>:$mermaid),
                        arg_layer.args,
                        (ins OptionalAttr<LayoutOptionsAttr>:$layout_options,
                             OptionalAttr<StyleAttr>:$style,
@@ -72,20 +71,7 @@ def DiagramNodeOp : Op<DiagramDialect, "node", [Geometry], [IdentifiedOp, Elemen
                             OptionalAttr<ActivityAttr>:$activity,
                             OptionalAttr<StateAttr>:$state,
                             OptionalAttr<ClassMemberAttr>:$member,
-                            OptionalAttr<EntityAttr>:$entity,
-                            OptionalAttr<ArchitectureAttr>:$architecture,
-                            OptionalAttr<TimingAttr>:$timing,
-                            OptionalAttr<RequirementAttr>:$requirement,
-                            OptionalAttr<GitGraphAttr>:$gitgraph,
-                            OptionalAttr<JourneyAttr>:$journey,
-                            OptionalAttr<TimelineAttr>:$timeline,
-                            OptionalAttr<PacketAttr>:$packet,
-                            OptionalAttr<EbnfAttr>:$ebnf,
-                            OptionalAttr<RegexAttr>:$regex,
-                            OptionalAttr<NoteAttr>:$note,
-                            OptionalAttr<AnnotationAttr>:$annotation,
-                            OptionalAttr<CategoryAttr>:$category,
-                            OptionalAttr<ScreenAttr>:$screen),
+                            OptionalAttr<EntityAttr>:$entity),
                        arg_layer.args,
                        (ins OptionalAttr<PortAttr>:$ports,
                             OptionalAttr<StyleAttr>:$style),
@@ -112,6 +98,8 @@ def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry], [IdentifiedOp, Elemen
                             OptionalAttr<StrAttr>:$fragment_id,
                             OptionalAttr<ElementKindAttr>:$edge_kind,
                             OptionalAttr<RelationKindAttr>:$relation_kind,
+                            OptionalAttr<BoolAttr>:$identifying,
+                            OptionalAttr<StrAttr>:$notation,
                             OptionalAttr<PayloadAttr>:$body,
                             OptionalAttr<DotEdgeAttr>:$dot_edge,
                             OptionalAttr<D2EdgeAttr>:$d2_edge,
@@ -122,27 +110,11 @@ def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry], [IdentifiedOp, Elemen
                             OptionalAttr<StateAttr>:$state,
                             OptionalAttr<ActivityAttr>:$activity,
                             OptionalAttr<SequenceAttr>:$sequence_style,
-                            OptionalAttr<CategoryAttr>:$category,
-                            OptionalAttr<AnnotationAttr>:$annotation,
                             OptionalAttr<ConstraintAttr>:$constraints),
                        arg_metadata.args,
                        arg_provenance.args);
   let results = (outs DiagramEdgeType:$result);
   let hasVerifier = 1;
-}
-
-def ExtensionKindAttr : EnumAttr<"diagram.extension.kind", ["d2.class", "d2.image", "d2.metadata", "d2.sequence", "d2.sql_table", "mermaid.architecture", "mermaid.block", "mermaid.c4", "mermaid.class", "mermaid.er", "mermaid.flowchart", "mermaid.gantt", "mermaid.gitgraph", "mermaid.info", "mermaid.ishikawa", "mermaid.journey", "mermaid.kanban", "mermaid.mindmap", "mermaid.packet", "mermaid.pie", "mermaid.quadrant", "mermaid.radar", "mermaid.requirement", "mermaid.sankey", "mermaid.sequence", "mermaid.state", "mermaid.timeline", "mermaid.treemap", "mermaid.venn", "mermaid.wardley", "mermaid.xychart", "mermaid.zenuml", "plantuml.activity", "plantuml.archimate", "plantuml.board", "plantuml.bpm", "plantuml.chart", "plantuml.chronology", "plantuml.class", "plantuml.component", "plantuml.creole", "plantuml.def", "plantuml.ditaa", "plantuml.dot", "plantuml.ebnf", "plantuml.erd", "plantuml.files", "plantuml.flow", "plantuml.gantt", "plantuml.git", "plantuml.hcl", "plantuml.jcckit", "plantuml.json", "plantuml.latex", "plantuml.math", "plantuml.metadata", "plantuml.mindmap", "plantuml.nwdiag", "plantuml.object", "plantuml.packet", "plantuml.pie", "plantuml.project", "plantuml.regex", "plantuml.salt", "plantuml.sequence", "plantuml.sequence.divider", "plantuml.state", "plantuml.state.concurrent", "plantuml.timing", "plantuml.usecase", "plantuml.wbs", "plantuml.wire", "plantuml.yaml", "textusm.er", "textusm.freeform", "textusm.kanban", "textusm.mindmap", "textusm.sequence", "textusm.table", "textusm.userstorymap"]> {
-  let summary = "frontend-specific extension kind (open)";
-}
-
-def DiagramExtensionOp : Op<DiagramDialect, "extension", [Geometry]> {
-  let arguments = !con(
-      (ins ExtensionKindAttr:$kind,
-           OptionalAttr<PayloadAttr>:$payload,
-           OptionalAttr<D2ExtensionAttr>:$d2_extension,
-           OptionalAttr<MermaidAttr>:$mermaid),
-      arg_provenance.args);
-  let results = (outs DiagramExtensionType:$result);
 }
 
 // Non-graph content families used by Mermaid/PlantUML/D2/DrawingML import.

@@ -2131,13 +2131,7 @@ fn resolve_targets(
 // Lowering: paperdraw.* -> DiagramIR
 // ---------------------------------------------------------------------------
 
-fn attr_str<'a>(attrs: &'a BTreeMap<String, Attr>, key: &str) -> Option<&'a str> {
-    match attrs.get(key) {
-        Some(Attr::Str(s)) => Some(s.as_str()),
-        _ => None,
-    }
-}
-
+use crate::frontends::common::{DrawBuilder, attr_map_str as attr_str};
 fn attr_dict<'a>(
     attrs: &'a BTreeMap<String, Attr>,
     key: &str,
@@ -2600,107 +2594,6 @@ pub fn lower_paperdraw_to_diagram(module: &Module) -> Result<Module, FrontendErr
 // Lowering: paperdraw.* -> DrawIR -> SVG
 // ---------------------------------------------------------------------------
 
-struct DrawBuilder {
-    next: ValueId,
-    children: Vec<Operation>,
-}
-
-impl DrawBuilder {
-    fn new() -> Self {
-        DrawBuilder {
-            next: 0,
-            children: Vec::new(),
-        }
-    }
-
-    fn push(&mut self, mut op: Operation, ty: &str) -> ValueId {
-        let vid = self.next;
-        self.next += 1;
-        op.results.push((vid, Type::new(ty)));
-        self.children.push(op);
-        vid
-    }
-
-    fn shape(&mut self, id: String, x: f64, y: f64, w: f64, h: f64, fill: &str) {
-        let op = Operation::new("draw.shape")
-            .with_attr("id", Attr::str(id))
-            .with_attr(
-                "geometry",
-                Attr::dict([
-                    ("shape", Attr::str("rect")),
-                    ("x", Attr::float(x)),
-                    ("y", Attr::float(y)),
-                    ("width", Attr::float(w)),
-                    ("height", Attr::float(h)),
-                ]),
-            )
-            .with_attr(
-                "fill",
-                Attr::dict([("kind", Attr::str("solid")), ("color", Attr::str(fill))]),
-            )
-            .with_attr(
-                "stroke",
-                Attr::dict([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
-            );
-        let _ = self.push(op, "draw.shape");
-    }
-
-    fn text(
-        &mut self,
-        id: String,
-        x: f64,
-        y: f64,
-        lines: &[String],
-        anchor: &str,
-        size: f64,
-        color: &str,
-    ) {
-        if lines.is_empty() {
-            return;
-        }
-        let op = Operation::new("draw.text")
-            .with_attr("id", Attr::str(id))
-            .with_attr(
-                "text_layout",
-                Attr::dict([
-                    (
-                        "lines",
-                        Attr::Array(
-                            lines
-                                .iter()
-                                .map(|l| Attr::dict([("text", Attr::str(l.clone()))]))
-                                .collect(),
-                        ),
-                    ),
-                    ("x", Attr::float(x)),
-                    ("y", Attr::float(y)),
-                    ("size", Attr::float(size)),
-                    ("anchor", Attr::str(anchor)),
-                    ("color", Attr::str(color)),
-                ]),
-            );
-        let _ = self.push(op, "draw.text");
-    }
-
-    fn connector(&mut self, id: String, x1: f64, y1: f64, x2: f64, y2: f64) {
-        let op = Operation::new("draw.connector")
-            .with_attr("id", Attr::str(id))
-            .with_attr(
-                "source_anchor",
-                Attr::dict([("x", Attr::float(x1)), ("y", Attr::float(y1))]),
-            )
-            .with_attr(
-                "target_anchor",
-                Attr::dict([("x", Attr::float(x2)), ("y", Attr::float(y2))]),
-            )
-            .with_attr(
-                "stroke",
-                Attr::dict([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
-            );
-        let _ = self.push(op, "draw.connector");
-    }
-}
-
 /// Lower a verified paperdraw.* module into a verified DrawIR draw.scene.
 pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError> {
     verify_paperdraw_module(module)?;
@@ -2725,7 +2618,7 @@ pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError>
     let gap = 28.0;
     let mut cursor_y = margin;
     let mut max_right = 640.0f64;
-    let mut draw = DrawBuilder::new();
+    let mut draw = DrawBuilder::new(0);
     let mut seq = 0usize;
     let next_id = |prefix: &str, seq: &mut usize| -> String {
         let id = format!("{prefix}-{}", *seq);
@@ -2740,7 +2633,7 @@ pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError>
         let x = margin;
         let y = cursor_y;
         let shape_id = next_id("pd-plan-shape", &mut seq);
-        draw.shape(shape_id, x, y, width, height, "#f7f7f7");
+        draw.shape(shape_id, x, y, width, height, "#f7f7f7", "#333333");
         let text_id = next_id("pd-plan-text", &mut seq);
         draw.text(
             text_id,
@@ -2776,7 +2669,7 @@ pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError>
             let x = base_x + col as f64 * (node_w + gap_x);
             let y = base_y + row as f64 * (node_h + gap_y);
             let shape_id = next_id("pd-fig-shape", &mut seq);
-            draw.shape(shape_id, x, y, node_w, node_h, "#ffffff");
+            draw.shape(shape_id, x, y, node_w, node_h, "#ffffff", "#333333");
             let label_lines: Vec<String> = node.label.lines().map(str::to_string).collect();
             let text_id = next_id("pd-fig-text", &mut seq);
             draw.text(
@@ -2888,7 +2781,7 @@ pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError>
                 let w = col_w[c];
                 let shape_id = next_id("pd-table-cell", &mut seq);
                 let fill = if *header { "#eef2f7" } else { "#ffffff" };
-                draw.shape(shape_id, x, y, w, row_h, fill);
+                draw.shape(shape_id, x, y, w, row_h, fill, "#333333");
                 let cell = cells.get(c).cloned().unwrap_or_default();
                 if !cell.is_empty() {
                     let text_id = next_id("pd-table-text", &mut seq);

@@ -28,7 +28,7 @@ rule D2DocumentContainersAndStyles {
     when: coverage.case_name = "d2:document"
     requires: coverage.source_ref = "src.diagram-port/d2-rs + reference/d2"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.document/page/cluster/node/edge/extension"
+    ensures: coverage.ir_ops = "diagram.document/page/cluster/node/edge + d2.*/mermaid.*/plantuml.*/textusm.*"
     ensures: coverage.ir_attrs = "board/pages, container, shape, style, theme_ref, icon/image, connection arrow/ports/multiplicity"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
@@ -39,7 +39,7 @@ rule D2ConnectionsImagesAndMarkdown {
     when: coverage.case_name = "d2:connections"
     requires: coverage.source_ref = "src.diagram-port/d2-rs + reference/d2"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.node/edge/extension + diagram.text + draw.image"
+    ensures: coverage.ir_ops = "diagram.node/edge + d2.*/mermaid.*/plantuml.*/textusm.* + diagram.text + draw.image"
     ensures: coverage.ir_attrs = "edge_kind/relation_kind/body/label/ports, image href/crop, markdown/code label"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
@@ -51,7 +51,7 @@ rule MermaidFlowchart {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.document/page/node/edge/cluster"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -62,7 +62,7 @@ rule MermaidClass {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.node/edge/cluster + member"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -73,7 +73,7 @@ rule MermaidState {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.node/edge/cluster + state"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -83,8 +83,8 @@ rule MermaidSequence {
     when: coverage.case_name = "mermaid:Sequence"
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.node lifeline/activation + edge message + cluster fragment + note"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_ops = "diagram.node lifeline/activation + edge message + cluster fragment + mermaid.note"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -95,7 +95,7 @@ rule MermaidEr {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.node entity + edge relation_kind/body"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -106,7 +106,7 @@ rule MermaidPie {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.chart"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -117,7 +117,7 @@ rule MermaidMindmap {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.node/cluster category"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -128,7 +128,7 @@ rule MermaidJourney {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.chart"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -139,7 +139,7 @@ rule MermaidTimeline {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.chart"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -150,7 +150,7 @@ rule MermaidGantt {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.chart"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -161,7 +161,7 @@ rule MermaidRequirement {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.node requirement + edge"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -172,7 +172,7 @@ rule MermaidGitGraph {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.node/edge gitgraph"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -183,7 +183,7 @@ rule MermaidC4 {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.node/edge/cluster architecture"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -194,7 +194,7 @@ rule MermaidSankey {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.chart"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -205,7 +205,7 @@ rule MermaidQuadrant {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.chart"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -216,7 +216,7 @@ rule MermaidZenUML {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.node + edge sequence + cluster fragment"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -227,7 +227,7 @@ rule MermaidBlock {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.node/cluster category"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -238,7 +238,7 @@ rule MermaidPacket {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.table"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -249,7 +249,7 @@ rule MermaidKanban {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.board"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -260,7 +260,7 @@ rule MermaidArchitecture {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.node/edge/cluster architecture"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -271,7 +271,7 @@ rule MermaidRadar {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.chart"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -282,7 +282,7 @@ rule MermaidTreemap {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.chart"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -293,7 +293,7 @@ rule MermaidXYChart {
     requires: coverage.source_ref = "mermaid-rs-renderer/src/ir.rs:DiagramKind"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "diagram.chart"
-    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, gitgraph, chart, table, board, category"
+    ensures: coverage.ir_attrs = "element_kind, relation_kind, sequence, fragment, activity, state, member, entity, architecture, chart, table, board"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -413,7 +413,7 @@ rule PlantUml10 {
     when: coverage.case_name = "plantuml:JSON"
     requires: coverage.source_ref = "plantuml-rs/crate/FEATURES.md"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.text / diagram.extension"
+    ensures: coverage.ir_ops = "diagram.text / plantuml.extension"
     ensures: coverage.ir_attrs = "text_kind, content, ui, board, table, formula, chart, sequence, timing, activity, state, member, entity, relation_kind, architecture, body"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
@@ -424,7 +424,7 @@ rule PlantUml11 {
     when: coverage.case_name = "plantuml:YAML"
     requires: coverage.source_ref = "plantuml-rs/crate/FEATURES.md"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.text / diagram.extension"
+    ensures: coverage.ir_ops = "diagram.text / plantuml.extension"
     ensures: coverage.ir_attrs = "text_kind, content, ui, board, table, formula, chart, sequence, timing, activity, state, member, entity, relation_kind, architecture, body"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
@@ -490,7 +490,7 @@ rule PlantUml17 {
     when: coverage.case_name = "plantuml:EBNF"
     requires: coverage.source_ref = "plantuml-rs/crate/FEATURES.md"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.text / diagram.extension"
+    ensures: coverage.ir_ops = "diagram.text / plantuml.extension"
     ensures: coverage.ir_attrs = "text_kind, content, ui, board, table, formula, chart, sequence, timing, activity, state, member, entity, relation_kind, architecture, body"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
@@ -501,7 +501,7 @@ rule PlantUml18 {
     when: coverage.case_name = "plantuml:Regex"
     requires: coverage.source_ref = "plantuml-rs/crate/FEATURES.md"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.text / diagram.extension"
+    ensures: coverage.ir_ops = "diagram.text / plantuml.extension"
     ensures: coverage.ir_attrs = "text_kind, content, ui, board, table, formula, chart, sequence, timing, activity, state, member, entity, relation_kind, architecture, body"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
@@ -567,7 +567,7 @@ rule PlantUml24 {
     when: coverage.case_name = "plantuml:HCL"
     requires: coverage.source_ref = "plantuml-rs/crate/FEATURES.md"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.text / diagram.extension"
+    ensures: coverage.ir_ops = "diagram.text / plantuml.extension"
     ensures: coverage.ir_attrs = "text_kind, content, ui, board, table, formula, chart, sequence, timing, activity, state, member, entity, relation_kind, architecture, body"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
@@ -622,7 +622,7 @@ rule PlantUml29 {
     when: coverage.case_name = "plantuml:Creole"
     requires: coverage.source_ref = "plantuml-rs/crate/FEATURES.md"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.text / diagram.extension"
+    ensures: coverage.ir_ops = "diagram.text / plantuml.extension"
     ensures: coverage.ir_attrs = "text_kind, content, ui, board, table, formula, chart, sequence, timing, activity, state, member, entity, relation_kind, architecture, body"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
@@ -633,7 +633,7 @@ rule PlantUml30 {
     when: coverage.case_name = "plantuml:Def"
     requires: coverage.source_ref = "plantuml-rs/crate/FEATURES.md"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.text / diagram.extension"
+    ensures: coverage.ir_ops = "diagram.text / plantuml.extension"
     ensures: coverage.ir_attrs = "text_kind, content, ui, board, table, formula, chart, sequence, timing, activity, state, member, entity, relation_kind, architecture, body"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
@@ -688,7 +688,7 @@ rule PlantUml35 {
     when: coverage.case_name = "plantuml:DITAA"
     requires: coverage.source_ref = "plantuml-rs/crate/FEATURES.md"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.text / diagram.extension"
+    ensures: coverage.ir_ops = "diagram.text / plantuml.extension"
     ensures: coverage.ir_attrs = "text_kind, content, ui, board, table, formula, chart, sequence, timing, activity, state, member, entity, relation_kind, architecture, body"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
@@ -699,7 +699,7 @@ rule PlantUml36 {
     when: coverage.case_name = "plantuml:JCCKit"
     requires: coverage.source_ref = "plantuml-rs/crate/FEATURES.md"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.text / diagram.extension"
+    ensures: coverage.ir_ops = "diagram.text / plantuml.extension"
     ensures: coverage.ir_attrs = "text_kind, content, ui, board, table, formula, chart, sequence, timing, activity, state, member, entity, relation_kind, architecture, body"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
@@ -710,7 +710,7 @@ rule PlantUml37 {
     when: coverage.case_name = "plantuml:Project"
     requires: coverage.source_ref = "plantuml-rs/crate/FEATURES.md"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "diagram.text / diagram.extension"
+    ensures: coverage.ir_ops = "diagram.text / plantuml.extension"
     ensures: coverage.ir_attrs = "text_kind, content, ui, board, table, formula, chart, sequence, timing, activity, state, member, entity, relation_kind, architecture, body"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true

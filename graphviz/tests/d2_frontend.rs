@@ -78,7 +78,6 @@ fn body_dict<'a>(op: &'a Operation) -> &'a BTreeMap<String, Attr> {
         "diagram.cluster" => "d2_cluster",
         "diagram.node" => "d2_node",
         "diagram.edge" => "d2_edge",
-        "diagram.extension" => "d2_extension",
         _ => "body",
     };
     op_dict(op, attr)
@@ -98,10 +97,11 @@ fn cluster_by_key<'a>(module: &'a Module, key: &str) -> &'a Operation {
         .unwrap_or_else(|| panic!("cluster with d2_key '{key}' not found"))
 }
 
-fn extension<'a>(module: &'a Module, kind: &str) -> Vec<&'a Operation> {
-    named(module, "diagram.extension")
-        .into_iter()
-        .filter(|op| op_str(op, "kind") == Some(kind))
+fn operand_ids(module: &Module, op: &Operation) -> Vec<String> {
+    let ids = drawing_ir::semantics::value_id_map(module);
+    op.operands
+        .iter()
+        .map(|value| ids.get(value).cloned().unwrap_or_default())
         .collect()
 }
 
@@ -238,15 +238,19 @@ a -> b: go {style.stroke-dash: 3; style.stroke: "#ff0000"}
     };
     assert_eq!(dict_str(props, "style.stroke-dash"), Some("3"));
 
-    let meta_ext = extension(&module, "d2.metadata");
+    let meta_ext = named(&module, "d2.metadata");
     assert_eq!(meta_ext.len(), 1);
-    let payload = op_dict(meta_ext[0], "payload");
-    assert_eq!(dict_str(payload, "direction"), Some("right"));
-    let images = extension(&module, "d2.image");
+    let meta = op_dict(meta_ext[0], "metadata");
+    assert_eq!(dict_str(meta, "direction"), Some("right"));
+    let images = named(&module, "d2.image");
     assert_eq!(images.len(), 1);
     assert_eq!(
-        dict_str(op_dict(images[0], "payload"), "href"),
+        dict_str(op_dict(images[0], "image"), "href"),
         Some("icon.svg")
+    );
+    assert_eq!(
+        operand_ids(&module, images[0]),
+        vec![op_str(a, "id").unwrap().to_string()]
     );
 }
 
@@ -395,16 +399,16 @@ card.style.fill: "#abcdef"
         }
         other => panic!("missing d2_classes: {other:?}"),
     }
-    let meta = extension(&module, "d2.metadata");
+    let meta = named(&module, "d2.metadata");
     assert_eq!(meta.len(), 1);
-    let payload = op_dict(meta[0], "payload");
-    assert_eq!(dict_str(payload, "title"), None);
-    let Some(Attr::Dict(var_map)) = payload.get("vars") else {
+    let metadata = op_dict(meta[0], "metadata");
+    assert_eq!(dict_str(metadata, "title"), None);
+    let Some(Attr::Dict(var_map)) = metadata.get("vars") else {
         panic!("vars metadata missing");
     };
     assert_eq!(dict_str(var_map, "title"), Some("Hello"));
     assert_eq!(dict_str(var_map, "accent"), Some("#eeeeff"));
-    let Some(Attr::Dict(classes)) = payload.get("classes") else {
+    let Some(Attr::Dict(classes)) = metadata.get("classes") else {
         panic!("classes metadata missing");
     };
     let Some(Attr::Dict(highlight)) = classes.get("highlight") else {
@@ -439,24 +443,23 @@ server -> client: response
         assert_eq!(seq.get("number"), Some(&Attr::Int((i + 1) as i64)));
         assert_eq!(seq.get("reply"), Some(&Attr::Bool(false)));
     }
-    let seq_exts = extension(&module, "d2.sequence");
+    let seq_exts = named(&module, "d2.sequence");
     assert_eq!(seq_exts.len(), 1);
-    let payload = op_dict(seq_exts[0], "payload");
-    assert_eq!(dict_str(payload, "scope"), Some("root"));
-    assert_eq!(dict_str(payload, "shape"), Some("sequence_diagram"));
+    let sequence = op_dict(seq_exts[0], "sequence");
+    assert_eq!(dict_str(sequence, "shape"), Some("sequence_diagram"));
     assert_eq!(
-        payload.get("participants"),
-        Some(&Attr::Array(vec![
-            Attr::str(op_str(client, "id").unwrap()),
-            Attr::str(op_str(server, "id").unwrap()),
-        ]))
+        seq_exts[0].operands.len(),
+        4,
+        "two participants + two messages"
     );
     assert_eq!(
-        payload.get("messages"),
-        Some(&Attr::Array(vec![
-            Attr::str(op_str(edges[0], "id").unwrap()),
-            Attr::str(op_str(edges[1], "id").unwrap()),
-        ]))
+        operand_ids(&module, seq_exts[0]),
+        vec![
+            op_str(client, "id").unwrap().to_string(),
+            op_str(server, "id").unwrap().to_string(),
+            op_str(edges[0], "id").unwrap().to_string(),
+            op_str(edges[1], "id").unwrap().to_string(),
+        ]
     );
 
     let nested_src = r##"s: Session {
@@ -480,17 +483,18 @@ server -> client: response
     let ping = named(&nested, "diagram.edge")[0];
     assert_eq!(op_str(ping, "edge_kind"), Some("message"));
     assert_eq!(op_str(ping, "label"), Some("ping"));
-    let ext = extension(&nested, "d2.sequence");
+    let ext = named(&nested, "d2.sequence");
     assert_eq!(ext.len(), 1);
-    let nested_payload = op_dict(ext[0], "payload");
-    assert_eq!(dict_str(nested_payload, "scope"), op_str(cluster, "id"));
-    assert_eq!(dict_str(body_dict(ext[0]), "key"), Some("s"));
+    let nested_sequence = op_dict(ext[0], "sequence");
+    assert_eq!(dict_str(nested_sequence, "key"), Some("s"));
     assert_eq!(
-        nested_payload.get("participants"),
-        Some(&Attr::Array(vec![
-            Attr::str(op_str(alice, "id").unwrap()),
-            Attr::str(op_str(bob, "id").unwrap()),
-        ]))
+        operand_ids(&nested, ext[0]),
+        vec![
+            op_str(alice, "id").unwrap().to_string(),
+            op_str(bob, "id").unwrap().to_string(),
+            op_str(ping, "id").unwrap().to_string(),
+            op_str(cluster, "id").unwrap().to_string(),
+        ]
     );
 }
 
@@ -520,12 +524,15 @@ users -> orders: owns
     assert_eq!(cols[1].0, "email");
     assert_eq!(cols[1].1, "varchar");
     assert_eq!(cols[1].2, vec!["UNQ".to_string(), "NOT NULL".to_string()]);
-    let tables = extension(&module, "d2.sql_table");
+    let tables = named(&module, "d2.sql_table");
     assert_eq!(tables.len(), 2);
-    let payload = op_dict(tables[0], "payload");
-    assert_eq!(dict_str(payload, "node_id"), op_str(users, "id"));
-    assert_eq!(dict_str(payload, "name"), Some("Users"));
-    assert!(matches!(payload.get("columns"), Some(Attr::Array(items)) if items.len() == 2));
+    let table = op_dict(tables[0], "table");
+    assert_eq!(
+        operand_ids(&module, tables[0]),
+        vec![op_str(users, "id").unwrap().to_string()]
+    );
+    assert_eq!(dict_str(table, "name"), Some("Users"));
+    assert!(matches!(table.get("columns"), Some(Attr::Array(items)) if items.len() == 2));
     let edge = named(&module, "diagram.edge")[0];
     assert_eq!(op_str(edge, "label"), Some("owns"));
     let orders = node_by_key(&module, "orders");

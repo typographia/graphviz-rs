@@ -403,33 +403,13 @@ fn collect_graphs<'a>(
     }
 }
 
-struct BodyBuilder {
-    ops: Vec<Operation>,
-    next: ValueId,
-}
-
-impl BodyBuilder {
-    fn new(next: ValueId) -> Self {
-        BodyBuilder {
-            ops: Vec::new(),
-            next,
-        }
-    }
-    fn emit(&mut self, op: Operation, ty: &str) -> ValueId {
-        let id = self.next;
-        self.next += 1;
-        self.ops.push(op.with_result(id, Type::new(ty)));
-        id
-    }
-}
-
 /// Project a cgraph `Graph` into a DiagramIR module (`diagram.document`
 /// with `kind="dot"`).  The module is deterministic: node order follows
 /// `NodeId`, cluster order is preorder, edge order follows each graph's
 /// `edges` vector, and all dictionaries are `BTreeMap`-sorted.
 pub fn graph_to_module(graph: &Graph) -> Module {
     let page_id = "page:0";
-    let mut builder = BodyBuilder::new(1);
+    let mut builder = crate::frontends::common::ModuleBuilder::new(1);
     builder.emit(
         Operation::new("diagram.page").with_attr("id", Attr::str(page_id)),
         "diagram.page",

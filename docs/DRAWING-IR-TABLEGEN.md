@@ -29,13 +29,13 @@ crates/drawing-ir/
     ir.td             # 入口（include 所有定义）
     base.td           # ODS-like 基类：Op/Dialect/Type/Attr/Variadic/Optional/AnyOf/ListAttr...
                        #   + StructAttr（键 schema）/EnumAttr（枚举）
-    storage.td        # chunk 内部记录布局（Operation/Value/Type/Result/Attribute/Byte/Region/Successor）
     types.td          # 值类型 + TypeGroup（按语义家族命名的类型组，端口引用组而非逐个枚举）
-    dialects.td       # plan / diagram / layout / draw / pptx / sysml / opm / penrose / paperdraw / pipeline / layer
+    dialects.td       # plan / d2 / mermaid / plantuml / textusm / diagram / layout / draw / pptx / sysml / opm / penrose / paperdraw / pipeline / layer
     attrs.td          # primitive + structured drawing/PPT attributes
                        #   + 共享参数片段 Fragment（arg_id/arg_provenance/arg_parent_id/…，op 用 !con 组合）
     plan.td           # PlanIR ops（deck/slide/theme/resource/binding）
-    diagram.td        # DiagramIR/GraphIR（document/page/node/edge/cluster/text/chart/table/formula/board/ui/extension）
+    diagram.td        # DiagramIR/GraphIR（document/page/node/edge/cluster/text/chart/table/formula/board/ui）
+    dialect_features.td # 方言专属 feature op（d2.*/mermaid.*/plantuml.*/textusm.*，同 module + SSA operand 引用）
     layout.td         # LayoutIR（graph/node/edge/cluster/page/diagnostic）
     draw.td           # DrawIR/SceneIR（scene/page/group/shape/path/text/image/connector/table/chart/formula/media/metadata；全部图元统一 `layer` 归属）
     pptx.td           # PPTX/DrawingML package（deck/slide/master/layout/placeholder/native_object/notes/motion/hyperlink/transition/media/theme）
@@ -71,21 +71,8 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
   --out crates/drawing-ir/src/schema_gen.rs --check
 ```
 
-当前生成规模：**97 ops / 94 named types / 178 named attrs**，schema hash
-`0x4f8f60a0`（改写 `.td` 后 hash 与生成物都会更新）。
-
-生成器还从 `storage.td` 产出内部 chunk 记录布局与类型化读写访问器（T-021/T-023）：
-`*_RECORD_COLUMNS`、`record_columns(name)`、`record_chunk_kind(name)`，以及
-`ChunkRef`/`ChunkBuilder` 上按记录字段生成的 `*_record_<field>()` /
-`set_*_record_<field>()` 方法；每个 op 生成排序的 `StorageKind` /
-`StorageColumnInfo` / `OP_STORAGE` / `op_storage(name)`，`op_storage_kind(kind)`
-、`op_attr(op, key)`（二分查找），以及 verifier 热路径用的 per-op FNV hash
-`attr_lookup`、`AttrTypeInfo.key_lookup`、`required_attrs`/`required_keys`；
-`StorageColumnInfo.attr_type` 直接指向对应 `AttrTypeInfo`。`drawing-ir::op_storage` 使用它编码 presence
-位图 + 原生 i64/f64/bool 列，并把同质数值数组列放入 `OperationStorage` 的 dense
-侧列（`DenseF64`/`DenseI64`/`DenseU32` 偏移表/`DenseBytes`）；`StorageModule` 的
-属性记录把嵌套数值数组/矩阵压成 dense payload（`ATTR_F64_ARRAY`/`ATTR_I64_ARRAY`/
-`ATTR_U32_ARRAY`/`ATTR_BOOL_ARRAY`/`ATTR_F64_MATRIX`），属性行布局压到 17 B。
+当前生成规模：**112 ops / 109 named types / 183 named attrs**，schema hash
+`0x7578e9ec`（改写 `.td` 后 hash 与生成物都会更新）。
 
 ## 3. 方言与 lowering 契约
 
@@ -136,7 +123,7 @@ verifier 校验。verifier 是 fail-closed 的：
   `fidelity.level`、`spline.kind`）；`open = 1` 的结构体允许额外键，但已声明的
   键仍然校验种类；
 - **枚举**：封闭的 `EnumAttr` 拒绝未声明的值，开放枚举只记录已知值；
-- **布局算法注册表**：`layout.graph.engine` 和 `pipeline.layout.engine` 是 `AlgorithmAttr`，只接受 `defs/algorithms.td` 里登记过的算法名（枚举值由生成器从注册表填出，别名只在工具查询时解析，不是 IR 值）；选项按被引用算法的参数表校验：已声明的参数检查类型，未声明的参数对封闭算法报错、对开放算法（graphviz/ELK/dagre 这类属性繁多但语义开放的引擎）放行；`layoutSchedule` 生成 `AlgorithmScheduleEntry` 表（`schedPass`/`schedNested`/`schedOpt`），声明布局子调度表，空表表示单个原子 pass；
+- **布局算法注册表**：`layout.graph.engine` 和 `pipeline.layout.engine` 是 `AlgorithmAttr`，只接受 `defs/algorithms.td` 里登记过的算法名（枚举值由生成器从注册表填出，别名只在工具查询时解析，不是 IR 值）；选项按被引用算法的参数表校验：已声明的参数检查类型，未声明的参数对封闭算法报错、对开放算法（graphviz/ELK/dagre 这类属性繁多但语义开放的引擎）放行；
 - **三态形状**：每个命名属性恰好是 `Opaque`（普通 `Attr`，只校验基础种类）、
   `Enum` 或 `Struct` 之一。`EnumAttr`/`StructAttr` 即使没有声明任何值/键也是
   严格的，不会退回宽松字典；
@@ -273,8 +260,9 @@ string literals:
   ops using `OpKind::*.name()`; the names are byte-identical to the previous
   literals.
 - `pipeline.rs` (drawing-ir) and `graphviz/src/ir_pipeline.rs` recognize and
-  construct `diagram.extension`, `diagram.node`, `diagram.cluster`,
-  `layout.*` and `draw.*` through `op_kind` / `OpKind::*.name()`.
+  construct `diagram.node`, `diagram.cluster`, `layout.*` and `draw.*`
+  through `op_kind` / `OpKind::*.name()`; `diagram.extension` was retired by
+  T-040 in favor of typed `d2.*`/`mermaid.*`/`plantuml.*`/`textusm.*` ops.
 - `verify.rs` and `semantics.rs` already used the schema tables/interfaces
   from T-024.
 - `tests/dispatch_consistency.rs` pins name-table/enum/`OPS` agreement,
@@ -285,12 +273,9 @@ Intentionally remaining op-name literals:
 
 - `graphviz/src/frontends/{d2,mermaid,plantuml,textusm,penrose,paperdraw}.rs`
   are producers (and local recognizers) of dialect operations. They construct
-  dialect ops and open extension kinds by name (`d2.*`, `mermaid.*`,
-  `penrose.*`, `paperdraw.*`, `plantuml.*`, `textusm-*`), many of which are not
-  closed schema kinds (open `diagram.extension.kind` values per T-033/T-034).
-  Their names are the dialect contract they emit, and the modules they build
-  are verified afterwards; replacing only the generic literals would make the
-  emitters half-generated without changing bytes or safety.
+  typed dialect ops (`d2.*`, `mermaid.*`, `plantuml.*`, `textusm.source`,
+  `penrose.*`, `paperdraw.*`) whose results the verifier checks afterwards;
+  the generic `diagram.extension` payload is retired (T-040).
 - `text.rs` and `bitcode.rs` still write `op.name` / `ty.name()` verbatim:
   the canonical text and bitcode wire formats are name-based and must not
   change bytes, so there is no name-free dispatch to generate here.

@@ -174,22 +174,22 @@ fn layout_bridge_consumer_emits_generated_kinds() {
 }
 
 #[test]
-fn pipeline_consumer_dispatches_generated_extension_kind() {
+fn pipeline_consumer_dispatches_generated_dialect_op_kind() {
     let registry = LoweringRuleRegistry::with_builtin_patterns();
-    let extension = |kind: &str, id: u32| {
-        Operation::new(OpKind::DiagramExtension.name())
-            .with_attr("kind", Attr::str(kind))
-            .with_result(id, Type::new(OpKind::DiagramExtension.name()))
-    };
-    let module = Module::new(vec![extension("d2.sql-table", 1)]);
+    let text = Operation::new(OpKind::DiagramText.name())
+        .with_attr("id", Attr::str("text"))
+        .with_attr("text_kind", Attr::str("plain"))
+        .with_attr("content", Attr::str("kept"))
+        .with_result(1, Type::new(OpKind::DiagramText.name()));
+    let module = Module::new(vec![text]);
 
     let out = registry
-        .apply("diagram-extension-kind-alias", &module)
-        .expect("rewrite generated extension kind");
-    assert_eq!(
-        out.module.ops[0].attrs.get("kind"),
-        Some(&Attr::str("d2.sql_table"))
-    );
+        .apply("reject-retired-diagram-extension", &module)
+        .expect("clean diagram module passes retired extension guard");
+    assert_eq!(out.module, module);
+    assert_eq!(op_kind("d2.image"), Some(OpKind::D2Image));
+    assert_eq!(op_kind("mermaid.source"), Some(OpKind::MermaidSource));
+    assert_eq!(op_kind("diagram.extension"), None);
 }
 
 #[test]

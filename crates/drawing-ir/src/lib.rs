@@ -68,7 +68,9 @@ pub use diagram_chunk::{
 pub use diff::{
     ChunkDiff, OpLocation, PathStep, StructuralChange, StructuralDiff, chunk_content_hash,
 };
-pub use features::{entity, fragment, members, sequence_participant};
+pub use features::{
+    entity, fragment, members, sequence_message, sequence_participant, sequence_participant_named,
+};
 pub use frontend::{FrontendError, FrontendOptions, FrontendRegistry, TextFrontend, text_to_ir};
 pub use incremental::{IncrementalError, ModuleEditor, append_region, operation_identity};
 pub use ir::{

@@ -85,7 +85,6 @@ def TextusmAttr : StructAttr<"textusm", [(key "kind", "str", 0), (key "role", "s
 def D2NodeAttr : StructAttr<"d2node", [(key "key", "str", 0), (key "props", "dict", 0), (key "classes", "list", 0), (key "columns", "list", 0), (key "class_members", "list", 0), (key "label_kind", "str", 0)]> { let summary = "D2 D2NodeAttr typed bridge data"; }
 def D2EdgeAttr : StructAttr<"d2edge", [(key "arrow", "str", 0), (key "from", "str", 0), (key "to", "str", 0), (key "props", "dict", 0)]> { let summary = "D2 D2EdgeAttr typed bridge data"; }
 def D2ClusterAttr : StructAttr<"d2cluster", [(key "key", "str", 0), (key "props", "dict", 0), (key "shape", "str", 0)]> { let summary = "D2 D2ClusterAttr typed bridge data"; }
-def D2ExtensionAttr : StructAttr<"d2extension", [(key "root_props", "dict", 0), (key "width", "f64", 0), (key "height", "f64", 0), (key "key", "str", 0)]> { let summary = "D2 D2ExtensionAttr typed bridge data"; }
 def DotGraphAttr : StructAttr<"dotgraph", [(key "kind", "str", 1), (key "path", "list", 0), (key "strict", "bool", 0), (key "name", "str", 0), (key "name_html", "bool", 0), (key "anonymous", "bool", 0), (key "seq", "i64", 0), (key "nodes", "list", 0), (key "parse_events", "list", 0), (key "cmd_graph_attrs", "list", 0), (key "graph_attributes", "list", 0), (key "node_attributes", "list", 0), (key "edge_attributes", "list", 0), (key "own_attributes", "list", 0)]> { let summary = "DOT DotGraphAttr typed bridge data"; }
 def DotNodeAttr : StructAttr<"dotnode", [(key "attributes", "list", 0), (key "index", "i64", 1), (key "name", "str", 1), (key "html", "bool", 0), (key "label_html", "bool", 0), (key "label_kind", "str", 0), (key "ports", "list", 0), (key "memberships", "list", 0)]> { let summary = "DOT DotNodeAttr typed bridge data"; }
 def DotEdgeAttr : StructAttr<"dotedge", [(key "attributes", "list", 0), (key "scope", "str", 1), (key "order", "i64", 1), (key "label_html", "bool", 0), (key "label_kind", "str", 0)]> { let summary = "DOT DotEdgeAttr typed bridge data"; }
@@ -107,20 +106,7 @@ def HyperlinkAttr : StructAttr<"hyperlink", [(key "target", "str", 1), (key "tex
 def ClipAttr : StructAttr<"clip", [(key "bounds", "str", 0), (key "shape", "str", 0)]> { let summary = "clip path/region and shape clip"; }
 def PatternAttr : StructAttr<"pattern", [(key "kind", "str", 1)]> { let summary = "pattern/hatch/tile fill"; }
 def LayerAttr : StructAttr<"layer", [(key "stack", "str", 0), (key "group", "str", 0), (key "role", "str", 0), (key "z", "i64", 0)]> { let summary = "per-primitive layer attribution; stack/group are id references into the LayerIR tree (weak symbol refs, no SSA operand edge); role is a soft fallback when no LayerIR tree exists"; }
-def NoteAttr : Attr<"note"> { let summary = "speaker/annotator note and positioning"; }
-def CategoryAttr : Attr<"category"> { let summary = "category/classifier/section/group label"; }
-def TimingAttr : Attr<"timing"> { let summary = "timing diagram lanes/intervals/values/messages"; }
-def PacketAttr : Attr<"packet"> { let summary = "packet/bitfield rows and width metadata"; }
-def EbnfAttr : Attr<"ebnf"> { let summary = "EBNF rule/expression payload"; }
-def RegexAttr : Attr<"regex"> { let summary = "regex railroad diagram payload"; }
-def ArchitectureAttr : Attr<"architecture"> { let summary = "architecture/C4/deployment boundary/icon/technology metadata"; }
 def EntityAttr : Attr<"entity"> { let summary = "ER/class entity fields/keys/types/relations"; }
-def RequirementAttr : Attr<"requirement"> { let summary = "requirement id/text/risk/verifyMethod"; }
-def GitGraphAttr : Attr<"gitgraph"> { let summary = "git graph commit/branch/tag/merge/cherry-pick metadata"; }
-def JourneyAttr : Attr<"journey"> { let summary = "user journey task/score/actors metadata"; }
-def TimelineAttr : Attr<"timeline"> { let summary = "timeline period/events/sections metadata"; }
-def ScreenAttr : Attr<"screen"> { let summary = "UI screen/board/slide/canvas grouping metadata"; }
-def AnnotationAttr : Attr<"annotation"> { let summary = "visual annotation/comment/badge/tag"; }
 def TransitionAttr : StructAttr<"transition", [(key "duration", "f64", 0), (key "kind", "str", 0)]> { let summary = "slide transition semantic hint"; }
 
 def QualifiedNameAttr : Attr<"qualified_name"> { let summary = "qualified name / namespace path"; }

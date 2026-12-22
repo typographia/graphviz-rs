@@ -20,10 +20,9 @@
 //! [`ChangeLog`]: crate::pass::ChangeLog
 
 use crate::layout_bridge::LayoutEngineOptions;
-use crate::model::{Attr, Module, Operation};
+use crate::model::{Attr, Module};
 use crate::pass::{Anchor, ChangeLog, Entry, Pass, PassOptions, Schedule, TraceKind, TraceNode};
 use crate::schema_gen;
-use crate::schema_gen::{OpKind, op_kind};
 use crate::text::semantic_hash;
 use crate::verify::{VerifyError, verify_at_boundary};
 use std::collections::BTreeMap;
@@ -401,68 +400,30 @@ fn lowering_illegal(
     }
 }
 
-/// Canonicalise alias spellings of `diagram.extension` kinds.
+/// Legality guard rejecting the retired generic `diagram.extension` op.
 ///
-/// Unknown kinds deliberately return `None`: the vocabulary is open, so the
-/// rule leaves them untouched rather than inventing a mapping.
-fn canonical_extension_kind(kind: &str) -> Option<&'static str> {
-    match kind.trim() {
-        "d2.sql-table" | "d2.sqlTable" | "d2.sqltable" | "sql_table" | "sql-table" => {
-            Some("d2.sql_table")
-        }
-        _ => None,
-    }
-}
-
-fn extension_kind_alias_legality(
+/// T-040 replaced the open extension payload with typed dialect ops
+/// (`d2.*`, `mermaid.*`, `plantuml.*`, `textusm.*`); legacy modules carrying
+/// `diagram.extension` fail closed instead of reaching an unknown-op verifier
+/// error later.
+fn reject_retired_extension_legality(
     context: &LoweringContext,
     module: &Module,
 ) -> Result<LegalityReport, PipelineError> {
-    let mut offending: Option<(String, &'static str)> = None;
+    let mut offending: Option<String> = None;
     module.visit(|op| {
-        if offending.is_some() || !matches!(op_kind(&op.name), Some(OpKind::DiagramExtension)) {
-            return;
-        }
-        match op.attrs.get("kind") {
-            Some(Attr::Str(_)) => {}
-            Some(_) => offending = Some((op.name.clone(), "attribute 'kind' must be a string")),
-            None => offending = Some((op.name.clone(), "missing required attribute 'kind'")),
+        if offending.is_none() && op.name == "diagram.extension" {
+            offending = Some(op.name.clone());
         }
     });
-    if let Some((op, message)) = offending {
-        return Err(lowering_illegal(context, op, message));
+    if let Some(op) = offending {
+        return Err(lowering_illegal(
+            context,
+            op,
+            "diagram.extension was retired by T-040; use the typed dialect op instead",
+        ));
     }
-    Ok(LegalityReport {
-        accepted_ops: vec![OpKind::DiagramExtension.name().to_string()],
-        required_ops: Vec::new(),
-    })
-}
-
-fn rewrite_extension_kinds(ops: &[Operation]) -> Vec<Operation> {
-    ops.iter()
-        .map(|op| {
-            let mut rewritten = op.clone();
-            if matches!(op_kind(&rewritten.name), Some(OpKind::DiagramExtension))
-                && let Some(Attr::Str(kind)) = rewritten.attrs.get("kind").cloned()
-                && let Some(canonical) = canonical_extension_kind(&kind)
-            {
-                rewritten
-                    .attrs
-                    .insert("kind".to_string(), Attr::str(canonical));
-            }
-            for region in &mut rewritten.regions {
-                region.ops = rewrite_extension_kinds(&region.ops);
-            }
-            rewritten
-        })
-        .collect()
-}
-
-fn extension_kind_alias_body(
-    _context: &LoweringContext,
-    module: &Module,
-) -> Result<Module, PipelineError> {
-    Ok(Module::new(rewrite_extension_kinds(&module.ops)))
+    Ok(LegalityReport::default())
 }
 
 fn reject_retired_pipeline_legality(
@@ -547,8 +508,8 @@ impl LoweringRuleRegistry {
     /// Registry preloaded with the built-in rules plus the executable lowering
     /// patterns that exercise the T-072 mechanism.
     ///
-    /// * `diagram-extension-kind-alias` — rewrites alias spellings of
-    ///   `diagram.extension.kind` to the canonical `d2.*` vocabulary.
+    /// * `reject-retired-diagram-extension` — a guard whose legality rejects
+    ///   the retired `diagram.extension` op (T-040); its body is an identity.
     /// * `reject-retired-pipeline-dialect` — a guard whose legality rejects
     ///   any `pipeline.*` op (retired by T-071); its body is an identity.
     ///
@@ -558,13 +519,13 @@ impl LoweringRuleRegistry {
         let mut registry = Self::with_defaults();
         registry
             .register(LoweringRule::with_body(
-                "diagram-extension-kind-alias",
+                "reject-retired-diagram-extension",
                 "diagram",
                 "diagram",
-                extension_kind_alias_legality,
-                extension_kind_alias_body,
+                reject_retired_extension_legality,
+                identity_body,
             ))
-            .expect("built-in lowering pattern is valid and unique");
+            .expect("built-in lowering guard is valid and unique");
         registry
             .register(LoweringRule::with_body(
                 "reject-retired-pipeline-dialect",
