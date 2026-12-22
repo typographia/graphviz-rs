@@ -47,14 +47,34 @@ fn ops_named<'a>(module: &'a Module, name: &'a str) -> Vec<&'a Operation> {
 }
 
 fn body<'a>(op: &'a Operation) -> &'a std::collections::BTreeMap<String, Attr> {
-    match op.attrs.get("body") {
+    let attr = match op.name.as_str() {
+        "diagram.cluster" => "dot_graph",
+        "diagram.node" => "dot_node",
+        "diagram.edge" => "dot_edge",
+        _ => "body",
+    };
+    match op.attrs.get(attr) {
         Some(Attr::Dict(map)) => map,
-        other => panic!("{} missing body dict: {other:?}", op.name),
+        other => panic!("{} missing {attr} dict: {other:?}", op.name),
+    }
+}
+
+fn dot_key(key: &str) -> &str {
+    match key {
+        "dot_name" => "name",
+        "dot_label_kind" => "label_kind",
+        "dot_label_html" => "label_html",
+        "dot_memberships" => "memberships",
+        "dot_scope" => "scope",
+        "dot_ports" => "ports",
+        "dot_node_attributes" => "node_attributes",
+        "dot_own_attributes" => "own_attributes",
+        other => other,
     }
 }
 
 fn body_str<'a>(op: &'a Operation, key: &str) -> &'a str {
-    match body(op).get(key) {
+    match body(op).get(dot_key(key)) {
         Some(Attr::Str(value)) => value,
         other => panic!("{} body.{key} not str: {other:?}", op.name),
     }
@@ -257,7 +277,7 @@ fn attrs_defaults_and_print_flags_roundtrip() {
             m
         }))
     );
-    let node_defaults = match root_body.get("dot_node_attributes") {
+    let node_defaults = match root_body.get("node_attributes") {
         Some(Attr::Array(items)) => items.clone(),
         other => panic!("node defaults: {other:?}"),
     };
@@ -316,7 +336,7 @@ fn record_and_html_labels_preserve_flags_and_ports() {
     let n = node_by_name(&module, "n");
     assert_eq!(body_str(n, "dot_label_kind"), "record");
     assert_eq!(
-        body(n).get("dot_ports"),
+        body(n).get("ports"),
         Some(&Attr::Array(vec![Attr::str("f0"), Attr::str("f1")]))
     );
     assert_eq!(
@@ -339,10 +359,10 @@ fn record_and_html_labels_preserve_flags_and_ports() {
     let (original, module, restored) = roundtrip(html);
     let h = node_by_name(&module, "h");
     assert_eq!(body_str(h, "dot_label_kind"), "html");
-    assert_eq!(body(h).get("dot_label_html"), Some(&Attr::Bool(true)));
+    assert_eq!(body(h).get("label_html"), Some(&Attr::Bool(true)));
     assert!(original.node(0).attrs.is_html("label"));
     assert!(restored.node(0).attrs.is_html("label"));
-    assert_eq!(body(h).get("dot_label_html"), Some(&Attr::Bool(true)));
+    assert_eq!(body(h).get("label_html"), Some(&Attr::Bool(true)));
 }
 
 #[test]
@@ -384,7 +404,7 @@ fn clusters_and_nested_subgraphs_preserve_tree_and_membership() {
     assert_eq!(attr_str(b, "parent_id"), Some("graph:0.0"));
     assert_eq!(attr_str(c, "parent_id"), Some("graph:root"));
     assert_eq!(
-        body(a).get("dot_memberships"),
+        body(a).get("memberships"),
         Some(&Attr::Array(vec![
             Attr::str("graph:root"),
             Attr::str("graph:0")
@@ -412,7 +432,7 @@ fn rank_constraints_minlen_weight_and_edge_labels() {
     let clusters = ops_named(&module, "diagram.cluster");
     assert_eq!(clusters.len(), 2);
     let sub_body = body(clusters[1]);
-    let own = match sub_body.get("dot_own_attributes") {
+    let own = match sub_body.get("own_attributes") {
         Some(Attr::Array(items)) => items.clone(),
         other => panic!("own attrs: {other:?}"),
     };
@@ -505,7 +525,7 @@ fn graph_module_graph_semantic_roundtrip_is_lossless_for_mapped_fields() {
     let c = node_by_name(&module, "c");
     assert_eq!(attr_str(c, "shape"), Some("ellipse"));
     let node_defaults = body(cluster_by_id(&module, "graph:root"))
-        .get("dot_node_attributes")
+        .get("node_attributes")
         .cloned()
         .unwrap();
     assert!(matches!(node_defaults, Attr::Array(ref items) if !items.is_empty()));

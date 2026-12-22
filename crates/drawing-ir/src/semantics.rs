@@ -1108,17 +1108,22 @@ pub fn label_format(op: &Operation) -> Option<LabelFormat> {
             .map(str::to_string)
     };
     let metadata = dict_at(&op.attrs, "metadata");
+    let dot_node = dict_at(&op.attrs, "dot_node");
+    let dot_edge = dict_at(&op.attrs, "dot_edge");
     let body = dict_at(&op.attrs, "body");
-    let raw = key(metadata, &["dot_label_kind", "label_kind", "label_format"]).or_else(|| {
-        key(
-            body,
-            &[
-                "dot_label_kind",
-                "d2_label_kind",
-                "label_kind",
-                "label_format",
-            ],
-        )
-    })?;
+    let raw = key(metadata, &["dot_label_kind", "label_kind", "label_format"])
+        .or_else(|| key(dot_node, &["label_kind"]))
+        .or_else(|| key(dot_edge, &["label_kind"]))
+        .or_else(|| {
+            key(
+                body,
+                &[
+                    "dot_label_kind",
+                    "d2_label_kind",
+                    "label_kind",
+                    "label_format",
+                ],
+            )
+        })?;
     Some(parse_label_format(&raw))
 }

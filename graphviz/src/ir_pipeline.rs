@@ -924,9 +924,9 @@ fn diagram_node_ids(text_module: &Module) -> BTreeMap<i64, String> {
         if matches!(
             schema_gen::op_kind(&op.name),
             Some(schema_gen::OpKind::DiagramNode)
-        ) && let (Some(Attr::Str(id)), Some(Attr::Dict(body))) =
-            (op.attrs.get("id"), op.attrs.get("body"))
-            && let Some(Attr::Int(index)) = body.get("dot_index")
+        ) && let (Some(Attr::Str(id)), Some(Attr::Dict(dot))) =
+            (op.attrs.get("id"), op.attrs.get("dot_node"))
+            && let Some(Attr::Int(index)) = dot.get("index")
         {
             out.insert(*index, id.clone());
         }

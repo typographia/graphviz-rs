@@ -407,10 +407,10 @@ fn edge_metadata(attrs: &AttrList) -> Option<Attr> {
 
 fn attrs_list_body_entries(graph: &Graph) -> Vec<(&'static str, Attr)> {
     vec![
-        ("dot_graph_attributes", attrlist_to_attr(&graph.attrs.graph)),
-        ("dot_node_attributes", attrlist_to_attr(&graph.attrs.node)),
-        ("dot_edge_attributes", attrlist_to_attr(&graph.attrs.edge)),
-        ("dot_own_attributes", attrlist_to_attr(&graph.attrs.own)),
+        ("graph_attributes", attrlist_to_attr(&graph.attrs.graph)),
+        ("node_attributes", attrlist_to_attr(&graph.attrs.node)),
+        ("edge_attributes", attrlist_to_attr(&graph.attrs.edge)),
+        ("own_attributes", attrlist_to_attr(&graph.attrs.own)),
     ]
 }
 
@@ -483,19 +483,19 @@ pub fn graph_to_module(graph: &Graph) -> Module {
         } else {
             Some(cluster_id(&path[..path.len() - 1]))
         };
-        let mut body = vec![
+        let mut dot = vec![
             ("kind", Attr::str(kind_str(g.kind))),
             (
-                "dot_path",
+                "path",
                 Attr::Array(path.iter().map(|p| Attr::int(*p as i64)).collect()),
             ),
-            ("dot_strict", Attr::bool(g.strict)),
-            ("dot_name", Attr::str(g.name.clone())),
-            ("dot_name_html", Attr::bool(g.name_html)),
-            ("dot_anonymous", Attr::bool(g.is_anonymous())),
-            ("dot_seq", Attr::int(g.seq as i64)),
+            ("strict", Attr::bool(g.strict)),
+            ("name", Attr::str(g.name.clone())),
+            ("name_html", Attr::bool(g.name_html)),
+            ("anonymous", Attr::bool(g.is_anonymous())),
+            ("seq", Attr::int(g.seq as i64)),
             (
-                "dot_nodes",
+                "nodes",
                 Attr::Array(
                     graph_nodes[graph_index]
                         .iter()
@@ -503,15 +503,15 @@ pub fn graph_to_module(graph: &Graph) -> Module {
                         .collect(),
                 ),
             ),
-            ("dot_parse_events", parse_events_to_attr(&g.parse_events)),
-            ("dot_cmd_graph_attrs", cmd_attrs_to_attr(&g.cmd_graph_attrs)),
+            ("parse_events", parse_events_to_attr(&g.parse_events)),
+            ("cmd_graph_attrs", cmd_attrs_to_attr(&g.cmd_graph_attrs)),
         ];
-        body.extend(attrs_list_body_entries(g));
+        dot.extend(attrs_list_body_entries(g));
         let mut op = Operation::new("diagram.cluster")
             .with_attr("page_id", Attr::str(page_id))
             .with_attr("id", Attr::str(id))
             .with_attr("cluster_kind", Attr::str("group"))
-            .with_attr("body", attr_dict(body));
+            .with_attr("dot_graph", attr_dict(dot));
         if let Some(parent) = parent {
             op = op.with_attr("parent_id", Attr::str(parent));
         }
@@ -544,15 +544,14 @@ pub fn graph_to_module(graph: &Graph) -> Module {
             .unwrap_or_else(|| "graph:root".to_string());
         let label = node.attrs.get("label");
         let label_html = node.attrs.is_html("label");
-        let mut body = vec![
-            ("kind", Attr::str("node")),
+        let mut dot = vec![
             ("attributes", attrlist_to_attr(&node.attrs)),
-            ("dot_index", Attr::int(id as i64)),
-            ("dot_name", Attr::str(node.name.clone())),
-            ("dot_html", Attr::bool(node.html)),
-            ("dot_label_html", Attr::bool(label_html)),
+            ("index", Attr::int(id as i64)),
+            ("name", Attr::str(node.name.clone())),
+            ("html", Attr::bool(node.html)),
+            ("label_html", Attr::bool(label_html)),
             (
-                "dot_memberships",
+                "memberships",
                 Attr::Array(
                     member_paths
                         .iter()
@@ -562,7 +561,7 @@ pub fn graph_to_module(graph: &Graph) -> Module {
             ),
         ];
         if let Some(kind) = label_kind(&node.attrs) {
-            body.push(("dot_label_kind", Attr::str(kind)));
+            dot.push(("label_kind", Attr::str(kind)));
         }
         if let Some(label) = label {
             let ports = if node.attrs.is_html("label") {
@@ -571,8 +570,8 @@ pub fn graph_to_module(graph: &Graph) -> Module {
                 record_ports(label)
             };
             if !ports.is_empty() {
-                body.push((
-                    "dot_ports",
+                dot.push((
+                    "ports",
                     Attr::Array(ports.into_iter().map(Attr::str).collect()),
                 ));
             }
@@ -581,7 +580,7 @@ pub fn graph_to_module(graph: &Graph) -> Module {
             .with_attr("page_id", Attr::str(page_id))
             .with_attr("parent_id", Attr::str(parent))
             .with_attr("id", Attr::str(node_attr_id(id)))
-            .with_attr("body", attr_dict(body));
+            .with_attr("dot_node", attr_dict(dot));
         if let Some(metadata) = node_metadata(node) {
             op = op.with_attr("metadata", metadata);
         }
@@ -618,15 +617,14 @@ pub fn graph_to_module(graph: &Graph) -> Module {
                 continue;
             };
             let attrs = &edge.attrs;
-            let mut body = vec![
-                ("kind", Attr::str("edge")),
+            let mut dot = vec![
                 ("attributes", attrlist_to_attr(attrs)),
-                ("dot_scope", Attr::str(scope.clone())),
-                ("dot_order", Attr::int(order as i64)),
-                ("dot_label_html", Attr::bool(attrs.is_html("label"))),
+                ("scope", Attr::str(scope.clone())),
+                ("order", Attr::int(order as i64)),
+                ("label_html", Attr::bool(attrs.is_html("label"))),
             ];
             if let Some(kind) = label_kind(attrs) {
-                body.push(("dot_label_kind", Attr::str(kind)));
+                dot.push(("label_kind", Attr::str(kind)));
             }
             let mut op = Operation::new("diagram.edge")
                 .with_attr("page_id", Attr::str(page_id))
@@ -635,7 +633,7 @@ pub fn graph_to_module(graph: &Graph) -> Module {
                 .with_attr("id", Attr::str(format!("edge:{scope}:{order}")))
                 .with_attr("name", Attr::str(edge.key.clone()))
                 .with_attr("edge_kind", Attr::str(edge_kind))
-                .with_attr("body", attr_dict(body));
+                .with_attr("dot_edge", attr_dict(dot));
             if let Some(metadata) = edge_metadata(attrs) {
                 op = op.with_attr("metadata", metadata);
             }
@@ -691,10 +689,13 @@ fn fe(message: impl Into<String>) -> FrontendError {
     FrontendError::new(FRONTEND_ID, message)
 }
 
-fn body_of(op: &Operation) -> Result<&BTreeMap<String, Attr>, FrontendError> {
-    match op.attrs.get("body") {
+fn dot_dict<'a>(
+    op: &'a Operation,
+    attr: &str,
+) -> Result<&'a BTreeMap<String, Attr>, FrontendError> {
+    match op.attrs.get(attr) {
         Some(Attr::Dict(map)) => Ok(map),
-        _ => Err(fe(format!("{} op has no body dictionary", op.name))),
+        _ => Err(fe(format!("{} op has no '{attr}' dictionary", op.name))),
     }
 }
 
@@ -794,10 +795,10 @@ fn attrs_lists_body(
     body: &BTreeMap<String, Attr>,
 ) -> Result<crate::cgraph::model::AttrLists, FrontendError> {
     Ok(crate::cgraph::model::AttrLists {
-        graph: body_attrlist(body, "dot_graph_attributes")?,
-        node: body_attrlist(body, "dot_node_attributes")?,
-        edge: body_attrlist(body, "dot_edge_attributes")?,
-        own: body_attrlist(body, "dot_own_attributes")?,
+        graph: body_attrlist(body, "graph_attributes")?,
+        node: body_attrlist(body, "node_attributes")?,
+        edge: body_attrlist(body, "edge_attributes")?,
+        own: body_attrlist(body, "own_attributes")?,
     })
 }
 
@@ -879,15 +880,14 @@ fn node_dict_key(name: &str, html: bool) -> String {
 
 fn apply_graph_body(graph: &mut Graph, body: &BTreeMap<String, Attr>) -> Result<(), FrontendError> {
     let kind = parse_graph_kind(get_str(body, "kind")?)?;
-    let strict = get_bool(body, "dot_strict")?;
-    let seq = get_int(body, "dot_seq")?.max(0) as u64;
+    let strict = get_bool(body, "strict")?;
+    let seq = get_int(body, "seq")?.max(0) as u64;
     graph.kind = kind;
     graph.strict = strict;
     graph.seq = seq;
     graph.attrs = attrs_lists_body(body)?;
-    graph.parse_events = parse_events_from_attr(body.get("dot_parse_events"), "dot_parse_events")?;
-    graph.cmd_graph_attrs =
-        cmd_attrs_from_attr(body.get("dot_cmd_graph_attrs"), "dot_cmd_graph_attrs")?;
+    graph.parse_events = parse_events_from_attr(body.get("parse_events"), "parse_events")?;
+    graph.cmd_graph_attrs = cmd_attrs_from_attr(body.get("cmd_graph_attrs"), "cmd_graph_attrs")?;
     Ok(())
 }
 
@@ -923,9 +923,9 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         .iter()
         .filter(|op| op.name == "diagram.cluster")
         .map(|op| {
-            let body = body_of(op)?.clone();
-            let path = get_int_array(&body, "dot_path")?;
-            Ok((op, body, path))
+            let dot = dot_dict(op, "dot_graph")?.clone();
+            let path = get_int_array(&dot, "path")?;
+            Ok((op, dot, path))
         })
         .collect::<Result<_, FrontendError>>()?;
     let (root_op, root_body, _root_path) = cluster_ops
@@ -937,12 +937,12 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         _ => "graph:root".to_string(),
     };
     let root_kind = parse_graph_kind(get_str(root_body, "kind")?)?;
-    let root_strict = get_bool(root_body, "dot_strict")?;
-    let root_name = match get_str(root_body, "dot_name") {
+    let root_strict = get_bool(root_body, "strict")?;
+    let root_name = match get_str(root_body, "name") {
         Ok(name) => name.to_string(),
         Err(_) => doc_name.unwrap_or_else(|| "root".to_string()),
     };
-    let root_name_html = get_bool(root_body, "dot_name_html").unwrap_or(false);
+    let root_name_html = get_bool(root_body, "name_html").unwrap_or(false);
     let mut root = Graph::new_with_html(root_kind, &root_name, root_name_html, root_strict);
     apply_graph_body(&mut root, root_body)?;
 
@@ -964,8 +964,8 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
                 "cluster parent path {parent_expected:?} was not created"
             ))
         })?;
-        let name = get_str(body, "dot_name")?;
-        let name_html = get_bool(body, "dot_name_html")?;
+        let name = get_str(body, "name")?;
+        let name_html = get_bool(body, "name_html")?;
         let idx = root.open_subgraph_html(parent_actual, Some(name), name_html);
         let mut actual_path = parent_actual.clone();
         actual_path.push(idx);
@@ -985,9 +985,9 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         .iter()
         .filter(|op| op.name == "diagram.node")
         .map(|op| {
-            let body = body_of(op)?.clone();
-            let index = get_int(&body, "dot_index")?;
-            Ok((op, body, index))
+            let dot = dot_dict(op, "dot_node")?.clone();
+            let index = get_int(&dot, "index")?;
+            Ok((op, dot, index))
         })
         .collect::<Result<_, FrontendError>>()?;
     node_ops.sort_by_key(|(_, _, index)| *index);
@@ -995,8 +995,8 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
     let mut ssa_to_node: BTreeMap<ValueId, NodeId> = BTreeMap::new();
     let mut pending_attrs: Vec<(NodeId, AttrList)> = Vec::new();
     for (op, body, index) in node_ops {
-        let name = get_str(&body, "dot_name")?.to_string();
-        let html = get_bool(&body, "dot_html")?;
+        let name = get_str(&body, "name")?.to_string();
+        let html = get_bool(&body, "html")?;
         let node_id = root.add_node_html(&[], &name, html);
         if index < 0 {
             return Err(fe(format!("negative node index {index}")));
@@ -1017,7 +1017,7 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         let actual_path = expected_to_actual
             .get(expected_path.as_slice())
             .ok_or_else(|| fe(format!("cluster path {expected_path:?} was not created")))?;
-        let recorded_nodes = get_int_array(body, "dot_nodes")?;
+        let recorded_nodes = get_int_array(body, "nodes")?;
         let mut dict: Dict<NodeId> = Dict::new();
         for recorded in recorded_nodes {
             let node_id = *recorded_to_node
@@ -1033,20 +1033,20 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
     // Edges grouped by owning cluster, then ordered by dot_order.
     let mut bins: BTreeMap<Vec<usize>, Vec<(i64, Edge)>> = BTreeMap::new();
     for op in region.ops.iter().filter(|op| op.name == "diagram.edge") {
-        let body = body_of(op)?;
-        let scope_id = get_str(body, "dot_scope")?;
+        let dot = dot_dict(op, "dot_edge")?;
+        let scope_id = get_str(dot, "scope")?;
         let scope_path = cluster_ids
             .get(scope_id)
             .ok_or_else(|| fe(format!("edge references unknown scope '{scope_id}'")))?
             .clone();
-        let order = get_int(body, "dot_order")?;
+        let order = get_int(dot, "order")?;
         let tail = resolve_edge_endpoint(op, 0, &ssa_to_node)?;
         let head = resolve_edge_endpoint(op, 1, &ssa_to_node)?;
         let key = match op.attrs.get("name") {
             Some(Attr::Str(name)) => name.clone(),
             _ => "%0".to_string(),
         };
-        let attrs = attrlist_from_attr(body.get("attributes"), "attributes")?;
+        let attrs = attrlist_from_attr(dot.get("attributes"), "attributes")?;
         bins.entry(scope_path).or_default().push((
             order,
             Edge {
