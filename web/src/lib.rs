@@ -26,13 +26,11 @@ fn json_escape(value: &str) -> String {
     out.push('"');
     out
 }
-fn render_text_json(
-    frontend: &str,
-    source: &str,
-    options: &graphviz::text2ir::Text2IrOptions,
+fn render_result_json(
+    result: Result<graphviz::text2ir::RenderedText, graphviz::text2ir::Text2IrError>,
 ) -> String {
     let mut out = String::new();
-    match graphviz::text2ir::render_text(frontend, source, options) {
+    match result {
         Ok(rendered) => {
             out.push_str("{\"ok\":true,\"svg\":");
             out.push_str(&json_escape(&rendered.svg));
@@ -57,17 +55,21 @@ fn render_text_json(
     }
     out
 }
+#[cfg(test)]
+fn render_text_json(
+    frontend: &str,
+    source: &str,
+    options: &graphviz::text2ir::Text2IrOptions,
+) -> String {
+    render_result_json(graphviz::text2ir::render_text(frontend, source, options))
+}
 /// Render text source with a named frontend through the unified text2ir
 /// facade, returning deterministic JSON:
 /// `{"ok":true,"svg":"...","frontend":"dot"}` or
 /// `{"ok":false,"error":{"frontend":"...","message":"...","line":N,"column":N,"code":"..."}}`.
 /// Supports Markdown code fences and frontend aliases.
 pub fn native_render_text(frontend: &str, source: &str) -> String {
-    render_text_json(
-        frontend,
-        source,
-        &graphviz::text2ir::Text2IrOptions::default(),
-    )
+    render_result_json(graphviz::text2ir::render_text_default(frontend, source))
 }
 #[wasm_bindgen]
 pub fn render_text(frontend: &str, source: &str) -> String {

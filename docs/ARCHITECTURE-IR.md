@@ -168,6 +168,17 @@ render 后端的统一输入，与解析/布局引擎完全解耦：
 - render 后端与编辑器以 LayerIR 为图层操作的统一入口，SVG（`data-pptx-layer`）、
   DrawingML、编辑器 UI 共享同一套图层语义。
 
+### 2.6 拷贝审计与 IR storage 借用规则（T-015）
+
+默认路径不得为“经过 IR”在阶段边界重建整图或整表；IR storage 是不可变 chunk，工作列是引擎私有 arena。评审/实现检查清单：
+
+- **唯一允许的 chunk 写边界**：解析结束（diagram chunk）、布局结束（layout chunk）与显式导出（`project_layered_graph_through_ir` / `run_dot_pipeline`）。默认 `dot -Tsvg` 只渲染已布局的源图并发布 layout chunk，不构建/验证/重建 text/layout module。
+- **禁止整图转换**：默认 SVG 渲染路径不得调用 `graph_to_module` / `module_to_graph` / `graph_from_diagram_chunk` / `graph_to_diagram_chunk`（这些只在显式 artifacts 导出/重建与测试中使用）；解析完成边界目前仍经一次 `graph_to_diagram_chunk` 编码后 attach chunk-backed 属性 façade，解析器直接逐项写 chunk（改为零整图编码）是 T-014 的剩余项。
+- **禁止对 IR storage 深拷贝**：chunk 句柄通过 `Arc`/`&Chunk` 共享；读取属性表用借用切片按元素解码，不得 `Vec<AttrDef>` 整表复制或 `Graph::clone()` 后再渲染。运行期属性写入只进小型 overlay，发布时按名字有序合并一次。
+- **渲染器借用而非重建**：rich/plain/格式后端应直接借用 `Graph` 的 chunk-backed `AttrList` 与 typed `Layout` 列；`NodeRt`/`EdgeRt` 只保留渲染必要状态，不得持久化属性字符串整表副本。plain 渲染器的 `NodeGeom/EdgeGeom` 工作行是已知遗留，见 `tests/ir_path.rs` 的显式 ignore 与 T-110/T-113。
+- **可验证信号**：`ir_path::snapshot()` 的 `graph_constructions` / `plain_element_copies` / `format_ir_reads` 与 `ir_stats` 的 phase 计时、`ir_overhead.sh` 的分配比/时间比必须在每个切片中可复现；禁止通过删除或放宽断言来“变绿”。
+- **允许的逐元素工作副本**：布局引擎工作列、chunk builder 冻结新 chunk 前的临时行、渲染器为单个元素构造的临时几何；这些不得跨阶段保存为第二套权威存储。
+
 ## 3. render 后端契约
 
 ```rust

@@ -155,8 +155,8 @@ fn measure_file(path: &Path, rounds: usize) -> Result<FileReport, String> {
     let mut last_graph: Option<Graph> = None;
     for _ in 0..rounds {
         let start = Instant::now();
-        let graph = parse_and_layout(&source)?;
         graphviz::ir_stats::reset();
+        let graph = parse_and_layout(&source)?;
         let render_start = Instant::now();
         render_default(&graph)?;
         let render_ns = render_start.elapsed().as_nanos() as u64;

@@ -438,7 +438,7 @@ fn expect_type(column: &ColumnMeta, ty: ColumnType) -> Result<(), ChunkError> {
 /// Borrowed, zero-copy view over chunk bytes.
 #[derive(Clone, Debug)]
 pub struct ChunkRef<'a> {
-    meta: Meta,
+    meta: Arc<Meta>,
     bytes: &'a [u8],
 }
 
@@ -446,7 +446,7 @@ impl<'a> ChunkRef<'a> {
     /// Parse (but do not copy) chunk bytes from any buffer.
     pub fn parse(bytes: &'a [u8]) -> Result<ChunkRef<'a>, ChunkError> {
         Ok(ChunkRef {
-            meta: Meta::parse(bytes)?,
+            meta: Arc::new(Meta::parse(bytes)?),
             bytes,
         })
     }
@@ -455,16 +455,16 @@ impl<'a> ChunkRef<'a> {
         self.meta.kind
     }
 
+    pub fn columns(&self) -> impl Iterator<Item = (&str, ColumnType)> {
+        self.meta.columns.iter().map(|c| (c.name.as_str(), c.ty))
+    }
+
     pub fn records(&self) -> u32 {
         self.meta.records
     }
 
     pub fn row_len(&self) -> usize {
         self.meta.row_len
-    }
-
-    pub fn columns(&self) -> impl Iterator<Item = (&str, ColumnType)> {
-        self.meta.columns.iter().map(|c| (c.name.as_str(), c.ty))
     }
 
     pub fn payload(&self) -> &'a [u8] {
@@ -564,7 +564,7 @@ impl<'a> ChunkRef<'a> {
 /// Immutable chunk: bytes plus parsed metadata.  Cloning is cheap (`Arc`).
 #[derive(Clone, Debug)]
 pub struct Chunk {
-    meta: Meta,
+    meta: Arc<Meta>,
     bytes: Arc<[u8]>,
 }
 
@@ -573,7 +573,7 @@ impl Chunk {
     /// be used, so callers can fail closed on untrusted input.
     pub fn from_bytes(bytes: impl Into<Arc<[u8]>>) -> Result<Chunk, ChunkError> {
         let bytes: Arc<[u8]> = bytes.into();
-        let meta = Meta::parse(&bytes)?;
+        let meta = Arc::new(Meta::parse(&bytes)?);
         Ok(Chunk { meta, bytes })
     }
 
@@ -583,13 +583,17 @@ impl Chunk {
 
     pub fn view(&self) -> ChunkRef<'_> {
         ChunkRef {
-            meta: self.meta.clone(),
+            meta: Arc::clone(&self.meta),
             bytes: &self.bytes,
         }
     }
 
     pub fn kind(&self) -> ChunkKind {
         self.meta.kind
+    }
+
+    pub fn columns(&self) -> impl Iterator<Item = (&str, ColumnType)> {
+        self.meta.columns.iter().map(|c| (c.name.as_str(), c.ty))
     }
 
     pub fn records(&self) -> u32 {
@@ -600,14 +604,144 @@ impl Chunk {
         self.bytes.len()
     }
 
-    /// Read accessors delegate to the borrowed view; call them with
-    /// `chunk.view()` in hot loops to avoid re-parsing metadata.
-    pub fn f64_at(&self, column: &str, row: u32) -> Result<f64, ChunkError> {
-        self.view().f64_at(column, row)
+    pub fn payload(&self) -> &[u8] {
+        &self.bytes[self.meta.payload_offset..self.meta.payload_offset + self.meta.payload_len]
+    }
+
+    pub fn row(&self, row: u32) -> Result<&[u8], ChunkError> {
+        if row >= self.meta.records {
+            return Err(ChunkError::RowOutOfRange {
+                row,
+                records: self.meta.records,
+            });
+        }
+        let start = row as usize * self.meta.row_len;
+        Ok(&self.payload()[start..start + self.meta.row_len])
+    }
+
+    fn typed_cell(&self, column: &str, row: u32, ty: ColumnType) -> Result<&[u8], ChunkError> {
+        if row >= self.meta.records {
+            return Err(ChunkError::RowOutOfRange {
+                row,
+                records: self.meta.records,
+            });
+        }
+        let meta = self.meta.column(column)?;
+        expect_type(meta, ty)?;
+        let start = meta.offset + row as usize * self.meta.row_len;
+        let payload = self.payload();
+        Ok(&payload[start..start + meta.ty.width()])
+    }
+
+    pub fn u8_at(&self, column: &str, row: u32) -> Result<u8, ChunkError> {
+        Ok(self.typed_cell(column, row, ColumnType::U8)?[0])
+    }
+
+    pub fn u16_at(&self, column: &str, row: u32) -> Result<u16, ChunkError> {
+        let bytes = self.typed_cell(column, row, ColumnType::U16)?;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
     }
 
     pub fn u32_at(&self, column: &str, row: u32) -> Result<u32, ChunkError> {
-        self.view().u32_at(column, row)
+        let bytes = self.typed_cell(column, row, ColumnType::U32)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    pub fn u64_at(&self, column: &str, row: u32) -> Result<u64, ChunkError> {
+        let bytes = self.typed_cell(column, row, ColumnType::U64)?;
+        Ok(u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    pub fn i32_at(&self, column: &str, row: u32) -> Result<i32, ChunkError> {
+        let bytes = self.typed_cell(column, row, ColumnType::I32)?;
+        Ok(i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    pub fn i64_at(&self, column: &str, row: u32) -> Result<i64, ChunkError> {
+        let bytes = self.typed_cell(column, row, ColumnType::I64)?;
+        Ok(i64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    pub fn f64_at(&self, column: &str, row: u32) -> Result<f64, ChunkError> {
+        let bytes = self.typed_cell(column, row, ColumnType::F64)?;
+        Ok(f64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    pub fn bool_at(&self, column: &str, row: u32) -> Result<bool, ChunkError> {
+        Ok(self.typed_cell(column, row, ColumnType::Bool)?[0] != 0)
+    }
+
+    pub fn symbol_at(&self, column: &str, row: u32) -> Result<SymbolId, ChunkError> {
+        let bytes = self.typed_cell(column, row, ColumnType::Symbol)?;
+        Ok(SymbolId(u32::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3],
+        ])))
+    }
+
+    fn typed_col(&self, column: usize, row: u32, ty: ColumnType) -> Result<&[u8], ChunkError> {
+        if row >= self.meta.records {
+            return Err(ChunkError::RowOutOfRange {
+                row,
+                records: self.meta.records,
+            });
+        }
+        let Some(meta) = self.meta.columns.get(column) else {
+            return Err(ChunkError::ColumnUnknown(column.to_string()));
+        };
+        if meta.ty != ty {
+            return Err(ChunkError::ColumnTypeMismatch {
+                column: meta.name.clone(),
+                expected: ty,
+            });
+        }
+        let start = meta.offset + row as usize * self.meta.row_len;
+        let payload = self.payload();
+        Ok(&payload[start..start + meta.ty.width()])
+    }
+
+    pub fn u8_col(&self, column: usize, row: u32) -> Result<u8, ChunkError> {
+        Ok(self.typed_col(column, row, ColumnType::U8)?[0])
+    }
+
+    pub fn u32_col(&self, column: usize, row: u32) -> Result<u32, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::U32)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    pub fn u64_col(&self, column: usize, row: u32) -> Result<u64, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::U64)?;
+        Ok(u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    pub fn i32_col(&self, column: usize, row: u32) -> Result<i32, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::I32)?;
+        Ok(i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    pub fn f64_col(&self, column: usize, row: u32) -> Result<f64, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::F64)?;
+        Ok(f64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    pub fn bool_col(&self, column: usize, row: u32) -> Result<bool, ChunkError> {
+        Ok(self.typed_col(column, row, ColumnType::Bool)?[0] != 0)
+    }
+
+    pub fn symbol_col(&self, column: usize, row: u32) -> Result<SymbolId, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::Symbol)?;
+        Ok(SymbolId(u32::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3],
+        ])))
     }
 }
 
@@ -617,9 +751,20 @@ impl Chunk {
 pub struct ChunkBuilder {
     kind: ChunkKind,
     spec: Vec<ColumnSpec>,
+    offsets: Vec<usize>,
     pool: Pool,
     row_start: Option<usize>,
     rows: u32,
+}
+
+fn column_offsets(spec: &[ColumnSpec]) -> Vec<usize> {
+    let mut offsets = Vec::with_capacity(spec.len());
+    let mut offset = 0usize;
+    for column in spec {
+        offsets.push(offset);
+        offset += column.ty.width();
+    }
+    offsets
 }
 
 impl ChunkBuilder {
@@ -627,6 +772,7 @@ impl ChunkBuilder {
         ChunkBuilder {
             kind,
             spec: spec.to_vec(),
+            offsets: column_offsets(spec),
             pool: Pool::new(),
             row_start: None,
             rows: 0,
@@ -637,6 +783,7 @@ impl ChunkBuilder {
         ChunkBuilder {
             kind,
             spec: spec.to_vec(),
+            offsets: column_offsets(spec),
             pool,
             row_start: None,
             rows: 0,
@@ -665,7 +812,7 @@ impl ChunkBuilder {
             });
         }
         let row = self.row_start.ok_or(ChunkError::BadColumnBlock)?;
-        let offset: usize = self.spec[..index].iter().map(|c| c.ty.width()).sum();
+        let offset = self.offsets[index];
         let width = self.spec[index].ty.width();
         let mut bytes = [0u8; 8];
         cell.write_into(&mut bytes[..width]);
@@ -720,6 +867,83 @@ impl ChunkBuilder {
 
     pub fn rows(&self) -> u32 {
         self.rows
+    }
+
+    pub fn append_u8_rows(&mut self, column: &str, values: &[u8]) -> Result<(), ChunkError> {
+        if self.row_start.is_some() {
+            return Err(ChunkError::BadColumnBlock);
+        }
+        if self.spec.len() != 1 || self.spec[0].name != column {
+            return Err(ChunkError::ColumnUnknown(column.to_string()));
+        }
+        if self.spec[0].ty != ColumnType::U8 {
+            return Err(ChunkError::ColumnTypeMismatch {
+                column: column.to_string(),
+                expected: self.spec[0].ty,
+            });
+        }
+        if values.is_empty() {
+            return Ok(());
+        }
+        self.pool.write(values);
+        self.rows =
+            self.rows
+                .checked_add(values.len() as u32)
+                .ok_or(ChunkError::LengthMismatch {
+                    expected: u32::MAX as usize,
+                    actual: self.rows as usize + values.len(),
+                })?;
+        Ok(())
+    }
+
+    pub fn append_f64_row_pairs(
+        &mut self,
+        first: &str,
+        second: &str,
+        values: impl IntoIterator<Item = (f64, f64)>,
+    ) -> Result<(), ChunkError> {
+        if self.row_start.is_some() {
+            return Err(ChunkError::BadColumnBlock);
+        }
+        if self.spec.len() != 2 || self.spec[0].name != first || self.spec[1].name != second {
+            return Err(ChunkError::ColumnUnknown(first.to_string()));
+        }
+        if self.spec[0].ty != ColumnType::F64 {
+            return Err(ChunkError::ColumnTypeMismatch {
+                column: first.to_string(),
+                expected: ColumnType::F64,
+            });
+        }
+        if self.spec[1].ty != ColumnType::F64 {
+            return Err(ChunkError::ColumnTypeMismatch {
+                column: second.to_string(),
+                expected: ColumnType::F64,
+            });
+        }
+        let iter = values.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut bytes = Vec::with_capacity(lower.saturating_mul(16));
+        let mut count = 0u32;
+        for (x, y) in iter {
+            bytes.extend_from_slice(&x.to_le_bytes());
+            bytes.extend_from_slice(&y.to_le_bytes());
+            count = count.checked_add(1).ok_or(ChunkError::LengthMismatch {
+                expected: u32::MAX as usize,
+                actual: self.rows as usize + 1,
+            })?;
+        }
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        self.pool.write(&bytes);
+        self.rows = self
+            .rows
+            .checked_add(count)
+            .ok_or(ChunkError::LengthMismatch {
+                expected: u32::MAX as usize,
+                actual: self.rows as usize + count as usize,
+            })?;
+        Ok(())
     }
 
     pub fn finish(self) -> Result<Chunk, ChunkError> {

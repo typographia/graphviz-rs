@@ -125,6 +125,27 @@ impl<T> Dict<T> {
             .flatten()
             .map(|slot| (slot.key.as_ref(), &slot.value))
     }
+    /// Rebuild a dictionary whose iteration order matches `entries` exactly.
+    /// Entries are in the flattened bucket order observed from a source dict.
+    pub fn from_ordered(entries: impl IntoIterator<Item = (String, T)>) -> Dict<T> {
+        let entries: Vec<(String, T)> = entries.into_iter().collect();
+        let mut n = HSLOT;
+        while entries.len() > 2 * n {
+            n <<= 1;
+        }
+        let mut buckets: Vec<Vec<Slot<T>>> = (0..n).map(|_| Vec::new()).collect();
+        for (key, value) in entries {
+            let hash = dtstrhash(key.as_bytes());
+            let bucket = (hash & (n as u32 - 1)) as usize;
+            buckets[bucket].push(Slot {
+                hash,
+                key: key.into_boxed_str(),
+                value,
+            });
+        }
+        let len = buckets.iter().map(Vec::len).sum();
+        Dict { buckets, len }
+    }
 }
 impl<T> Default for Dict<T> {
     fn default() -> Self {

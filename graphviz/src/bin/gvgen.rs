@@ -267,21 +267,109 @@ struct Emitter<W: Write> {
     out: W,
     directed: bool,
     pfx: String,
+    pending: Vec<(u32, u32)>,
 }
+
+const ISOLATED_NODE_KEY: &str = "_gvgen_isolated_node";
 
 impl<W: Write> Emitter<W> {
     fn edge(&mut self, t: u32, h: u32) {
-        if h > 0 {
-            let _ = if self.directed {
-                writeln!(self.out, "  {}{} -> {}{}", self.pfx, t, self.pfx, h)
-            } else {
-                writeln!(self.out, "  {}{} -- {}{}", self.pfx, t, self.pfx, h)
-            };
-        } else {
-            let _ = writeln!(self.out, "  {}{}", self.pfx, t);
+        self.pending.push((t, h));
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        use drawing_ir::diagram_chunk::{DiagramChunkBuilder, DiagramChunkError, GraphRecord};
+        if self.pending.is_empty() {
+            return Ok(());
         }
+        let mut labels: Vec<u32> = Vec::with_capacity(self.pending.len() * 2);
+        for &(t, h) in &self.pending {
+            labels.push(t);
+            if h > 0 {
+                labels.push(h);
+            }
+        }
+        labels.sort_unstable();
+        labels.dedup();
+        let mut rows = std::collections::BTreeMap::new();
+        let mut builder = DiagramChunkBuilder::new();
+        let map_err = |err: DiagramChunkError| io::Error::other(err.to_string());
+        for (row, &label) in labels.iter().enumerate() {
+            let name = format!("{}{}", self.pfx, label);
+            builder
+                .push_node_with(&name, false, |_| Ok(()))
+                .map_err(map_err)?;
+            rows.insert(label, row as u32);
+        }
+        let edge_start = builder.edge_rows();
+        for &(t, h) in &self.pending {
+            let tail = *rows
+                .get(&t)
+                .ok_or_else(|| io::Error::other(format!("gvgen emitter lost node {t}")))?;
+            let (head, key) = if h == 0 {
+                (tail, ISOLATED_NODE_KEY)
+            } else {
+                (
+                    *rows
+                        .get(&h)
+                        .ok_or_else(|| io::Error::other(format!("gvgen emitter lost node {h}")))?,
+                    "",
+                )
+            };
+            builder
+                .push_edge_with(tail, head, key, |_| Ok(()))
+                .map_err(map_err)?;
+        }
+        let edge_count = builder.edge_rows() - edge_start;
+        let mut tables = [0u32; 4];
+        for table in &mut tables {
+            *table = builder.add_attr_table_with(|_| Ok(())).map_err(map_err)?;
+        }
+        builder
+            .push_graph(&GraphRecord {
+                parent: None,
+                kind: u8::from(!self.directed),
+                name: "G",
+                name_html: false,
+                strict: false,
+                seq: 0,
+                anon_seq: 0,
+                graph_seq: 0,
+                graph_attrs: tables[0],
+                node_attrs: tables[1],
+                edge_attrs: tables[2],
+                own_attrs: tables[3],
+                event_start: 0,
+                event_count: 0,
+                cmd_start: 0,
+                cmd_count: 0,
+                dict_start: 0,
+                dict_count: 0,
+                edge_start,
+                edge_count,
+            })
+            .map_err(map_err)?;
+        let chunk = builder.finish().map_err(map_err)?;
+        let graph = chunk.graph(0).map_err(map_err)?;
+        for index in 0..graph.edge_count {
+            let edge = chunk.edge(graph.edge_start + index).map_err(map_err)?;
+            let tail = chunk.node(edge.tail).map_err(map_err)?.name;
+            if edge.key == ISOLATED_NODE_KEY {
+                writeln!(self.out, "  {tail}")?;
+            } else {
+                let head = chunk.node(edge.head).map_err(map_err)?.name;
+                if self.directed {
+                    writeln!(self.out, "  {tail} -> {head}")?;
+                } else {
+                    writeln!(self.out, "  {tail} -- {head}")?;
+                }
+            }
+        }
+        self.pending.clear();
+        graphviz::ir_path::note_graph_ir_projection();
+        Ok(())
     }
     fn close_open(&mut self) {
+        let _ = self.flush();
         let _ = if self.directed {
             writeln!(self.out, "}}\ndigraph {{")
         } else {
@@ -1192,6 +1280,7 @@ fn run() -> i32 {
         out: sink,
         directed: opts.directed,
         pfx: opts.pfx.clone(),
+        pending: Vec::new(),
     });
     {
         let mut e = em.borrow_mut();
@@ -1267,6 +1356,7 @@ fn run() -> i32 {
         }
     }
     let mut em = em.into_inner();
+    let _ = em.flush();
     let _ = writeln!(em.out, "}}");
     let _ = em.out.flush();
     0

@@ -385,8 +385,9 @@ fn layout_ir_matches_graph_layout() {
             "{name}: engine metadata key"
         );
         assert!(
-            !meta.contains_key("graphviz_layout_state"),
-            "{name}: layout state must live in the sidecar, not IR metadata"
+            !meta.contains_key("graphviz_layout_state")
+                && !meta.contains_key("graphviz_attrs_state"),
+            "{name}: layout/attr state must not be encoded as IR metadata blobs"
         );
         let bbox = match page.attrs.get("bbox") {
             Some(Attr::Dict(map)) => map,
@@ -414,13 +415,9 @@ fn layout_ir_matches_graph_layout() {
             &format!("{name}: graph_size width"),
         );
 
-        // Reconstructing the graph from IR restores the exact layout.
-        let reconstructed = reconstruct_graph(
-            &artifacts.text_module,
-            &artifacts.layout_module,
-            &artifacts.graph_state,
-        )
-        .expect("graph");
+        // Reconstructing the graph from the chunk storage restores the exact layout.
+        let reconstructed =
+            reconstruct_graph(&artifacts.diagram_chunk, &artifacts.layout_state).expect("graph");
         assert_eq!(
             reconstructed.layout, graph.layout,
             "{name}: reconstructed layout differs"
@@ -594,19 +591,51 @@ fn invalid_engine_and_options_fail_closed() {
 }
 
 #[test]
-fn malformed_graph_state_is_rejected() {
-    let mut artifacts = layout_dot_via_ir(MINIMAL, "dot").expect("layout");
-    // The sidecar attribute state must decode as the expected dict shape.
-    artifacts.graph_state.attrs = Attr::Unit;
-    let err = match reconstruct_graph(
-        &artifacts.text_module,
-        &artifacts.layout_module,
-        &artifacts.graph_state,
-    ) {
-        Ok(_) => panic!("malformed graph state must fail"),
+fn post_layout_attributes_survive_chunk_artifacts() {
+    use graphviz::cgraph::model::AttrCat;
+    use graphviz::cgraph::write::{Mode, agwrite_mode};
+    let mut graph = existing_layout(ATTRS, Engine::Dot);
+    graph.set_attr(&[], AttrCat::Graph, "bgcolor", "tomato");
+    graph.set_attr_html(&[], AttrCat::Graph, "label", "<b>Attr Graph</b>", true);
+    graph.set_node_attr(0, "label", "changed");
+    let projection = project_layered_graph_through_ir(&graph, "dot", &DotIrOptions::new("dot"))
+        .expect("project");
+    let reconstructed = projection.reconstruct_graph().expect("reconstruct");
+    assert_eq!(
+        reconstructed.attr(&[], AttrCat::Graph, "bgcolor"),
+        Some("tomato")
+    );
+    assert_eq!(
+        reconstructed.attr(&[], AttrCat::Graph, "label"),
+        Some("<b>Attr Graph</b>")
+    );
+    assert!(reconstructed.attrs.graph.is_html("label"));
+    assert_eq!(reconstructed.node_attr(0, "label"), Some("changed"));
+    let mut expected = Vec::new();
+    agwrite_mode(&graph, &mut expected, Mode::Canon).expect("write expected");
+    let mut actual = Vec::new();
+    agwrite_mode(&reconstructed, &mut actual, Mode::Canon).expect("write actual");
+    assert_eq!(actual, expected);
+    assert_eq!(reconstructed.layout, graph.layout);
+}
+
+#[test]
+fn malformed_chunk_state_is_rejected() {
+    let artifacts = layout_dot_via_ir(MINIMAL, "dot").expect("layout");
+    let mut state = artifacts.layout_state.decode().expect("layout state");
+    state.charset = 99;
+    let bad = drawing_ir::layout_state::LayoutStateChunk::encode(&state).expect("encode");
+    let err = match reconstruct_graph(&artifacts.diagram_chunk, &bad) {
+        Ok(_) => panic!("malformed layout state must fail"),
         Err(err) => err,
     };
     assert!(matches!(err, IrPipelineError::InvalidIr { .. }), "{err:?}");
+    let bad_diagram =
+        drawing_ir::diagram_chunk::DiagramChunk::from_chunks(vec![]).expect_err("empty chunks");
+    assert!(matches!(
+        bad_diagram,
+        drawing_ir::diagram_chunk::DiagramChunkError::UnexpectedChunkCount { .. }
+    ));
 }
 
 #[test]
