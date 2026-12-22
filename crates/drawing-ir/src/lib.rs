@@ -113,8 +113,8 @@ pub use text::{
 };
 pub use text_metrics::{FontSpec, FontSpecError, MemoizedMetrics, TextMeasurement, TextMetrics};
 pub use tween::{
-    ClusterFrame, Easing, EdgeFrame, MAX_RESAMPLE_SEGMENTS, NodeFrame, TweenFrame,
-    interpolate_route, resample_polyline, sanitize_progress, tween_layouts,
+    ClusterFrame, Easing, EdgeFrame, MAX_RESAMPLE_SEGMENTS, NodeFrame, TweenChunkError, TweenFrame,
+    interpolate_route, resample_polyline, sanitize_progress, tween_layout_chunks, tween_layouts,
 };
 pub use verify::{VerifyError, debug_assert_valid, verify_at_boundary, verify_module};
 

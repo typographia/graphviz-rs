@@ -25,6 +25,7 @@ use crate::delta::ElementKind;
 use crate::layout_bridge::{
     LayoutResult, LayoutSize, PlacedCluster, PlacedEdge, PlacedNode, Point,
 };
+use crate::layout_chunk::{LayoutChunk, LayoutChunkError};
 use std::collections::BTreeMap;
 
 /// Hard cap on the number of arc-length segments used when an edge route has
@@ -34,6 +35,31 @@ pub const MAX_RESAMPLE_SEGMENTS: usize = 64;
 
 /// Fraction of the progress interval over which entering/exiting elements fade.
 pub const ENTER_EXIT_FADE: f64 = 0.32;
+
+/// Error from chunk-level tweening (decoding either input or encoding the
+/// interpolated frame).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TweenChunkError(String);
+
+impl TweenChunkError {
+    pub fn message(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for TweenChunkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TweenChunkError {}
+
+impl From<LayoutChunkError> for TweenChunkError {
+    fn from(error: LayoutChunkError) -> Self {
+        TweenChunkError(error.to_string())
+    }
+}
 
 /// Deterministic easing curve used for tween interpolation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -533,6 +559,28 @@ fn union_keys<T>(before: &BTreeMap<String, T>, after: &BTreeMap<String, T>) -> V
     ids
 }
 
+impl TweenFrame {
+    /// Encode the interpolated frame as a deterministic [`LayoutChunk`].
+    pub fn to_layout_chunk(&self) -> Result<LayoutChunk, TweenChunkError> {
+        Ok(LayoutChunk::encode(&self.to_layout_result())?)
+    }
+}
+
+/// Tween two completed layout chunks directly (T-096): decode both, align by
+/// element id, interpolate and re-encode the frame as a layout chunk.
+///
+/// Non-finite or out-of-range progress is sanitized by [`tween_layouts`].
+pub fn tween_layout_chunks(
+    before: &LayoutChunk,
+    after: &LayoutChunk,
+    progress: f64,
+    easing: Easing,
+) -> Result<LayoutChunk, TweenChunkError> {
+    let before = before.decode()?;
+    let after = after.decode()?;
+    tween_layouts(&before, &after, progress, easing).to_layout_chunk()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -844,5 +892,37 @@ mod tests {
         assert_eq!(current.label_pos, Some(point(3.0, 3.0)));
         let size = current.label_size.unwrap();
         assert!(close(size.width, 3.0) && close(size.height, 2.0));
+    }
+
+    #[test]
+    fn layout_chunk_tween_roundtrips_the_frame() {
+        let before = LayoutResult {
+            nodes: vec![node("a", 0.0, 0.0, 10.0, 10.0)],
+            edges: vec![],
+            ..LayoutResult::default()
+        };
+        let after = LayoutResult {
+            nodes: vec![node("a", 20.0, 10.0, 20.0, 30.0)],
+            edges: vec![],
+            ..LayoutResult::default()
+        };
+        let before_chunk = LayoutChunk::encode(&before).expect("before chunk");
+        let after_chunk = LayoutChunk::encode(&after).expect("after chunk");
+        let frame = tween_layouts(&before, &after, 0.5, Easing::Linear);
+        let chunk = tween_layout_chunks(&before_chunk, &after_chunk, 0.5, Easing::Linear)
+            .expect("tween chunks");
+        assert!(chunk.byte_len() > 0);
+        let decoded = chunk.decode().expect("decode tween chunk");
+        assert_eq!(decoded.nodes.len(), 1);
+        assert!(close(
+            decoded.nodes[0].x,
+            frame.to_layout_result().nodes[0].x
+        ));
+        assert!(close(decoded.nodes[0].width, 15.0));
+        assert_eq!(
+            chunk.chunks().len(),
+            before_chunk.chunks().len(),
+            "tweened chunk keeps the fixed layout chunk layout"
+        );
     }
 }
