@@ -240,40 +240,16 @@ fn push_member_value(attr: &Attr, out: &mut Vec<ClassMember>) {
 
 /// Extract canonical class/object members from a `diagram.node` operation.
 ///
-/// Supported conventions:
-/// - `member` attr as canonical array / PlantUML array;
-/// - `member` attr as Mermaid wrapper dict `{kind: "class-members", members: [...]}`;
-/// - D2 body `d2_class_members` array of `{name, type, constraints}`;
-/// - fallback body `fields` array (Mermaid duplicate).
+/// Supported canonical conventions:
+/// - `member` attr as array of member dicts / strings (PlantUML, D2);
+/// - `member` attr as Mermaid wrapper dict `{kind: "class-members", members: [...]}`.
 ///
-/// Fields absent from the dialect (e.g. D2 class fields have no visibility)
-/// stay `None`/empty rather than being fabricated.
+/// Frontends normalize dialect-specific storage (body fields, D2 body arrays)
+/// into this canonical `member` attr before verification.
 pub fn class_members(node: &Operation) -> Vec<ClassMember> {
     let mut out = Vec::new();
     if let Some(member) = node.attrs.get("member") {
         push_member_value(member, &mut out);
-    }
-    let body = dict_at(&node.attrs, "body");
-    let d2_node = dict_at(&node.attrs, "d2_node");
-    let members = d2_node.and_then(|map| map.get("class_members"));
-    if out.is_empty()
-        && let Some(Attr::Array(items)) = members
-    {
-        for item in items {
-            if let Some(map) = as_dict(item) {
-                out.push(class_member_from_map(map, ClassMemberKind::Field));
-            }
-        }
-    }
-    if out.is_empty()
-        && let Some(body) = body
-        && let Some(Attr::Array(items)) = body.get("fields")
-    {
-        for item in items {
-            if let Some(map) = as_dict(item) {
-                out.push(class_member_from_map(map, ClassMemberKind::Field));
-            }
-        }
     }
     out
 }
@@ -376,8 +352,8 @@ fn push_fields_from_array(attr: &Attr, out: &mut Vec<EntityField>) {
 
 /// Extract canonical entity/table fields from a node operation.
 ///
-/// Reads Mermaid/PlantUML `entity.attributes` / `entity.fields`, D2 SQL-table
-/// `body.d2_columns`, and TextUSM ER-table `body.columns`.
+/// Reads canonical `entity` attrs (`fields`); frontends normalize dialect
+/// SQL/ER column storage into this shape before verification.
 pub fn entity_fields(node: &Operation) -> Vec<EntityField> {
     let mut out = Vec::new();
     if let Some(entity) = node.attrs.get("entity").and_then(as_dict) {

@@ -110,15 +110,12 @@ fn class_members_normalize_mermaid_plantuml_and_d2_conventions() {
     let d2 = node(
         "node:d2",
         &[(
-            "d2_node",
-            dict(&[(
-                "class_members",
-                Attr::Array(vec![dict(&[
-                    ("name", Attr::str("count")),
-                    ("type", Attr::str("int")),
-                    ("constraints", Attr::Array(vec![Attr::str("not_null")])),
-                ])]),
-            )]),
+            "member",
+            Attr::Array(vec![dict(&[
+                ("name", Attr::str("count")),
+                ("type", Attr::str("int")),
+                ("constraints", Attr::Array(vec![Attr::str("not_null")])),
+            ])]),
         )],
     );
     let d = class_members(&d2);
