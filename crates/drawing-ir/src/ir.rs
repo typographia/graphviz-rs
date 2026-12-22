@@ -778,16 +778,6 @@ pub struct ChunkBuilder {
     rows: u32,
 }
 
-fn column_offsets(spec: &[ColumnSpec]) -> Vec<usize> {
-    let mut offsets = Vec::with_capacity(spec.len());
-    let mut offset = 0usize;
-    for column in spec {
-        offsets.push(offset);
-        offset += column.ty.width();
-    }
-    offsets
-}
-
 impl ChunkBuilder {
     pub fn new(kind: ChunkKind, spec: &[ColumnSpec]) -> ChunkBuilder {
         ChunkBuilder::with_pool(kind, spec, Pool::new())
@@ -3039,8 +3029,12 @@ mod tests {
             Operation::new("vendor.custom").with_attr("id", Attr::str("b")),
         ]);
         let mut changed = base.clone();
-        changed.ops[0].attrs.insert("label".into(), Attr::str("edit"));
-        changed.ops[1].attrs.insert("label".into(), Attr::str("edit"));
+        changed.ops[0]
+            .attrs
+            .insert("label".into(), Attr::str("edit"));
+        changed.ops[1]
+            .attrs
+            .insert("label".into(), Attr::str("edit"));
         let mut stored = StorageModule::from_model(&base).unwrap();
         let chunks = stored.dir.len();
         stored.append_model(&changed).unwrap();

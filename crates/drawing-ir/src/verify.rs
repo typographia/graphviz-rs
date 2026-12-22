@@ -236,9 +236,7 @@ fn verify_op_into<'a>(
     // without any schema search.
     for required in info.required_attrs {
         if !op.attrs.contains_key(*required) {
-            errors.push(err(&format!(
-                "missing required attribute '{required}'"
-            )));
+            errors.push(err(&format!("missing required attribute '{required}'")));
         }
     }
     let lookup = info.attr_lookup;
@@ -313,11 +311,7 @@ fn check_storage_value(
     }
 }
 
-fn check_layout_metadata_blobs(
-    op: &Operation,
-    info: &OpInfo,
-    errors: &mut Vec<VerifyError>,
-) {
+fn check_layout_metadata_blobs(op: &Operation, info: &OpInfo, errors: &mut Vec<VerifyError>) {
     if info.dialect != "layout" {
         return;
     }
@@ -435,7 +429,6 @@ fn check_typed_attr(
     }
     check_attr_primitive(key, value, kind, errors)
 }
-
 
 /// Primitive kind check shared by opaque attrs and undeclared kinds.
 fn check_attr_primitive(key: &str, value: &Attr, kind: &str, errors: &mut Vec<VerifyError>) {
@@ -662,9 +655,7 @@ fn check_key_value(
         "f64" => {
             if let Attr::Float(v) = value {
                 if !v.is_finite() {
-                    errors.push(err(&format!(
-                        "attribute '{key}' has non-finite float"
-                    )));
+                    errors.push(err(&format!("attribute '{key}' has non-finite float")));
                 }
             } else {
                 errors.push(err(&format!(

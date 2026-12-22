@@ -676,11 +676,7 @@ impl Job {
         self.layout_with_ctx(g, &mut ctx)
     }
 
-    pub fn layout_with_ctx(
-        &self,
-        g: &mut Graph,
-        ctx: &mut LayoutCtx,
-    ) -> Result<(), LayoutFailure> {
+    pub fn layout_with_ctx(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         let result = if self.subgraph_layouts {
             crate::layout::subgraph::layout_with_overrides(g, self.engine, ctx)
         } else {

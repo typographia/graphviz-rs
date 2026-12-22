@@ -12,8 +12,8 @@ use drawing_ir::schema_gen::{
     self, OpInterfaceId, OpKind, OpKindId, has_interface, op_interfaces, op_kind,
 };
 use drawing_ir::{
-    Attr, LayoutProblem, LayoutResult, LoweringRuleRegistry, Module, Operation, PlacedNode,
-    Point, ProblemNode, Type, render_svg_str,
+    Attr, LayoutProblem, LayoutResult, LoweringRuleRegistry, Module, Operation, PlacedNode, Point,
+    ProblemNode, Type, render_svg_str,
 };
 
 fn with_result(mut op: Operation, next: &mut u32) -> Operation {

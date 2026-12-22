@@ -78,20 +78,18 @@ pub use ir::{
     ColumnType, ContainerView, ElementId, Index, Manifest, Pool, RecordPtr, StorageModule,
     SymbolId, SymbolTable, encode_container,
 };
-pub use layout_bridge::{
-    EngineValue, LayoutBridgeError, LayoutEngineOptions, RankDir,
-};
-pub use layout_problem::{
-    ConstraintTarget, ConstraintValue, CsrRange, LayoutConstraint, LayoutEndpoint, LayoutLabel,
-    LayoutPort, LayoutProblem, LayoutResult, LayoutSize, LayoutState, PlacedCluster, PlacedEdge,
-    PlacedNode, Point, ProblemCluster, ProblemEdge, ProblemNode, SplineKind,
-};
+pub use layout_bridge::{EngineValue, LayoutBridgeError, LayoutEngineOptions, RankDir};
 pub use layout_chunk::{LayoutChunk, LayoutChunkError};
 pub use layout_engine::{
     Capabilities, EngineOptions, Feature, IncrementalPolicy, LayoutAlgorithm, LayoutError,
     LayoutPipelineOutput, PostPass, PostPassChain, check_capabilities, layout_diagram_module,
     negotiate, negotiate_composition, negotiate_requirements, required_features,
     run_layout_pipeline, validate_input,
+};
+pub use layout_problem::{
+    ConstraintTarget, ConstraintValue, CsrRange, LayoutConstraint, LayoutEndpoint, LayoutLabel,
+    LayoutPort, LayoutProblem, LayoutResult, LayoutSize, LayoutState, PlacedCluster, PlacedEdge,
+    PlacedNode, Point, ProblemCluster, ProblemEdge, ProblemNode, SplineKind,
 };
 pub use layout_state::{
     LayoutStateChunk, LayoutStateData, StateAnchor, StateBezier, StateBox, StateChannel,
@@ -107,10 +105,9 @@ pub use op_storage::{
 pub use pages::{PageEntry, PageError, PageKind, PageSize, PagedContainer, encode_paged};
 pub use pass::{
     AnalysisManager, Anchor, AnchorKind, AtomicPass, ChangeLog, Entry, ExecutionScope, IRMapping,
-    IrModulePass, IrPassManager, LayoutPass, LayoutPassManager, LayoutProblem, LayoutScope,
-    LayoutState, Pass, PassContext, PassError, PassManager, PassOptions, Schedule, TraceKind,
-    TraceNode, algorithm_layout_schedule, expand_layout_entry, layout_scope_hash,
-    schedule_from_algorithm_entries,
+    IrModulePass, IrPassManager, LayoutPass, LayoutPassManager, LayoutScope, Pass, PassContext,
+    PassError, PassManager, PassOptions, Schedule, TraceKind, TraceNode, algorithm_layout_schedule,
+    expand_layout_entry, layout_scope_hash, schedule_from_algorithm_entries,
 };
 pub use pipeline::{
     ArtifactMetadata, FidelityLevel, LayoutOptions, LegalityReport, LoweringBodyFn,

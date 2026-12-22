@@ -1,7 +1,7 @@
 use drawing_ir::incremental::{IncrementalError, ModuleEditor, operation_identity};
 use drawing_ir::{
-    Attr, ChunkId, ChunkKind, ElementId, LayoutGraph, LayoutNode, LayoutProblem, Operation,
-    ProblemNode, StorageModule, Type, parse_generic, print_generic, verify_module,
+    Attr, ChunkId, ChunkKind, ElementId, LayoutProblem, Operation, ProblemNode, StorageModule,
+    Type, parse_generic, print_generic, verify_module,
 };
 
 fn canvas() -> Attr {

@@ -789,7 +789,6 @@ pub struct LayoutScope {
     pub state: LayoutState,
 }
 
-
 fn endpoint_code(endpoint: crate::LayoutEndpoint) -> u64 {
     match endpoint {
         crate::LayoutEndpoint::Node(i) => u64::from(i) << 1,
@@ -834,10 +833,7 @@ pub fn layout_scope_hash(scope: &LayoutScope) -> u64 {
     write_u64(&mut hash, scope.problem.nodes.len() as u64);
     for node in &scope.problem.nodes {
         write_str(&mut hash, &node.id);
-        write_u64(
-            &mut hash,
-            node.parent.map_or(u32::MAX as u64, |v| v as u64),
-        );
+        write_u64(&mut hash, node.parent.map_or(u32::MAX as u64, |v| v as u64));
         write_u64(
             &mut hash,
             node.parent_node.map_or(u32::MAX as u64, |v| v as u64),

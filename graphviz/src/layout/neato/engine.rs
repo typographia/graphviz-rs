@@ -1190,28 +1190,14 @@ pub(crate) fn neato_layout_component(
         #[cfg(feature = "layout-elk-layered")]
         MODE_ELK_LAYERED => {
             let port_ends = ctx.port_ends.clone();
-            elk_layered::solve(
-                g,
-                tables,
-                &nlist,
-                &mut pos_by_id,
-                port_ends.as_deref(),
-                ctx,
-            )?
+            elk_layered::solve(g, tables, &nlist, &mut pos_by_id, port_ends.as_deref(), ctx)?
         }
         #[cfg(feature = "layout-dagre")]
         MODE_DAGRE => crate::layout::dagre::dagre_solve(g, tables, &nlist, &mut pos_by_id, ctx)?,
         #[cfg(feature = "layout-d2-ports")]
         MODE_D2_PORTS => {
             let port_ends = ctx.port_ends.clone();
-            ports::d2_ports_solve(
-                g,
-                tables,
-                &nlist,
-                &mut pos_by_id,
-                port_ends.as_deref(),
-                ctx,
-            )?
+            ports::d2_ports_solve(g, tables, &nlist, &mut pos_by_id, port_ends.as_deref(), ctx)?
         }
         #[cfg(feature = "layout-near")]
         MODE_NEAR => near::near_solve(g, tables, &nlist, &mut pos_by_id)?,
@@ -2127,7 +2113,7 @@ fn layout_neato_pack_component(
         no_translate,
         edge_type,
         st0,
-        &mut ctx.diagnostics,
+        ctx,
     )
 }
 
@@ -2384,8 +2370,6 @@ fn pack_path(
                 &mut *router_tables,
                 coords,
                 edge_type,
-                &mut st0,
-                ctx,
             )?;
             outcomes.push(outcome);
         }

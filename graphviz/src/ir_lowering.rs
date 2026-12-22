@@ -9,12 +9,12 @@
 use crate::common::text_metrics::{DEFAULT_FONT_FAMILY, GraphvizTextMetrics, measure_label_lines};
 use crate::frontends::common::DrawBuilder;
 use crate::gvc::Engine;
-use crate::layout_adapter::CgraphLayoutEngine;
-use drawing_ir::layout_bridge::{LayoutEngineOptions, LayoutResult, Point};
+use crate::layout_algorithm::GraphvizAlgorithm;
 use drawing_ir::layout_engine::layout_diagram_module;
 use drawing_ir::path::PathSegment;
 use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{Attr, FrontendError, Module, Operation, Type, render_svg_str};
+use drawing_ir::{LayoutEngineOptions, LayoutResult, Point};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -162,7 +162,7 @@ pub fn lower_diagram_module(
     engine: Engine,
     options: &LayoutEngineOptions,
 ) -> Result<LoweredDiagram, DiagramLoweringError> {
-    let driver = CgraphLayoutEngine::new(engine);
+    let driver = GraphvizAlgorithm::new(engine);
     let layout_input = layout_input_module(module);
     let layout_module_source = layout_input.as_ref().unwrap_or(module);
     let output = layout_diagram_module(&driver, layout_module_source, options, None)

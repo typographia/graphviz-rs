@@ -274,13 +274,7 @@ fn execute_layout(module: &Module, name: &str) -> Result<Outcome, String> {
 }
 
 fn layout_scope_from(module: &Module) -> LayoutScope {
-    let mut problem = LayoutProblem::default();
-    module.visit(|op| match op.name.as_str() {
-        "diagram.node" => problem.node_count += 1,
-        "diagram.edge" => problem.edge_count += 1,
-        "diagram.cluster" => problem.cluster_count += 1,
-        _ => {}
-    });
+    let problem = LayoutProblem::from_diagram_module(module).unwrap_or_default();
     LayoutScope {
         problem,
         state: LayoutState::default(),

@@ -14,10 +14,10 @@ mod rank;
 
 use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
 use crate::common::shape::POINTS_PER_INCH;
+use crate::layout::LayoutCtx;
 use crate::layout::neato::router::RouterTables;
 use crate::layout::{LayoutFailure, SuppliedCluster, SuppliedRoutes};
 use graph::*;
-use crate::layout::LayoutCtx;
 use std::collections::{HashMap, HashSet};
 
 const EDGE_NAME_PREFIX: &str = "dagre_edge_";

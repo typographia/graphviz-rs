@@ -182,7 +182,6 @@ pub(crate) struct SuppliedCluster {
     pub label_dimen: Option<(f64, f64)>,
 }
 
-
 #[cfg_attr(
     not(feature = "layout-tala"),
     allow(dead_code, reason = "only called by the opt-in TALA layout feature")
@@ -391,7 +390,10 @@ pub struct LayoutCtx {
     /// (T-054).
     #[cfg_attr(
         not(feature = "layout-dagre"),
-        allow(dead_code, reason = "only the opt-in dagre engine produces edge-label anchors")
+        allow(
+            dead_code,
+            reason = "only the opt-in dagre engine produces edge-label anchors"
+        )
     )]
     pub(crate) pending_edge_labels: Option<Vec<Option<(f64, f64)>>>,
 }
@@ -406,7 +408,10 @@ impl LayoutCtx {
 
     #[cfg_attr(
         not(feature = "layout-dagre"),
-        allow(dead_code, reason = "only the opt-in dagre engine produces edge-label anchors")
+        allow(
+            dead_code,
+            reason = "only the opt-in dagre engine produces edge-label anchors"
+        )
     )]
     pub(crate) fn take_pending_edge_labels(&mut self) -> Option<Vec<Option<(f64, f64)>>> {
         self.pending_edge_labels.take()

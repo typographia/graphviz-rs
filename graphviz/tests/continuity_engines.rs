@@ -284,10 +284,7 @@ mod layered_experiment {
     }
 
     fn unchained_base() -> LayoutProblem {
-        graph_with(
-            &["a", "b", "c", "d"],
-            &[("ab", "a", "b"), ("cd", "c", "d")],
-        )
+        graph_with(&["a", "b", "c", "d"], &[("ab", "a", "b"), ("cd", "c", "d")])
     }
 
     #[test]

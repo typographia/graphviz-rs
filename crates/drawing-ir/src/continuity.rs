@@ -19,8 +19,7 @@ use crate::delta::LayoutDelta;
 use crate::layout_bridge::LayoutEngineOptions;
 use crate::layout_chunk::{LayoutChunk, LayoutChunkError};
 use crate::layout_engine::{
-    IncrementalPolicy, LayoutAlgorithm, LayoutError, negotiate, run_layout_pipeline,
-    validate_input,
+    IncrementalPolicy, LayoutAlgorithm, LayoutError, negotiate, run_layout_pipeline, validate_input,
 };
 use crate::layout_problem::{
     LayoutEndpoint, LayoutProblem, LayoutResult, LayoutState, PlacedCluster, PlacedEdge,
@@ -566,10 +565,7 @@ mod tests {
         }
     }
 
-    fn graph_with(
-        nodes: Vec<(&str, f64, f64)>,
-        edges: Vec<(&str, &str, &str)>,
-    ) -> LayoutProblem {
+    fn graph_with(nodes: Vec<(&str, f64, f64)>, edges: Vec<(&str, &str, &str)>) -> LayoutProblem {
         let node_specs: Vec<ProblemNode> =
             nodes.into_iter().map(|(id, w, h)| node(id, w, h)).collect();
         let index: BTreeMap<String, u32> = node_specs

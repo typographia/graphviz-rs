@@ -23,6 +23,7 @@ use crate::layout_bridge::LayoutEngineOptions;
 use crate::model::{Attr, Module};
 use crate::pass::{Anchor, ChangeLog, Entry, Pass, PassOptions, Schedule, TraceKind, TraceNode};
 use crate::schema_gen;
+use crate::schema_gen::OpKind;
 use crate::text::semantic_hash;
 use crate::verify::{VerifyError, verify_at_boundary};
 use std::collections::BTreeMap;

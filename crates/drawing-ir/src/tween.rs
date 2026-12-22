@@ -22,10 +22,10 @@
 //! the portable geometry.
 
 use crate::delta::ElementKind;
+use crate::layout_chunk::{LayoutChunk, LayoutChunkError};
 use crate::layout_problem::{
     LayoutResult, LayoutSize, PlacedCluster, PlacedEdge, PlacedNode, Point,
 };
-use crate::layout_chunk::{LayoutChunk, LayoutChunkError};
 use std::collections::BTreeMap;
 
 /// Hard cap on the number of arc-length segments used when an edge route has

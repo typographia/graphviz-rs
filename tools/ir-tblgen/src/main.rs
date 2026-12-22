@@ -1384,7 +1384,9 @@ pub type AttrInfo = StorageColumnInfo;
         );
         out.push_str("        if key_info.name == key {\n            return Some(key_info);\n        }\n        slot = (slot + 1) & mask;\n    }\n}\n");
     }
-    out.push_str("#[rustfmt::skip]\nfn lookup_no_attr_keys(_: &str) -> Option<&'static KeyInfo> { None }\n");
+    out.push_str(
+        "#[rustfmt::skip]\nfn lookup_no_attr_keys(_: &str) -> Option<&'static KeyInfo> { None }\n",
+    );
     let _ = writeln!(
         out,
         "\n#[rustfmt::skip]\npub static ATTRS: &[AttrTypeInfo] = &["
@@ -1511,10 +1513,7 @@ pub type AttrInfo = StorageColumnInfo;
         }
         out.push_str("];\n");
         out.push_str("#[rustfmt::skip]\n");
-        let _ = writeln!(
-            out,
-            "static OP_{id}_ATTRS: &[StorageColumnInfo] = &["
-        );
+        let _ = writeln!(out, "static OP_{id}_ATTRS: &[StorageColumnInfo] = &[");
         for a in &op.attrs {
             let default = a
                 .default
@@ -1609,15 +1608,15 @@ pub type AttrInfo = StorageColumnInfo;
             out,
             "fn lookup_{id}_attr(key: &str) -> Option<&'static StorageColumnInfo> {{"
         );
-        let _ = writeln!(
-            out,
-            "    let mask = OP_{id}_ATTR_HASH.len() - 1;"
-        );
+        let _ = writeln!(out, "    let mask = OP_{id}_ATTR_HASH.len() - 1;");
         out.push_str("    let mut slot = 0xcbf29ce484222325u64;\n    for &byte in key.as_bytes() {\n        slot ^= u64::from(byte);\n        slot = slot.wrapping_mul(0x100000001b3);\n    }\n");
         out.push_str("    let mut slot = (slot as usize) & mask;\n    loop {\n");
         let _ = writeln!(out, "        let index = OP_{id}_ATTR_HASH[slot];");
         out.push_str("        if index == u16::MAX {\n            return None;\n        }\n");
-        let _ = writeln!(out, "        let column = &OP_{id}_ATTRS[usize::from(index)];");
+        let _ = writeln!(
+            out,
+            "        let column = &OP_{id}_ATTRS[usize::from(index)];"
+        );
         out.push_str("        if column.name == key {\n            return Some(column);\n        }\n        slot = (slot + 1) & mask;\n    }\n}\n");
     }
     out.push_str("\n#[rustfmt::skip]\npub static OPS: &[OpInfo] = &[\n");

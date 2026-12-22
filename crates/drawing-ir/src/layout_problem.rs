@@ -294,11 +294,7 @@ impl LayoutProblem {
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         while seen.insert(cluster) {
-            let Some(parent) = self
-                .clusters
-                .get(cluster as usize)
-                .and_then(|c| c.parent)
-            else {
+            let Some(parent) = self.clusters.get(cluster as usize).and_then(|c| c.parent) else {
                 break;
             };
             out.push(parent);
@@ -429,10 +425,7 @@ impl LayoutProblem {
                         message: format!("cluster '{}' parent cycle", cluster.id),
                     });
                 }
-                current = self
-                    .clusters
-                    .get(parent as usize)
-                    .and_then(|c| c.parent);
+                current = self.clusters.get(parent as usize).and_then(|c| c.parent);
             }
         }
         let mut edge_ids = BTreeSet::new();
@@ -667,16 +660,8 @@ impl LayoutState {
                 id: node.id.clone(),
                 x: self.node_x.get(i).copied().unwrap_or(0.0),
                 y: self.node_y.get(i).copied().unwrap_or(0.0),
-                width: self
-                    .node_width
-                    .get(i)
-                    .copied()
-                    .unwrap_or(node.width),
-                height: self
-                    .node_height
-                    .get(i)
-                    .copied()
-                    .unwrap_or(node.height),
+                width: self.node_width.get(i).copied().unwrap_or(node.width),
+                height: self.node_height.get(i).copied().unwrap_or(node.height),
                 xlabel_pos: self.node_xlabel_pos.get(i).copied().flatten(),
                 ports: self_ports(problem, i),
             })
@@ -689,12 +674,7 @@ impl LayoutState {
                 let points = self
                     .edge_points
                     .get(i)
-                    .map(|range| {
-                        self.points
-                            .get(range.indices())
-                            .unwrap_or(&[])
-                            .to_vec()
-                    })
+                    .map(|range| self.points.get(range.indices()).unwrap_or(&[]).to_vec())
                     .unwrap_or_default();
                 PlacedEdge {
                     id: edge.id.clone(),
@@ -768,11 +748,7 @@ impl LayoutState {
             ("edge_xlabel_pos", &self.edge_xlabel_pos),
             ("cluster_label_pos", &self.cluster_label_pos),
         ] {
-            if positions
-                .iter()
-                .flatten()
-                .any(|point| !point.is_finite())
-            {
+            if positions.iter().flatten().any(|point| !point.is_finite()) {
                 return Err(LayoutBridgeError::NonFinite {
                     context: name.to_string(),
                 });
@@ -1108,7 +1084,11 @@ mod tests {
     #[test]
     fn tree_input_capability_checks_cycles_and_self_loops() {
         let mut tree = LayoutProblem {
-            nodes: vec![node("a", 1.0, 1.0), node("b", 1.0, 1.0), node("c", 1.0, 1.0)],
+            nodes: vec![
+                node("a", 1.0, 1.0),
+                node("b", 1.0, 1.0),
+                node("c", 1.0, 1.0),
+            ],
             edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
             ..LayoutProblem::default()
         };
@@ -1124,7 +1104,6 @@ mod tests {
         }
         assert!(!problem.supports_capability("unknown"));
     }
-
 
     #[test]
     fn diagram_module_roundtrip_preserves_problem_columns_and_constraints() {

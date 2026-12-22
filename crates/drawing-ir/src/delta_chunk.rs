@@ -7,8 +7,8 @@
 
 use crate::delta::{ElementDelta, ElementGeometry, ElementKind, LayoutDelta};
 use crate::ir::{Chunk, ChunkBuilder, ChunkKind, ChunkRef, ColumnSpec, ColumnType};
-use crate::layout_problem::Point;
 use crate::layout_chunk::{LayoutChunk, LayoutChunkError};
+use crate::layout_problem::Point;
 use std::collections::BTreeMap;
 
 const CHUNK_COUNT: usize = 5;

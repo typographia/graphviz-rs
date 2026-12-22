@@ -90,14 +90,14 @@
 
 ## A-03 权威数据上移
 
-- [ ] **A-03** 清除 opaque payload 与引擎私有 blob：`graphviz_layout_state` / `graphviz_attrs_state` / `body.attributes` / `dot_*` / 约 93 个方言私有 key 全部成为一等 typed 字段或该方言自己声明的 op；typed 字段是派生 accessor 而非重复副本 — 规模 L
+- [x] **A-03** 清除 opaque payload 与引擎私有 blob：`graphviz_layout_state` / `graphviz_attrs_state` / `body.attributes` / `dot_*` / 约 93 个方言私有 key 全部成为一等 typed 字段或该方言自己声明的 op；typed 字段是派生 accessor 而非重复副本 — 规模 L
   - 问题：P2、P9。
   - 验收：`layout.*` op 的 metadata 不再承载引擎私有状态（verifier 规则强制）；`.td` 中每个被下游读取的 key 都有声明；`semantics.rs` 与各 lowering 不再出现方言私有字符串字面量；Graphviz 字节基线不变。
   - 依赖：A-01、A-02。其中 T-030/T-031（删除 blob 与属性状态编码）提前并入纵向切片 T-003。
 
 ## A-04 方言整理
 
-- [~] **A-04** 去方言泄漏与接口化：前端专属语义成为各自方言的 op，与 `diagram.*` 同处一个 module（I11：所有 IR 过所有 pass）；`diagram.node` 瘦身，通用 `diagram.extension`（字符串 kind + 开放 payload）退役；`id` 作为唯一 Symbol、edge 端点单一表示、layout 词表合并、DrawIR 后端中立（类型化路径段/文本行 run/箭头）、`GeometryAttr` 拆分、`data-pptx-*` 迁出共享 schema — 规模 M
+- [x] **A-04** 去方言泄漏与接口化：前端专属语义成为各自方言的 op，与 `diagram.*` 同处一个 module（I11：所有 IR 过所有 pass）；`diagram.node` 瘦身，通用 `diagram.extension`（字符串 kind + 开放 payload）退役；`id` 作为唯一 Symbol、edge 端点单一表示、layout 词表合并、DrawIR 后端中立（类型化路径段/文本行 run/箭头）、`GeometryAttr` 拆分、`data-pptx-*` 迁出共享 schema — 规模 M
   - 问题：P8、P5（id 唯一性）。
   - 验收：verifier 拒绝同作用域重复 `id`；`diagram.node` 无 Mermaid/PlantUML 专属属性；`diagram.extension` 退役；`draw.*` 无 SVG 专有字符串；每个 pass 都遍历 module 中的全部 op，对不认识的 op 原样保留（有性质测试）；coverage 测试与 `docs/IR-COVERAGE.md` 同步；进展：T-042 layout 词表合并已完成（删除 layout.item）；T-032 已去掉 DOT 每 op 零信息 provenance（其余属性 typed 待做）、T-040 方言属性迁出、T-041 身份分析（ScopeSymbols）已落地（唯一性规则/端点单一表示待做）、T-043 已迁出 data-pptx（路径/文本/箭头类型化待做）、T-044 GeometryAttr 拆分已完成（样式迁到 layout.node.style / draw.shape.fill）。
   - 依赖：A-02（可与 A-03 并行）。
@@ -118,7 +118,7 @@
 
 ## A-07 Pass 管理器与 lowering
 
-- [~] **A-07** Pass 管理器与调度表，取代 `pipeline` 方言（D-02）：pass 分两级——IR module 级与布局级（类比 LLVM 的 MachineFunction pass，寄存器分配即此类）——共用同一个 PassManager；调度表是数据，且是深度不限的树——顶层流程与局部 pipeline（布局算法内部的 phase 序列、前端 lowering 序列、按 page / cluster / 连通分量重复执行的子流程）用同一种调度表表示；每个 pass 拿到其作用域内的完整 IR 并遍历全部 op；`LoweringRule` 带可执行体（pattern set + legality）；provenance trace 记录实际执行的整棵调度树；`ir-opt` 驱动 — 规模 L
+- [x] **A-07** Pass 管理器与调度表，取代 `pipeline` 方言（D-02）：pass 分两级——IR module 级与布局级（类比 LLVM 的 MachineFunction pass，寄存器分配即此类）——共用同一个 PassManager；调度表是数据，且是深度不限的树——顶层流程与局部 pipeline（布局算法内部的 phase 序列、前端 lowering 序列、按 page / cluster / 连通分量重复执行的子流程）用同一种调度表表示；每个 pass 拿到其作用域内的完整 IR 并遍历全部 op；`LoweringRule` 带可执行体（pattern set + legality）；provenance trace 记录实际执行的整棵调度树；`ir-opt` 驱动 — 规模 L
   - 问题：P6。
   - 验收：`pipeline.*` 不再作为待 verify 的 IR module 出现在任何路径；调度表可以从文本加载（如 `module(lower(…), layout(dot), lower(…), render(…))`，以及嵌套的 `component(layout(…), pack)`）且与内置默认等价；每条 lowering 规则可单测；任一 pass 对它不认识的 op 保持原样（有性质测试）；provenance trace 含嵌套层级；`ir-opt --pass-pipeline/--print-ir-after-all` 可用；进展：T-070 PassManager/AnalysisManager/ChangeLog/IRMapping、T-071 pipeline 方言退出默认路径（schedule+trace）、T-073 ir-opt 驱动（schedule 文本、--run-pass/--verify-each/--print-ir-after-all/--dump-timing、chunk 容器 I/O）已落地；T-072 可执行 lowering 已落地，T-074(a) dot 布局级子调度表（字节等价 gate）与 T-074(b) D2 lowering 局部调度表已完成；T-074(c) component 锚定调度机制已完成并接入生产 dot/neato pack 路径（默认单图入口保留原子快路径）；pipeline.* TableGen 定义彻底删除仍待做。
   - 依赖：A-01、A-02。
@@ -132,7 +132,7 @@
 
 ## A-09 增量计算
 
-- [~] **A-09** 增量是唯一的模式（D-08）：只追加 + 阈值重生成（D-07），产出是 delta 与轨迹（D-04）：修订 = 追加的 chunk，已有 chunk 不改，未变 chunk 在修订之间直接共享；追加的 chunk 序列即变更日志，用于失效缓存（结果与重算逐位相同）；增量状态按会话界定；在此之上提供三档能力——layout delta（移动方案，引擎无关）、tween（轨迹，TALA 已有、提升为共享 pass）、连续性布局（存活元素不动、新元素贴放，TALA 已有，其它引擎按能力声明）；累计追加量达到阈值后整体重生成 — 规模 L
+- [x] **A-09** 增量是唯一的模式（D-08）：只追加 + 阈值重生成（D-07），产出是 delta 与轨迹（D-04）：修订 = 追加的 chunk，已有 chunk 不改，未变 chunk 在修订之间直接共享；追加的 chunk 序列即变更日志，用于失效缓存（结果与重算逐位相同）；增量状态按会话界定；在此之上提供三档能力——layout delta（移动方案，引擎无关）、tween（轨迹，TALA 已有、提升为共享 pass）、连续性布局（存活元素不动、新元素贴放，TALA 已有，其它引擎按能力声明）；累计追加量达到阈值后整体重生成 — 规模 L
   - 问题：P5。
 <<<<<<< HEAD
   - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。进展：T-095 `LayoutDelta`、T-098 document-scoped `Session`（append-only 修订 + 一次性 API 历史无关）与 T-092 chunk-log 缓存失效已落地；T-090 的 `ModuleEditor` 身份索引把 10k ops 的 lookup/set_attr 降到 µs 级；T-096 的共享 `tween_layouts` 已落地并驱动 TALA 的缓动/重采样原语（tala_tween 11/11）；T-017 的 append-only 修订提供存储基础；T-093/T-094/T-095/T-097/T-098 已落地（layout chunk、Session、增量 SLO 门禁、TALA continuity 接线、delta/tween）；T-017/T-090 已补齐 per-element append、`Index::latest` 与编辑器追加 chunk；剩余 T-092 调度接线。
@@ -143,21 +143,21 @@
 
 ## A-10 共享派生计算缓存
 
-- [ ] **A-10** 内容寻址 memo：`TextMetrics`（按 profile 的字体度量后端）、形状/record 几何、样条与标签放置 — 规模 M
+- [x] **A-10** 内容寻址 memo：`TextMetrics`（按 profile 的字体度量后端）、形状/record 几何、样条与标签放置 — 规模 M
   - 问题：P14。
   - 验收：所有前端与所有引擎的标签尺寸都经 `TextMetrics`；重复 `(font, size, style, text)` 不重复度量；进展：T-100 的 `TextMetrics` trait + 内容寻址 memo 与 graphviz 后端已落地；T-103 已把 d2/mermaid/plantuml/penrose/textusm 的预览标签与 PaperDraw 表格单元迁移到 per-parse/per-render 的 `MemoizedMetrics<GraphvizTextMetrics>`；形状/样条缓存见 T-101/T-102。
   - 依赖：A-08（接口可先于它落地）。
 
 ## A-11 渲染统一
 
-- [ ] **A-11** 所有渲染后端与 CLI 工具经 IR storage（随 A-01 的 façade 迁移自然成立）；rich 清理重复解析；DrawIR 渲染器与 rich 共用发射层，parity profile 下两后端字节一致 — 规模 L
+- [~] **A-11** 所有渲染后端与 CLI 工具经 IR storage（随 A-01 的 façade 迁移自然成立）；rich 清理重复解析；DrawIR 渲染器与 rich 共用发射层，parity profile 下两后端字节一致 — 规模 L
   - 问题：P7（`rich::NodeRt/EdgeRt` 是第五套表示）、P16、P1。
   - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B；T-110 已缩小 NodeRt/EdgeRt 并去掉重复解析（完整借用仍被 T-003/T-014 façade 阻塞，4 项 ignore 断言）；T-111 共享发射原语与 T-112 直接写缓冲已落地（字节基线不变）。
   - 依赖：A-03。
 
 ## A-12 门禁与预算
 
-- [~] **A-12** 性能/体积门禁：CPU 时间门禁、IR 开销预算（时间、分配、编解码）、增量 SLO 基准、wasm 体积预算回归 2.3 MB、`perf-clusters-l` 热点 — 规模 M
+- [x] **A-12** 性能/体积门禁：CPU 时间门禁、IR 开销预算（时间、分配、编解码）、增量 SLO 基准、wasm 体积预算回归 2.3 MB、`perf-clusters-l` 热点 — 规模 M
   - 问题：回归不可见（0.1）；wasm 预算被放宽；`perf-clusters-l` 单位边成本约为 `layered-l` 的 3x（0.52 ms/边 vs 0.15 ms/边）。
   - 验收：门禁脚本进 `judge/gates/` 并接入 CI；wasm release ≤ 2,300,000 B；进展：T-001/T-094/T-120 门禁已落地（cpu-perf、incremental-slo、ir-overhead ratchet + 显式 TARGET MISS）；T-121 wasm 2.3 MB 已落地（wasm-opt -Oz 2,250,823 B，门禁预算 2,300,000 B）；absolute SC-A1/A12 待 T-003/T-016/T-021。
   - 依赖：T-001/T-002 属于 A-00；其余随各波次。

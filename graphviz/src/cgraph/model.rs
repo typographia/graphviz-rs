@@ -1424,9 +1424,7 @@ impl Layout {
     /// chunk (T-013).  This is the boundary where engines hand geometry to
     /// the incremental layer; it does not run on the default render path.
     pub fn to_layout_result(&self, g: &Graph) -> drawing_ir::LayoutResult {
-        use drawing_ir::{
-            LayoutResult, PlacedCluster, PlacedEdge, PlacedNode, Point,
-        };
+        use drawing_ir::{LayoutResult, PlacedCluster, PlacedEdge, PlacedNode, Point};
         let nodes = g
             .iter_nodes()
             .map(|(id, node)| {
@@ -1527,11 +1525,9 @@ impl Layout {
                     width: cluster.bb.1.0 - cluster.bb.0.0,
                     height: cluster.bb.1.1 - cluster.bb.0.1,
                     label_pos: cluster.label_pos.map(|(x, y)| Point::new(x, y)),
-                    label_size: cluster.label_dimen.map(|(w, h)| {
-                        drawing_ir::LayoutSize {
-                            width: w,
-                            height: h,
-                        }
+                    label_size: cluster.label_dimen.map(|(w, h)| drawing_ir::LayoutSize {
+                        width: w,
+                        height: h,
                     }),
                 }
             })

@@ -13,7 +13,7 @@ use drawing_ir::layout_engine::{
     required_features,
 };
 use drawing_ir::layout_problem::{
-    ConstraintValue, LayoutEndpoint, LayoutProblem, LayoutResult, LayoutState, LayoutSize, Point,
+    ConstraintValue, LayoutEndpoint, LayoutProblem, LayoutResult, LayoutSize, LayoutState, Point,
 };
 
 use crate::cgraph::model::{AttrCat, Edge as CEdge, Graph, GraphKind};
@@ -72,8 +72,20 @@ impl GraphvizAlgorithm {
     ) -> (Graph, Vec<Option<usize>>) {
         let mut graph = Graph::new(GraphKind::Digraph, "layout", false);
         for name in [
-            "label", "width", "height", "pos", "pin", "ports", "tailport", "headport",
-            "constraint", "minlen", "weight", "rank", "splines", "overlap",
+            "label",
+            "width",
+            "height",
+            "pos",
+            "pin",
+            "ports",
+            "tailport",
+            "headport",
+            "constraint",
+            "minlen",
+            "weight",
+            "rank",
+            "splines",
+            "overlap",
         ] {
             graph.declare_attr(&[], AttrCat::Node, name);
             graph.declare_attr(&[], AttrCat::Edge, name);
@@ -268,13 +280,10 @@ impl GraphvizAlgorithm {
                 .splines
                 .get(edge_idx)
                 .and_then(|slot| slot.as_ref());
-            let points = spline
-                .map(spline_points)
-                .unwrap_or_default();
+            let points = spline.map(spline_points).unwrap_or_default();
             let start = state.points.len();
             state.points.extend(points);
-            state.edge_points[ei] =
-                drawing_ir::CsrRange::new(start, state.points.len() - start);
+            state.edge_points[ei] = drawing_ir::CsrRange::new(start, state.points.len() - start);
             state.edge_label_pos[ei] = cgraph
                 .layout
                 .edge_label_pos
@@ -338,9 +347,7 @@ impl GraphvizAlgorithm {
                         .collect::<Vec<_>>()
                         .join("."),
                 );
-                state.cluster_label_pos[ci] = geom
-                    .label_pos
-                    .map(|(x, y)| Point::new(x, y));
+                state.cluster_label_pos[ci] = geom.label_pos.map(|(x, y)| Point::new(x, y));
                 state.cluster_label_size[ci] = geom.label_dimen.map(|(w, h)| LayoutSize {
                     width: w,
                     height: h,
@@ -586,8 +593,9 @@ mod tests {
     fn shared_layout_pipeline_emits_layout_ir_for_diagram_module() {
         let engine = GraphvizAlgorithm::new(Engine::Dot);
         let diagram = simple_graph().to_diagram_module().expect("diagram module");
-        let output = layout_diagram_module(&engine, &diagram, &LayoutEngineOptions::default(), None)
-            .expect("shared layout pipeline");
+        let output =
+            layout_diagram_module(&engine, &diagram, &LayoutEngineOptions::default(), None)
+                .expect("shared layout pipeline");
         drawing_ir::verify_module(&output.layout_module).expect("verified layout IR");
         assert_eq!(output.result.nodes.len(), 3);
         assert!(output.problem.nodes.iter().any(|n| n.id == "a"));

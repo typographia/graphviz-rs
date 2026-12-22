@@ -176,11 +176,7 @@ pub trait LayoutAlgorithm: Sync {
 /// A post-pass transforms a layout result in place; any error short-circuits.
 pub trait PostPass: Sync {
     fn name(&self) -> &'static str;
-    fn apply(
-        &self,
-        result: &mut LayoutResult,
-        problem: &LayoutProblem,
-    ) -> Result<(), LayoutError>;
+    fn apply(&self, result: &mut LayoutResult, problem: &LayoutProblem) -> Result<(), LayoutError>;
 }
 
 /// Ordered post-pass chain.
@@ -622,9 +618,7 @@ pub mod contract {
                     if !supported {
                         return Err(ContractFailure {
                             check: "capability-honesty",
-                            detail: format!(
-                                "engine claims !{feature:?} but accepted the graph"
-                            ),
+                            detail: format!("engine claims !{feature:?} but accepted the graph"),
                         });
                     }
                     assert_finite(&result).map_err(|detail| ContractFailure {
@@ -686,8 +680,6 @@ pub mod contract {
         }
         Ok(())
     }
-
-
 }
 
 #[cfg(test)]
@@ -839,14 +831,8 @@ mod tests {
         assert_eq!(result.edges[0].label_pos, Some(Point::new(5.0, 5.0)));
 
         let unsupported = contract::feature_graph(Feature::ContainerDimensions);
-        let err = run_layout_pipeline(
-            &engine,
-            &unsupported,
-            &EngineOptions::default(),
-            None,
-            None,
-        )
-        .unwrap_err();
+        let err = run_layout_pipeline(&engine, &unsupported, &EngineOptions::default(), None, None)
+            .unwrap_err();
         assert!(matches!(err, LayoutError::UnsupportedFeature { .. }));
 
         static M: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -872,8 +858,8 @@ mod tests {
     fn pipeline_rejects_bad_input_before_engine() {
         let engine = MockEngine::new(&[Feature::SelfLoops]);
         let (_, dup) = contract::bad_inputs().remove(0);
-        let err = run_layout_pipeline(&engine, &dup, &EngineOptions::default(), None, None)
-            .unwrap_err();
+        let err =
+            run_layout_pipeline(&engine, &dup, &EngineOptions::default(), None, None).unwrap_err();
         assert!(matches!(err, LayoutError::InvalidInput(_)));
     }
 
@@ -957,7 +943,13 @@ mod tests {
         };
         let err = negotiate(&engine, &cyclic).unwrap_err();
         assert!(
-            matches!(err, LayoutError::UnsupportedFeature { feature: Feature::Capability("tree_input"), .. }),
+            matches!(
+                err,
+                LayoutError::UnsupportedFeature {
+                    feature: Feature::Capability("tree_input"),
+                    ..
+                }
+            ),
             "{err:?}"
         );
         let tree = problem_with_edges(&[(0, 1), (1, 2)]);
