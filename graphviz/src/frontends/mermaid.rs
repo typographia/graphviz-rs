@@ -32,13 +32,9 @@
 mod core_kinds;
 mod extra_kinds;
 
-use crate::common::text_metrics::{
-    DEFAULT_FONT_FAMILY, GraphvizTextMetrics, LabelExtent, measure_label_lines,
-};
-use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, ValueId, render_svg_str, verify_module,
+    Type, ValueId, verify_module,
 };
 use std::collections::BTreeMap;
 
@@ -1029,20 +1025,11 @@ pub(crate) fn parse_i64_token(raw: &str) -> Option<i64> {
     raw.trim().parse().ok()
 }
 
-pub(crate) fn dict_from<const N: usize>(entries: [(&str, Attr); N]) -> Attr {
-    let mut map = BTreeMap::new();
-    for (k, v) in entries {
-        map.insert(k.to_string(), v);
-    }
-    Attr::Dict(map)
-}
+use crate::frontends::common::{ModuleBuilder, provenance as shared_provenance};
+pub(crate) use crate::frontends::common::{dict_from, op_span};
 
 pub(crate) fn provenance(line: u32, col: u32) -> Attr {
-    dict_from([
-        ("frontend", Attr::str(FRONTEND_ID)),
-        ("line", Attr::int(line as i64)),
-        ("col", Attr::int(col as i64)),
-    ])
+    shared_provenance(FRONTEND_ID, line, col)
 }
 
 fn canvas_attr() -> Attr {
@@ -1058,36 +1045,6 @@ fn canvas_attr() -> Attr {
             )),
         ),
     ])
-}
-
-fn op_span(line: u32, col: u32) -> Option<Span> {
-    Some(Span {
-        file: None,
-        line,
-        column: col,
-    })
-}
-
-struct ModuleBuilder {
-    ops: Vec<Operation>,
-    next: ValueId,
-}
-
-impl ModuleBuilder {
-    fn new() -> Self {
-        ModuleBuilder {
-            ops: Vec::new(),
-            next: 0,
-        }
-    }
-
-    fn emit(&mut self, mut op: Operation, ty: &str) -> ValueId {
-        let id = self.next;
-        self.next += 1;
-        op.results.push((id, Type::new(ty)));
-        self.ops.push(op);
-        id
-    }
 }
 
 fn is_mermaid_feature_attr(key: &str) -> bool {
@@ -1222,7 +1179,7 @@ fn mermaid_feature_op(
 }
 
 fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, FrontendError> {
-    let mut builder = ModuleBuilder::new();
+    let mut builder = ModuleBuilder::new(0);
     let page_id = builder.emit(
         Operation::new("diagram.page")
             .with_attr("id", Attr::str(PAGE_ID))
@@ -1400,11 +1357,27 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
         if let Some(port) = &edge.target_port {
             op = op.with_attr("target_port", Attr::str(port.clone()));
         }
-        if let Some(Attr::Str(card)) = edge.body.get("cardinality_source") {
+        let source_card = edge
+            .body
+            .get("raw_cardinality_from")
+            .or_else(|| edge.body.get("cardinality_source"))
+            .or_else(|| edge.body.get("cardinality_from"));
+        if let Some(Attr::Str(card)) = source_card {
             op = op.with_attr("source_multiplicity", Attr::str(card.clone()));
         }
-        if let Some(Attr::Str(card)) = edge.body.get("cardinality_target") {
+        let target_card = edge
+            .body
+            .get("raw_cardinality_to")
+            .or_else(|| edge.body.get("cardinality_target"))
+            .or_else(|| edge.body.get("cardinality_to"));
+        if let Some(Attr::Str(card)) = target_card {
             op = op.with_attr("target_multiplicity", Attr::str(card.clone()));
+        }
+        if let Some(Attr::Bool(identifying)) = edge.body.get("identifying") {
+            op = op.with_attr("identifying", Attr::bool(*identifying));
+        }
+        if let Some(Attr::Str(notation)) = edge.body.get("erd_flavor") {
+            op = op.with_attr("notation", Attr::str(notation.clone()));
         }
         if let Some(Attr::Str(fragment)) = edge.body.get("mermaid_scope") {
             op = op.with_attr("fragment_id", Attr::str(fragment.clone()));
@@ -1483,10 +1456,7 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
         );
     }
     if !diagram.metadata.is_empty() {
-        source.insert(
-            "metadata".to_string(),
-            Attr::Dict(diagram.metadata.clone()),
-        );
+        source.insert("metadata".to_string(), Attr::Dict(diagram.metadata.clone()));
     }
     let mut source_op = Operation::new("mermaid.source")
         .with_attr("source", Attr::Dict(source))
@@ -1521,239 +1491,20 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
 // Shared preview: Diagram IR -> materialized DrawIR/SceneIR -> SVG
 // ---------------------------------------------------------------------------
 
-fn attr_str<'a>(attr: Option<&'a Attr>) -> Option<&'a str> {
-    match attr {
-        Some(Attr::Str(s)) => Some(s.as_str()),
-        _ => None,
-    }
-}
-
-fn collect_preview_ops(
-    ops: &[Operation],
-    nodes: &mut Vec<(String, String)>,
-    edges: &mut Vec<(String, String)>,
-    ids: &std::collections::BTreeMap<u32, String>,
-) {
-    for op in ops {
-        match op.name.as_str() {
-            "diagram.node" => {
-                if let Some(id) = attr_str(op.attrs.get("id")) {
-                    let label = attr_str(op.attrs.get("label")).unwrap_or(id).to_string();
-                    nodes.push((id.to_string(), label));
-                }
-            }
-            "diagram.edge" => {
-                if let (Some(from), Some(to)) = (
-                    drawing_ir::semantics::edge_endpoint_id(op, 0, ids),
-                    drawing_ir::semantics::edge_endpoint_id(op, 1, ids),
-                ) {
-                    edges.push((from.to_string(), to.to_string()));
-                }
-            }
-            _ => {}
-        }
-        for region in &op.regions {
-            collect_preview_ops(&region.ops, nodes, edges, ids);
-        }
-    }
-}
-
-fn format_num(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-9 {
-        format!("{:.0}", v.round())
-    } else {
-        format!("{v}")
-    }
-}
-
-fn preview_geom(id: &str, x: f64, y: f64, w: f64, h: f64) -> Operation {
-    Operation::new("draw.shape")
-        .with_attr("id", Attr::str(id))
-        .with_attr(
-            "geometry",
-            dict_from([
-                ("shape", Attr::str("rect")),
-                ("x", Attr::float(x)),
-                ("y", Attr::float(y)),
-                ("width", Attr::float(w)),
-                ("height", Attr::float(h)),
-            ]),
-        )
-        .with_attr(
-            "fill",
-            dict_from([
-                ("kind", Attr::str("solid")),
-                ("color", Attr::str("#ffffff")),
-            ]),
-        )
-        .with_attr(
-            "stroke",
-            dict_from([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
-        )
-}
-
-fn preview_text(id: &str, x: f64, y: f64, label: &str) -> Operation {
-    Operation::new("draw.text")
-        .with_attr("id", Attr::str(id))
-        .with_attr(
-            "text_layout",
-            dict_from([
-                (
-                    "lines",
-                    Attr::Array(
-                        label
-                            .lines()
-                            .map(|l| Attr::dict([("text", Attr::str(l.to_string()))]))
-                            .collect::<Vec<_>>(),
-                    ),
-                ),
-                ("x", Attr::float(x)),
-                ("y", Attr::float(y)),
-                ("size", Attr::float(12.0)),
-                ("anchor", Attr::str("middle")),
-                ("color", Attr::str("#111111")),
-            ]),
-        )
-}
-
-fn preview_connector(id: &str, x1: f64, y1: f64, x2: f64, y2: f64) -> Operation {
-    Operation::new("draw.connector")
-        .with_attr("id", Attr::str(id))
-        .with_attr(
-            "source_anchor",
-            dict_from([("x", Attr::float(x1)), ("y", Attr::float(y1))]),
-        )
-        .with_attr(
-            "target_anchor",
-            dict_from([("x", Attr::float(x2)), ("y", Attr::float(y2))]),
-        )
-        .with_attr(
-            "stroke",
-            dict_from([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
-        )
-}
-
-/// Materialize parsed Mermaid diagram nodes/edges into a deterministic
-/// grid-laid-out DrawIR scene and render it with the shared
-/// `drawing_ir::render_svg` backend.  Intended as a backend-neutral SVG smoke
-/// path for graph-like kinds (flowchart, class, state, sequence, ER, ...).
-/// Chart-only kinds without diagram nodes return a structured error; full
-/// Mermaid layout fidelity is out of scope for this preview (positions are a
-/// deterministic grid, edges are straight anchor connectors).
+/// Render a parsed Mermaid module to SVG through the shared
+/// `diagram -> layout -> draw` lowering (T-080).
 pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
-    let mut nodes = Vec::new();
-    let mut edges = Vec::new();
-    let mut ids = std::collections::BTreeMap::new();
-    drawing_ir::semantics::collect_value_ids(&module.ops, &mut ids);
-    collect_preview_ops(&module.ops, &mut nodes, &mut edges, &ids);
-    if nodes.is_empty() {
-        return Err(FrontendError::new(
-            FRONTEND_ID,
-            "preview SVG requires at least one diagram node",
-        ));
-    }
-    let n = nodes.len();
-    let label_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
-    let label_font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
-        .expect("mermaid preview label font spec is valid");
-    let label_lines: Vec<Vec<String>> = nodes
-        .iter()
-        .map(|(_, label)| label.lines().map(str::to_string).collect())
-        .collect();
-    let extents: Vec<LabelExtent> = label_lines
-        .iter()
-        .map(|lines| measure_label_lines(&label_metrics, &label_font, lines))
-        .collect();
-    let max_label_w = extents
-        .iter()
-        .fold(0.0f64, |acc, extent| acc.max(extent.width));
-    let max_label_h = extents
-        .iter()
-        .fold(0.0f64, |acc, extent| acc.max(extent.height));
-    let cols = if n <= 4 {
-        n
-    } else {
-        (n as f64).sqrt().ceil() as usize
-    };
-    let rows = n.div_ceil(cols.max(1));
-    let margin = 24.0;
-    let node_w = (max_label_w + 24.0).max(140.0);
-    let node_h = (max_label_h + 16.0).max(48.0);
-    let gap_x = 50.0;
-    let gap_y = 50.0;
-    let width =
-        (margin * 2.0 + cols as f64 * node_w + (cols.saturating_sub(1)) as f64 * gap_x).max(640.0);
-    let height =
-        (margin * 2.0 + rows as f64 * node_h + (rows.saturating_sub(1)) as f64 * gap_y).max(480.0);
-    let mut positions: Vec<(f64, f64)> = Vec::with_capacity(n);
-    for index in 0..n {
-        let col = index % cols.max(1);
-        let row = index / cols.max(1);
-        positions.push((
-            margin + col as f64 * (node_w + gap_x),
-            margin + row as f64 * (node_h + gap_y),
-        ));
-    }
-    let mut next = 0u32;
-    let mut children = Vec::new();
-    for (index, ((id, label), (x, y))) in nodes.iter().zip(positions.iter()).enumerate() {
-        let shape = preview_geom(&format!("preview-shape-{index}"), *x, *y, node_w, node_h);
-        let mut shape = shape;
-        shape.results.push((next, Type::new("draw.shape")));
-        next += 1;
-        children.push(shape);
-        let extent = extents[index];
-        let text = preview_text(
-            &format!("preview-text-{index}"),
-            x + node_w / 2.0,
-            y + (node_h - extent.height) / 2.0 + extent.ascent,
-            label,
-        );
-        let mut text = text;
-        text.results.push((next, Type::new("draw.text")));
-        next += 1;
-        children.push(text);
-        let _ = id;
-    }
-    for (edge_index, (from, to)) in edges.iter().enumerate() {
-        let from_idx = nodes.iter().position(|(id, _)| id == from);
-        let to_idx = nodes.iter().position(|(id, _)| id == to);
-        if let (Some(fi), Some(ti)) = (from_idx, to_idx)
-            && let (Some((fx, fy)), Some((tx, ty))) = (positions.get(fi), positions.get(ti))
-        {
-            let (x1, y1) = (fx + node_w / 2.0, fy + node_h / 2.0);
-            let (x2, y2) = (tx + node_w / 2.0, ty + node_h / 2.0);
-            let (x2, y2) = if fi == ti { (x2, y2 - 4.0) } else { (x2, y2) };
-            let mut conn = preview_connector(&format!("preview-edge-{edge_index}"), x1, y1, x2, y2);
-            conn.results.push((next, Type::new("draw.connector")));
-            next += 1;
-            children.push(conn);
-        }
-    }
-    let mut scene = Operation::new("draw.scene")
-        .with_attr("id", Attr::str("mermaid-preview"))
-        .with_attr(
-            "canvas",
-            dict_from([
-                ("width", Attr::float(width)),
-                ("height", Attr::float(height)),
-                ("unit", Attr::str("px")),
-                (
-                    "viewBox",
-                    Attr::str(format!("0 0 {} {}", format_num(width), format_num(height))),
-                ),
-            ]),
-        )
-        .with_region(children);
-    scene.results.push((next, Type::new("draw.scene")));
-    let scene_module = Module::new(vec![scene]);
-    render_svg_str(&scene_module)
-        .map_err(|e| FrontendError::new(FRONTEND_ID, format!("shared SVG preview failed: {e}")))
+    crate::ir_lowering::render_diagram_svg_with_engine(module, None)
+        .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 
 #[cfg(test)]
 mod label_metrics_tests {
     use super::*;
+    use crate::common::text_metrics::{
+        DEFAULT_FONT_FAMILY, GraphvizTextMetrics, measure_label_lines,
+    };
+    use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 
     #[test]
     fn preview_labels_measure_and_reuse_the_shared_memo() {

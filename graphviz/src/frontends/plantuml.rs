@@ -49,10 +49,6 @@
 //! semantic smoke/fallback materializer, not a replacement for the dedicated
 //! Graphviz/sequence layout engines.
 
-use crate::common::text_metrics::{
-    DEFAULT_FONT_FAMILY, GraphvizTextMetrics, LabelExtent, measure_label_lines,
-};
-use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
     Type, ValueId, render_svg_str, verify_module,
@@ -2025,12 +2021,10 @@ fn push_dict_array(d: &mut Diagram, node_idx: usize, attr_key: &str, item: BTree
     }
 }
 
+use crate::frontends::common::{ModuleBuilder, provenance as shared_provenance};
+
 fn provenance(line: u32, col: u32) -> Attr {
-    Attr::dict([
-        ("frontend", Attr::str(FRONTEND_ID)),
-        ("line", Attr::int(line as i64)),
-        ("col", Attr::int(col as i64)),
-    ])
+    shared_provenance(FRONTEND_ID, line, col)
 }
 
 fn default_canvas() -> Attr {
@@ -2040,28 +2034,6 @@ fn default_canvas() -> Attr {
         ("unit", Attr::str("px")),
         ("viewBox", Attr::str("0 0 800 600")),
     ])
-}
-
-struct Emitter {
-    next: ValueId,
-    ops: Vec<Operation>,
-}
-
-impl Emitter {
-    fn new() -> Self {
-        Emitter {
-            next: 1,
-            ops: Vec::new(),
-        }
-    }
-
-    fn push(&mut self, mut op: Operation, ty: &str) -> ValueId {
-        let id = self.next;
-        self.next += 1;
-        op.results.push((id, Type::new(ty)));
-        self.ops.push(op);
-        id
-    }
 }
 
 fn add_text(d: &mut Diagram, text_kind: &str, content: &str, language: Option<&str>, line: u32) {
@@ -2110,7 +2082,7 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
     let page_id = "page:0";
     let canvas = default_canvas();
     let page_line = src.start_line.max(1);
-    let mut em = Emitter::new();
+    let mut em = ModuleBuilder::new(1);
 
     let page = with_span(
         Operation::new("diagram.page")
@@ -2192,7 +2164,10 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
         if let Some(Attr::Dict(note_map)) = node.semantic.get("note") {
             let mut note = BTreeMap::new();
             for (k, v) in note_map {
-                if matches!(k.as_str(), "kind" | "text" | "position" | "floating" | "line") {
+                if matches!(
+                    k.as_str(),
+                    "kind" | "text" | "position" | "floating" | "line"
+                ) {
                     note.insert(k.clone(), v.clone());
                 }
             }
@@ -2273,11 +2248,25 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
         if let Some(relation) = &edge.relation_kind {
             op = op.with_attr("relation_kind", Attr::str(relation.clone()));
         }
-        if let Some(Attr::Str(card)) = edge.body.get("source_multiplicity") {
+        let source_card = edge
+            .body
+            .get("source_multiplicity")
+            .or_else(|| edge.body.get("source_cardinality"));
+        if let Some(Attr::Str(card)) = source_card {
             op = op.with_attr("source_multiplicity", Attr::str(card.clone()));
         }
-        if let Some(Attr::Str(card)) = edge.body.get("target_multiplicity") {
+        let target_card = edge
+            .body
+            .get("target_multiplicity")
+            .or_else(|| edge.body.get("target_cardinality"));
+        if let Some(Attr::Str(card)) = target_card {
             op = op.with_attr("target_multiplicity", Attr::str(card.clone()));
+        }
+        if let Some(Attr::Bool(identifying)) = edge.body.get("identifying") {
+            op = op.with_attr("identifying", Attr::bool(*identifying));
+        }
+        if let Some(Attr::Str(notation)) = edge.body.get("erd_flavor") {
+            op = op.with_attr("notation", Attr::str(notation.clone()));
         }
         if let Some(Attr::Str(fragment)) = edge.body.get("fragment_id") {
             op = op.with_attr("fragment_id", Attr::str(fragment.clone()));
@@ -2402,379 +2391,27 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
 // Shared DrawIR/SceneIR materializer + SVG render path
 // ---------------------------------------------------------------------------
 
-fn attr_str<'a>(attr: Option<&'a Attr>) -> Option<&'a str> {
-    match attr {
-        Some(Attr::Str(s)) => Some(s),
-        _ => None,
-    }
-}
-
-struct VisualEdge {
-    from: String,
-    to: String,
-    label: Option<String>,
-}
-
-/// Lower a verified PlantUML (or diagram.*) Drawing IR module into a verified
-/// DrawIR \`draw.scene\` module with deterministic grid placement.  This is the
-/// shared SVG smoke path: \`drawing_ir::render_svg\` consumes the result.
+/// Lower a verified PlantUML (or diagram.*) Drawing IR module to a verified
+/// DrawIR scene through the shared lowering (T-080).
 pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
-    verify_module(module).map_err(|errors| {
-        let details = errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-        FrontendError::new(
-            FRONTEND_ID,
-            format!("cannot materialize invalid Drawing IR: {details}"),
-        )
-    })?;
-    let doc = module
-        .ops
-        .iter()
-        .find(|op| op.name == "diagram.document")
-        .ok_or_else(|| FrontendError::new(FRONTEND_ID, "module has no diagram.document root"))?;
-    if let Some(kind) = attr_str(doc.attrs.get("kind"))
-        && kind != "plantuml"
-    {
-        return Err(FrontendError::new(
-            FRONTEND_ID,
-            format!("diagram.document kind '{kind}' is not plantuml"),
-        ));
-    }
-    let body = doc.regions.first().map(|r| r.ops.as_slice()).unwrap_or(&[]);
-    let mut ids = std::collections::BTreeMap::new();
-    drawing_ir::semantics::collect_value_ids(&module.ops, &mut ids);
-
-    let mut nodes: Vec<(String, Vec<String>)> = Vec::new();
-    let mut edges: Vec<VisualEdge> = Vec::new();
-    let mut extras: Vec<Vec<String>> = Vec::new();
-    for op in body {
-        match op.name.as_str() {
-            "diagram.node" => {
-                let id = attr_str(op.attrs.get("id")).unwrap_or("node").to_string();
-                let label = attr_str(op.attrs.get("label"))
-                    .map(str::to_string)
-                    .unwrap_or_else(|| id.clone());
-                let lines: Vec<String> = if label.is_empty() {
-                    vec!["(unnamed)".to_string()]
-                } else {
-                    label.split('\n').map(|s| s.to_string()).collect::<Vec<_>>()
-                };
-                nodes.push((id, lines));
-            }
-            "diagram.edge" => {
-                let from = drawing_ir::semantics::edge_endpoint_id(op, 0, &ids)
-                    .unwrap_or("")
-                    .to_string();
-                let to = drawing_ir::semantics::edge_endpoint_id(op, 1, &ids)
-                    .unwrap_or("")
-                    .to_string();
-                let label = attr_str(op.attrs.get("label")).map(str::to_string);
-                if !from.is_empty() && !to.is_empty() {
-                    edges.push(VisualEdge { from, to, label });
-                }
-            }
-            "diagram.table" => {
-                let mut lines = Vec::new();
-                if let Some(Attr::Dict(table)) = op.attrs.get("table") {
-                    if let Some(Attr::Array(cols)) = table.get("columns") {
-                        let cells: Vec<String> = cols
-                            .iter()
-                            .map(|v| match v {
-                                Attr::Str(s) => s.clone(),
-                                other => format!("{other:?}"),
-                            })
-                            .collect();
-                        lines.push(cells.join(" | "));
-                    }
-                    if let Some(Attr::Array(rows)) = table.get("rows") {
-                        for row in rows {
-                            if let Attr::Array(cells) = row {
-                                let cells: Vec<String> = cells
-                                    .iter()
-                                    .map(|v| match v {
-                                        Attr::Str(s) => s.clone(),
-                                        other => format!("{other:?}"),
-                                    })
-                                    .collect();
-                                lines.push(cells.join(" | "));
-                            }
-                        }
-                    }
-                }
-                if lines.is_empty() {
-                    lines.push("[table]".to_string());
-                }
-                extras.push(lines);
-            }
-            "diagram.chart" => {
-                let kind = attr_str(op.attrs.get("chart_kind")).unwrap_or("chart");
-                let mut lines = vec![format!("[{kind} chart]")];
-                if let Some(title) = attr_str(op.attrs.get("title")) {
-                    lines.insert(0, title.to_string());
-                }
-                if let Some(Attr::Dict(chart)) = op.attrs.get("chart") {
-                    if let Some(Attr::Array(cats)) = chart.get("categories") {
-                        let cats: Vec<String> = cats
-                            .iter()
-                            .map(|v| match v {
-                                Attr::Str(s) => s.clone(),
-                                _ => String::new(),
-                            })
-                            .collect();
-                        lines.push(cats.join(", "));
-                    }
-                    if let Some(Attr::Array(series)) = chart.get("series") {
-                        for s in series {
-                            if let Attr::Dict(m) = s
-                                && let Some(name) = attr_str(m.get("name"))
-                            {
-                                lines.push(format!("series: {name}"));
-                            }
-                        }
-                    }
-                }
-                extras.push(lines);
-            }
-            "diagram.text" => {
-                let content = attr_str(op.attrs.get("content")).unwrap_or("");
-                let lines: Vec<String> = content.lines().take(16).map(|s| s.to_string()).collect();
-                if lines.is_empty() {
-                    extras.push(vec!["[text]".to_string()]);
-                } else {
-                    extras.push(lines);
-                }
-            }
-            "plantuml.extension" => {
-                let mut lines = vec!["[extension]".to_string()];
-                if let Some(Attr::Dict(extension)) = op.attrs.get("extension") {
-                    if let Some(kind) = attr_str(extension.get("kind")) {
-                        lines[0] = format!("[{kind}]");
-                    }
-                    if let Some(kind2) = attr_str(extension.get("diagram_kind")) {
-                        lines.push(format!("kind: {kind2}"));
-                    }
-                    if let Some(source) = attr_str(extension.get("source")) {
-                        for l in source.lines().take(8) {
-                            lines.push(l.trim().to_string());
-                        }
-                    }
-                }
-                extras.push(lines);
-            }
-            _ => {}
-        }
-    }
-    if nodes.is_empty() && extras.is_empty() {
-        extras.push(vec!["empty plantuml diagram".to_string()]);
-    }
-
-    let node_count = nodes.len();
-    let total = node_count + extras.len();
-    let label_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
-    let label_font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
-        .expect("plantuml preview label font spec is valid");
-    let edge_font = FontSpec::new(DEFAULT_FONT_FAMILY, 10.0, false, false)
-        .expect("plantuml preview edge font spec is valid");
-    let mut block_extents: Vec<LabelExtent> = Vec::with_capacity(total);
-    for (_, lines) in &nodes {
-        block_extents.push(measure_label_lines(&label_metrics, &label_font, lines));
-    }
-    for lines in &extras {
-        block_extents.push(measure_label_lines(&label_metrics, &label_font, lines));
-    }
-    let max_label_w = block_extents
-        .iter()
-        .fold(0.0f64, |acc, extent| acc.max(extent.width));
-    let max_label_h = block_extents
-        .iter()
-        .fold(0.0f64, |acc, extent| acc.max(extent.height));
-    let cols = if total <= 1 {
-        1
-    } else if total <= 4 {
-        2
-    } else if total <= 9 {
-        3
-    } else {
-        (total as f64).sqrt().ceil() as usize
-    }
-    .max(1);
-    let rows = total.div_ceil(cols);
-    let box_w = (max_label_w + 24.0).max(200.0);
-    let box_h = (max_label_h + 16.0).max(76.0);
-    let gap_x = 50.0f64;
-    let gap_y = 60.0f64;
-    let margin = 40.0f64;
-    let width =
-        (margin * 2.0 + cols as f64 * box_w + (cols.saturating_sub(1)) as f64 * gap_x).max(320.0);
-    let height =
-        (margin * 2.0 + rows as f64 * box_h + (rows.saturating_sub(1)) as f64 * gap_y).max(200.0);
-
-    let mut positions: Vec<(f64, f64)> = Vec::with_capacity(total);
-    for i in 0..total {
-        let col = i % cols;
-        let row = i / cols;
-        let x = margin + col as f64 * (box_w + gap_x);
-        let y = margin + row as f64 * (box_h + gap_y);
-        positions.push((x, y));
-    }
-    let mut node_pos: BTreeMap<String, (f64, f64)> = BTreeMap::new();
-    for (i, (id, _)) in nodes.iter().enumerate() {
-        node_pos.insert(id.clone(), positions[i]);
-    }
-
-    let mut em = Emitter::new();
-    let mut children: Vec<Operation> = Vec::new();
-
-    for (idx, edge) in edges.iter().enumerate() {
-        let (Some(&(fx, fy)), Some(&(tx, ty))) = (node_pos.get(&edge.from), node_pos.get(&edge.to))
-        else {
-            continue;
-        };
-        let x1 = fx + box_w / 2.0;
-        let y1 = fy + box_h / 2.0;
-        let x2 = tx + box_w / 2.0;
-        let y2 = ty + box_h / 2.0;
-        let segments = if edge.from == edge.to {
-            vec![
-                drawing_ir::path::PathSegment::new('M', vec![x1, y1]),
-                drawing_ir::path::PathSegment::new(
-                    'C',
-                    vec![x1 + 48.0, y1 - 48.0, x1 + 70.0, y1 + 24.0, x1, y1],
-                ),
-            ]
-        } else {
-            vec![
-                drawing_ir::path::PathSegment::new('M', vec![x1, y1]),
-                drawing_ir::path::PathSegment::new('L', vec![x2, y2]),
-            ]
-        };
-        let path = Operation::new("draw.path")
-            .with_attr("id", Attr::str(format!("edge-{idx}")))
-            .with_attr("d", drawing_ir::path::encode(&segments))
-            .with_attr(
-                "stroke",
-                Attr::dict([("color", Attr::str("#555555")), ("width", Attr::float(1.5))]),
-            );
-        children.push(with_result_for(path, &mut em));
-        if let Some(label) = &edge.label
-            && !label.is_empty()
-        {
-            let edge_label =
-                measure_label_lines(&label_metrics, &edge_font, std::slice::from_ref(label));
-            let mx = (x1 + x2) / 2.0;
-            let my = (y1 + y2) / 2.0 - edge_label.height / 2.0 + edge_label.ascent;
-            let mut layout = BTreeMap::new();
-            layout.insert(
-                "lines".to_string(),
-                Attr::Array(vec![Attr::dict([("text", Attr::str(label.clone()))])]),
-            );
-            layout.insert("x".to_string(), Attr::float(mx));
-            layout.insert("y".to_string(), Attr::float(my));
-            layout.insert("align".to_string(), Attr::str("middle"));
-            layout.insert("size".to_string(), Attr::float(10.0));
-            let text = Operation::new("draw.text")
-                .with_attr("id", Attr::str(format!("edge-label-{idx}")))
-                .with_attr("text_layout", Attr::Dict(layout));
-            children.push(with_result_for(text, &mut em));
-        }
-    }
-
-    for i in 0..total {
-        let (x, y) = positions[i];
-        let lines: &[String] = if i < node_count {
-            &nodes[i].1
-        } else {
-            &extras[i - node_count]
-        };
-        let shape = Operation::new("draw.shape")
-            .with_attr("id", Attr::str(format!("box-{i}")))
-            .with_attr(
-                "geometry",
-                Attr::dict([
-                    ("shape", Attr::str("rect")),
-                    ("x", Attr::float(x)),
-                    ("y", Attr::float(y)),
-                    ("width", Attr::float(box_w)),
-                    ("height", Attr::float(box_h)),
-                ]),
+    crate::ir_lowering::default_layout_engine()
+        .ok_or_else(|| {
+            FrontendError::new(
+                FRONTEND_ID,
+                "no layout engine compiled into this build for PlantUML lowering",
             )
-            .with_attr(
-                "fill",
-                Attr::dict([
-                    ("kind", Attr::str("solid")),
-                    ("color", Attr::str("#f7f9fc")),
-                ]),
+        })
+        .and_then(|engine| {
+            crate::ir_lowering::lower_diagram_module(
+                module,
+                engine,
+                &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
             )
-            .with_attr(
-                "stroke",
-                Attr::dict([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
-            );
-        children.push(with_result_for(shape, &mut em));
-        let lines_attr: Vec<Attr> = if lines.is_empty() {
-            vec![Attr::dict([("text", Attr::str(" "))])]
-        } else {
-            lines
-                .iter()
-                .map(|l| Attr::dict([("text", Attr::str(l.clone()))]))
-                .collect()
-        };
-        let extent = block_extents[i];
-        let cx = x + box_w / 2.0;
-        let cy = y + (box_h - extent.height) / 2.0 + extent.ascent;
-        let mut layout = BTreeMap::new();
-        layout.insert("lines".to_string(), Attr::Array(lines_attr));
-        layout.insert("x".to_string(), Attr::float(cx));
-        layout.insert("y".to_string(), Attr::float(cy));
-        layout.insert("align".to_string(), Attr::str("middle"));
-        layout.insert("size".to_string(), Attr::float(12.0));
-        let text = Operation::new("draw.text")
-            .with_attr("id", Attr::str(format!("box-label-{i}")))
-            .with_attr("text_layout", Attr::Dict(layout));
-        children.push(with_result_for(text, &mut em));
-    }
-
-    let mut canvas = BTreeMap::new();
-    canvas.insert("width".to_string(), Attr::float(width));
-    canvas.insert("height".to_string(), Attr::float(height));
-    canvas.insert("unit".to_string(), Attr::str("px"));
-    canvas.insert(
-        "viewBox".to_string(),
-        Attr::str(format!("0 0 {width} {height}")),
-    );
-    let scene_id = em.next;
-    em.next += 1;
-    let scene = Operation::new("draw.scene")
-        .with_attr("id", Attr::str("plantuml-scene"))
-        .with_attr("canvas", Attr::Dict(canvas))
-        .with_region(children)
-        .with_result(scene_id, Type::new("draw.scene"));
-    let draw_module = Module::new(vec![scene]);
-    verify_module(&draw_module).map_err(|errors| {
-        let details = errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-        FrontendError::new(
-            FRONTEND_ID,
-            format!("materializer produced invalid DrawIR: {details}"),
-        )
-    })?;
-    Ok(draw_module)
+            .map(|lowered| lowered.draw_module)
+            .map_err(|err| err.into_frontend_error(FRONTEND_ID))
+        })
 }
 
-fn with_result_for(mut op: Operation, em: &mut Emitter) -> Operation {
-    let id = em.next;
-    em.next += 1;
-    let ty = op.name.clone();
-    op.results.push((id, Type::new(ty)));
-    op
-}
-
-/// Parse PlantUML source and render its shared SVG smoke materialization.
 pub fn parse_plantuml_to_draw_module(source: &str) -> Result<Module, FrontendError> {
     let diagram = parse_plantuml_to_module(source)?;
     materialize_draw_module(&diagram)
@@ -3778,20 +3415,20 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             let label_clean = label.as_ref().map(|s| s.trim().to_string());
             d.add_edge(from.clone(), to.clone(), label_clean, None, "message", line);
             let edge_idx = d.edges.len() - 1;
-            let mut seq = BTreeMap::new();
-            seq.insert("kind".to_string(), Attr::str("message"));
-            seq.insert("arrow".to_string(), Attr::str(arrow.clone()));
-            seq.insert("reply".to_string(), Attr::bool(arrow.contains("--")));
+            let seq = drawing_ir::features::sequence_message(
+                "message",
+                Some(arrow.as_str()),
+                arrow.contains("--"),
+                auto_next,
+                activation_suffix,
+                None,
+            );
             if let Some(n) = auto_next {
-                seq.insert("number".to_string(), Attr::int(n));
                 auto_next = Some(n + 1);
-            }
-            if let Some(action) = activation_suffix {
-                seq.insert("activation".to_string(), Attr::str(action));
             }
             d.edges[edge_idx]
                 .semantic
-                .insert("sequence".to_string(), Attr::Dict(seq));
+                .insert("sequence".to_string(), seq);
             let mut body = BTreeMap::new();
             if reversed {
                 body.insert("reversed".to_string(), Attr::bool(true));
@@ -6253,6 +5890,10 @@ fn parse_packet_table(src: &Source, d: &mut Diagram) -> Result<(), FrontendError
 #[cfg(test)]
 mod label_metrics_tests {
     use super::*;
+    use crate::common::text_metrics::{
+        DEFAULT_FONT_FAMILY, GraphvizTextMetrics, measure_label_lines,
+    };
+    use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 
     #[test]
     fn preview_labels_measure_and_reuse_the_shared_memo() {
@@ -6284,13 +5925,13 @@ mod label_metrics_tests {
             }
             if let (Some(Attr::Str(id)), Some(Attr::Dict(geom))) =
                 (op.attrs.get("id"), op.attrs.get("geometry"))
-                && id.starts_with("box-")
+                && id.starts_with("node-shape")
                 && let Some(Attr::Float(width)) = geom.get("width")
             {
                 return *width;
             }
         }
-        panic!("no preview box shape");
+        panic!("no node shape");
     }
 
     #[test]

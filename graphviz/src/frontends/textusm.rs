@@ -37,13 +37,9 @@
 //! colors, lanes, sequence fragments and exact coordinates are semantic IR
 //! and metadata here; preview positions are deterministic grid smoke geometry).
 
-use crate::common::text_metrics::{
-    DEFAULT_FONT_FAMILY, GraphvizTextMetrics, LabelExtent, measure_label_lines,
-};
-use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, ValueId, render_svg_str, verify_module,
+    Type, ValueId, verify_module,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -205,28 +201,12 @@ fn parse_error(line: u32, col: u32, message: impl Into<String>) -> FrontendError
     )
 }
 
+use crate::frontends::common::{
+    ModuleBuilder, dict_from, op_span, provenance as shared_provenance,
+};
+
 fn provenance(line: u32, col: u32) -> Attr {
-    dict_from([
-        ("frontend", Attr::str(FRONTEND_ID)),
-        ("line", Attr::int(line as i64)),
-        ("col", Attr::int(col as i64)),
-    ])
-}
-
-fn op_span(line: u32, col: u32) -> Option<Span> {
-    Some(Span {
-        file: None,
-        line,
-        column: col,
-    })
-}
-
-fn dict_from<const N: usize>(entries: [(&str, Attr); N]) -> Attr {
-    let mut map = BTreeMap::new();
-    for (key, value) in entries {
-        map.insert(key.to_string(), value);
-    }
-    Attr::Dict(map)
+    shared_provenance(FRONTEND_ID, line, col)
 }
 
 fn canvas_attr() -> Attr {
@@ -242,28 +222,6 @@ fn canvas_attr() -> Attr {
             )),
         ),
     ])
-}
-
-struct ModuleBuilder {
-    ops: Vec<Operation>,
-    next: ValueId,
-}
-
-impl ModuleBuilder {
-    fn new() -> Self {
-        ModuleBuilder {
-            ops: Vec::new(),
-            next: 0,
-        }
-    }
-
-    fn emit(&mut self, mut op: Operation, ty: &str) -> ValueId {
-        let id = self.next;
-        self.next += 1;
-        op.results.push((id, Type::new(ty)));
-        self.ops.push(op);
-        id
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -956,7 +914,7 @@ fn build_module(
     origin_line: u32,
     origin_col: u32,
 ) -> Result<Module, FrontendError> {
-    let mut builder = ModuleBuilder::new();
+    let mut builder = ModuleBuilder::new(0);
     let mut page = Operation::new("diagram.page")
         .with_attr("id", Attr::str(PAGE_ID))
         .with_attr("canvas", canvas_attr())
@@ -2211,11 +2169,14 @@ fn emit_sequence(
         if let Some(attrs) = &message.node.attrs {
             body.insert("textusm_attributes".to_string(), attrs.clone());
         }
-        let mut sequence = BTreeMap::new();
-        sequence.insert("kind".to_string(), Attr::str(message.sequence_kind));
-        sequence.insert("arrow".to_string(), Attr::str(message.arrow.clone()));
-        sequence.insert("number".to_string(), Attr::int((index + 1) as i64));
-        sequence.insert("reply".to_string(), Attr::bool(message.reply));
+        let sequence = drawing_ir::features::sequence_message(
+            message.sequence_kind,
+            Some(message.arrow.as_str()),
+            message.reply,
+            Some((index + 1) as i64),
+            None,
+            None,
+        );
         let mut op = Operation::new("diagram.edge")
             .with_attr("page_id", Attr::str(PAGE_ID))
             .with_operand(tail, Type::new("diagram.node"))
@@ -2223,7 +2184,7 @@ fn emit_sequence(
             .with_attr("id", Attr::str(format!("edge:{index}")))
             .with_attr("edge_kind", Attr::str("message"))
             .with_attr("relation_kind", Attr::str("message"))
-            .with_attr("sequence", Attr::Dict(sequence))
+            .with_attr("sequence", sequence)
             .with_attr("body", Attr::Dict(body))
             .with_attr("provenance", provenance(message.node.no, message.node.col));
         if let Some(fragment) = message.fragment {
@@ -2245,394 +2206,28 @@ fn emit_sequence(
 // Shared DrawIR/SceneIR materialization and SVG preview
 // ---------------------------------------------------------------------------
 
-struct PreviewNode {
-    id: String,
-    label: String,
-}
-
-struct PreviewEdge {
-    from: String,
-    to: String,
-}
-
-struct PreviewTable {
-    columns: Vec<String>,
-    rows: Vec<Vec<String>>,
-}
-
-fn attr_str_value(attr: Option<&Attr>) -> Option<&str> {
-    match attr {
-        Some(Attr::Str(value)) => Some(value.as_str()),
-        _ => None,
-    }
-}
-
-fn attr_string_array(attr: Option<&Attr>) -> Vec<String> {
-    match attr {
-        Some(Attr::Array(items)) => items
-            .iter()
-            .filter_map(|item| match item {
-                Attr::Str(text) => Some(text.clone()),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn collect_preview_ops(
-    ops: &[Operation],
-    nodes: &mut Vec<PreviewNode>,
-    edges: &mut Vec<PreviewEdge>,
-    tables: &mut Vec<PreviewTable>,
-    ids: &std::collections::BTreeMap<u32, String>,
-) {
-    for op in ops {
-        match op.name.as_str() {
-            "diagram.node" => {
-                if let Some(id) = attr_str_value(op.attrs.get("id")) {
-                    let label = attr_str_value(op.attrs.get("label"))
-                        .unwrap_or(id)
-                        .to_string();
-                    nodes.push(PreviewNode {
-                        id: id.to_string(),
-                        label,
-                    });
-                }
-            }
-            "diagram.edge" => {
-                if let (Some(from), Some(to)) = (
-                    drawing_ir::semantics::edge_endpoint_id(op, 0, ids),
-                    drawing_ir::semantics::edge_endpoint_id(op, 1, ids),
-                ) {
-                    edges.push(PreviewEdge {
-                        from: from.to_string(),
-                        to: to.to_string(),
-                    });
-                }
-            }
-            "diagram.table" => {
-                if let Some(Attr::Dict(table)) = op.attrs.get("table") {
-                    let columns = attr_string_array(table.get("columns"));
-                    let rows = match table.get("rows") {
-                        Some(Attr::Array(items)) => items
-                            .iter()
-                            .map(|row| match row {
-                                Attr::Array(cells) => cells
-                                    .iter()
-                                    .filter_map(|cell| match cell {
-                                        Attr::Str(text) => Some(text.clone()),
-                                        _ => None,
-                                    })
-                                    .collect(),
-                                Attr::Str(text) => vec![text.clone()],
-                                _ => Vec::new(),
-                            })
-                            .collect(),
-                        _ => Vec::new(),
-                    };
-                    tables.push(PreviewTable { columns, rows });
-                }
-            }
-            _ => {}
-        }
-        for region in &op.regions {
-            collect_preview_ops(&region.ops, nodes, edges, tables, ids);
-        }
-    }
-}
-
-fn format_num(value: f64) -> String {
-    if (value - value.round()).abs() < 1e-9 {
-        format!("{:.0}", value.round())
-    } else {
-        format!("{value}")
-    }
-}
-
-fn preview_geom(id: &str, x: f64, y: f64, width: f64, height: f64) -> Operation {
-    Operation::new("draw.shape")
-        .with_attr("id", Attr::str(id))
-        .with_attr(
-            "geometry",
-            dict_from([
-                ("shape", Attr::str("rect")),
-                ("x", Attr::float(x)),
-                ("y", Attr::float(y)),
-                ("width", Attr::float(width)),
-                ("height", Attr::float(height)),
-            ]),
-        )
-        .with_attr(
-            "fill",
-            dict_from([
-                ("kind", Attr::str("solid")),
-                ("color", Attr::str("#ffffff")),
-            ]),
-        )
-        .with_attr(
-            "stroke",
-            dict_from([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
-        )
-}
-
-fn preview_text(id: &str, x: f64, y: f64, label: &str) -> Operation {
-    Operation::new("draw.text")
-        .with_attr("id", Attr::str(id))
-        .with_attr(
-            "text_layout",
-            dict_from([
-                (
-                    "lines",
-                    Attr::Array(
-                        label
-                            .lines()
-                            .map(|line| Attr::dict([("text", Attr::str(line.to_string()))]))
-                            .collect::<Vec<_>>(),
-                    ),
-                ),
-                ("x", Attr::float(x)),
-                ("y", Attr::float(y)),
-                ("size", Attr::float(12.0)),
-                ("anchor", Attr::str("middle")),
-                ("color", Attr::str("#111111")),
-            ]),
-        )
-}
-
-fn preview_connector(id: &str, x1: f64, y1: f64, x2: f64, y2: f64) -> Operation {
-    Operation::new("draw.connector")
-        .with_attr("id", Attr::str(id))
-        .with_attr(
-            "source_anchor",
-            dict_from([("x", Attr::float(x1)), ("y", Attr::float(y1))]),
-        )
-        .with_attr(
-            "target_anchor",
-            dict_from([("x", Attr::float(x2)), ("y", Attr::float(y2))]),
-        )
-        .with_attr(
-            "stroke",
-            dict_from([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
-        )
-}
-
-fn push_draw(children: &mut Vec<Operation>, next: &mut ValueId, mut op: Operation, ty: &str) {
-    let id = *next;
-    *next += 1;
-    op.results.push((id, Type::new(ty)));
-    children.push(op);
-}
-
-fn build_scene_module(module: &Module) -> Result<Module, FrontendError> {
-    let mut nodes = Vec::new();
-    let mut edges = Vec::new();
-    let mut tables = Vec::new();
-    let mut ids = std::collections::BTreeMap::new();
-    drawing_ir::semantics::collect_value_ids(&module.ops, &mut ids);
-    collect_preview_ops(&module.ops, &mut nodes, &mut edges, &mut tables, &ids);
-    let label_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
-    let label_font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
-        .expect("textusm preview label font spec is valid");
-    let mut children = Vec::new();
-    let mut next: ValueId = 0;
-    let (width, height) = if !nodes.is_empty() {
-        let n = nodes.len();
-        let cols = if n <= 4 {
-            n
-        } else {
-            (n as f64).sqrt().ceil() as usize
-        };
-        let rows = n.div_ceil(cols.max(1));
-        let margin = 24.0;
-        let node_lines: Vec<Vec<String>> = nodes
-            .iter()
-            .map(|node| node.label.lines().map(str::to_string).collect())
-            .collect();
-        let extents: Vec<LabelExtent> = node_lines
-            .iter()
-            .map(|lines| measure_label_lines(&label_metrics, &label_font, lines))
-            .collect();
-        let max_label_w = extents
-            .iter()
-            .fold(0.0f64, |acc, extent| acc.max(extent.width));
-        let max_label_h = extents
-            .iter()
-            .fold(0.0f64, |acc, extent| acc.max(extent.height));
-        let node_w = (max_label_w + 24.0).max(140.0);
-        let node_h = (max_label_h + 16.0).max(48.0);
-        let gap_x = 50.0;
-        let gap_y = 50.0;
-        let width = (margin * 2.0 + cols as f64 * node_w + cols.saturating_sub(1) as f64 * gap_x)
-            .max(640.0);
-        let height = (margin * 2.0 + rows as f64 * node_h + rows.saturating_sub(1) as f64 * gap_y)
-            .max(480.0);
-        let mut positions: Vec<(f64, f64)> = Vec::with_capacity(n);
-        for index in 0..n {
-            let col = index % cols.max(1);
-            let row = index / cols.max(1);
-            positions.push((
-                margin + col as f64 * (node_w + gap_x),
-                margin + row as f64 * (node_h + gap_y),
-            ));
-        }
-        for (index, (node, (x, y))) in nodes.iter().zip(positions.iter()).enumerate() {
-            let shape = preview_geom(&format!("preview-shape-{index}"), *x, *y, node_w, node_h);
-            push_draw(&mut children, &mut next, shape, "draw.shape");
-            let extent = extents[index];
-            let text = preview_text(
-                &format!("preview-text-{index}"),
-                *x + node_w / 2.0,
-                *y + (node_h - extent.height) / 2.0 + extent.ascent,
-                &node.label,
-            );
-            push_draw(&mut children, &mut next, text, "draw.text");
-        }
-        for (edge_index, edge) in edges.iter().enumerate() {
-            let from_idx = nodes.iter().position(|node| node.id == edge.from);
-            let to_idx = nodes.iter().position(|node| node.id == edge.to);
-            if let (Some(fi), Some(ti)) = (from_idx, to_idx)
-                && let (Some((fx, fy)), Some((tx, ty))) = (positions.get(fi), positions.get(ti))
-            {
-                let (x1, y1) = (fx + node_w / 2.0, fy + node_h / 2.0);
-                let (x2, y2) = (tx + node_w / 2.0, ty + node_h / 2.0);
-                let (x2, y2) = if fi == ti { (x2, y2 - 4.0) } else { (x2, y2) };
-                let conn = preview_connector(&format!("preview-edge-{edge_index}"), x1, y1, x2, y2);
-                push_draw(&mut children, &mut next, conn, "draw.connector");
-            }
-        }
-        (width, height)
-    } else if !tables.is_empty() {
-        let table = &tables[0];
-        let (columns, rows) = if table.columns.is_empty() {
-            match table.rows.split_first() {
-                Some((first, rest)) => (first.clone(), rest.to_vec()),
-                None => (Vec::new(), Vec::new()),
-            }
-        } else {
-            (table.columns.clone(), table.rows.clone())
-        };
-        if columns.is_empty() && rows.is_empty() {
-            return Err(FrontendError::new(
-                FRONTEND_ID,
-                "preview SVG table has no cells",
-            ));
-        }
-        let body_rows = rows.len();
-        let total_rows = if columns.is_empty() {
-            body_rows
-        } else {
-            1 + body_rows
-        };
-        let num_cols = rows
-            .iter()
-            .map(Vec::len)
-            .chain(std::iter::once(columns.len()))
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        let margin = 24.0;
-        let cells_for = |row_index: usize| -> &[String] {
-            if columns.is_empty() {
-                rows.get(row_index).map(Vec::as_slice).unwrap_or(&[])
-            } else if row_index == 0 {
-                &columns
-            } else {
-                rows.get(row_index - 1).map(Vec::as_slice).unwrap_or(&[])
-            }
-        };
-        let mut extents: Vec<LabelExtent> = Vec::with_capacity(total_rows * num_cols);
-        let mut max_cell_w = 0.0f64;
-        let mut max_cell_h = 0.0f64;
-        for row_index in 0..total_rows {
-            let cells = cells_for(row_index);
-            for col_index in 0..num_cols {
-                let label = cells.get(col_index).map(String::as_str).unwrap_or("");
-                let extent = measure_label_lines(&label_metrics, &label_font, &[label.to_string()]);
-                max_cell_w = max_cell_w.max(extent.width);
-                max_cell_h = max_cell_h.max(extent.height);
-                extents.push(extent);
-            }
-        }
-        let cell_w = (max_cell_w + 24.0).max(140.0);
-        let cell_h = (max_cell_h + 16.0).max(40.0);
-        let width = (margin * 2.0 + num_cols as f64 * cell_w).max(640.0);
-        let height = (margin * 2.0 + total_rows as f64 * cell_h).max(480.0);
-        for row_index in 0..total_rows {
-            let cells = cells_for(row_index);
-            for col_index in 0..num_cols {
-                let x = margin + col_index as f64 * cell_w;
-                let y = margin + row_index as f64 * cell_h;
-                let shape = preview_geom(
-                    &format!("preview-cell-shape-{row_index}-{col_index}"),
-                    x,
-                    y,
-                    cell_w,
-                    cell_h,
-                );
-                push_draw(&mut children, &mut next, shape, "draw.shape");
-                let label = cells.get(col_index).map(String::as_str).unwrap_or("");
-                if !label.is_empty() {
-                    let extent = extents[row_index * num_cols + col_index];
-                    let text = preview_text(
-                        &format!("preview-cell-text-{row_index}-{col_index}"),
-                        x + cell_w / 2.0,
-                        y + (cell_h - extent.height) / 2.0 + extent.ascent,
-                        label,
-                    );
-                    push_draw(&mut children, &mut next, text, "draw.text");
-                }
-            }
-        }
-        (width, height)
-    } else {
-        return Err(FrontendError::new(
-            FRONTEND_ID,
-            "preview SVG requires at least one diagram node or table",
-        ));
-    };
-    let mut scene = Operation::new("draw.scene")
-        .with_attr("id", Attr::str("textusm-preview"))
-        .with_attr(
-            "canvas",
-            dict_from([
-                ("width", Attr::float(width)),
-                ("height", Attr::float(height)),
-                ("unit", Attr::str("px")),
-                (
-                    "viewBox",
-                    Attr::str(format!("0 0 {} {}", format_num(width), format_num(height))),
-                ),
-            ]),
-        )
-        .with_region(children);
-    scene.results.push((next, Type::new("draw.scene")));
-    Ok(Module::new(vec![scene]))
-}
-
-/// Materialize a parsed TextUSM module into a deterministic DrawIR/SceneIR
-/// module (grid geometry for nodes/edges or a cell grid for tables).
+/// Materialize a parsed TextUSM module into a verified DrawIR scene via the
+/// shared `diagram -> layout -> draw` lowering (T-080).
 pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
-    let scene = build_scene_module(module)?;
-    if let Err(errors) = verify_module(&scene) {
-        let details = errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(FrontendError::new(
+    let engine = crate::ir_lowering::default_layout_engine().ok_or_else(|| {
+        FrontendError::new(
             FRONTEND_ID,
-            format!("materialized DrawIR scene failed verification: {details}"),
-        ));
-    }
-    Ok(scene)
+            "no layout engine compiled into this build for TextUSM lowering",
+        )
+    })?;
+    crate::ir_lowering::lower_diagram_module(
+        module,
+        engine,
+        &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
+    )
+    .map(|lowered| lowered.draw_module)
+    .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 
 /// Render a parsed TextUSM module to SVG through the shared DrawIR renderer.
 pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
-    let scene = materialize_draw_module(module)?;
-    render_svg_str(&scene)
-        .map_err(|err| FrontendError::new(FRONTEND_ID, format!("shared SVG preview failed: {err}")))
+    crate::ir_lowering::render_diagram_svg_with_engine(module, None)
+        .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 
 /// Alias for render_preview_svg matching the shared diagram module helper.
@@ -2643,6 +2238,10 @@ pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendErro
 #[cfg(test)]
 mod label_metrics_tests {
     use super::*;
+    use crate::common::text_metrics::{
+        DEFAULT_FONT_FAMILY, GraphvizTextMetrics, measure_label_lines,
+    };
+    use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 
     #[test]
     fn preview_labels_measure_and_reuse_the_shared_memo() {
@@ -2674,22 +2273,22 @@ mod label_metrics_tests {
             }
             if let (Some(Attr::Str(id)), Some(Attr::Dict(geom))) =
                 (op.attrs.get("id"), op.attrs.get("geometry"))
-                && id.starts_with("preview-shape-")
+                && id.starts_with("node-shape")
                 && let Some(Attr::Float(width)) = geom.get("width")
             {
                 return *width;
             }
         }
-        panic!("no preview box shape");
+        panic!("no node shape");
     }
 
     #[test]
     fn materializer_sizes_boxes_from_measured_labels() {
         let short_src = "Short";
         let long_src = "W".repeat(80);
-        let short = build_scene_module(&parse_textusm_to_module(short_src).expect("short"))
+        let short = materialize_draw_module(&parse_textusm_to_module(short_src).expect("short"))
             .expect("short scene");
-        let long = build_scene_module(&parse_textusm_to_module(&long_src).expect("long"))
+        let long = materialize_draw_module(&parse_textusm_to_module(&long_src).expect("long"))
             .expect("long scene");
         let short_w = textusm_box_width(&short);
         let long_w = textusm_box_width(&long);

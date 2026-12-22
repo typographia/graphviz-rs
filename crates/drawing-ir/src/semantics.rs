@@ -240,12 +240,9 @@ fn push_member_value(attr: &Attr, out: &mut Vec<ClassMember>) {
 
 /// Extract canonical class/object members from a `diagram.node` operation.
 ///
-/// Supported canonical conventions:
-/// - `member` attr as array of member dicts / strings (PlantUML, D2);
-/// - `member` attr as Mermaid wrapper dict `{kind: "class-members", members: [...]}`.
-///
-/// Frontends normalize dialect-specific storage (body fields, D2 body arrays)
-/// into this canonical `member` attr before verification.
+/// Reads the canonical `member` attr as an array of member dicts / strings.
+/// Frontends normalize dialect-specific storage (Mermaid body fields, D2 body
+/// arrays) into this canonical attr before verification.
 pub fn class_members(node: &Operation) -> Vec<ClassMember> {
     let mut out = Vec::new();
     if let Some(member) = node.attrs.get("member") {
@@ -356,15 +353,10 @@ fn push_fields_from_array(attr: &Attr, out: &mut Vec<EntityField>) {
 /// SQL/ER column storage into this shape before verification.
 pub fn entity_fields(node: &Operation) -> Vec<EntityField> {
     let mut out = Vec::new();
-    if let Some(entity) = node.attrs.get("entity").and_then(as_dict) {
-        if let Some(attr) = entity.get("attributes") {
-            push_fields_from_array(attr, &mut out);
-        }
-        if out.is_empty()
-            && let Some(attr) = entity.get("fields")
-        {
-            push_fields_from_array(attr, &mut out);
-        }
+    if let Some(entity) = node.attrs.get("entity").and_then(as_dict)
+        && let Some(attr) = entity.get("fields")
+    {
+        push_fields_from_array(attr, &mut out);
     }
     out
 }
@@ -437,10 +429,7 @@ fn normalize_participant_kind(raw: &str) -> String {
     }
 }
 
-fn activation_events(
-    seq: Option<&BTreeMap<String, Attr>>,
-    body: Option<&BTreeMap<String, Attr>>,
-) -> Vec<String> {
+fn activation_events(seq: Option<&BTreeMap<String, Attr>>) -> Vec<String> {
     let mut events = Vec::new();
     if let Some(seq) = seq {
         match seq.get("activation") {
@@ -460,25 +449,10 @@ fn activation_events(
             _ => {}
         }
     }
-    if events.is_empty()
-        && let Some(body) = body
-        && let Some(Attr::Array(items)) = body.get("activations")
-    {
-        for item in items {
-            if let Some(map) = as_dict(item) {
-                if let Some(action) = str_at(map, "action").or_else(|| str_at(map, "kind")) {
-                    events.push(action.to_string());
-                }
-            } else if let Attr::Str(action) = item {
-                events.push(action.clone());
-            }
-        }
-    }
     events
 }
 
 fn sequence_participant(node: &Operation) -> Option<SequenceParticipant> {
-    let body = dict_at(&node.attrs, "body");
     let seq = node.attrs.get("sequence").and_then(as_dict);
     if seq.and_then(|map| str_at(map, "kind")) != Some("participant") {
         return None;
@@ -494,7 +468,7 @@ fn sequence_participant(node: &Operation) -> Option<SequenceParticipant> {
         id,
         label,
         kind,
-        activation_events: activation_events(seq, body),
+        activation_events: activation_events(seq),
     })
 }
 
@@ -761,12 +735,10 @@ const UML_RELATION_KINDS: &[&str] = &[
 
 /// Extract canonical relation/cardinality view from a `diagram.edge`.
 ///
-/// Harmonizes source/target cardinality key spellings:
-/// - `source_cardinality` / `target_cardinality` (PlantUML crowfoot, canonical);
-/// - `cardinality_source` / `cardinality_target` (Mermaid class);
-/// - `cardinality_from` / `cardinality_to` (Mermaid ER);
-/// - `source_multiplicity` / `target_multiplicity` (PlantUML class/object/state);
-/// - `left_cardinality` / `right_cardinality` (TextUSM ER).
+/// Canonical edge attrs `source_multiplicity` / `target_multiplicity`,
+/// `identifying` and `notation` take precedence; remaining raw body spellings
+/// (`source_cardinality`/`cardinality_source`/`cardinality_from`/...) stay
+/// readable for callers that inspect dialect payloads directly.
 ///
 /// The raw spelling is preserved in [`CardinalityValue::raw`]; semantic
 /// cardinality is filled only for unambiguous tokens. `relation_kind` is
@@ -819,8 +791,11 @@ pub fn relation_info(edge: &Operation) -> RelationInfo {
         uml_relation_kind,
         source,
         target,
-        identifying: body.and_then(|b| bool_at(b, "identifying")),
-        notation: first_str(body, &["erd_flavor"]),
+        identifying: bool_at(&edge.attrs, "identifying")
+            .or_else(|| body.and_then(|b| bool_at(b, "identifying"))),
+        notation: str_at(&edge.attrs, "notation")
+            .map(str::to_string)
+            .or_else(|| first_str(body, &["erd_flavor"])),
     }
 }
 

@@ -63,32 +63,26 @@ fn class_members_normalize_mermaid_plantuml_and_d2_conventions() {
         "node:m",
         &[(
             "member",
-            dict(&[
-                ("kind", Attr::str("class-members")),
-                (
-                    "members",
-                    Attr::Array(vec![
-                        dict(&[
-                            ("kind", Attr::str("member")),
-                            ("raw", Attr::str("+name String")),
-                            ("name", Attr::str("name")),
-                            ("type", Attr::str("String")),
-                            ("visibility", Attr::str("public")),
-                            ("static", Attr::bool(false)),
-                            ("abstract", Attr::bool(false)),
-                        ]),
-                        dict(&[
-                            ("kind", Attr::str("method")),
-                            ("raw", Attr::str("+swim() void")),
-                            ("name", Attr::str("swim")),
-                            ("params", Attr::str("")),
-                            ("return", Attr::str("void")),
-                            ("visibility", Attr::str("public")),
-                            ("static", Attr::bool(false)),
-                            ("abstract", Attr::bool(false)),
-                        ]),
-                    ]),
-                ),
+            Attr::Array(vec![
+                dict(&[
+                    ("kind", Attr::str("member")),
+                    ("raw", Attr::str("+name String")),
+                    ("name", Attr::str("name")),
+                    ("type", Attr::str("String")),
+                    ("visibility", Attr::str("public")),
+                    ("static", Attr::bool(false)),
+                    ("abstract", Attr::bool(false)),
+                ]),
+                dict(&[
+                    ("kind", Attr::str("method")),
+                    ("raw", Attr::str("+swim() void")),
+                    ("name", Attr::str("swim")),
+                    ("params", Attr::str("")),
+                    ("return", Attr::str("void")),
+                    ("visibility", Attr::str("public")),
+                    ("static", Attr::bool(false)),
+                    ("abstract", Attr::bool(false)),
+                ]),
             ]),
         )],
     );
@@ -136,7 +130,7 @@ fn entity_fields_normalize_er_sql_conventions() {
             dict(&[
                 ("name", Attr::str("CUSTOMER")),
                 (
-                    "attributes",
+                    "fields",
                     Attr::Array(vec![dict(&[
                         ("raw", Attr::str("string name PK \"customer name\"")),
                         ("name", Attr::str("name")),
@@ -595,6 +589,35 @@ fn relation_cardinality_harmonizes_key_spellings_and_preserves_raw() {
     // ER cardinality-named relation kind is not a UML relation kind.
     assert_eq!(ter.uml_relation_kind, None);
     assert_eq!(ter.relation_kind.as_deref(), Some("one_to_many"));
+
+    let canonical = edge(
+        "edge:c",
+        &[
+            ("source_multiplicity", Attr::str("1")),
+            ("target_multiplicity", Attr::str("0..*")),
+            ("identifying", Attr::bool(false)),
+            ("notation", Attr::str("crowfoot")),
+            (
+                "body",
+                dict(&[
+                    ("source_cardinality", Attr::str("0..1")),
+                    ("identifying", Attr::bool(true)),
+                    ("erd_flavor", Attr::str("chen")),
+                ]),
+            ),
+        ],
+    );
+    let c = relation_info(&canonical);
+    assert_eq!(
+        c.source.as_ref().map(|v| v.semantic),
+        Some(Some(Cardinality::ExactlyOne))
+    );
+    assert_eq!(
+        c.target.as_ref().map(|v| v.semantic),
+        Some(Some(Cardinality::ZeroOrMore))
+    );
+    assert_eq!(c.identifying, Some(false));
+    assert_eq!(c.notation.as_deref(), Some("crowfoot"));
 }
 
 #[test]

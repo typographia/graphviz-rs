@@ -9,6 +9,8 @@
 //! render route.  Registration and SVG rendering walk this table instead of
 //! matching on frontend names.
 
+pub(crate) mod common;
+
 #[cfg(feature = "text-plantuml")]
 pub mod plantuml;
 

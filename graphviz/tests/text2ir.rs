@@ -643,17 +643,12 @@ fn compiled_frontends_register_route_render_and_report_errors() {
 
 #[cfg(feature = "text-mermaid")]
 #[test]
-fn mermaid_render_stage_errors_are_structured_and_spanned() {
+fn mermaid_chart_only_renders_through_shared_lowering() {
     let options = Text2IrOptions::default();
     let chart_only = "pie\n  \"A\" : 1\n  \"B\" : 2\n";
-    let err = render_text("mermaid", chart_only, &options).expect_err("chart-only render");
-    assert_eq!(err.frontend, "mermaid");
-    assert_eq!(err.code, graphviz::text2ir::ERROR_RENDER);
-    assert!(
-        err.message.contains("at least one diagram node"),
-        "{}",
-        err.message
-    );
+    let rendered = render_text("mermaid", chart_only, &options).expect("chart-only render");
+    assert!(rendered.svg.contains("class=\"draw-scene\""));
+    assert!(rendered.svg.contains("content-shape-0"));
 }
 
 #[test]

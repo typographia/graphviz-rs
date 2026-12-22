@@ -115,7 +115,10 @@ fn graph_case(kind: &str, extra: (&str, Attr)) -> Module {
         "entity",
         (
             "body",
-            vd(&[("kind", Attr::str("entity")), ("raw_body", Attr::str("child"))]),
+            vd(&[
+                ("kind", Attr::str("entity")),
+                ("raw_body", Attr::str("child")),
+            ]),
         ),
     );
     b.emit(
@@ -543,10 +546,7 @@ fn mermaid_all_23_kinds_are_encodable() {
                     Operation::new("diagram.node")
                         .with_attr("id", Attr::str("lifeline:2"))
                         .with_attr("element_kind", Attr::str("lifeline"))
-                        .with_attr(
-                            "sequence",
-                            vd(&[("kind", Attr::str("participant"))]),
-                        ),
+                        .with_attr("sequence", vd(&[("kind", Attr::str("participant"))])),
                     "diagram.node",
                 );
                 let _frag = b.emit(
@@ -685,18 +685,16 @@ fn mermaid_all_23_kinds_are_encodable() {
                     ]),
                 ),
             ),
-            "Requirement" | "GitGraph" | "C4" | "Architecture" | "Mindmap" | "Block" => {
-                graph_case(
-                    kind,
-                    (
-                        "body",
-                        vd(&[
-                            ("kind", Attr::str(kind)),
-                            ("raw_body", Attr::str("semantic payload")),
-                        ]),
-                    ),
-                )
-            }
+            "Requirement" | "GitGraph" | "C4" | "Architecture" | "Mindmap" | "Block" => graph_case(
+                kind,
+                (
+                    "body",
+                    vd(&[
+                        ("kind", Attr::str(kind)),
+                        ("raw_body", Attr::str("semantic payload")),
+                    ]),
+                ),
+            ),
             _ => graph_case(
                 kind,
                 (
@@ -1094,10 +1092,7 @@ fn dialect_feature_ops_are_encodable() {
                 ("kind", Attr::str("flowchart")),
                 ("raw_body", Attr::str("flowchart TD")),
                 ("direction", Attr::str("TD")),
-                (
-                    "attributes",
-                    Attr::Array(vec![Attr::str("1: autonumber")]),
-                ),
+                ("attributes", Attr::Array(vec![Attr::str("1: autonumber")])),
                 ("metadata", vd(&[("autonumber", Attr::bool(true))])),
             ]),
         ),
@@ -1139,10 +1134,7 @@ fn dialect_feature_ops_are_encodable() {
             .with_operand(node, Type::new("diagram.node"))
             .with_attr(
                 "note",
-                vd(&[
-                    ("text", Attr::str("note")),
-                    ("position", Attr::str("over")),
-                ]),
+                vd(&[("text", Attr::str("note")), ("position", Attr::str("over"))]),
             ),
         "mermaid.note",
     );

@@ -98,6 +98,8 @@ def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry], [IdentifiedOp, Elemen
                             OptionalAttr<StrAttr>:$fragment_id,
                             OptionalAttr<ElementKindAttr>:$edge_kind,
                             OptionalAttr<RelationKindAttr>:$relation_kind,
+                            OptionalAttr<BoolAttr>:$identifying,
+                            OptionalAttr<StrAttr>:$notation,
                             OptionalAttr<PayloadAttr>:$body,
                             OptionalAttr<DotEdgeAttr>:$dot_edge,
                             OptionalAttr<D2EdgeAttr>:$d2_edge,

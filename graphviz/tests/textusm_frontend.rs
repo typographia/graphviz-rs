@@ -925,7 +925,7 @@ fn assert_valid_svg(svg: &str, expected_label: &str) {
         &svg[..svg.len().min(120)]
     );
     assert!(svg.contains("xmlns=\"http://www.w3.org/2000/svg\""));
-    assert!(svg.contains("textusm-preview"));
+    assert!(svg.contains("shared-scene"));
     assert!(
         svg.contains(expected_label),
         "missing label {expected_label}"

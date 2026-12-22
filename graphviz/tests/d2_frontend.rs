@@ -248,7 +248,10 @@ a -> b: go {style.stroke-dash: 3; style.stroke: "#ff0000"}
         dict_str(op_dict(images[0], "image"), "href"),
         Some("icon.svg")
     );
-    assert_eq!(operand_ids(&module, images[0]), vec![op_str(a, "id").unwrap().to_string()]);
+    assert_eq!(
+        operand_ids(&module, images[0]),
+        vec![op_str(a, "id").unwrap().to_string()]
+    );
 }
 
 #[test]
@@ -444,7 +447,11 @@ server -> client: response
     assert_eq!(seq_exts.len(), 1);
     let sequence = op_dict(seq_exts[0], "sequence");
     assert_eq!(dict_str(sequence, "shape"), Some("sequence_diagram"));
-    assert_eq!(seq_exts[0].operands.len(), 4, "two participants + two messages");
+    assert_eq!(
+        seq_exts[0].operands.len(),
+        4,
+        "two participants + two messages"
+    );
     assert_eq!(
         operand_ids(&module, seq_exts[0]),
         vec![

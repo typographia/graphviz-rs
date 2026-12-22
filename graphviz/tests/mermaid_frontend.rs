@@ -221,7 +221,11 @@ fn class_diagram_semantics() {
         other => panic!("fields: {other:?}"),
     };
     assert_eq!(fields.len(), 3);
-    assert!(matches!(animal.attrs.get("member"), Some(Attr::Dict(_))));
+    let members = match animal.attrs.get("member") {
+        Some(Attr::Array(items)) => items,
+        other => panic!("member: {other:?}"),
+    };
+    assert_eq!(members.len(), 3);
     assert!(
         matches!(body_dict(animal).get("annotations"), Some(Attr::Array(a)) if a.contains(&Attr::str("abstract")))
     );
@@ -281,7 +285,10 @@ fn class_diagram_semantics() {
         .expect("note");
     let note_id = attr_str(note, "id").expect("note id");
     let note_op = feature_op_for(&ops, "mermaid.note", note_id);
-    assert_eq!(endpoint_id_in(&ops, note_op, 1).as_deref(), Some("node:Duck"));
+    assert_eq!(
+        endpoint_id_in(&ops, note_op, 1).as_deref(),
+        Some("node:Duck")
+    );
     assert!(matches!(
         body_dict(duck).get("cardinality_source"),
         Option::None
@@ -329,7 +336,10 @@ fn state_diagram_semantics() {
         .expect("note");
     let note_id = attr_str(note, "id").expect("note id");
     let note_op = feature_op_for(&ops, "mermaid.note", note_id);
-    assert_eq!(endpoint_id_in(&ops, note_op, 1).as_deref(), Some("node:Idle"));
+    assert_eq!(
+        endpoint_id_in(&ops, note_op, 1).as_deref(),
+        Some("node:Idle")
+    );
     assert!(
         matches!(attr_dict(note_op, "note").and_then(|m| m.get("position")), Some(Attr::Str(p)) if p == "right")
     );
@@ -446,7 +456,7 @@ fn sequence_diagram_semantics() {
         attr_dict(async_edge, "sequence").expect("seq").get("kind"),
         Some(&Attr::str("async"))
     );
-    let activations = match body_dict(alice).get("activations") {
+    let activations = match attr_dict(alice, "sequence").and_then(|seq| seq.get("activation")) {
         Some(Attr::Array(items)) => items,
         other => panic!("alice activations {other:?}"),
     };
@@ -514,6 +524,9 @@ fn er_diagram_semantics() {
     );
     assert_eq!(body.get("cardinality_to"), Some(&Attr::str("zero_or_more")));
     assert_eq!(body.get("identifying"), Some(&Attr::bool(true)));
+    assert_eq!(attr_str(places, "source_multiplicity"), Some("||"));
+    assert_eq!(attr_str(places, "target_multiplicity"), Some("o{"));
+    assert_eq!(places.attrs.get("identifying"), Some(&Attr::bool(true)));
     let receives = edges
         .iter()
         .find(|e| attr_str(e, "label") == Some("receives"))
@@ -643,7 +656,11 @@ fn mindmap_gitgraph_requirement_semantics() {
     let gitgraph_ops = ops_named(&gops, "mermaid.gitgraph");
     assert!(gitgraph_ops.iter().any(|op| matches!(attr_dict(op, "gitgraph").and_then(|m| m.get("kind")), Some(Attr::Str(k)) if k == "merge")));
     assert!(gitgraph_ops.iter().any(|op| matches!(attr_dict(op, "gitgraph").and_then(|m| m.get("kind")), Some(Attr::Str(k)) if k == "cherry-pick")));
-    assert!(gitgraph_ops.iter().all(|op| endpoint_id_in(&gops, op, 0).is_some()));
+    assert!(
+        gitgraph_ops
+            .iter()
+            .all(|op| endpoint_id_in(&gops, op, 0).is_some())
+    );
 
     let req = parse(
         "requirementDiagram\n    requirement test_req {\n      id: 1\n      text: the test text.\n      risk: high\n      verifymethod: test\n    }\n    element test_entity {\n      type: simulation\n    }\n    test_entity - verifies -> test_req\n",
@@ -913,8 +930,8 @@ fn shared_svg_preview_path_for_flowchart_and_sequence() {
     assert!(svg.contains("<svg"));
     assert!(svg.contains("http://www.w3.org/2000/svg"));
     assert!(svg.contains("draw-scene"));
-    assert!(svg.contains("preview-shape-0"));
-    assert!(svg.contains("preview-edge-0"));
+    assert!(svg.contains("draw-shape"));
+    assert!(svg.contains("draw-path") || svg.contains("draw-connector"));
     assert!(svg.contains("Start"));
     assert!(svg.ends_with("</svg>\n"));
 
@@ -923,11 +940,12 @@ fn shared_svg_preview_path_for_flowchart_and_sequence() {
     assert!(svg.contains("draw-scene"));
     assert!(svg.contains("Alice"));
     assert!(svg.contains("Bob"));
-    assert!(svg.contains("preview-text-0"));
+    assert!(svg.contains("draw-text"));
 
     let chart_only = parse("pie\n  \"A\" : 1\n  \"B\" : 2\n");
-    let err = render_preview_svg(&chart_only).expect_err("chart-only preview unsupported");
-    assert!(err.message.contains("at least one diagram node"));
+    let svg = render_preview_svg(&chart_only).expect("chart-only shared lowering svg");
+    assert!(svg.contains("<svg"));
+    assert!(svg.contains("A"));
 }
 
 #[test]

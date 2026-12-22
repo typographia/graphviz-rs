@@ -2006,23 +2006,16 @@ fn parse_zenuml(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(),
             edge.relation_kind = "association".to_string();
             edge.body
                 .insert("mermaid_arrow".to_string(), Attr::str(arrow));
-            let mut seq = BTreeMap::new();
-            seq.insert(
-                "kind".to_string(),
-                Attr::str(if arrow.starts_with("--") || invert {
-                    "reply"
-                } else {
-                    "message"
-                }),
+            let reply = arrow.starts_with("--") || invert;
+            let seq = drawing_ir::features::sequence_message(
+                if reply { "reply" } else { "message" },
+                Some(arrow),
+                reply,
+                Some(msg_number as i64),
+                None,
+                None,
             );
-            seq.insert("arrow".to_string(), Attr::str(arrow));
-            seq.insert(
-                "reply".to_string(),
-                Attr::bool(arrow.starts_with("--") || invert),
-            );
-            seq.insert("number".to_string(), Attr::int(msg_number as i64));
-            edge.extra_attrs
-                .insert("sequence".to_string(), Attr::Dict(seq));
+            edge.extra_attrs.insert("sequence".to_string(), seq);
             diagram.edges.push(edge);
             msg_number += 1;
             continue;

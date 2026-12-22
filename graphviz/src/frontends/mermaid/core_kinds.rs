@@ -1008,13 +1008,8 @@ fn append_node_member(diagram: &mut SemanticDiagram, key: &str, member: Attr) {
         }
         if let Some(Attr::Array(items)) = node.body.get("fields") {
             let members = items.clone();
-            node.extra_attrs.insert(
-                "member".to_string(),
-                dict_from([
-                    ("kind", Attr::str("class-members")),
-                    ("members", Attr::Array(members)),
-                ]),
-            );
+            node.extra_attrs
+                .insert("member".to_string(), drawing_ir::features::members(members));
         }
     }
 }
@@ -2031,10 +2026,14 @@ fn ensure_participant(
             node.body
                 .insert("mermaid_participant_kind".to_string(), Attr::str(kind));
         }
-        node.extra_attrs.insert(
-            "sequence".to_string(),
-            drawing_ir::features::sequence_participant(kind),
-        );
+        let seq = node
+            .extra_attrs
+            .entry("sequence".to_string())
+            .or_insert_with(|| drawing_ir::features::sequence_participant(kind));
+        if let Attr::Dict(map) = seq {
+            map.insert("kind".to_string(), Attr::str("participant"));
+            map.insert("participant".to_string(), Attr::str(kind));
+        }
     }
     id.to_string()
 }
@@ -2083,18 +2082,23 @@ fn parse_participant_decl(text: &str) -> Option<(bool, String, String, String)> 
 fn push_activation(diagram: &mut SemanticDiagram, participant: &str, kind: &str, index: usize) {
     if let Some(node) = diagram.node_mut(participant) {
         let item = dict_from([
-            ("kind", Attr::str(kind)),
+            ("action", Attr::str(kind)),
             ("index", Attr::int(index as i64)),
         ]);
-        match node
-            .body
-            .entry("activations".to_string())
-            .or_insert_with(|| Attr::Array(Vec::new()))
-        {
-            Attr::Array(items) => items.push(item),
-            other => {
-                let old = other.clone();
-                *other = Attr::Array(vec![old, item]);
+        let seq = node
+            .extra_attrs
+            .entry("sequence".to_string())
+            .or_insert_with(|| drawing_ir::features::sequence_participant("lifeline"));
+        if let Attr::Dict(map) = seq {
+            match map
+                .entry("activation".to_string())
+                .or_insert_with(|| Attr::Array(Vec::new()))
+            {
+                Attr::Array(items) => items.push(item),
+                other => {
+                    let old = other.clone();
+                    *other = Attr::Array(vec![old, item]);
+                }
             }
         }
     }
@@ -2423,42 +2427,41 @@ pub(crate) fn parse_sequence(
                 edge.body
                     .insert("mermaid_scope".to_string(), Attr::str(frag.clone()));
             }
-            let mut seq = BTreeMap::new();
-            seq.insert(
-                "kind".to_string(),
-                Attr::str(if is_destroy {
-                    "destroy"
-                } else if reply {
-                    "reply"
-                } else if is_async {
-                    "async"
-                } else {
-                    "message"
-                }),
-            );
-            seq.insert("arrow".to_string(), Attr::str(msg.arrow.clone()));
-            seq.insert("reply".to_string(), Attr::bool(reply));
-            seq.insert("number".to_string(), Attr::int(message_counter as i64));
-            if let Some(activation) = msg.activation {
-                let act = if activation == '+' {
+            let kind = if is_destroy {
+                "destroy"
+            } else if reply {
+                "reply"
+            } else if is_async {
+                "async"
+            } else {
+                "message"
+            };
+            let activation = msg.activation.map(|activation| {
+                if activation == '+' {
                     "activate"
                 } else {
                     "deactivate"
-                };
-                seq.insert("activation".to_string(), Attr::str(act));
+                }
+            });
+            let destroy = is_destroy.then_some("target");
+            let seq = drawing_ir::features::sequence_message(
+                kind,
+                Some(msg.arrow.as_str()),
+                reply,
+                Some(message_counter as i64),
+                activation,
+                destroy,
+            );
+            if let Some(act) = activation {
                 push_activation(diagram, &msg.right, act, activation_counter);
                 activation_counter += 1;
                 edge.body
                     .insert("mermaid_activation".to_string(), Attr::str(act));
             }
-            if is_destroy {
-                seq.insert("destroy".to_string(), Attr::str("target"));
-                if let Some(node) = diagram.node_mut(&msg.right) {
-                    node.body.insert("destroyed".to_string(), Attr::bool(true));
-                }
+            if is_destroy && let Some(node) = diagram.node_mut(&msg.right) {
+                node.body.insert("destroyed".to_string(), Attr::bool(true));
             }
-            edge.extra_attrs
-                .insert("sequence".to_string(), Attr::Dict(seq));
+            edge.extra_attrs.insert("sequence".to_string(), seq);
             diagram.edges.push(edge);
             message_counter += 1;
             continue;
