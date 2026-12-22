@@ -574,21 +574,13 @@ fn sequence_message(
     value_ids: &BTreeMap<u32, String>,
 ) -> Option<SequenceMessage> {
     let seq = edge.attrs.get("sequence").and_then(as_dict)?;
-    let body = dict_at(&edge.attrs, "body");
-    let mermaid = dict_at(&edge.attrs, "mermaid");
     let arrow = str_at(seq, "arrow").map(str::to_string);
     let raw_kind = str_at(seq, "kind").map(str::to_string);
     let reply = bool_at(seq, "reply").unwrap_or(false);
     let destroy = bool_at(seq, "destroy").is_some() || raw_kind.as_deref() == Some("destroy");
     let fragment_id = str_at(&edge.attrs, "fragment_id")
         .map(str::to_string)
-        .or_else(|| body.and_then(|b| str_at(b, "fragment_id").map(str::to_string)))
-        .or_else(|| {
-            mermaid
-                .and_then(|b| str_at(b, "scope"))
-                .filter(|scope| fragment_ids.contains(*scope))
-                .map(str::to_string)
-        });
+        .filter(|scope| fragment_ids.contains(scope));
     Some(SequenceMessage {
         id: str_at(&edge.attrs, "id").unwrap_or("").to_string(),
         source_id: edge

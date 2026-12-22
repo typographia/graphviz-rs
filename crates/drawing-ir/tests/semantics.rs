@@ -332,7 +332,7 @@ fn sequence_model_aligns_participants_messages_and_fragments() {
                     ("number", Attr::int(1)),
                 ]),
             ),
-            ("mermaid", dict(&[("scope", Attr::str("cluster:0"))])),
+            ("fragment_id", Attr::str("cluster:0")),
         ],
     );
     let plantuml_sync = edge(
@@ -352,7 +352,7 @@ fn sequence_model_aligns_participants_messages_and_fragments() {
                     ("activation", Attr::str("activate")),
                 ]),
             ),
-            ("body", dict(&[("fragment_id", Attr::str("cluster:0"))])),
+            ("fragment_id", Attr::str("cluster:0")),
         ],
     );
     let mermaid_reply = edge(
