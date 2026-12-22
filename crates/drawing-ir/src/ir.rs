@@ -17,7 +17,7 @@
 //! buffer or wasm linear memory: the read path only borrows.
 
 use crate::pages::{PageError, PageSize, PagedContainer};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
@@ -802,7 +802,8 @@ pub struct SymbolTable {
     strings: Vec<String>,
     /// Built lazily: decoded containers only need `resolve` by id, so they
     /// skip the reverse map entirely until someone interns/appends.
-    lookup: Option<BTreeMap<String, SymbolId>>,
+    /// Hashed lookup is not iterated, so its order cannot affect output.
+    lookup: Option<HashMap<String, SymbolId>>,
 }
 
 impl SymbolTable {
@@ -811,7 +812,7 @@ impl SymbolTable {
     }
 
     pub fn intern(&mut self, value: &str) -> SymbolId {
-        let lookup = self.lookup.get_or_insert_with(BTreeMap::new);
+        let lookup = self.lookup.get_or_insert_with(HashMap::new);
         if let Some(id) = lookup.get(value) {
             return *id;
         }
