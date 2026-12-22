@@ -29,7 +29,13 @@ def DotAlgorithm : Algorithm<"dot", "layered", ["hierarchical"],
      (opt "ordering", "str", "")],
     ["clusters", "ports", "edge_labels", "rank_constraints"],
     ["layered", "curve_routing", "ortho_routing"],
-    "layout-dot", 1> {
+    "layout-dot", 1, 0, [(schedPass "dot.prepare"),
+                        (schedPass "dot.rank", (schedOpt "includes", "acyclic")),
+                        (schedPass "dot.order", (schedOpt "algorithm", "mincross")),
+                        (schedPass "dot.position"),
+                        (schedPass "dot.route", (schedOpt "router", "splines")),
+                        (schedPass "dot.postproc"),
+                        (schedPass "dot.publish")]> {
   let summary = "Sugiyama hierarchical layout; graphviz dot engine";
 }
 
@@ -42,7 +48,10 @@ def NeatoAlgorithm : Algorithm<"neato", "stress", [],
      (opt "start", "str", "")],
     ["clusters"],
     ["stress", "curve_routing"],
-    "layout-neato", 1> {
+    "layout-neato", 1, 0, [(schedPass "neato.prepare"),
+                         (schedPass "neato.layout"),
+                         (schedPass "neato.postproc"),
+                         (schedPass "neato.publish")]> {
   let summary = "stress majorization / Kamada-Kawai spring layout; graphviz neato engine";
 }
 
@@ -70,7 +79,10 @@ def SfdpAlgorithm : Algorithm<"sfdp", "multiscale", [],
      (opt "ngrid", "i64", "0")],
     [],
     ["multiscale", "curve_routing"],
-    "layout-sfdp", 1> {
+    "layout-sfdp", 1, 0, [(schedPass "sfdp.prepare"),
+                         (schedPass "sfdp.layout"),
+                         (schedPass "sfdp.postproc"),
+                         (schedPass "sfdp.publish")]> {
   let summary = "multiscale force-directed layout for large graphs; graphviz sfdp engine";
 }
 

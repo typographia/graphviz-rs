@@ -80,6 +80,22 @@ const DISCONNECTED: &str = r#"digraph parts {
   e;
 }"#;
 
+const PACK: &str = r#"digraph parts {
+  pack=true;
+  a -> b;
+  c -> d;
+  e;
+}"#;
+
+const PACK_ARRAY: &str = r#"digraph parts {
+  pack=true;
+  packmode=array;
+  a -> b;
+  c -> d;
+  e;
+  f;
+}"#;
+
 const UNDIRECTED: &str = r#"graph U {
   a -- b [label="q"];
   b -- c;
@@ -115,6 +131,8 @@ fn fixtures() -> Vec<(&'static str, &'static str)> {
         ("flat_edges", FLAT_EDGES),
         ("ports", PORTS),
         ("disconnected", DISCONNECTED),
+        ("pack", PACK),
+        ("pack_array", PACK_ARRAY),
         ("undirected", UNDIRECTED),
         ("phase1", PHASE1),
         ("phase2", PHASE2),

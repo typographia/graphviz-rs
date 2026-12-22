@@ -1,6 +1,7 @@
 //! The twopi init half — `twopi_init_node_edge`'s `neato_init_node` /
 use crate::cgraph::model::{AttrCat, Edge, Graph, NodeId};
 use crate::common::shape::{self, PolyInfo, PolyTemplate, Port, text};
+use crate::layout::support::attrs::late_double_edge as edge_late_double;
 use crate::layout::{DiagLevel, Diagnostics, LayoutFailure};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShapeKind {
@@ -476,19 +477,6 @@ fn make_edge_label_loud(
         diag.record_count_only(DiagLevel::Err);
     }
     label
-}
-fn edge_late_double(g: &Graph, i: usize, name: &str, dflt: f64, min: f64) -> f64 {
-    if g.attr_def(&[], AttrCat::Edge, name).is_none() {
-        return dflt;
-    }
-    match g.edges[i].attrs.get(name) {
-        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtod(raw) {
-            Some((v, _)) if v < min => min,
-            Some((v, _)) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
 }
 fn edge_late_nnstring(g: &Graph, i: usize, name: &str, dflt: &str) -> String {
     if g.attr_def(&[], AttrCat::Edge, name).is_none() {

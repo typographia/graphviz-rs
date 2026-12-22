@@ -30,16 +30,13 @@
 //! anchored sub-schedule of T-074(c), not part of the flat `layout(dot)` phase
 //! list.  The fallback keeps the entry point total without changing output.
 
-use crate::cgraph::model::{AttrCat, Graph};
-use crate::layout::dot::dotinit::{self, CL_OFFSET};
-use crate::layout::dot::state::{self, DOT_ROOT, DotState, EDGETYPE_SPLINE, NEW_RANK};
-use crate::layout::dot::{
-    aspect, compound, dotsplines, mincross, position, postproc, rank, sameport,
-};
+use crate::cgraph::model::Graph;
+use crate::layout::dot::dotinit;
+use crate::layout::dot::phase::{self, DotPhaseOptions, DotPhaseProblem};
+use crate::layout::dot::state::{self, DotState};
 use crate::layout::{LayoutCtx, LayoutFailure};
 use drawing_ir::pass::{
-    Anchor, AnchorKind, Entry, ExecutionScope, LayoutPass, Pass, PassContext, PassError,
-    PassManager, Schedule,
+    Anchor, AnchorKind, ExecutionScope, LayoutPass, PassContext, PassError, PassManager, Schedule,
 };
 
 /// The complete layout-level phase schedule for `layout(dot)`.
@@ -47,17 +44,20 @@ use drawing_ir::pass::{
 /// This is data: the executor looks each name up in its pass registry, so the
 /// driver never hard-codes the call order.
 pub fn dot_layout_schedule() -> Schedule {
-    Schedule {
-        entries: vec![
-            Entry::Pass(Pass::new("dot.prepare")),
-            Entry::Pass(Pass::new("dot.rank").with_option("includes", "acyclic")),
-            Entry::Pass(Pass::new("dot.order").with_option("algorithm", "mincross")),
-            Entry::Pass(Pass::new("dot.position")),
-            Entry::Pass(Pass::new("dot.route").with_option("router", "splines")),
-            Entry::Pass(Pass::new("dot.postproc")),
-            Entry::Pass(Pass::new("dot.publish")),
-        ],
-    }
+    drawing_ir::pass::algorithm_layout_schedule("dot")
+        .expect("dot layout schedule is declared in algorithms.td")
+}
+
+/// Component-anchored middle schedule used by the production pack path
+/// (T-074c): run the per-component layout pass for each connected component,
+/// then the global pack/merge pass.
+pub(crate) fn dot_pack_component_schedule() -> Schedule {
+    Schedule::new()
+        .with_nested(
+            Anchor::component("components"),
+            Schedule::new().with_pass(drawing_ir::pass::Pass::new("dot.component.layout")),
+        )
+        .with_pass(drawing_ir::pass::Pass::new("dot.pack"))
 }
 
 /// Run the DOT layout entry through the data-driven phase schedule.
@@ -80,8 +80,8 @@ fn schedule_applicable(g: &Graph) -> bool {
     if state::agnnodes(g) == 0 {
         return false;
     }
-    let pack = dotinit::get_pack(g, -1, CL_OFFSET);
-    let mode_undef = dotinit::pack_mode_undef(g);
+    let pack = phase::pack_margin(g);
+    let mode_undef = phase::pack_mode_undef(g);
     if mode_undef && pack < 0 {
         return true;
     }
@@ -178,6 +178,39 @@ fn record_failure(
     })
 }
 
+fn run_phase(
+    scope: &mut DotScheduleScope<'_>,
+    pass_name: &str,
+    pass_ctx: &PassContext<'_>,
+    phase_fn: fn(
+        &mut DotPhaseProblem<'_>,
+        &mut DotState,
+        &DotPhaseOptions<'_>,
+    ) -> Result<(), LayoutFailure>,
+) -> Result<(), PassError> {
+    let result = {
+        let DotScheduleScope {
+            graph,
+            ctx,
+            state,
+            path,
+            maxphase,
+            ..
+        } = scope;
+        let mut problem = DotPhaseProblem { graph, ctx };
+        let opts = DotPhaseOptions {
+            maxphase: *maxphase,
+            path,
+            options: pass_ctx.options,
+        };
+        phase_fn(&mut problem, state, &opts)
+    };
+    if let Err(failure) = result {
+        return record_failure(scope, pass_name, failure);
+    }
+    Ok(())
+}
+
 struct PreparePass;
 
 impl LayoutPass<DotScheduleScope<'_>> for PreparePass {
@@ -188,20 +221,9 @@ impl LayoutPass<DotScheduleScope<'_>> for PreparePass {
     fn run(
         &mut self,
         scope: &mut DotScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
+        ctx: &mut PassContext<'_>,
     ) -> Result<(), PassError> {
-        let DotScheduleScope {
-            graph,
-            ctx,
-            state: st,
-            path,
-            ..
-        } = scope;
-        dotinit::dot_init_subg_at(graph, st, ctx, path);
-        dotinit::set_edge_type(ctx, graph, st, EDGETYPE_SPLINE);
-        aspect::set_aspect(ctx, graph);
-        dotinit::dot_init_node_edge_at(graph, st, &mut ctx.diagnostics, path);
-        Ok(())
+        run_phase(scope, "dot.prepare", ctx, phase::phase_prepare)
     }
 }
 
@@ -215,12 +237,9 @@ impl LayoutPass<DotScheduleScope<'_>> for RankPass {
     fn run(
         &mut self,
         scope: &mut DotScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
+        ctx: &mut PassContext<'_>,
     ) -> Result<(), PassError> {
-        if let Err(failure) = rank::dot_rank(scope.ctx, scope.graph, scope.state) {
-            return record_failure(scope, "dot.rank", failure);
-        }
-        Ok(())
+        run_phase(scope, "dot.rank", ctx, phase::phase_rank)
     }
 }
 
@@ -234,15 +253,9 @@ impl LayoutPass<DotScheduleScope<'_>> for OrderPass {
     fn run(
         &mut self,
         scope: &mut DotScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
+        ctx: &mut PassContext<'_>,
     ) -> Result<(), PassError> {
-        if scope.maxphase == 1 {
-            return Ok(());
-        }
-        if let Err(failure) = mincross::dot_mincross(scope.ctx, scope.graph, scope.state) {
-            return record_failure(scope, "dot.order", failure);
-        }
-        Ok(())
+        run_phase(scope, "dot.order", ctx, phase::phase_order)
     }
 }
 
@@ -256,23 +269,9 @@ impl LayoutPass<DotScheduleScope<'_>> for PositionPass {
     fn run(
         &mut self,
         scope: &mut DotScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
+        ctx: &mut PassContext<'_>,
     ) -> Result<(), PassError> {
-        if matches!(scope.maxphase, 1 | 2) {
-            return Ok(());
-        }
-        match position::dot_position(scope.ctx, scope.graph, scope.state) {
-            Ok(0) => Ok(()),
-            Ok(_) => record_failure(
-                scope,
-                "dot.position",
-                LayoutFailure::Aborted {
-                    message: std::borrow::Cow::Borrowed("dot_position failed\n"),
-                    anchor: "dotinit.c:323",
-                },
-            ),
-            Err(failure) => record_failure(scope, "dot.position", failure),
-        }
+        run_phase(scope, "dot.position", ctx, phase::phase_position)
     }
 }
 
@@ -286,46 +285,9 @@ impl LayoutPass<DotScheduleScope<'_>> for RoutePass {
     fn run(
         &mut self,
         scope: &mut DotScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
+        ctx: &mut PassContext<'_>,
     ) -> Result<(), PassError> {
-        match scope.maxphase {
-            1 => {
-                dotinit::attach_phase_attrs(scope.graph, scope.state, scope.path, 1);
-                return Ok(());
-            }
-            2 | 3 => {
-                dotinit::attach_phase_attrs(scope.graph, scope.state, scope.path, 2);
-                return Ok(());
-            }
-            _ => {}
-        }
-        if (scope.state.graph(DOT_ROOT).flags & NEW_RANK) != 0
-            && let Err(failure) = dotinit::remove_fill(scope.graph, scope.state)
-        {
-            return record_failure(scope, "dot.route", failure);
-        }
-        if let Err(failure) = sameport::dot_sameports(scope.ctx, scope.graph, scope.state, DOT_ROOT)
-        {
-            return record_failure(scope, "dot.route", failure);
-        }
-        match dotsplines::dot_splines(scope.ctx, scope.graph, scope.state, DOT_ROOT) {
-            Ok(0) => {}
-            Ok(_) => debug_assert_eq!(
-                0, 1,
-                "dotsplines.c:335 — nonzero dot_splines rc (ortho/aux-graph abort paths)"
-            ),
-            Err(failure) => return record_failure(scope, "dot.route", failure),
-        }
-        if crate::layout::mapbool(
-            scope
-                .graph
-                .attr(&[], AttrCat::Graph, "compound")
-                .unwrap_or(""),
-        ) && let Err(failure) = compound::dot_compound_edges(scope.ctx, scope.graph, scope.state)
-        {
-            return record_failure(scope, "dot.route", failure);
-        }
-        Ok(())
+        run_phase(scope, "dot.route", ctx, phase::phase_route)
     }
 }
 
@@ -339,12 +301,9 @@ impl LayoutPass<DotScheduleScope<'_>> for PostprocPass {
     fn run(
         &mut self,
         scope: &mut DotScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
+        ctx: &mut PassContext<'_>,
     ) -> Result<(), PassError> {
-        if let Err(failure) = postproc::dotneato_postprocess(scope.ctx, scope.graph, scope.state) {
-            return record_failure(scope, "dot.postproc", failure);
-        }
-        Ok(())
+        run_phase(scope, "dot.postproc", ctx, phase::phase_postproc)
     }
 }
 
@@ -358,12 +317,9 @@ impl LayoutPass<DotScheduleScope<'_>> for PublishPass {
     fn run(
         &mut self,
         scope: &mut DotScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
+        ctx: &mut PassContext<'_>,
     ) -> Result<(), PassError> {
-        if let Err(failure) = dotinit::attach_layout_rows(scope.graph, scope.state) {
-            return record_failure(scope, "dot.publish", failure);
-        }
-        Ok(())
+        run_phase(scope, "dot.publish", ctx, phase::phase_publish)
     }
 }
 
@@ -371,7 +327,7 @@ impl LayoutPass<DotScheduleScope<'_>> for PublishPass {
 ///
 /// It exists for analysis invalidation and provenance only; it never feeds the
 /// rendered output.
-fn layout_state_hash(st: &DotState) -> u64 {
+pub(crate) fn layout_state_hash(st: &DotState) -> u64 {
     const OFFSET: u64 = 0xcbf29ce484222325;
     let mut hash = OFFSET;
     fn write(hash: &mut u64, bytes: &[u8]) {
@@ -416,4 +372,35 @@ fn layout_state_hash(st: &DotState) -> u64 {
         write(&mut hash, &graph.bb.1.1.to_bits().to_le_bytes());
     }
     hash
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dot_schedule_comes_from_the_declared_registry_table() {
+        let schedule = dot_layout_schedule();
+        let generated =
+            drawing_ir::pass::algorithm_layout_schedule("dot").expect("declared dot schedule");
+        assert_eq!(schedule, generated);
+        assert_eq!(schedule.entries.len(), 7);
+    }
+
+    #[test]
+    fn pack_component_schedule_anchors_layout_then_packs() {
+        let schedule = dot_pack_component_schedule();
+        assert_eq!(schedule.entries.len(), 2);
+        match &schedule.entries[0] {
+            drawing_ir::pass::Entry::Nested { anchor, schedule } => {
+                assert_eq!(anchor.kind(), drawing_ir::pass::AnchorKind::Component);
+                assert_eq!(schedule.entries.len(), 1);
+            }
+            other => panic!("unexpected entry: {other:?}"),
+        }
+        match &schedule.entries[1] {
+            drawing_ir::pass::Entry::Pass(pass) => assert_eq!(pass.name, "dot.pack"),
+            other => panic!("unexpected entry: {other:?}"),
+        }
+    }
 }

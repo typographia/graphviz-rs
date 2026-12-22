@@ -3,7 +3,6 @@ use super::SplineOut;
 use super::init::{NodeRow, ShapeKind, Tables};
 use crate::cgraph::model::{AttrCat, Bezier, Graph, GraphKind, Spline};
 use crate::common::selfarc::{SelfArcParams, make_self_edge};
-use crate::common::shape::bezier::bezier as bezier_eval;
 use crate::common::shape::{self, PolyInfo, text};
 use crate::common::spline::{EndShape, clip_and_install};
 use crate::layout::neato::adjust::Expand;
@@ -13,6 +12,7 @@ use crate::layout::neato::state::{
     EDGETYPE_CURVED, EDGETYPE_NONE, EDGETYPE_ORTHO, EDGETYPE_PLINE, EDGETYPE_SPLINE,
 };
 use crate::layout::support::pathplan::{self, PPoly, RouteScratch};
+use crate::layout::support::router::{ObstacleShape, make_obstacle as shared_obstacle};
 use crate::layout::{DiagLevel, LayoutFailure};
 type Pt = (f64, f64);
 fn coord_fn(pos: Pt) -> Pt {
@@ -811,50 +811,8 @@ fn place_portlabel(
         return None;
     }
     let bez = spl?;
-    let (pe, pf);
-    if !head_p {
-        if bez.sflag != 0 {
-            pe = bez.sp;
-            pf = bez.list[0];
-        } else {
-            pe = bez.list[0];
-            let c: [Pt; 4] = [bez.list[0], bez.list[1], bez.list[2], bez.list[3]];
-            pf = bezier_eval(&c, 0.1).0[3];
-        }
-    } else {
-        let last = bez.list.len() - 1;
-        if bez.eflag != 0 {
-            pe = bez.ep;
-            pf = bez.list[last];
-        } else {
-            pe = bez.list[last];
-            let c: [Pt; 4] = [
-                bez.list[last - 3],
-                bez.list[last - 2],
-                bez.list[last - 1],
-                bez.list[last],
-            ];
-            pf = bezier_eval(&c, 0.9).0[3];
-        }
-    }
-    let angle = (pf.1 - pe.1).atan2(pf.0 - pe.0)
-        + (edge_late_f64(g, i, "labelangle", -25.0, -180.0) / 180.0) * std::f64::consts::PI;
-    let dist = 10.0 * edge_late_f64(g, i, "labeldistance", 1.0, 0.0);
     let _ = rows;
-    Some((pe.0 + dist * angle.cos(), pe.1 + dist * angle.sin()))
-}
-fn edge_late_f64(g: &Graph, i: usize, name: &str, dflt: f64, min: f64) -> f64 {
-    if g.attr_def(&[], AttrCat::Edge, name).is_none() {
-        return dflt;
-    }
-    match g.edges[i].attrs.get(name) {
-        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtod(raw) {
-            Some((v, _)) if v < min => min,
-            Some((v, _)) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
+    crate::layout::support::router::port_label_position(g, i, bez, head_p)
 }
 fn edge_penwidth(g: &Graph, i: usize) -> f64 {
     let raw = g.edges[i].attrs.get("penwidth");
@@ -1037,31 +995,7 @@ fn make_spline(
     out: &mut SplineOut,
     sink: &mut Vec<(DiagLevel, String)>,
 ) -> Result<(), LayoutFailure> {
-    let p = line[0];
-    let q = line[line.len() - 1];
-    let mut pp = pathplan::POLYID_NONE;
-    let mut qp = pathplan::POLYID_NONE;
-    for (i, o) in obs.iter().enumerate() {
-        if pp == pathplan::POLYID_NONE && pathplan::in_poly(o.ps.as_slice(), p) {
-            pp = i as i32;
-        }
-        if qp == pathplan::POLYID_NONE && pathplan::in_poly(o.ps.as_slice(), q) {
-            qp = i as i32;
-        }
-    }
-    let mut barriers: Vec<pathplan::PEdge> = Vec::new();
-    for (i, o) in obs.iter().enumerate() {
-        if i as i32 == pp || i as i32 == qp {
-            continue;
-        }
-        for k in 0..o.ps.len() {
-            barriers.push(pathplan::PEdge {
-                a: o.ps[k],
-                b: o.ps[(k + 1) % o.ps.len()],
-            });
-        }
-    }
-    let routed = pathplan::proutespline(&barriers, line, [(0.0, 0.0), (0.0, 0.0)], scratch);
+    let routed = crate::layout::support::router::route_plan(line, obs.iter(), scratch);
     let Ok(spline_pts) = routed else {
         let ei = &g.edges[e];
         sink.push((
@@ -1160,133 +1094,30 @@ fn make_obstacle(
     margin: &Expand,
     is_ortho: bool,
 ) -> Option<PPoly> {
-    match row.shape_kind {
-        Some(ShapeKind::Epsf) => {
-            let pt = row.coord;
-            let ps = if margin.do_add {
-                vec![
-                    (pt.0 - row.lw - margin.x, pt.1 - row.ht - margin.y),
-                    (pt.0 - row.lw - margin.x, pt.1 + row.ht + margin.y),
-                    (pt.0 + row.rw + margin.x, pt.1 + row.ht + margin.y),
-                    (pt.0 + row.rw + margin.x, pt.1 - row.ht - margin.y),
-                ]
-            } else {
-                vec![
-                    (pt.0 - row.lw * margin.x, pt.1 - row.ht * margin.y),
-                    (pt.0 - row.lw * margin.x, pt.1 + row.ht * margin.y),
-                    (pt.0 + row.rw * margin.x, pt.1 + row.ht * margin.y),
-                    (pt.0 + row.rw * margin.x, pt.1 - row.ht * margin.y),
-                ]
-            };
-            Some(PPoly { ps })
-        }
-        Some(ShapeKind::Poly) | Some(ShapeKind::Point) => {
-            let poly = row.poly.as_ref()?;
-            if is_ortho {
-                let vs: Vec<Pt> = if poly.fixedshape {
-                    let sides = poly.sides.max(1);
-                    let peris = poly.peripheries.max(1);
-                    let off = (peris - 1) * sides;
-                    let verts = poly.vertices.get(off..off + sides)?;
-                    let (mut ll, mut ur) = (verts[0], verts[0]);
-                    for v in &verts[1..] {
-                        ll = (ll.0.min(v.0), ll.1.min(v.1));
-                        ur = (ur.0.max(v.0), ur.1.max(v.1));
-                    }
-                    vec![ll, (ur.0, ll.1), ur, (ll.0, ur.1)]
-                } else {
-                    let width = row.lw + row.rw;
-                    let outline_width = row.outline_w_in * shape::POINTS_PER_INCH;
-                    let outline_lw = if width != 0.0 {
-                        row.lw * outline_width / width
-                    } else {
-                        0.0
-                    };
-                    let outline_ht = row.outline_h_in * shape::POINTS_PER_INCH;
-                    vec![
-                        (-outline_lw, -outline_ht / 2.0),
-                        (outline_lw, -outline_ht / 2.0),
-                        (outline_lw, outline_ht / 2.0),
-                        (-outline_lw, outline_ht / 2.0),
-                    ]
-                };
-                let mut ps = vec![(0.0, 0.0); 4];
-                for j in 0..4 {
-                    ps[4 - j - 1] = (vs[j].0 + row.coord.0, vs[j].1 + row.coord.1);
-                }
-                return Some(PPoly { ps });
-            }
-            let (is_poly, sides, verts): (bool, usize, Vec<Pt>) = if poly.sides >= 3 {
-                let penwidth = node_penwidth(g, id);
-                let extra = usize::from(poly.peripheries >= 1 && penwidth > 0.0);
-                let outline_periphery = poly.peripheries + extra;
-                let offset = outline_periphery.saturating_sub(1) * poly.sides;
-                let vs = poly
-                    .vertices
-                    .get(offset..offset + poly.sides)
-                    .unwrap_or_default()
-                    .to_vec();
-                (true, poly.sides, vs)
-            } else {
-                (false, 8, Vec::new())
-            };
-            let mut ps = vec![(0.0, 0.0); sides];
-            for j in 0..sides {
-                let polyp = if is_poly {
-                    let v = verts.get(j)?;
-                    if margin.do_add {
-                        if sides == 4 {
-                            let (xm, ym) = match j {
-                                0 => (margin.x, margin.y),
-                                1 => (-margin.x, margin.y),
-                                2 => (-margin.x, -margin.y),
-                                _ => (margin.x, -margin.y),
-                            };
-                            (v.0 + xm, v.1 + ym)
-                        } else {
-                            let h = v.0.hypot(v.1);
-                            (v.0 * (1.0 + margin.x / h), v.1 * (1.0 + margin.y / h))
-                        }
-                    } else {
-                        (v.0 * margin.x, v.1 * margin.y)
-                    }
-                } else {
-                    let (mx, my) = if margin.do_add {
-                        (margin.x, margin.y)
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    let a = (row.outline_w_in * shape::POINTS_PER_INCH + mx) / 2.0;
-                    let b = (row.outline_h_in * shape::POINTS_PER_INCH + my) / 2.0;
-                    circumscribed_polygon_corner_about_ellipse(a, b, j, sides)
-                };
-                ps[sides - j - 1] = (polyp.0 + row.coord.0, polyp.1 + row.coord.1);
-            }
-            Some(PPoly { ps })
-        }
-        Some(ShapeKind::Record) => {
-            let fld = row.record.as_ref()?;
-            let b = fld.b;
-            let pt = row.coord;
-            let ps = if margin.do_add {
-                vec![
-                    (b.0.0 - margin.x + pt.0, b.0.1 - margin.y + pt.1),
-                    (b.0.0 - margin.x + pt.0, b.1.1 + margin.y + pt.1),
-                    (b.1.0 + margin.x + pt.0, b.1.1 + margin.y + pt.1),
-                    (b.1.0 + margin.x + pt.0, b.0.1 - margin.y + pt.1),
-                ]
-            } else {
-                vec![
-                    (b.0.0 * margin.x + pt.0, b.0.1 * margin.y + pt.1),
-                    (b.0.0 * margin.x + pt.0, b.1.1 * margin.y + pt.1),
-                    (b.1.0 * margin.x + pt.0, b.1.1 * margin.y + pt.1),
-                    (b.1.0 * margin.x + pt.0, b.0.1 * margin.y + pt.1),
-                ]
-            };
-            Some(PPoly { ps })
-        }
-        None => None,
-    }
+    let shape = ObstacleShape {
+        coord: row.coord,
+        lw: row.lw,
+        rw: row.rw,
+        ht: row.ht,
+        outline: (
+            row.outline_w_in * shape::POINTS_PER_INCH,
+            row.outline_h_in * shape::POINTS_PER_INCH,
+        ),
+        epsf: matches!(row.shape_kind, Some(ShapeKind::Epsf)),
+        record: row
+            .record
+            .as_ref()
+            .filter(|_| matches!(row.shape_kind, Some(ShapeKind::Record)))
+            .map(|f| f.b),
+        poly: row.poly.as_ref().filter(|_| {
+            matches!(
+                row.shape_kind,
+                Some(ShapeKind::Poly) | Some(ShapeKind::Point)
+            )
+        }),
+        penwidth: node_penwidth(g, id),
+    };
+    shared_obstacle(&shape, *margin, is_ortho)
 }
 fn node_penwidth(g: &Graph, id: usize) -> f64 {
     if g.attr_def(&[], AttrCat::Node, "penwidth").is_none() {
@@ -1300,29 +1131,5 @@ fn node_penwidth(g: &Graph, id: usize) -> f64 {
         },
         _ => shape::DEFAULT_NODE_PENWIDTH,
     }
-}
-fn ellipse_tangent_slope(a: f64, b: f64, p: Pt) -> f64 {
-    assert!(
-        p.0 != a,
-        "cannot handle ellipse tangent slope in horizontal extreme point"
-    );
-    let sign_y = if p.1 >= 0.0 { 1.0 } else { -1.0 };
-    let m = -sign_y * (b * p.0) / (a * (a * a - p.0 * p.0).sqrt());
-    assert!(m.is_finite(), "ellipse tangent slope is infinite");
-    m
-}
-fn line_intersection(l0: (Pt, f64), l1: (Pt, f64)) -> Pt {
-    let x = (l0.1 * l0.0.0 - l0.0.1 - l1.1 * l1.0.0 + l1.0.1) / (l0.1 - l1.1);
-    let y = l0.0.1 + l0.1 * (x - l0.0.0);
-    (x, y)
-}
-fn circumscribed_polygon_corner_about_ellipse(a: f64, b: f64, i: usize, nsides: usize) -> Pt {
-    let angle0 = 2.0 * std::f64::consts::PI * ((i as f64) - 0.5) / nsides as f64;
-    let angle1 = 2.0 * std::f64::consts::PI * ((i as f64) + 0.5) / nsides as f64;
-    let p0 = (a * angle0.cos(), b * angle0.sin());
-    let p1 = (a * angle1.cos(), b * angle1.sin());
-    let m0 = ellipse_tangent_slope(a, b, p0);
-    let m1 = ellipse_tangent_slope(a, b, p1);
-    line_intersection((p0, m0), (p1, m1))
 }
 use crate::common::iter::IteratorExt as _;

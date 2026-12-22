@@ -7,8 +7,8 @@ use graphviz::cgraph::model::{AttrCat, Graph, Spline};
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::gvc::{self, Engine};
 use graphviz::layout::neato::tala::{
-    TweenEasing, TweenGeometry, tween_frame_geometries, tween_frames, tween_frames_at,
-    tween_geometry, tween_graph, tween_layouts,
+    TweenEasing, TweenGeometry, tween_chunks, tween_frame_geometries, tween_frames,
+    tween_frames_at, tween_geometry, tween_graph, tween_layouts,
 };
 use std::cell::RefCell;
 
@@ -784,4 +784,55 @@ fn tween_opacity_and_visibility_channels_crossfade() {
             .expect("start channel")
             .is_hidden()
     );
+}
+
+#[test]
+fn tala_shared_chunk_tween_matches_portable_midpoint_and_roundtrips() {
+    let start = run(RESIZE_START);
+    let end = run(RESIZE_END);
+    let before = start
+        .layout
+        .publish_layout_chunk(&start)
+        .expect("start layout chunk");
+    let after = end
+        .layout
+        .publish_layout_chunk(&end)
+        .expect("end layout chunk");
+    let mid = tween_chunks(&before, &after, 0.5, TweenEasing::Linear).expect("chunk tween");
+    let mid_again = tween_chunks(&before, &after, 0.5, TweenEasing::Linear).expect("deterministic");
+    assert!(mid.equivalent(&mid_again));
+
+    let before_result = before.decode().expect("decode before");
+    let after_result = after.decode().expect("decode after");
+    let mid_result = mid.decode().expect("decode mid");
+    for node in &mid_result.nodes {
+        let b = before_result
+            .nodes
+            .iter()
+            .find(|n| n.id == node.id)
+            .expect("start node");
+        let a = after_result
+            .nodes
+            .iter()
+            .find(|n| n.id == node.id)
+            .expect("end node");
+        assert!(close(node.x, (b.x + a.x) / 2.0), "{} midpoint x", node.id);
+        assert!(close(node.y, (b.y + a.y) / 2.0), "{} midpoint y", node.id);
+        assert!(node.x.is_finite() && node.y.is_finite());
+    }
+
+    let end_frame = tween_chunks(&before, &after, 1.0, TweenEasing::Linear).expect("end frame");
+    let end_decoded = end_frame.decode().expect("decode end frame");
+    for node in &end_decoded.nodes {
+        let a = after_result
+            .nodes
+            .iter()
+            .find(|n| n.id == node.id)
+            .expect("end node");
+        assert!(
+            close(node.x, a.x) && close(node.y, a.y),
+            "{} endpoint",
+            node.id
+        );
+    }
 }

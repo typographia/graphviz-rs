@@ -34,6 +34,20 @@ graphviz-rs 移植所对应的参考版本。
 
 `crates/drawing-ir/defs/algorithms.td` 是 IR 里布局算法的唯一名单。`layout.graph.engine` 和 `pipeline.layout.engine` 只接受登记的规范名，`options` 按被引用算法的参数表校验。
 
+### 2.1 布局调度表声明（T-064）
+
+`Algorithm` 记录有可选的 `layoutSchedule` 字段：有序的 sub-pass 引用加选项，可嵌套。
+声明格式是 TableGen dag 列表：
+
+- `(schedPass "dot.prepare")`、`(schedPass "dot.rank", (schedOpt "includes", "acyclic"))`：原子 pass + 确定选项；
+- `(schedNested "component", ...entries)`：嵌套子调度表；锚点只能是 `module` / `page` / `cluster` / `component`。
+
+生成器把声明生成为 `schema_gen::AlgorithmScheduleEntry` 表，`drawing_ir::pass::algorithm_layout_schedule(name)`
+返回可执行的 `pass::Schedule`，`expand_layout_entry(pass)` 对声明的 `layout(<engine>{…})` 展开为布局级子调度表，
+未声明的算法原样作为单个原子 pass。当前声明：`dot`（prepare → rank[includes=acyclic] → order → position →
+route → postproc → publish）、`neato` 与 `sfdp`（prepare → layout → postproc → publish）；其余算法保持原子 pass。
+调度表由 `drawing_ir/tests/schedule_declarations.rs` 及 `graphviz/tests/dot_schedule_equivalence.rs` 覆盖。
+
 | 注册名 | 类别 | 实现（`provider`） | 选项校验 |
 |---|---|---|---|
 | dot、neato、fdp、sfdp、twopi、circo、osage、patchwork | layered、stress、force、multiscale、radial、circular、packing、treemap | graphviz-rs 对应 `layout-*` feature | 开放 |

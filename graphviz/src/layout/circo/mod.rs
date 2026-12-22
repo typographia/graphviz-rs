@@ -4,7 +4,6 @@ pub(crate) mod blocktree;
 pub(crate) mod circpos;
 pub(crate) mod pack;
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
-use crate::common::strconv;
 use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode};
 use crate::layout::neato::postproc::{self as neato_post};
 use crate::layout::twopi::init::{self as neato_init, Tables};
@@ -382,17 +381,7 @@ fn circular_layout(
     Ok(())
 }
 fn late_double_graph(g: &Graph, declared: bool, name: &str, dflt: f64, min: f64) -> f64 {
-    if !declared {
-        return dflt;
-    }
-    match g.attr(&[], AttrCat::Graph, name) {
-        Some(raw) if !raw.is_empty() => match strconv::c_strtod(raw) {
-            Some((v, _)) if v < min => min,
-            Some((v, _)) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
+    crate::layout::support::attrs::late_double_graph_declared(g, &[], name, declared, dflt, min)
 }
 fn adjust_derived(
     g: &Graph,

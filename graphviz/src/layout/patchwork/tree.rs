@@ -51,17 +51,7 @@ pub(crate) fn late_double_graph(
     dflt: f64,
     min: f64,
 ) -> f64 {
-    if !declared {
-        return dflt;
-    }
-    match g.attr(path, AttrCat::Graph, name) {
-        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtod(raw) {
-            Some((v, _used)) if v < min => min,
-            Some((v, _)) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
+    crate::layout::support::attrs::late_double_graph_declared(g, path, name, declared, dflt, min)
 }
 fn get_area(declared: bool, value: Option<&str>) -> f64 {
     let area = match value {

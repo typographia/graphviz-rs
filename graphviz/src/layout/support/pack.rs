@@ -1246,6 +1246,24 @@ pub fn get_pack_info(
     pinfo.fixed = None;
     get_pack_mode_info(st, g, gi, dflt, pinfo)
 }
+/// Plain-graph variant of [`get_pack_info`] for engines that have no
+/// `DotState` wrapper (circo/twopi pack glue).
+pub fn get_pack_info_graph(
+    g: &Graph,
+    path: &[usize],
+    dflt: PackMode,
+    dflt_margin: i32,
+    pinfo: &mut PackInfo,
+) -> PackMode {
+    pinfo.margin = get_pack_from_attr(
+        g.attr(path, AttrCat::Graph, "pack"),
+        dflt_margin,
+        dflt_margin,
+    ) as u32;
+    pinfo.do_splines = false;
+    pinfo.fixed = None;
+    parse_pack_mode_info(g.attr(path, AttrCat::Graph, "packmode"), dflt, pinfo)
+}
 pub struct NodePackGraph {
     pub bb: Boxf,
     pub nodes: Vec<(Pt, f64, f64)>,

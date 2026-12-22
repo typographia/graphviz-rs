@@ -259,27 +259,8 @@ fn discover_clusters(g: &Graph, nlist: &[usize]) -> Result<Vec<ClusterInfo>, Lay
         }
     }
     for ci in 0..out.len() {
-        let raw_label = g
-            .subgraph(&out[ci].path)
-            .attrs
-            .own
-            .get("label")
-            .unwrap_or("")
-            .to_string();
-        if raw_label.is_empty() {
-            out[ci].label_dimen = None;
-        } else {
-            let font = crate::common::shape::text::graph_font_at(g, &out[ci].path);
-            let mut quiet = crate::common::shape::html::HtmlDiag::new(false);
-            let label = crate::common::shape::text::make_graph_label_at(
-                g,
-                &out[ci].path,
-                &raw_label,
-                &font,
-                &mut quiet,
-            );
-            out[ci].label_dimen = Some(label.dimen);
-        }
+        out[ci].label_dimen = crate::common::shape::text::bootstrap_cluster_label(g, &out[ci].path)
+            .map(|(_, dimen)| dimen);
     }
     Ok(out)
 }

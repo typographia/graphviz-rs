@@ -85,6 +85,28 @@ fn find_shortest_cycle_with_edge(
     }
     shortest
 }
+pub(crate) fn cycle_centroid_from(
+    out: &[Vec<usize>],
+    heads: &[usize],
+    nodes: &[usize],
+    coord: &mut dyn FnMut(usize) -> Pt,
+    tail: usize,
+    head: usize,
+    bb: (Pt, Pt),
+) -> Pt {
+    let cycles = find_all_cycles(out, heads, nodes);
+    let Some(cycle) = find_shortest_cycle_with_edge(&cycles, tail, head, 3) else {
+        return graph_centroid(bb);
+    };
+    let mut sum = (0.0, 0.0);
+    for &n in cycle {
+        let p = coord(n);
+        sum.0 += p.0;
+        sum.1 += p.1;
+    }
+    let cnt = cycle.len() as f64;
+    (sum.0 / cnt, sum.1 / cnt)
+}
 pub(crate) fn cycle_centroid(
     g: &Graph,
     nodes: &[usize],
@@ -100,18 +122,7 @@ pub(crate) fn cycle_centroid(
         crate::common::sort::sort_by_key(&mut *list, &mut |&i| (g.edges[i].head, i));
     }
     let heads: Vec<usize> = g.edges.iter().map_collect(|e| e.head);
-    let cycles = find_all_cycles(&out, &heads, nodes);
     let e = &g.edges[ei];
-    let Some(cycle) = find_shortest_cycle_with_edge(&cycles, e.tail, e.head, 3) else {
-        return graph_centroid(bb);
-    };
-    let mut sum = (0.0, 0.0);
-    for &n in cycle {
-        let p = coord(n);
-        sum.0 += p.0;
-        sum.1 += p.1;
-    }
-    let cnt = cycle.len() as f64;
-    (sum.0 / cnt, sum.1 / cnt)
+    cycle_centroid_from(&out, &heads, nodes, coord, e.tail, e.head, bb)
 }
 use crate::common::iter::IteratorExt as _;

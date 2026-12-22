@@ -55,11 +55,11 @@ pub(crate) struct ProcessStreams {
     rand: GlibcRand,
 }
 impl ProcessStreams {
-    fn take() -> Self {
+    pub(crate) fn take() -> Self {
         let (drand48, rand) = crate::common::rng::take_process_streams();
         ProcessStreams { drand48, rand }
     }
-    fn store(&self) {
+    pub(crate) fn store(&self) {
         crate::common::rng::store_process_streams(&self.drand48, &self.rand);
     }
 }
@@ -544,14 +544,33 @@ pub(crate) fn fm3_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layou
     streams.store();
     r
 }
-fn neato_layout_inner(
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct NeatoLayoutData {
+    pub no_translate: bool,
+    pub ndim: usize,
+    pub edge_type: u16,
+    st0: Option<NodeInit>,
+    pub router_tables: crate::layout::neato::router::RouterTables,
+    pub coords: Vec<Pt>,
+    pub layout_mode: i32,
+    pub model: i32,
+    am: Option<AdjustData>,
+    pub pack: i32,
+    pub pinfo: crate::layout::support::pack::PackInfo,
+    pub outcomes: Vec<GeometryOutcome>,
+    pub pos_inches: Vec<Vec<f64>>,
+    pub cluster_paths: Vec<Vec<usize>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn neato_prepare(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
     streams: &mut ProcessStreams,
     forced_mode: Option<i32>,
     overlap_default: Option<&'static str>,
     force_notranslate: bool,
-) -> Result<(), LayoutFailure> {
+) -> Result<NeatoLayoutData, LayoutFailure> {
     crate::common::shape::text::note_graph_label_metrics(g);
     let no_translate = force_notranslate
         || match g.attr(&[], AttrCat::Graph, "notranslate") {
@@ -572,7 +591,7 @@ fn neato_layout_inner(
         );
     }
     router_tables.init_edge_records(g, &mut ctx.diagnostics);
-    let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map_collect(|_| (0.0, 0.0));
+    let coords: Vec<Pt> = (0..g.iter_nodes().count()).map_collect(|_| (0.0, 0.0));
     // A stale hand-off from an aborted previous layout must not leak in.
     let _ = crate::layout::take_supplied_routes();
     let layout_mode = forced_mode.unwrap_or_else(|| neato_mode(g, ctx));
@@ -624,62 +643,273 @@ fn neato_layout_inner(
     } else if pack < 0 {
         pack = CL_OFFSET;
     }
-    let mut outcomes: Vec<GeometryOutcome> = Vec::new();
-    let mut pos_inches: Vec<Vec<f64>> = Vec::new();
-    let cluster_paths: Vec<Vec<usize>> = if pack >= 0 {
+    Ok(NeatoLayoutData {
+        no_translate,
+        ndim,
+        edge_type,
+        st0: Some(st0),
+        router_tables,
+        coords,
+        layout_mode,
+        model,
+        am: Some(am),
+        pack,
+        pinfo,
+        outcomes: Vec::new(),
+        pos_inches: Vec::new(),
+        cluster_paths: Vec::new(),
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn neato_layout_core(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    streams: &mut ProcessStreams,
+    data: &mut NeatoLayoutData,
+) -> Result<(), LayoutFailure> {
+    let st0 = data.st0.take().expect("neato prepare ran before layout");
+    let am = data.am.take().expect("neato prepare ran before layout");
+    let NeatoLayoutData {
+        no_translate,
+        ndim,
+        edge_type,
+        router_tables,
+        coords,
+        layout_mode,
+        model,
+        pack,
+        pinfo,
+        outcomes,
+        pos_inches,
+        cluster_paths,
+        ..
+    } = data;
+    let paths = if *pack >= 0 {
         pack_path(
             g,
             ctx,
             streams,
-            layout_mode,
-            model,
+            *layout_mode,
+            *model,
             &am,
-            &mut pinfo,
-            pack,
-            no_translate,
-            ndim,
+            pinfo,
+            *pack,
+            *no_translate,
+            *ndim,
             st0,
-            &mut router_tables,
-            &mut coords,
-            edge_type,
-            &mut outcomes,
-            &mut pos_inches,
+            router_tables,
+            coords,
+            *edge_type,
+            outcomes,
+            pos_inches,
         )?
     } else {
         single_path(
             g,
             ctx,
             streams,
-            layout_mode,
-            model,
+            *layout_mode,
+            *model,
             &am,
-            no_translate,
-            ndim,
+            *no_translate,
+            *ndim,
             st0,
-            &mut router_tables,
-            &mut coords,
-            edge_type,
-            &mut outcomes,
+            router_tables,
+            coords,
+            *edge_type,
+            outcomes,
         )?;
         Vec::new()
     };
-    let single_outcome = outcomes.first().cloned();
-    postprocess(
+    cluster_paths.clone_from(&paths);
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn neato_postprocess_phase(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    data: &NeatoLayoutData,
+) -> Result<NeatoPostState, LayoutFailure> {
+    let single_outcome = data.outcomes.first().cloned();
+    postprocess_state(
         g,
         ctx,
-        !no_translate,
-        edge_type,
+        !data.no_translate,
+        data.edge_type,
         single_outcome.as_ref(),
-        &coords,
-        &router_tables,
-        &outcomes,
-        &cluster_paths,
-        &pos_inches,
-    )?;
+        &data.coords,
+        &data.router_tables,
+        &data.outcomes,
+        &data.cluster_paths,
+        &data.pos_inches,
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn neato_publish(g: &mut Graph, data: &NeatoLayoutData, post: &NeatoPostState) {
+    publish_post_state(g, &data.router_tables, post);
     #[cfg(feature = "layout-d2-ports")]
     crate::layout::neato::ports::clear_paint_hidden_layout(g);
-    let _ = &outcomes;
-    Ok(())
+}
+
+fn neato_layout_inner(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    streams: &mut ProcessStreams,
+    forced_mode: Option<i32>,
+    overlap_default: Option<&'static str>,
+    force_notranslate: bool,
+) -> Result<(), LayoutFailure> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut data = neato_prepare(
+            g,
+            ctx,
+            streams,
+            forced_mode,
+            overlap_default,
+            force_notranslate,
+        )?;
+        neato_layout_core(g, ctx, streams, &mut data)?;
+        let post = neato_postprocess_phase(g, ctx, &data)?;
+        neato_publish(g, &data, &post);
+        let _ = &data.outcomes;
+        Ok(())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::common::shape::text::note_graph_label_metrics(g);
+        let no_translate = force_notranslate
+            || match g.attr(&[], AttrCat::Graph, "notranslate") {
+                Some(v) => crate::common::map_bool(v),
+                None => false,
+            };
+        let psi = state::get_inputscale(g);
+        let (ndim, _odim, edge_type) = state::neato_init_graph(g);
+        g.layout.ndim = ndim;
+        let (st0, bad_pos) = init_node_edge(g, ndim, psi, streams);
+        let mut router_tables =
+            crate::layout::neato::router::RouterTables::build(g, &mut ctx.diagnostics);
+        for (name, raw) in bad_pos {
+            record_diag(
+                ctx,
+                DiagLevel::Err,
+                format!("node {name}, position {raw}, expected two doubles\n"),
+            );
+        }
+        router_tables.init_edge_records(g, &mut ctx.diagnostics);
+        let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map_collect(|_| (0.0, 0.0));
+        // A stale hand-off from an aborted previous layout must not leak in.
+        let _ = crate::layout::take_supplied_routes();
+        let layout_mode = forced_mode.unwrap_or_else(|| neato_mode(g, ctx));
+        let mut sink: Vec<(DiagLevel, String)> = Vec::new();
+        let am = graph_adjust_mode(
+            g,
+            g.attr(&[], AttrCat::Graph, "overlap"),
+            overlap_default,
+            &mut sink,
+        );
+        for (level, text) in sink {
+            record_diag(ctx, level, text);
+        }
+        let model = neato_model(g, ctx);
+        let mut pinfo = crate::layout::support::pack::PackInfo::default();
+        let pmode = get_pack_mode_info(g, &mut pinfo);
+        let mut pack = get_pack(g);
+        if pmode == crate::layout::support::pack::PackMode::Undef {
+            // Grid layout arranges the graph's children as one grid; splitting
+            // into connected components (and packing them) would break it.
+            if pack < 0
+                && layout_mode != MODE_KK
+                && !matches!(
+                    layout_mode,
+                    MODE_GRID
+                        | MODE_SEQUENCE
+                        | MODE_SEQUENCE2
+                        | MODE_TALA
+                        | MODE_ELK_LAYERED
+                        | MODE_DAGRE
+                        | MODE_D2_PORTS
+                        | MODE_NEAR
+                        | MODE_ELK_MRTREE
+                        | MODE_ELK_FORCE
+                        | MODE_ELK_STRESS
+                        | MODE_ELK_RADIAL
+                        | MODE_ELK_BOX
+                        | MODE_ELK_FIXED
+                        | MODE_ELK_RANDOM
+                        | MODE_ELK_SPORE_OVERLAP
+                        | MODE_ELK_SPORE_COMPACTION
+                        | MODE_ELK_RECTANGLE_PACKING
+                        | MODE_STRIP_TREEMAP
+                )
+            {
+                pack = CL_OFFSET;
+            }
+            pinfo.mode = crate::layout::support::pack::PackMode::Node;
+        } else if pack < 0 {
+            pack = CL_OFFSET;
+        }
+        let mut outcomes: Vec<GeometryOutcome> = Vec::new();
+        let mut pos_inches: Vec<Vec<f64>> = Vec::new();
+        let cluster_paths: Vec<Vec<usize>> = if pack >= 0 {
+            pack_path(
+                g,
+                ctx,
+                streams,
+                layout_mode,
+                model,
+                &am,
+                &mut pinfo,
+                pack,
+                no_translate,
+                ndim,
+                st0,
+                &mut router_tables,
+                &mut coords,
+                edge_type,
+                &mut outcomes,
+                &mut pos_inches,
+            )?
+        } else {
+            single_path(
+                g,
+                ctx,
+                streams,
+                layout_mode,
+                model,
+                &am,
+                no_translate,
+                ndim,
+                st0,
+                &mut router_tables,
+                &mut coords,
+                edge_type,
+                &mut outcomes,
+            )?;
+            Vec::new()
+        };
+        let single_outcome = outcomes.first().cloned();
+        let post = postprocess_state(
+            g,
+            ctx,
+            !no_translate,
+            edge_type,
+            single_outcome.as_ref(),
+            &coords,
+            &router_tables,
+            &outcomes,
+            &cluster_paths,
+            &pos_inches,
+        )?;
+        publish_post_state(g, &router_tables, &post);
+        #[cfg(feature = "layout-d2-ports")]
+        crate::layout::neato::ports::clear_paint_hidden_layout(g);
+        let _ = &outcomes;
+        Ok(())
+    }
 }
 pub(crate) struct NodeInit {
     pub pos: Vec<Vec<f64>>,
@@ -1949,6 +2179,252 @@ fn layout_and_adjust(
     }
     Ok(())
 }
+fn layout_neato_pack_component(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    streams: &mut ProcessStreams,
+    comp: &crate::layout::support::ccomps::Component,
+    layout_mode: i32,
+    model: i32,
+    am: &AdjustData,
+    no_translate: bool,
+    ndim: usize,
+    st0: &mut NodeInit,
+    router_tables: &mut crate::layout::neato::router::RouterTables,
+    coords: &mut [Pt],
+    edge_type: u16,
+) -> Result<GeometryOutcome, LayoutFailure> {
+    crate::layout::support::ccomps::node_induce(g, &comp.path, &comp.members, None);
+    let scope = scope_from_path(g, &comp.path);
+    layout_and_adjust(
+        g,
+        ctx,
+        streams,
+        &scope,
+        layout_mode,
+        model,
+        am,
+        ndim,
+        st0,
+        router_tables,
+    )?;
+    if router_tables.edge_labels.len() != g.edges.len() {
+        router_tables.init_edge_records(g, &mut ctx.diagnostics);
+        while router_tables.ports.len() < g.edges.len() {
+            router_tables.ports.push((
+                crate::common::shape::Port::center(),
+                crate::common::shape::Port::center(),
+            ));
+        }
+    }
+    let _et = state::set_edge_type(g, state::EDGETYPE_LINE);
+    geometry_stage(
+        g,
+        &scope,
+        router_tables,
+        coords,
+        no_translate,
+        edge_type,
+        st0,
+        &mut ctx.diagnostics,
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct NeatoPackScope<'a> {
+    graph: &'a mut Graph,
+    ctx: &'a mut LayoutCtx,
+    streams: &'a mut ProcessStreams,
+    comps: &'a [crate::layout::support::ccomps::Component],
+    layout_mode: i32,
+    model: i32,
+    am: &'a AdjustData,
+    no_translate: bool,
+    ndim: usize,
+    edge_type: u16,
+    st0: &'a mut NodeInit,
+    router_tables: &'a mut crate::layout::neato::router::RouterTables,
+    coords: &'a mut [Pt],
+    outcomes: &'a mut Vec<GeometryOutcome>,
+    current: Option<usize>,
+    failure: Option<LayoutFailure>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl drawing_ir::pass::ExecutionScope for NeatoPackScope<'_> {
+    fn content_hash(&self) -> u64 {
+        let mut hash = 0xcbf29ce484222325u64;
+        for byte in b"neato-pack" {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        for byte in (self.comps.len() as u64).to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        for byte in (self.outcomes.len() as u64).to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash
+    }
+
+    fn anchor_children(&self, kind: drawing_ir::pass::AnchorKind) -> Vec<drawing_ir::pass::Anchor> {
+        match kind {
+            drawing_ir::pass::AnchorKind::Component => (0..self.comps.len())
+                .map(|i| drawing_ir::pass::Anchor::component(i.to_string()))
+                .collect(),
+            drawing_ir::pass::AnchorKind::Module => vec![drawing_ir::pass::Anchor::Module],
+            _ => Vec::new(),
+        }
+    }
+
+    fn with_anchor(
+        &mut self,
+        anchor: &drawing_ir::pass::Anchor,
+        f: &mut dyn FnMut(&mut Self) -> Result<(), drawing_ir::pass::PassError>,
+    ) -> Result<bool, drawing_ir::pass::PassError> {
+        match anchor {
+            drawing_ir::pass::Anchor::Component(id) => {
+                let Ok(idx) = id.parse::<usize>() else {
+                    return Ok(false);
+                };
+                if idx >= self.comps.len() {
+                    return Ok(false);
+                }
+                self.current = Some(idx);
+                f(self)?;
+                Ok(true)
+            }
+            drawing_ir::pass::Anchor::Module => {
+                f(self)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct NeatoPackComponentPass;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentPass {
+    fn name(&self) -> &str {
+        "neato.pack.component"
+    }
+
+    fn run(
+        &mut self,
+        scope: &mut NeatoPackScope<'_>,
+        _ctx: &mut drawing_ir::pass::PassContext<'_>,
+    ) -> Result<(), drawing_ir::pass::PassError> {
+        let idx = scope
+            .current
+            .ok_or_else(|| drawing_ir::pass::PassError::Failed {
+                pass: "neato.pack.component".to_string(),
+                message: "component anchor missing".to_string(),
+            })?;
+        let result = {
+            let NeatoPackScope {
+                graph,
+                ctx,
+                streams,
+                comps,
+                layout_mode,
+                model,
+                am,
+                no_translate,
+                ndim,
+                edge_type,
+                st0,
+                router_tables,
+                coords,
+                ..
+            } = scope;
+            layout_neato_pack_component(
+                graph,
+                ctx,
+                streams,
+                &comps[idx],
+                *layout_mode,
+                *model,
+                am,
+                *no_translate,
+                *ndim,
+                st0,
+                router_tables,
+                coords,
+                *edge_type,
+            )
+        };
+        match result {
+            Ok(outcome) => {
+                scope.outcomes.push(outcome);
+                Ok(())
+            }
+            Err(failure) => {
+                let message = format!("{failure:?}");
+                scope.failure = Some(failure);
+                Err(drawing_ir::pass::PassError::Failed {
+                    pass: "neato.pack.component".to_string(),
+                    message,
+                })
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn run_neato_pack_component_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    streams: &mut ProcessStreams,
+    comps: &[crate::layout::support::ccomps::Component],
+    layout_mode: i32,
+    model: i32,
+    am: &AdjustData,
+    no_translate: bool,
+    ndim: usize,
+    st0: &mut NodeInit,
+    router_tables: &mut crate::layout::neato::router::RouterTables,
+    coords: &mut [Pt],
+    edge_type: u16,
+    outcomes: &mut Vec<GeometryOutcome>,
+) -> Result<(), LayoutFailure> {
+    let schedule = crate::layout::neato::schedule::neato_pack_component_schedule();
+    let mut manager: drawing_ir::pass::PassManager<NeatoPackScope<'_>> =
+        drawing_ir::pass::PassManager::new();
+    manager.register_layout(NeatoPackComponentPass);
+    let mut scope = NeatoPackScope {
+        graph: g,
+        ctx,
+        streams,
+        comps,
+        layout_mode,
+        model,
+        am,
+        no_translate,
+        ndim,
+        edge_type,
+        st0,
+        router_tables,
+        coords,
+        outcomes,
+        current: None,
+        failure: None,
+    };
+    let result = manager.run(&mut scope, &schedule);
+    if let Some(failure) = scope.failure.take() {
+        return Err(failure);
+    }
+    result.map_err(|error| LayoutFailure::Aborted {
+        message: error.to_string().into(),
+        anchor: "layout/neato/pack-schedule",
+    })
+}
+
 fn pack_path(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -1974,40 +2450,39 @@ fn pack_path(
         crate::layout::support::ccomps::pccomps(g, &[], Some(CC_PFX), &mut marks, is_pinned);
     let n_cc = components.len();
     if n_cc > 1 {
+        #[cfg(not(target_arch = "wasm32"))]
+        run_neato_pack_component_schedule(
+            g,
+            ctx,
+            streams,
+            &components,
+            layout_mode,
+            model,
+            am,
+            no_translate,
+            ndim,
+            &mut st0,
+            &mut *router_tables,
+            coords,
+            edge_type,
+            outcomes,
+        )?;
+        #[cfg(target_arch = "wasm32")]
         for comp in &components {
-            crate::layout::support::ccomps::node_induce(g, &comp.path, &comp.members, None);
-            let scope = scope_from_path(g, &comp.path);
-            layout_and_adjust(
+            let outcome = layout_neato_pack_component(
                 g,
                 ctx,
                 streams,
-                &scope,
+                comp,
                 layout_mode,
                 model,
                 am,
+                no_translate,
                 ndim,
                 &mut st0,
-                router_tables,
-            )?;
-            if router_tables.edge_labels.len() != g.edges.len() {
-                router_tables.init_edge_records(g, &mut ctx.diagnostics);
-                while router_tables.ports.len() < g.edges.len() {
-                    router_tables.ports.push((
-                        crate::common::shape::Port::center(),
-                        crate::common::shape::Port::center(),
-                    ));
-                }
-            }
-            let _et = state::set_edge_type(g, state::EDGETYPE_LINE);
-            let outcome = geometry_stage(
-                g,
-                &scope,
-                &mut router_tables,
-                &mut coords,
-                no_translate,
+                &mut *router_tables,
+                coords,
                 edge_type,
-                &mut st0,
-                &mut ctx.diagnostics,
             )?;
             outcomes.push(outcome);
         }
@@ -2285,7 +2760,13 @@ pub(crate) fn scope_from_key_map(
         root_edges,
     }
 }
-fn postprocess(
+pub(crate) struct NeatoPostState {
+    pub st: crate::layout::neato::postproc::PostState,
+    pub effective_cluster_paths: Vec<Vec<usize>>,
+    pub cluster_slots: Vec<(usize, (Pt, Pt))>,
+}
+
+fn postprocess_state(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
     allow_translation: bool,
@@ -2296,7 +2777,7 @@ fn postprocess(
     all_outcomes: &[GeometryOutcome],
     cluster_paths: &[Vec<usize>],
     pos_inches: &[Vec<f64>],
-) -> Result<(), LayoutFailure> {
+) -> Result<NeatoPostState, LayoutFailure> {
     let mut st_has_labels = g.layout.has_labels;
     let n_nodes = g.iter_nodes().count();
     let n_edges = g.edges.len();
@@ -2638,6 +3119,25 @@ fn postprocess(
     for (level, text) in sink {
         record_diag(ctx, level, text);
     }
+    Ok(NeatoPostState {
+        st,
+        effective_cluster_paths,
+        cluster_slots,
+    })
+}
+
+pub(crate) fn publish_post_state(
+    g: &mut Graph,
+    tables: &crate::layout::neato::router::RouterTables,
+    post: &NeatoPostState,
+) {
+    let NeatoPostState {
+        st,
+        effective_cluster_paths,
+        cluster_slots,
+    } = post;
+    let n_nodes = st.nodes.len();
+    let n_edges = st.edges.len();
     g.layout
         .pos
         .assign_vec((0..n_nodes).map_collect(|id| Some(st.nodes[id].coord)));
@@ -2772,8 +3272,8 @@ fn postprocess(
                 }),
         );
     g.layout.has_labels = st.has_labels;
-    Ok(())
 }
+
 #[derive(Clone)]
 pub(crate) struct GeometryOutcome {
     pub bb: (Pt, Pt),

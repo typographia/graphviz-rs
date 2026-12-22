@@ -85,6 +85,110 @@ pub fn add_x_label(
         o.lbl = Some(li);
     }
 }
+/// Expand the root drawing bounds to hold a still-unset graph/cluster label.
+///
+/// This is the shared post-layout arithmetic of `dotneato_postprocess`: the
+/// caller supplies whether the rank direction flips the drawing and the
+/// numeric `rankdir` token.
+pub fn grow_root_bb_for_label(
+    bb: (Pt, Pt),
+    dimen: Pt,
+    pos_flag: u8,
+    flip: bool,
+    rankdir: u8,
+) -> (Pt, Pt) {
+    let mut bb = bb;
+    if flip {
+        if pos_flag & 1 != 0 {
+            bb.1.0 += dimen.1;
+        } else {
+            bb.0.0 -= dimen.1;
+        }
+        if dimen.0 > bb.1.1 - bb.0.1 {
+            let diff = (dimen.0 - (bb.1.1 - bb.0.1)) / 2.0;
+            bb.0.1 -= diff;
+            bb.1.1 += diff;
+        }
+    } else if pos_flag & 1 != 0 {
+        if rankdir == 0 {
+            bb.1.1 += dimen.1;
+        } else {
+            bb.0.1 -= dimen.1;
+        }
+        if dimen.0 > bb.1.0 - bb.0.0 {
+            let diff = (dimen.0 - (bb.1.0 - bb.0.0)) / 2.0;
+            bb.0.0 -= diff;
+            bb.1.0 += diff;
+        }
+    } else if rankdir == 0 {
+        bb.0.1 -= dimen.1;
+        if dimen.0 > bb.1.0 - bb.0.0 {
+            let diff = (dimen.0 - (bb.1.0 - bb.0.0)) / 2.0;
+            bb.0.0 -= diff;
+            bb.1.0 += diff;
+        }
+    } else {
+        bb.1.1 += dimen.1;
+        if dimen.0 > bb.1.0 - bb.0.0 {
+            let diff = (dimen.0 - (bb.1.0 - bb.0.0)) / 2.0;
+            bb.0.0 -= diff;
+            bb.1.0 += diff;
+        }
+    }
+    bb
+}
+
+/// Translation offset that moves a finished drawing to the page origin for
+/// `rankdir` (0=TB, 1=LR, 2=BT, 3=RL).
+pub fn root_label_offset(bb: (Pt, Pt), rankdir: u8) -> Pt {
+    match rankdir {
+        0 => bb.0,
+        1 => (-bb.1.1, bb.0.0),
+        2 => (bb.0.0, -bb.1.1),
+        3 => (bb.0.1, bb.0.0),
+        _ => unreachable!("rankdir is two bits"),
+    }
+}
+
+/// Rotate and translate a bounding box using translated corner points.
+pub fn translate_bbox(bb: (Pt, Pt), rankdir: i32, offset: Pt) -> (Pt, Pt) {
+    if rankdir == 1 || rankdir == 2 {
+        (
+            map_point((bb.0.0, bb.1.1), rankdir, offset),
+            map_point((bb.1.0, bb.0.1), rankdir, offset),
+        )
+    } else {
+        (
+            map_point(bb.0, rankdir, offset),
+            map_point(bb.1, rankdir, offset),
+        )
+    }
+}
+
+/// Resolve the exclusion-label placement once both drivers have collected
+/// their objects.  The drivers still own state-specific slot writeback.
+pub fn place_xlabels(
+    objs: &mut Vec<Obj>,
+    lbls: &mut Vec<XLabel>,
+    placer_bb: (Pt, Pt),
+    force: bool,
+) -> Result<(), String> {
+    let items: Vec<(Pt, Pt, Pt)> = objs
+        .iter()
+        .map(|o| {
+            let lsz = match o.lbl {
+                Some(l) => lbls[l].sz,
+                None => (0.0, 0.0),
+            };
+            (o.pos, o.sz, lsz)
+        })
+        .collect();
+    let candidate_order = crate::common::xlabel::hilbert_candidate_order(&items, placer_bb)
+        .map_err(|e| e.to_string())?;
+    crate::common::xlabel::place_labels(objs, lbls, &candidate_order, force);
+    Ok(())
+}
+
 pub fn grow_bb_for_root_label(bb: (Pt, Pt), dimen: Pt, pos_flag: u8) -> (Pt, Pt) {
     let (mut ll, mut ur) = bb;
     if pos_flag & 1 != 0 {
@@ -314,4 +418,38 @@ pub fn dotneato_closest(spl: &[Bezier], pt: Pt) -> Pt {
         }
     }
     pt2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_bb_and_offset_helpers_preserve_rankdir_geometry() {
+        let bb = ((10.0, 20.0), (30.0, 40.0));
+        let grown = grow_root_bb_for_label(bb, (4.0, 2.0), 0, false, 0);
+        assert_eq!(grown, ((10.0, 18.0), (30.0, 40.0)));
+        assert_eq!(root_label_offset(bb, 0), (10.0, 20.0));
+        assert_eq!(root_label_offset(bb, 1), (-40.0, 10.0));
+        assert_eq!(
+            translate_bbox(bb, 0, (10.0, 20.0)),
+            ((0.0, 0.0), (20.0, 20.0))
+        );
+        assert_eq!(
+            translate_bbox(bb, 1, (-40.0, 10.0)),
+            ((0.0, 0.0), (20.0, 20.0))
+        );
+    }
+
+    #[test]
+    fn place_xlabels_reports_empty_candidates_cleanly() {
+        let mut objs = vec![Obj {
+            pos: (0.0, 0.0),
+            sz: (10.0, 10.0),
+            lbl: None,
+        }];
+        let mut lbls = Vec::new();
+        let bb = ((0.0, 0.0), (20.0, 20.0));
+        assert!(place_xlabels(&mut objs, &mut lbls, bb, true).is_ok());
+    }
 }

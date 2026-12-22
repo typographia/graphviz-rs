@@ -9,7 +9,10 @@ use crate::common::spline::{
 use crate::layout::neato::adjust::esep_factor;
 use crate::layout::neato::splines::{AspectCluster, AspectState, neato_set_aspect_factors};
 use crate::layout::osage::out_edge_walk;
+use crate::layout::support::attrs::late_double_edge;
+use crate::layout::support::cycles::{bend, cycle_centroid_from};
 use crate::layout::support::pathplan::{self, PPoly};
+use crate::layout::support::router::{ObstacleShape, make_obstacle as shared_obstacle};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 const POLYID_NONE: i32 = pathplan::POLYID_NONE;
 pub(crate) fn spline_edges0(
@@ -316,8 +319,8 @@ fn install_ortho_spline(
     let hdims = node_dims(g, head, head_row);
     let tail_shape = end_shape(tail_row, &tdims);
     let head_shape = end_shape(head_row, &hdims);
-    let penwidth = edge_late_double_attr(g, st, i, "penwidth", 1.0, 0.0);
-    let arrowsize = edge_late_double_attr(g, st, i, "arrowsize", 1.0, 0.0);
+    let penwidth = late_double_edge(g, i, "penwidth", 1.0, 0.0);
+    let arrowsize = late_double_edge(g, i, "arrowsize", 1.0, 0.0);
     let tail_port = st.edge[i].tail_port.clone();
     let head_port = st.edge[i].head_port.clone();
     let tail_coord = st.node[tail].coord;
@@ -382,21 +385,8 @@ fn make_spline(
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let line = st.edge[i].path.clone().unwrap_or_default();
-    let p = line[0];
-    let q = line[line.len() - 1];
-    let mut pp = POLYID_NONE;
-    let mut qp = POLYID_NONE;
-    for (k, poly) in obs.iter().enumerate() {
-        if pp == POLYID_NONE && pathplan::in_poly(&poly.ps, p) {
-            pp = k as i32;
-        }
-        if qp == POLYID_NONE && pathplan::in_poly(&poly.ps, q) {
-            qp = k as i32;
-        }
-    }
-    let barriers = make_barriers(obs, pp, qp);
     let mut scratch = pathplan::RouteScratch::default();
-    match pathplan::proutespline(&barriers, &line, [(0.0, 0.0), (0.0, 0.0)], &mut scratch) {
+    match crate::layout::support::router::route_plan(&line, obs.iter().copied(), &mut scratch) {
         Ok(ps) => install_spline(g, st, i, &ps, ctx),
         Err(()) => {
             ctx.diagnostics.record(
@@ -410,23 +400,6 @@ fn make_spline(
             Ok(())
         }
     }
-}
-fn make_barriers(obs: &[&PPoly], pp: i32, qp: i32) -> Vec<pathplan::PEdge> {
-    let mut bar = Vec::new();
-    for (k, poly) in obs.iter().enumerate() {
-        if k as i32 == pp || k as i32 == qp {
-            continue;
-        }
-        let pn = poly.ps.len();
-        for j in 0..pn {
-            let kk = if j + 1 >= pn { 0 } else { j + 1 };
-            bar.push(pathplan::PEdge {
-                a: poly.ps[j],
-                b: poly.ps[kk],
-            });
-        }
-    }
-    bar
 }
 fn make_straight_edge(
     g: &mut Graph,
@@ -513,121 +486,21 @@ fn make_straight_edges_osage(
     }
     Ok(())
 }
-fn bend(spl: &mut [Pt; 4], centroid: Pt) {
-    let midpt = ((spl[0].0 + spl[3].0) / 2.0, (spl[0].1 + spl[3].1) / 2.0);
-    let dist = ((spl[3].0 - spl[0].0).powi(2) + (spl[3].1 - spl[0].1).powi(2)).sqrt();
-    let r = dist / 5.0;
-    let vx = centroid.0 - midpt.0;
-    let vy = centroid.1 - midpt.1;
-    let mag_v = vx.hypot(vy);
-    if mag_v == 0.0 {
-        return;
-    }
-    let a = (midpt.0 - vx / mag_v * r, midpt.1 - vy / mag_v * r);
-    spl[1] = a;
-    spl[2] = a;
-}
-fn get_centroid(st: &Osage) -> Pt {
-    let bb = st.graphs[0].bb;
-    ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0)
-}
-fn cycle_contains_edge(st: &Osage, cycle: &[usize], e: usize) -> bool {
-    let (start, end) = (st.edge[e].tail, st.edge[e].head);
-    let cycle_len = cycle.len();
-    for i in 0..cycle_len {
-        let c_start = cycle[if i == 0 { cycle_len - 1 } else { i - 1 }];
-        let c_end = cycle[i];
-        if c_start == start && c_end == end {
-            return true;
-        }
-    }
-    false
-}
-fn is_cycle_unique(cycles: &[Vec<usize>], cycle: &[usize]) -> bool {
-    let cycle_len = cycle.len();
-    for cur in cycles {
-        if cur.len() == cycle_len {
-            let mut all_items_match = true;
-            for &item in cur {
-                if !cycle.contains(&item) {
-                    all_items_match = false;
-                    break;
-                }
-            }
-            if all_items_match {
-                return false;
-            }
-        }
-    }
-    true
-}
-fn dfs(
-    st: &Osage,
-    walk: &[Vec<usize>],
-    search: usize,
-    visited: &mut Vec<usize>,
-    end: usize,
-    cycles: &mut Vec<Vec<usize>>,
-) {
-    if visited.contains(&search) {
-        if search == end && is_cycle_unique(cycles, visited) {
-            cycles.push(visited.clone());
-        }
-    } else {
-        visited.push(search);
-        for &i in &walk[search] {
-            let n = st.edge[i].head;
-            dfs(st, walk, n, visited, end, cycles);
-        }
-        if !visited.is_empty() {
-            visited.pop();
-        }
-    }
-}
-fn find_all_cycles(st: &Osage) -> Vec<Vec<usize>> {
-    let walk = out_edge_walk(st);
-    let mut cycles = Vec::new();
-    for n in 0..st.node.len() {
-        let mut cycle = Vec::new();
-        dfs(st, &walk, n, &mut cycle, n, &mut cycles);
-    }
-    cycles
-}
-fn find_shortest_cycle_with_edge<'a>(
-    cycles: &'a [Vec<usize>],
-    st: &Osage,
-    e: usize,
-    min_size: usize,
-) -> Option<&'a [usize]> {
-    let mut shortest: Option<&'a [usize]> = None;
-    for cycle in cycles {
-        let cycle_len = cycle.len();
-        if cycle_len < min_size {
-            continue;
-        }
-        if shortest.is_none() || shortest.expect("checked").len() > cycle_len {
-            if cycle_contains_edge(st, cycle, e) {
-                shortest = Some(cycle.as_slice());
-            }
-        }
-    }
-    shortest
-}
 fn get_cycle_centroid(st: &Osage, e: usize) -> Pt {
-    let cycles = find_all_cycles(st);
-    match find_shortest_cycle_with_edge(&cycles, st, e, 3) {
-        Some(cycle) => {
-            let mut sum = (0.0, 0.0);
-            let mut cnt = 0.0f64;
-            for &n in cycle {
-                sum.0 += st.node[n].coord.0;
-                sum.1 += st.node[n].coord.1;
-                cnt += 1.0;
-            }
-            (sum.0 / cnt, sum.1 / cnt)
-        }
-        None => get_centroid(st),
-    }
+    let walk = out_edge_walk(st);
+    let heads: Vec<usize> = st.edge.iter().map(|e| e.head).collect();
+    let nodes: Vec<usize> = (0..st.node.len()).collect();
+    let bb = st.graphs[0].bb;
+    let (tail, head) = (st.edge[e].tail, st.edge[e].head);
+    cycle_centroid_from(
+        &walk,
+        &heads,
+        &nodes,
+        &mut |n| st.node[n].coord,
+        tail,
+        head,
+        bb,
+    )
 }
 fn approx_eqpt(p: Pt, q: Pt, eps: f64) -> bool {
     ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt() <= eps
@@ -759,38 +632,14 @@ fn place_portlabel(g: &Graph, st: &mut Osage, i: usize, head_p: bool) -> bool {
     if spl.list.is_empty() {
         return false;
     }
-    let (pe, pf);
-    if !head_p {
-        let bez = &spl.list[0];
-        if bez.sflag != 0 {
-            pe = bez.sp;
-            pf = bez.list[0];
-        } else {
-            pe = bez.list[0];
-            let c = [bez.list[0], bez.list[1], bez.list[2], bez.list[3]];
-            pf = crate::common::shape::bezier::bezier(&c, 0.1).1[0];
-        }
+    let bez = if head_p {
+        spl.list.last().expect("non-empty")
     } else {
-        let bez = spl.list.last().expect("non-empty");
-        let n = bez.list.len();
-        if bez.eflag != 0 {
-            pe = bez.ep;
-            pf = bez.list[n - 1];
-        } else {
-            pe = bez.list[n - 1];
-            let c = [
-                bez.list[n - 4],
-                bez.list[n - 3],
-                bez.list[n - 2],
-                bez.list[n - 1],
-            ];
-            pf = crate::common::shape::bezier::bezier(&c, 0.9).1[0];
-        }
-    }
-    let deg = edge_late_double_attr(g, st, i, "labelangle", -25.0, -180.0);
-    let angle = (pf.1 - pe.1).atan2(pf.0 - pe.0) + deg / 180.0 * std::f64::consts::PI;
-    let dist = 10.0 * edge_late_double_attr(g, st, i, "labeldistance", 1.0, 0.0);
-    let pos = (pe.0 + dist * angle.cos(), pe.1 + dist * angle.sin());
+        &spl.list[0]
+    };
+    let Some(pos) = crate::layout::support::router::port_label_position(g, i, bez, head_p) else {
+        return false;
+    };
     let l = if head_p {
         st.edge[i].head_label.as_mut().expect("ED_head_label")
     } else {
@@ -799,19 +648,6 @@ fn place_portlabel(g: &Graph, st: &mut Osage, i: usize, head_p: bool) -> bool {
     l.pos = pos;
     l.set = true;
     true
-}
-fn edge_late_double_attr(g: &Graph, _st: &Osage, i: usize, name: &str, dflt: f64, min: f64) -> f64 {
-    if g.attr_def(&[], AttrCat::Edge, name).is_none() {
-        return dflt;
-    }
-    match g.edges[i].attrs.get(name) {
-        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtod(raw) {
-            Some((v, _)) if v < min => min,
-            Some((v, _)) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
 }
 fn update_bb(st: &mut Osage, pos: Pt, dimen: Pt) {
     let bb = &mut st.graphs[0].bb;
@@ -857,8 +693,8 @@ fn install_spline(
     let hdims = node_dims(g, head, head_row);
     let tail_shape = end_shape(tail_row, &tdims);
     let head_shape = end_shape(head_row, &hdims);
-    let penwidth = edge_late_double_attr(g, st, i, "penwidth", 1.0, 0.0);
-    let arrowsize = edge_late_double_attr(g, st, i, "arrowsize", 1.0, 0.0);
+    let penwidth = late_double_edge(g, i, "penwidth", 1.0, 0.0);
+    let arrowsize = late_double_edge(g, i, "arrowsize", 1.0, 0.0);
     let tail_port = st.edge[i].tail_port.clone();
     let head_port = st.edge[i].head_port.clone();
     let tail_coord = st.node[tail].coord;
@@ -918,160 +754,24 @@ fn end_shape<'a>(row: &'a super::NodeRow, dims: &'a shape::NodeDims) -> EndShape
     EndShape::None
 }
 fn make_obstacle(g: &Graph, st: &mut Osage, id: NodeId, is_ortho: bool) -> Option<PPoly> {
-    let pmargin = st.margin;
-    let coord = st.node[id].coord;
-    if st.node[id].shape_name == "epsf" {
-        let (lw, rw, ht) = (st.node[id].lw, st.node[id].rw, st.node[id].ht);
-        let ps = if pmargin.do_add {
-            vec![
-                (coord.0 - lw - pmargin.x, coord.1 - ht - pmargin.y),
-                (coord.0 - lw - pmargin.x, coord.1 + ht + pmargin.y),
-                (coord.0 + rw + pmargin.x, coord.1 + ht + pmargin.y),
-                (coord.0 + rw + pmargin.x, coord.1 - ht - pmargin.y),
-            ]
-        } else {
-            vec![
-                (coord.0 - lw * pmargin.x, coord.1 - ht * pmargin.y),
-                (coord.0 - lw * pmargin.x, coord.1 + ht * pmargin.y),
-                (coord.0 + rw * pmargin.x, coord.1 + ht * pmargin.y),
-                (coord.0 + rw * pmargin.x, coord.1 - ht * pmargin.y),
-            ]
-        };
-        return Some(PPoly { ps });
-    }
-    if let Some(fld) = &st.node[id].shape_field {
-        let b = fld.b;
-        let ps = if pmargin.do_add {
-            vec![
-                (b.0.0 - pmargin.x + coord.0, b.0.1 - pmargin.y + coord.1),
-                (b.0.0 - pmargin.x + coord.0, b.1.1 + pmargin.y + coord.1),
-                (b.1.0 + pmargin.x + coord.0, b.1.1 + pmargin.y + coord.1),
-                (b.1.0 + pmargin.x + coord.0, b.0.1 - pmargin.y + coord.1),
-            ]
-        } else {
-            let rec = |x: f64, y: f64| (x * pmargin.x + coord.0, y * pmargin.y + coord.1);
-            vec![
-                rec(b.0.0, b.0.1),
-                rec(b.0.0, b.1.1),
-                rec(b.1.0, b.1.1),
-                rec(b.1.0, b.0.1),
-            ]
-        };
-        return Some(PPoly { ps });
-    }
-    let poly = st.node[id].poly.as_ref()?;
     let row = &st.node[id];
-    let mut margin = (0.0f64, 0.0f64);
-    let (sides, verts, is_poly) = if is_ortho {
-        let mut vs = [(0.0, 0.0); 4];
-        if poly.fixedshape {
-            let peris = poly.peripheries.max(1);
-            let sides = poly.sides;
-            let ring = &poly.vertices[(peris - 1) * sides..peris * sides];
-            let mut bb = (ring[0], ring[0]);
-            for &v in &ring[1..] {
-                bb.0.0 = bb.0.0.min(v.0);
-                bb.0.1 = bb.0.1.min(v.1);
-                bb.1.0 = bb.1.0.max(v.0);
-                bb.1.1 = bb.1.1.max(v.1);
-            }
-            vs[0] = bb.0;
-            vs[1] = (bb.1.0, bb.0.1);
-            vs[2] = bb.1;
-            vs[3] = (bb.0.0, bb.1.1);
-        } else {
-            let width = row.lw + row.rw;
-            let outline_width = poly.outline.0 / shape::POINTS_PER_INCH * shape::POINTS_PER_INCH;
-            let outline_lw = row.lw * outline_width / width;
-            let outline_ht = poly.outline.1 / shape::POINTS_PER_INCH * shape::POINTS_PER_INCH;
-            vs[0] = (-outline_lw, -outline_ht / 2.0);
-            vs[1] = (outline_lw, -outline_ht / 2.0);
-            vs[2] = (outline_lw, outline_ht / 2.0);
-            vs[3] = (-outline_lw, outline_ht / 2.0);
-        }
-        (4usize, vs.to_vec(), true)
-    } else if poly.sides >= 3 {
-        let penwidth = text::late_double_node(g, id, "penwidth", shape::DEFAULT_NODE_PENWIDTH, 0.0);
-        let extra_peripheries = if poly.peripheries >= 1 && penwidth > 0.0 {
-            1usize
-        } else {
-            0
-        };
-        let outline_periphery = poly.peripheries + extra_peripheries;
-        let vertices_offset = outline_periphery
-            .checked_sub(1)
-            .map(|o| o * poly.sides)
-            .unwrap_or(0);
-        let verts = poly
-            .vertices
-            .get(vertices_offset..(vertices_offset + poly.sides).min(poly.vertices.len()))
-            .unwrap_or(&[])
-            .to_vec();
-        margin = (pmargin.x, pmargin.y);
-        (poly.sides, verts, true)
-    } else {
-        (8usize, Vec::new(), false)
+    let outline = row.poly.as_ref().map(|p| p.outline).unwrap_or((
+        row.width_in * shape::POINTS_PER_INCH,
+        row.height_in * shape::POINTS_PER_INCH,
+    ));
+    let penwidth = text::late_double_node(g, id, "penwidth", shape::DEFAULT_NODE_PENWIDTH, 0.0);
+    let shape = ObstacleShape {
+        coord: row.coord,
+        lw: row.lw,
+        rw: row.rw,
+        ht: row.ht,
+        outline,
+        epsf: row.shape_name == "epsf",
+        record: row.shape_field.as_ref().map(|f| f.b),
+        poly: row.poly.as_ref(),
+        penwidth,
     };
-    let mut ps = vec![(0.0, 0.0); sides];
-    for j in 0..sides {
-        let polyp;
-        if is_poly {
-            let Some(&v) = verts.get(j) else { break };
-            if pmargin.do_add {
-                if sides == 4 {
-                    let (xm, ym) = match j {
-                        0 => (margin.0, margin.1),
-                        1 => (-margin.0, margin.1),
-                        2 => (-margin.0, -margin.1),
-                        _ => (margin.0, -margin.1),
-                    };
-                    polyp = (v.0 + xm, v.1 + ym);
-                } else {
-                    let h = v.0.hypot(v.1);
-                    polyp = (v.0 * (1.0 + margin.0 / h), v.1 * (1.0 + margin.1 / h));
-                }
-            } else {
-                polyp = (v.0 * margin.0, v.1 * margin.1);
-            }
-        } else {
-            let width = poly.outline.0 / shape::POINTS_PER_INCH * shape::POINTS_PER_INCH;
-            let height = poly.outline.1 / shape::POINTS_PER_INCH * shape::POINTS_PER_INCH;
-            margin = if pmargin.do_add {
-                (pmargin.x, pmargin.y)
-            } else {
-                (0.0, 0.0)
-            };
-            let ellipse_a = (width + margin.0) / 2.0;
-            let ellipse_b = (height + margin.1) / 2.0;
-            polyp = circumscribed_polygon_corner_about_ellipse(ellipse_a, ellipse_b, j, sides);
-        }
-        ps[sides - j - 1] = (polyp.0 + coord.0, polyp.1 + coord.1);
-    }
-    Some(PPoly { ps })
-}
-fn circumscribed_polygon_corner_about_ellipse(a: f64, b: f64, i: usize, nsides: usize) -> Pt {
-    let angle0 = 2.0 * std::f64::consts::PI * (i as f64 - 0.5) / nsides as f64;
-    let angle1 = 2.0 * std::f64::consts::PI * (i as f64 + 0.5) / nsides as f64;
-    let p0 = (a * angle0.cos(), b * angle0.sin());
-    let p1 = (a * angle1.cos(), b * angle1.sin());
-    let m0 = ellipse_tangent_slope(a, b, p0);
-    let m1 = ellipse_tangent_slope(a, b, p1);
-    line_intersection((p0, m0), (p1, m1))
-}
-fn ellipse_tangent_slope(a: f64, b: f64, p: Pt) -> f64 {
-    debug_assert!(
-        p.0 != a,
-        "cannot handle ellipse tangent slope in horizontal extreme point"
-    );
-    let sign_y = if p.1 >= 0.0 { 1.0 } else { -1.0 };
-    let m = -sign_y * (b * p.0) / (a * (a * a - p.0 * p.0).sqrt());
-    debug_assert!(m.is_finite(), "ellipse tangent slope is infinite");
-    m
-}
-fn line_intersection(l0: (Pt, f64), l1: (Pt, f64)) -> Pt {
-    let x = (l0.1 * l0.0.0 - l0.0.1 - l1.1 * l1.0.0 + l1.0.1) / (l0.1 - l1.1);
-    let y = l0.0.1 + l0.1 * (x - l0.0.0);
-    (x, y)
+    shared_obstacle(&shape, st.margin, is_ortho)
 }
 fn plegal_arrangement(polys: &[&PPoly]) -> bool {
     let n_polys = polys.len();

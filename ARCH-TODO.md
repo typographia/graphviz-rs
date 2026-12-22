@@ -111,16 +111,16 @@
 
 ## A-06 分层框架 phase 库与算法组合
 
-- [ ] **A-06** 布局拆成 sub / nano-pass：把共用的准备 / 发布，以及去环/rank/交叉最小化/坐标/路由/pack/后处理抽成可组合的 sub-pass（必要时再拆 nano-pass）；dot / dagre / elk.layered / tala / sequence 等成为 `algorithms.td` 声明的调度表——共用的头尾 + 算法专属的中段（类比寄存器分配：整体一个 pass，或展开为流水线；A-07 的调度表机制，深度不限）；只在"算法仅参数不同"时共享实现，否则共享基础设施 — 规模 XL
+- [~] **A-06** 布局拆成 sub / nano-pass：把共用的准备 / 发布，以及去环/rank/交叉最小化/坐标/路由/pack/后处理抽成可组合的 sub-pass（必要时再拆 nano-pass）；dot / dagre / elk.layered / tala / sequence 等成为 `algorithms.td` 声明的调度表——共用的头尾 + 算法专属的中段（类比寄存器分配：整体一个 pass，或展开为流水线；A-07 的调度表机制，深度不限）；只在"算法仅参数不同"时共享实现，否则共享基础设施 — 规模 XL
   - 问题：P12。证据：去环 `dot/acyclic.rs:16`、`dagre/acyclic.rs:42`、`neato/elk_layered.rs:1071`、`neato/tala.rs:5424`；rank `dot/rank.rs:33`+`dot/ns.rs:39`、`dagre/rank.rs:121`、`elk_layered.rs:1509`、`tala.rs:5471`；交叉最小化 `dot/mincross.rs:1273`、`dagre/order.rs:356`、`elk_layered.rs:1885`、`tala.rs:7680`；坐标 `dot/position.rs:193`、`dagre/position.rs:488`、`elk_layered.rs:2252`；路由器三份 `neato/router.rs:540,699,713`、`osage/route.rs:920,350,377`、`twopi/splines.rs:1156,1028`；打包胶水 `circo/pack.rs:21`、`twopi/pack.rs:10`、`twopi/mod.rs:357`、`neato/elk_mrtree.rs:1528`。
-  - 验收：路由器、打包胶水、postproc、簇标签引导各 1 份；每个被共享的 phase 由使用它的每个引擎自己的 gate 证明（dot 走 `cross-validate` ε=0，其余走 `layout-oracle` / e2e 黄金）；每个算法拆成调度表后与拆分前的原子 pass 逐字节一致（等价 gate）；至少两个算法族（分层族、力导向族）按"共用头尾 + 专属中段"写成调度表；`docs/LAYOUT-ALGORITHM-INDEX.md` 同步。
+  - 验收：路由器、打包胶水、postproc、簇标签引导各 1 份；每个被共享的 phase 由使用它的每个引擎自己的 gate 证明（dot 走 `cross-validate` ε=0，其余走 `layout-oracle` / e2e 黄金）；每个算法拆成调度表后与拆分前的原子 pass 逐字节一致（等价 gate）；至少两个算法族（分层族、力导向族）按"共用头尾 + 专属中段"写成调度表；`docs/LAYOUT-ALGORITHM-INDEX.md` 同步。进展：T-060 dot phase 统一签名 + rank 11 nano-pass（含 acyclic）已落地；T-062 共享 router 几何/障碍物/port-label 与 cycles 去重已落地（三路由驱动仍保留状态适配）；T-063 共享 `late_double_*`（含 nodeinit/twopi init）、`bootstrap_cluster_label`、`common::postproc` 核心与 `pack::get_pack_info_graph` 已落地（postproc/ELK mrtree 专属 driver 仍保留）；T-064 `algorithms.td` `layoutSchedule` 声明（dot/neato/sfdp，可嵌套）与运行时展开已落地并同步 `LAYOUT-ALGORITHM-INDEX.md`；T-065 dot/neato/sfdp 四/七阶段调度表（dot/neato pack 生产路径走 component 锚定调度表）与 rank nano-pass 等价测试通过，剩余统一 prepare/publish 实现与其它引擎调度化。
   - 依赖：A-05。
 
 ## A-07 Pass 管理器与 lowering
 
 - [~] **A-07** Pass 管理器与调度表，取代 `pipeline` 方言（D-02）：pass 分两级——IR module 级与布局级（类比 LLVM 的 MachineFunction pass，寄存器分配即此类）——共用同一个 PassManager；调度表是数据，且是深度不限的树——顶层流程与局部 pipeline（布局算法内部的 phase 序列、前端 lowering 序列、按 page / cluster / 连通分量重复执行的子流程）用同一种调度表表示；每个 pass 拿到其作用域内的完整 IR 并遍历全部 op；`LoweringRule` 带可执行体（pattern set + legality）；provenance trace 记录实际执行的整棵调度树；`ir-opt` 驱动 — 规模 L
   - 问题：P6。
-  - 验收：`pipeline.*` 不再作为待 verify 的 IR module 出现在任何路径；调度表可以从文本加载（如 `module(lower(…), layout(dot), lower(…), render(…))`，以及嵌套的 `component(layout(…), pack)`）且与内置默认等价；每条 lowering 规则可单测；任一 pass 对它不认识的 op 保持原样（有性质测试）；provenance trace 含嵌套层级；`ir-opt --pass-pipeline/--print-ir-after-all` 可用；进展：T-070 PassManager/AnalysisManager/ChangeLog/IRMapping、T-071 pipeline 方言退出默认路径（schedule+trace）、T-073 ir-opt 驱动（schedule 文本、--run-pass/--verify-each/--print-ir-after-all/--dump-timing、chunk 容器 I/O）已落地；T-072 可执行 lowering 已落地，T-074(a) dot 布局级子调度表（字节等价 gate）与 T-074(b) D2 lowering 局部调度表已完成；T-074(c) component 锚定调度机制已完成（生产接线待后续）、pipeline.* TableGen 定义彻底删除仍待做。
+  - 验收：`pipeline.*` 不再作为待 verify 的 IR module 出现在任何路径；调度表可以从文本加载（如 `module(lower(…), layout(dot), lower(…), render(…))`，以及嵌套的 `component(layout(…), pack)`）且与内置默认等价；每条 lowering 规则可单测；任一 pass 对它不认识的 op 保持原样（有性质测试）；provenance trace 含嵌套层级；`ir-opt --pass-pipeline/--print-ir-after-all` 可用；进展：T-070 PassManager/AnalysisManager/ChangeLog/IRMapping、T-071 pipeline 方言退出默认路径（schedule+trace）、T-073 ir-opt 驱动（schedule 文本、--run-pass/--verify-each/--print-ir-after-all/--dump-timing、chunk 容器 I/O）已落地；T-072 可执行 lowering 已落地，T-074(a) dot 布局级子调度表（字节等价 gate）与 T-074(b) D2 lowering 局部调度表已完成；T-074(c) component 锚定调度机制已完成并接入生产 dot/neato pack 路径（默认单图入口保留原子快路径）；pipeline.* TableGen 定义彻底删除仍待做。
   - 依赖：A-01、A-02。
 
 ## A-08 前端共享 lowering 层
@@ -134,7 +134,7 @@
 
 - [~] **A-09** 增量是唯一的模式（D-08）：只追加 + 阈值重生成（D-07），产出是 delta 与轨迹（D-04）：修订 = 追加的 chunk，已有 chunk 不改，未变 chunk 在修订之间直接共享；追加的 chunk 序列即变更日志，用于失效缓存（结果与重算逐位相同）；增量状态按会话界定；在此之上提供三档能力——layout delta（移动方案，引擎无关）、tween（轨迹，TALA 已有、提升为共享 pass）、连续性布局（存活元素不动、新元素贴放，TALA 已有，其它引擎按能力声明）；累计追加量达到阈值后整体重生成 — 规模 L
   - 问题：P5。
-  - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。进展：T-095 `LayoutDelta`、T-098 document-scoped `Session`（append-only 修订 + 一次性 API 历史无关）与 T-092 chunk-log 缓存失效已落地；T-090 的 `ModuleEditor` 身份索引把 10k ops 的 lookup/set_attr 降到 µs 级；T-096 的共享 `tween_layouts` 已落地并驱动 TALA 的缓动/重采样原语（tala_tween 11/11）；T-017 的 append-only 修订提供存储基础；T-093/T-094/T-095/T-097/T-098 已落地（layout chunk、Session、增量 SLO 门禁、TALA continuity 接线、delta/tween）；剩余 T-090 chunk-append 与 T-092 调度接线。
+  - 验收：任何修订都不改写已有 chunk（有测试）；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms（现 2.8 万 ops 上单次 `set_attr` 2.3 ms）；无变更时下游 0 重算；任何引擎都能在两次布局之间产出 `layout.delta`，tween 对任意引擎的两帧可用且 TALA 原有 tween 测试全绿；阈值触发整体重生成后，输出与从头计算逐位一致；阈值取值由 T-094 的基线确定。进展：T-095 `LayoutDelta`、T-098 document-scoped `Session`（append-only 修订 + 一次性 API 历史无关）与 T-092 chunk-log 缓存失效已落地；T-090 的 `ModuleEditor` 身份索引把 10k ops 的 lookup/set_attr 降到 µs 级；T-096 的共享 `tween_layouts`/`tween_layout_chunks`、插值原语与 TALA `tween_chunks` 已落地并驱动 TALA 缓动/重采样/几何原语（tala_tween 12/12）；T-017 的 append-only 修订提供存储基础；T-093/T-094/T-095/T-097/T-098 已落地（layout chunk、Session、增量 SLO 门禁、TALA continuity 接线、delta/tween）；剩余 T-090 chunk-append 与 T-092 调度接线。
   - 依赖：A-01、A-02、A-07。
 
 ## A-10 共享派生计算缓存

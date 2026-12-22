@@ -1,6 +1,7 @@
 //! `common_init_node` (utils.c:427-454) — the neato family's per-node init
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
 use crate::common::shape::{self, text};
+use crate::layout::support::attrs::late_double_edge as edge_late_double;
 use crate::layout::{DiagLevel, Diagnostics};
 pub struct CommonInit {
     pub label: text::TextLabel,
@@ -262,19 +263,6 @@ pub fn common_init_edge_labels(
         None
     };
     (label, xlabel)
-}
-fn edge_late_double(g: &Graph, ei: usize, name: &str, dflt: f64, min: f64) -> f64 {
-    if g.attr_def(&[], AttrCat::Edge, name).is_none() {
-        return dflt;
-    }
-    match g.edges[ei].attrs.get(name) {
-        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtod(raw) {
-            Some((v, _)) if v < min => min,
-            Some((v, _)) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
 }
 fn edge_late_nnstring(g: &Graph, ei: usize, name: &str, dflt: &str) -> String {
     match g.edges[ei].attrs.get(name) {

@@ -702,17 +702,225 @@ fn pack_layout(
     comps: &[crate::layout::support::ccomps::CcComponent],
 ) -> Result<DotState, LayoutFailure> {
     use crate::layout::support::ccomps::{self, ComponentView};
-    use crate::layout::support::pack::{self, PackInfo, PackMode};
     let ncc = comps.len();
     let mut views: Vec<ComponentView> = Vec::with_capacity(ncc);
     for (i, c) in comps.iter().enumerate() {
         let created: Vec<usize> = views.iter().map_collect(|v: &ComponentView| v.path[0]);
         views.push(ccomps::build_component(g, i, &c.members, &created));
     }
-    let mut comp_states = Vec::with_capacity(ncc);
-    for v in &views {
-        comp_states.push(dot_layout_at(g, ctx, &v.path)?);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        run_pack_component_schedule(g, ctx, &views)
     }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut comp_states = Vec::with_capacity(views.len());
+        for v in &views {
+            comp_states.push(dot_layout_at(g, ctx, &v.path)?);
+        }
+        pack_layout_finish(g, ctx, &views, &comp_states)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_pack_component_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    views: &[crate::layout::support::ccomps::ComponentView],
+) -> Result<DotState, LayoutFailure> {
+    let schedule = crate::layout::dot::schedule::dot_pack_component_schedule();
+    let mut manager: drawing_ir::pass::PassManager<DotPackScope<'_>> =
+        drawing_ir::pass::PassManager::new();
+    manager.register_layout(DotComponentLayoutPass);
+    manager.register_layout(DotPackLayoutPass);
+    let mut scope = DotPackScope {
+        graph: g,
+        ctx,
+        views,
+        comp_states: (0..views.len()).map(|_| None).collect(),
+        current: None,
+        result: None,
+        failure: None,
+    };
+    let result = manager.run(&mut scope, &schedule);
+    if let Some(failure) = scope.failure.take() {
+        return Err(failure);
+    }
+    result.map_err(|error| LayoutFailure::Aborted {
+        message: error.to_string().into(),
+        anchor: "layout/dot/pack-schedule",
+    })?;
+    scope.result.take().ok_or(LayoutFailure::Aborted {
+        message: std::borrow::Cow::Borrowed("dot pack schedule produced no state"),
+        anchor: "layout/dot/pack-schedule",
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct DotPackScope<'a> {
+    graph: &'a mut Graph,
+    ctx: &'a mut LayoutCtx,
+    views: &'a [crate::layout::support::ccomps::ComponentView],
+    comp_states: Vec<Option<DotState>>,
+    current: Option<usize>,
+    result: Option<DotState>,
+    failure: Option<LayoutFailure>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl drawing_ir::pass::ExecutionScope for DotPackScope<'_> {
+    fn content_hash(&self) -> u64 {
+        const OFFSET: u64 = 0xcbf29ce484222325;
+        const PRIME: u64 = 0x100000001b3;
+        let mut hash = OFFSET;
+        for byte in b"dot-pack" {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(PRIME);
+        }
+        for byte in (self.views.len() as u64).to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(PRIME);
+        }
+        for state in &self.comp_states {
+            let byte = u64::from(state.is_some());
+            hash ^= byte;
+            hash = hash.wrapping_mul(PRIME);
+        }
+        hash
+    }
+
+    fn anchor_children(&self, kind: drawing_ir::pass::AnchorKind) -> Vec<drawing_ir::pass::Anchor> {
+        match kind {
+            drawing_ir::pass::AnchorKind::Component => (0..self.views.len())
+                .map(|i| drawing_ir::pass::Anchor::component(i.to_string()))
+                .collect(),
+            drawing_ir::pass::AnchorKind::Module => vec![drawing_ir::pass::Anchor::Module],
+            _ => Vec::new(),
+        }
+    }
+
+    fn with_anchor(
+        &mut self,
+        anchor: &drawing_ir::pass::Anchor,
+        f: &mut dyn FnMut(&mut Self) -> Result<(), drawing_ir::pass::PassError>,
+    ) -> Result<bool, drawing_ir::pass::PassError> {
+        match anchor {
+            drawing_ir::pass::Anchor::Component(id) => {
+                let Ok(idx) = id.parse::<usize>() else {
+                    return Ok(false);
+                };
+                if idx >= self.views.len() {
+                    return Ok(false);
+                }
+                self.current = Some(idx);
+                f(self)?;
+                Ok(true)
+            }
+            drawing_ir::pass::Anchor::Module => {
+                f(self)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct DotComponentLayoutPass;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl drawing_ir::pass::LayoutPass<DotPackScope<'_>> for DotComponentLayoutPass {
+    fn name(&self) -> &str {
+        "dot.component.layout"
+    }
+
+    fn run(
+        &mut self,
+        scope: &mut DotPackScope<'_>,
+        _ctx: &mut drawing_ir::pass::PassContext<'_>,
+    ) -> Result<(), drawing_ir::pass::PassError> {
+        let idx = scope
+            .current
+            .ok_or_else(|| drawing_ir::pass::PassError::Failed {
+                pass: "dot.component.layout".to_string(),
+                message: "component anchor missing".to_string(),
+            })?;
+        let path = scope.views[idx].path.clone();
+        let result = {
+            let DotPackScope { graph, ctx, .. } = scope;
+            dot_layout_at(graph, ctx, &path)
+        };
+        match result {
+            Ok(state) => {
+                scope.comp_states[idx] = Some(state);
+                Ok(())
+            }
+            Err(failure) => {
+                let message = format!("{failure:?}");
+                scope.failure = Some(failure);
+                Err(drawing_ir::pass::PassError::Failed {
+                    pass: "dot.component.layout".to_string(),
+                    message,
+                })
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct DotPackLayoutPass;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl drawing_ir::pass::LayoutPass<DotPackScope<'_>> for DotPackLayoutPass {
+    fn name(&self) -> &str {
+        "dot.pack"
+    }
+
+    fn run(
+        &mut self,
+        scope: &mut DotPackScope<'_>,
+        _ctx: &mut drawing_ir::pass::PassContext<'_>,
+    ) -> Result<(), drawing_ir::pass::PassError> {
+        let result = {
+            let DotPackScope {
+                graph,
+                ctx,
+                views,
+                comp_states,
+                ..
+            } = scope;
+            let states: Vec<DotState> = comp_states
+                .iter_mut()
+                .map(|slot| slot.take().expect("component layout pass ran"))
+                .collect();
+            pack_layout_finish(graph, ctx, views, &states)
+        };
+        match result {
+            Ok(st) => {
+                scope.result = Some(st);
+                Ok(())
+            }
+            Err(failure) => {
+                let message = format!("{failure:?}");
+                scope.failure = Some(failure);
+                Err(drawing_ir::pass::PassError::Failed {
+                    pass: "dot.pack".to_string(),
+                    message,
+                })
+            }
+        }
+    }
+}
+
+fn pack_layout_finish(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    views: &[crate::layout::support::ccomps::ComponentView],
+    comp_states: &[DotState],
+) -> Result<DotState, LayoutFailure> {
+    use crate::layout::support::ccomps;
+    use crate::layout::support::pack::{self, PackInfo, PackMode};
+    let ncc = views.len();
     let mut st = DotState::new();
     dot_init_subg(g, &mut st, ctx);
     let tree_end = st
@@ -727,7 +935,7 @@ fn pack_layout(
     st.n_real_edges = n_edges;
     st.edge = vec![state::EdgeInfo::default(); n_edges];
     let mut comp_gis = Vec::with_capacity(ncc);
-    for (v, cs) in views.iter().zip(&comp_states) {
+    for (v, cs) in views.iter().zip(comp_states.iter()) {
         let gi = st
             .graphs
             .iter()
@@ -744,7 +952,7 @@ fn pack_layout(
         st.edge_labels_done |= cs.edge_labels_done;
         merge_component_graphs(&mut st, cs, &v.path);
     }
-    for cs in &comp_states {
+    for cs in comp_states.iter() {
         let bb = st.graph(DOT_ROOT).bb;
         let e = cs.main_root_bb;
         st.graph_mut(DOT_ROOT).bb = (
@@ -796,6 +1004,7 @@ fn pack_layout(
     st.touch_model_all();
     Ok(st)
 }
+
 fn merge_component_graphs(st: &mut DotState, cs: &DotState, root_path: &[usize]) {
     let find = |st: &DotState, path: &[usize]| -> Option<GraphIx> {
         st.graphs.iter().position(|x| x.path == path)

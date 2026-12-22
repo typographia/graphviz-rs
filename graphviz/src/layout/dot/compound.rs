@@ -189,19 +189,7 @@ fn spline_intersectf(pts: &mut [Pt; 4], bb: Boxf) -> bool {
     }
     tmin < 2.0
 }
-pub(crate) fn late_double_edge(g: &Graph, e: EdgeIx, name: &str, dflt: f64, min: f64) -> f64 {
-    let Some(p) = g.edge_attr(&[], e, name) else {
-        return dflt;
-    };
-    if p.is_empty() {
-        return dflt;
-    }
-    match crate::common::strconv::c_strtod(p) {
-        Some((v, _)) if v < min => min,
-        Some((v, _)) => v,
-        None => dflt,
-    }
-}
+pub(crate) use crate::layout::support::attrs::late_double_edge;
 type NBez = BezierEnds;
 fn arrow_measures(g: &Graph, e: EdgeIx) -> (f64, f64) {
     (

@@ -385,18 +385,7 @@ pub fn late_int_graph_at(g: &Graph, path: &[usize], name: &str, dflt: i64, min: 
     }
 }
 fn late_double_graph_at(g: &Graph, path: &[usize], name: &str, dflt: f64, min: f64) -> f64 {
-    if g.attr_def(path, AttrCat::Graph, name).is_none() {
-        return dflt;
-    }
-    let raw = match g.attr(path, AttrCat::Graph, name) {
-        Some(raw) if !raw.is_empty() => raw,
-        _ => return dflt,
-    };
-    match crate::common::strconv::c_strtod(raw) {
-        Some((v, _)) if v < min => min,
-        Some((v, _)) => v,
-        None => dflt,
-    }
+    crate::layout::support::attrs::late_double_graph_at(g, path, name, dflt, min)
 }
 fn getdoubles2ptf_at(g: &Graph, path: &[usize], name: &str) -> (Pt, bool) {
     let Some(p) = g.attr(path, AttrCat::Graph, name) else {

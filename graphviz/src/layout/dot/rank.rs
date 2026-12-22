@@ -1161,3 +1161,320 @@ fn dot2_rank(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState) -> Result<()
     Ok(())
 }
 use crate::common::iter::IteratorExt as _;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod nano {
+    use super::*;
+    use drawing_ir::pass::{
+        Anchor, AnchorKind, Entry, ExecutionScope, LayoutPass, Pass, PassContext, PassError,
+        PassManager, Schedule,
+    };
+
+    // ---------------------------------------------------------------------------
+    // T-060/T-065: rank nano-pass schedule
+    // ---------------------------------------------------------------------------
+
+    pub(crate) fn rank_nano_schedule() -> Schedule {
+        Schedule {
+            entries: vec![
+                Entry::Pass(Pass::new("dot.rank.edgelabel")),
+                Entry::Pass(Pass::new("dot.rank.collapse")),
+                Entry::Pass(Pass::new("dot.rank.class1")),
+                Entry::Pass(Pass::new("dot.rank.minmax")),
+                Entry::Pass(Pass::new("dot.rank.decompose")),
+                Entry::Pass(Pass::new("dot.rank.acyclic")),
+                Entry::Pass(Pass::new("dot.rank.minmax2")),
+                Entry::Pass(Pass::new("dot.rank.decompose2")),
+                Entry::Pass(Pass::new("dot.rank.rank1")),
+                Entry::Pass(Pass::new("dot.rank.expand")),
+                Entry::Pass(Pass::new("dot.rank.cleanup")),
+            ],
+        }
+    }
+
+    struct RankNanoScope<'a> {
+        ctx: &'a mut LayoutCtx,
+        graph: &'a mut Graph,
+        state: &'a mut DotState,
+        gi: GraphIx,
+        slen: (i32, i32),
+        decompose_again: bool,
+        failure: Option<LayoutFailure>,
+    }
+
+    impl ExecutionScope for RankNanoScope<'_> {
+        fn content_hash(&self) -> u64 {
+            crate::layout::dot::schedule::layout_state_hash(self.state)
+        }
+
+        fn anchor_children(&self, kind: AnchorKind) -> Vec<Anchor> {
+            match kind {
+                AnchorKind::Module => vec![Anchor::Module],
+                _ => Vec::new(),
+            }
+        }
+
+        fn with_anchor(
+            &mut self,
+            anchor: &Anchor,
+            f: &mut dyn FnMut(&mut Self) -> Result<(), PassError>,
+        ) -> Result<bool, PassError> {
+            match anchor {
+                Anchor::Module => {
+                    f(self)?;
+                    Ok(true)
+                }
+                _ => Ok(false),
+            }
+        }
+    }
+
+    fn rank_failure(
+        scope: &mut RankNanoScope<'_>,
+        pass: &str,
+        failure: LayoutFailure,
+    ) -> Result<(), PassError> {
+        let message = format!("{failure:?}");
+        scope.failure = Some(failure);
+        Err(PassError::Failed {
+            pass: pass.to_string(),
+            message,
+        })
+    }
+
+    macro_rules! rank_nano_pass {
+        ($struct_name:ident, $pass_name:literal, $run:expr) => {
+            struct $struct_name;
+            impl LayoutPass<RankNanoScope<'_>> for $struct_name {
+                fn name(&self) -> &str {
+                    $pass_name
+                }
+
+                fn run(
+                    &mut self,
+                    scope: &mut RankNanoScope<'_>,
+                    _ctx: &mut PassContext<'_>,
+                ) -> Result<(), PassError> {
+                    let f: fn(&mut RankNanoScope<'_>) -> Result<(), PassError> = $run;
+                    f(scope)
+                }
+            }
+        };
+    }
+
+    rank_nano_pass!(EdgeLabelNano, "dot.rank.edgelabel", |scope| {
+        edgelabel_ranks(scope.graph, scope.state, scope.gi);
+        Ok(())
+    });
+    rank_nano_pass!(CollapseNano, "dot.rank.collapse", |scope| {
+        let gi = scope.gi;
+        if let Err(failure) = collapse_sets(scope.ctx, scope.graph, scope.state, gi, gi) {
+            return rank_failure(scope, "dot.rank.collapse", failure);
+        }
+        Ok(())
+    });
+    rank_nano_pass!(Class1Nano, "dot.rank.class1", |scope| {
+        class1::class1(scope.ctx, scope.graph, scope.state, scope.gi);
+        Ok(())
+    });
+    rank_nano_pass!(MinmaxNano, "dot.rank.minmax", |scope| {
+        scope.slen = minmax_edges(scope.ctx, scope.graph, scope.state, scope.gi);
+        Ok(())
+    });
+    rank_nano_pass!(DecomposeNano, "dot.rank.decompose", |scope| {
+        decomp::decompose(scope.ctx, scope.graph, scope.state, scope.gi, 0);
+        Ok(())
+    });
+    rank_nano_pass!(AcyclicNano, "dot.rank.acyclic", |scope| {
+        let options = drawing_ir::pass::PassOptions::new();
+        let mut problem = crate::layout::dot::phase::DotPhaseProblem {
+            graph: scope.graph,
+            ctx: scope.ctx,
+        };
+        let opts = crate::layout::dot::phase::DotPhaseOptions {
+            maxphase: -1,
+            path: &[],
+            options: &options,
+        };
+        if let Err(failure) =
+            crate::layout::dot::phase::phase_acyclic(&mut problem, scope.state, &opts)
+        {
+            return rank_failure(scope, "dot.rank.acyclic", failure);
+        }
+        Ok(())
+    });
+    rank_nano_pass!(Minmax2Nano, "dot.rank.minmax2", |scope| {
+        scope.decompose_again = minmax_edges2(scope.graph, scope.state, scope.gi, scope.slen);
+        Ok(())
+    });
+    rank_nano_pass!(Decompose2Nano, "dot.rank.decompose2", |scope| {
+        if scope.decompose_again {
+            decomp::decompose(scope.ctx, scope.graph, scope.state, scope.gi, 0);
+        }
+        Ok(())
+    });
+    rank_nano_pass!(Rank1Nano, "dot.rank.rank1", |scope| {
+        let gi = scope.gi;
+        if let Err(failure) = rank1(scope.ctx, scope.graph, scope.state, gi) {
+            return rank_failure(scope, "dot.rank.rank1", failure);
+        }
+        Ok(())
+    });
+    rank_nano_pass!(ExpandNano, "dot.rank.expand", |scope| {
+        let gi = scope.gi;
+        if let Err(failure) = expand_ranksets(scope.ctx, scope.graph, scope.state, gi) {
+            return rank_failure(scope, "dot.rank.expand", failure);
+        }
+        Ok(())
+    });
+    rank_nano_pass!(CleanupNano, "dot.rank.cleanup", |scope| {
+        cleanup1(scope.graph, scope.state, scope.gi);
+        Ok(())
+    });
+
+    /// Execute `dot1_rank` through the nano-pass schedule.  The atomic
+    /// `dot1_rank` path stays intact; this is the scheduled equivalent used by
+    /// `phase_rank` and proven byte-identical by the dot schedule gate.
+    pub(crate) fn dot1_rank_via_schedule(
+        ctx: &mut LayoutCtx,
+        g: &mut Graph,
+        st: &mut DotState,
+        gi: GraphIx,
+    ) -> Result<(), LayoutFailure> {
+        let mut manager: PassManager<RankNanoScope<'_>> = PassManager::new();
+        manager.register_layout(EdgeLabelNano);
+        manager.register_layout(CollapseNano);
+        manager.register_layout(Class1Nano);
+        manager.register_layout(MinmaxNano);
+        manager.register_layout(DecomposeNano);
+        manager.register_layout(AcyclicNano);
+        manager.register_layout(Minmax2Nano);
+        manager.register_layout(Decompose2Nano);
+        manager.register_layout(Rank1Nano);
+        manager.register_layout(ExpandNano);
+        manager.register_layout(CleanupNano);
+        let mut scope = RankNanoScope {
+            ctx,
+            graph: g,
+            state: st,
+            gi,
+            slen: (0, 0),
+            decompose_again: false,
+            failure: None,
+        };
+        let result = manager.run(&mut scope, &rank_nano_schedule());
+        if let Some(failure) = scope.failure.take() {
+            return Err(failure);
+        }
+        result.map_err(|error| LayoutFailure::Aborted {
+            message: error.to_string().into(),
+            anchor: "layout/dot/rank",
+        })
+    }
+
+    pub(crate) fn dot_rank_via_schedule(
+        ctx: &mut LayoutCtx,
+        g: &mut Graph,
+        st: &mut DotState,
+    ) -> Result<(), LayoutFailure> {
+        if mapbool(g.attr(&[], AttrCat::Graph, "newrank").unwrap_or("")) {
+            st.graph_mut(DOT_ROOT).flags |= NEW_RANK;
+            dot2_rank(ctx, g, st)?;
+            Ok(())
+        } else {
+            dot1_rank_via_schedule(ctx, g, st, DOT_ROOT)
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use nano::dot_rank_via_schedule;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use nano::rank_nano_schedule;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cgraph::parser::parse_dot;
+    use crate::layout::dot::phase::{DotPhaseOptions, DotPhaseProblem, phase_prepare};
+    use crate::layout::dot::schedule::layout_state_hash;
+    use drawing_ir::pass::{Entry, PassOptions};
+
+    fn prepare(source: &str) -> (Graph, DotState, LayoutCtx) {
+        let mut g = parse_dot(source).expect("parse dot");
+        g.layout.charset = crate::common::shape::html::find_charset(&g);
+        let mut ctx = LayoutCtx::default();
+        let mut st = DotState::new();
+        let opts = PassOptions::new();
+        let mut problem = DotPhaseProblem {
+            graph: &mut g,
+            ctx: &mut ctx,
+        };
+        let phase_opts = DotPhaseOptions {
+            maxphase: -1,
+            path: &[],
+            options: &opts,
+        };
+        phase_prepare(&mut problem, &mut st, &phase_opts).expect("dot prepare");
+        (g, st, ctx)
+    }
+
+    #[test]
+    fn rank_nano_schedule_lists_acyclic_and_rank_passes() {
+        let names: Vec<String> = rank_nano_schedule()
+            .entries
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Pass(pass) => pass.name,
+                Entry::Nested { .. } => "<nested>".to_string(),
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "dot.rank.edgelabel",
+                "dot.rank.collapse",
+                "dot.rank.class1",
+                "dot.rank.minmax",
+                "dot.rank.decompose",
+                "dot.rank.acyclic",
+                "dot.rank.minmax2",
+                "dot.rank.decompose2",
+                "dot.rank.rank1",
+                "dot.rank.expand",
+                "dot.rank.cleanup",
+            ]
+        );
+    }
+
+    #[test]
+    fn rank_nano_schedule_matches_dot1_rank() {
+        for (name, source) in [
+            ("chain", "digraph G { a -> b -> c; }"),
+            ("diamond", "digraph G { a -> b; a -> c; b -> d; c -> d; }"),
+            (
+                "clusters",
+                "digraph G { subgraph cluster_a { label=\"A\"; a1 -> a2; } b -> a1; }",
+            ),
+            (
+                "same_rank",
+                "digraph G { rankdir=LR; { rank=same; b; c; } a -> b; a -> c; b -> d; c -> d; }",
+            ),
+            ("cycle", "digraph G { a -> b; b -> c; c -> a; }"),
+        ] {
+            let (mut g_atomic, mut st_atomic, mut ctx_atomic) = prepare(source);
+            dot_rank(&mut ctx_atomic, &mut g_atomic, &mut st_atomic)
+                .unwrap_or_else(|e| panic!("{name}: atomic rank failed: {e:?}"));
+
+            let (mut g_sched, mut st_sched, mut ctx_sched) = prepare(source);
+            dot_rank_via_schedule(&mut ctx_sched, &mut g_sched, &mut st_sched)
+                .unwrap_or_else(|e| panic!("{name}: scheduled rank failed: {e:?}"));
+
+            assert_eq!(
+                layout_state_hash(&st_atomic),
+                layout_state_hash(&st_sched),
+                "{name}: rank state differs between atomic and nano-pass paths"
+            );
+        }
+    }
+}

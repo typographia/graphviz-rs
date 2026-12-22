@@ -18,11 +18,37 @@ phase.
 | cluster label bootstrap | `dagre/mod.rs`, `elk_layered.rs`, `grid.rs` | same three-step bootstrap, different defaults | merge after oracles prove equal output |
 | TALA | `tala.rs` phases | engine-private continuity/tween behavior | keep; consume shared tween/delta passes (T-095/T-096) |
 
-Current status: T-074(a) already runs the dot driver as a layout-level schedule
-(prepare → rank(includes acyclic) → order → position → route → postproc →
-publish) with a byte-equivalence gate. That schedule is the integration point:
-a phase can be replaced by a shared implementation only after its own
-equivalence gate passes.
+Current status: `layout(dot)` is declared in algorithms.td as a layout-level schedule (`prepare
+→ rank → order → position → route → postproc → publish`) with a
+byte-equivalence gate; the default single-graph entry keeps the atomic fast
+path for the CPU budget, while pack paths use component-anchored schedules.  `layout(neato)` / `layout(sfdp)` have
+four-phase schedules (`prepare → layout → postproc → publish`) with their own
+equivalence tests, and `dot`/`neato` per-component packing runs through
+component-anchored schedules.  `dot/phase.rs` gives all dot phases the unified
+`(problem, state, phase_opts)` signature; rank is split into eleven nano-passes
+including a standalone `acyclic` pass, with an atomic-vs-nano state-hash gate.
 
-Next concrete sharing candidates, in order: T-062 router merge, pack glue
-merge, then the Brandes–Köpf position core.
+Shared implementation slices landed:
+- T-062: shared `layout/support/router.rs` now owns obstacle construction
+  (normalized `ObstacleShape` for epsf/record/poly/ellipse), barrier building,
+  path planning through obstacles, circumscribed-corner geometry and port-label
+  anchor/position math used by neato/osage/twopi; `osage/route.rs` no longer
+  copies `support/cycles.rs` (uses the shared `bend` / `cycle_centroid_from`).
+  The three engine-specific route drivers remain separate because their state
+  adapters (ports/obstacle attributes/edge records) differ; shared geometry is
+  parameterised, not branched by engine.
+- T-063: one shared `support::attrs` late-value helper (`late_double_edge`,
+  `late_double_graph*`) replaces the local copies across dot/neato/fdp/twopi/
+  osage/patchwork/circo; one `bootstrap_cluster_label` helper replaces the
+  dagre/elk_layered/grid copies; postprocess root-bb/label/translation/xlabel
+  arithmetic lives once in `common::postproc`; circo pack config uses
+  `support::pack::get_pack_info_graph`.  Engine-specific drivers (postproc
+  attribute iteration, ELK mrtree packing, osage/twopi route loops) remain
+  thin adapters over those shared primitives.
+- T-065: shared `drawing_ir::tween` primitives are used by TALA tweening and
+  layout chunks have a shared tween pass; `tala::tween_chunks` drives the
+  shared chunk tween.
+
+Next concrete sharing candidates: the full mode-parameterised router
+driver, pack glue adapters, then the Brandes–Köpf position core. Every shared
+phase still needs each using engine's gate to stay green before merge.

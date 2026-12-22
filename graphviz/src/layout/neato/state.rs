@@ -33,19 +33,7 @@ pub fn get_inputscale(g: &Graph) -> f64 {
         d
     }
 }
-pub fn late_double_graph(g: &Graph, name: &str, dflt: f64, min: f64) -> f64 {
-    if g.attr_def(&[], AttrCat::Graph, name).is_none() {
-        return dflt;
-    }
-    match g.attr(&[], AttrCat::Graph, name) {
-        Some(raw) if !raw.is_empty() => match c_strtod(raw) {
-            Some((v, _)) if v < min => min,
-            Some((v, _)) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
-}
+pub(crate) use crate::layout::support::attrs::{late_double_edge, late_double_graph};
 pub const DFLT_ITERATIONS: i32 = 200;
 pub const DFLT_TOLERANCE: f64 = 1e-4;
 pub const P_SET: u8 = 1;
@@ -293,19 +281,6 @@ pub(crate) fn add_z(g: &mut Graph, ndim: usize, z_points: &[f64]) {
 }
 pub fn edge_factor(g: &Graph, e: usize) -> f64 {
     late_double_edge(g, e, "weight", 1.0, 1.0)
-}
-fn late_double_edge(g: &Graph, e: usize, name: &str, dflt: f64, min: f64) -> f64 {
-    if g.attr_def(&[], AttrCat::Edge, name).is_none() {
-        return dflt;
-    }
-    match g.edges[e].attrs.get(name) {
-        Some(raw) if !raw.is_empty() => match c_strtod(raw) {
-            Some((v, _)) if v < min => min,
-            Some((v, _)) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
 }
 pub fn len_attr(g: &Graph, e: usize, lenx_present: bool) -> (f64, i32) {
     if !lenx_present {

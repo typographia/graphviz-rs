@@ -82,54 +82,12 @@ pub fn gv_postprocess(diag: &mut DiagSink, st: &mut PostState, allow_translation
         dimen.0 += 4.0 * crate::common::shape::GAP;
         dimen.1 += 2.0 * crate::common::shape::GAP;
         let pos_flag = st.graphs[0].label_pos;
-        let bb = &mut st.graphs[0].bb;
-        if flip {
-            if pos_flag & 1 != 0 {
-                bb.1.0 += dimen.1;
-            } else {
-                bb.0.0 -= dimen.1;
-            }
-            if dimen.0 > bb.1.1 - bb.0.1 {
-                let diff = (dimen.0 - (bb.1.1 - bb.0.1)) / 2.0;
-                bb.0.1 -= diff;
-                bb.1.1 += diff;
-            }
-        } else if pos_flag & 1 != 0 {
-            if rankdir == 0 {
-                bb.1.1 += dimen.1;
-            } else {
-                bb.0.1 -= dimen.1;
-            }
-            if dimen.0 > bb.1.0 - bb.0.0 {
-                let diff = (dimen.0 - (bb.1.0 - bb.0.0)) / 2.0;
-                bb.0.0 -= diff;
-                bb.1.0 += diff;
-            }
-        } else if rankdir == 0 {
-            bb.0.1 -= dimen.1;
-            if dimen.0 > bb.1.0 - bb.0.0 {
-                let diff = (dimen.0 - (bb.1.0 - bb.0.0)) / 2.0;
-                bb.0.0 -= diff;
-                bb.1.0 += diff;
-            }
-        } else {
-            bb.1.1 += dimen.1;
-            if dimen.0 > bb.1.0 - bb.0.0 {
-                let diff = (dimen.0 - (bb.1.0 - bb.0.0)) / 2.0;
-                bb.0.0 -= diff;
-                bb.1.0 += diff;
-            }
-        }
+        st.graphs[0].bb =
+            postproc::grow_root_bb_for_label(st.graphs[0].bb, dimen, pos_flag, flip, st.rankdir);
     }
     if allow_translation {
         let bb = st.graphs[0].bb;
-        let offset: Pt = match rankdir {
-            0 => bb.0,
-            1 => (-bb.1.1, bb.0.0),
-            2 => (bb.0.0, -bb.1.1),
-            3 => (bb.0.1, bb.0.0),
-            _ => unreachable!("rankdir is two bits"),
-        };
+        let offset = postproc::root_label_offset(bb, st.rankdir);
         translate_drawing(diag, st, rankdir, offset);
     }
     if label_unset {
@@ -186,18 +144,7 @@ pub fn place_root_label(st: &mut PostState, d: Pt) {
 }
 pub fn translate_bb(st: &mut PostState, gi: usize, rankdir: i32, offset: Pt) {
     let bb = st.graphs[gi].bb;
-    let new_bb = if rankdir == 1 || rankdir == 2 {
-        (
-            postproc::map_point((bb.0.0, bb.1.1), rankdir, offset),
-            postproc::map_point((bb.1.0, bb.0.1), rankdir, offset),
-        )
-    } else {
-        (
-            postproc::map_point(bb.0, rankdir, offset),
-            postproc::map_point(bb.1, rankdir, offset),
-        )
-    };
-    st.graphs[gi].bb = new_bb;
+    st.graphs[gi].bb = postproc::translate_bbox(bb, rankdir, offset);
     if let Some(l) = st.graphs[gi].label.as_mut() {
         l.pos = postproc::map_point(l.pos, rankdir, offset);
     }
@@ -503,21 +450,10 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
         placer_bb = add_cluster_obj(st, 0, placer_bb, &mut objs);
     }
     let force = st.force;
-    let items: Vec<(Pt, Pt, Pt)> = objs.iter().map_collect(|o| {
-        let lsz = match o.lbl {
-            Some(l) => lbls[l].sz,
-            None => (0.0, 0.0),
-        };
-        (o.pos, o.sz, lsz)
-    });
-    let candidate_order = match crate::common::xlabel::hilbert_candidate_order(&items, placer_bb) {
-        Ok(o) => o,
-        Err(e) => {
-            diag.push((DiagLevel::Err, e.to_string()));
-            return;
-        }
-    };
-    crate::common::xlabel::place_labels(&mut objs, &mut lbls, &candidate_order, force);
+    if let Err(e) = postproc::place_xlabels(&mut objs, &mut lbls, placer_bb, force) {
+        diag.push((DiagLevel::Err, e));
+        return;
+    }
     let mut cnt = 0usize;
     for (slot, (kind, idx)) in slot_owner.iter().enumerate() {
         let xl = &lbls[slot];

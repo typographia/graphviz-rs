@@ -2,10 +2,11 @@
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::postproc;
 use crate::common::shape::POINTS_PER_INCH;
-use crate::common::xlabel::{self, Obj, XLabel};
+use crate::common::xlabel::{Obj, XLabel};
 use crate::layout::dot::state::{
     self, DOT_ROOT, DotState, EDGETYPE_NONE, EdgeIx, GraphIx, IGNORED,
 };
+use crate::layout::support::attrs::late_double_edge;
 use crate::layout::{DiagLevel, LayoutCtx};
 type Pt = (f64, f64);
 const BOTTOM_IX: usize = 0;
@@ -41,54 +42,13 @@ pub fn gv_postprocess(
         dimen.0 += 4.0 * crate::common::shape::GAP;
         dimen.1 += 2.0 * crate::common::shape::GAP;
         let pos_flag = st.graph(DOT_ROOT).label_pos;
-        let bb = &mut st.graph_mut(DOT_ROOT).bb;
-        if flip {
-            if pos_flag & 1 != 0 {
-                bb.1.0 += dimen.1;
-            } else {
-                bb.0.0 -= dimen.1;
-            }
-            if dimen.0 > bb.1.1 - bb.0.1 {
-                let diff = (dimen.0 - (bb.1.1 - bb.0.1)) / 2.0;
-                bb.0.1 -= diff;
-                bb.1.1 += diff;
-            }
-        } else if pos_flag & 1 != 0 {
-            if rankdir == 0 {
-                bb.1.1 += dimen.1;
-            } else {
-                bb.0.1 -= dimen.1;
-            }
-            if dimen.0 > bb.1.0 - bb.0.0 {
-                let diff = (dimen.0 - (bb.1.0 - bb.0.0)) / 2.0;
-                bb.0.0 -= diff;
-                bb.1.0 += diff;
-            }
-        } else if rankdir == 0 {
-            bb.0.1 -= dimen.1;
-            if dimen.0 > bb.1.0 - bb.0.0 {
-                let diff = (dimen.0 - (bb.1.0 - bb.0.0)) / 2.0;
-                bb.0.0 -= diff;
-                bb.1.0 += diff;
-            }
-        } else {
-            bb.1.1 += dimen.1;
-            if dimen.0 > bb.1.0 - bb.0.0 {
-                let diff = (dimen.0 - (bb.1.0 - bb.0.0)) / 2.0;
-                bb.0.0 -= diff;
-                bb.1.0 += diff;
-            }
-        }
+        let bb =
+            postproc::grow_root_bb_for_label(st.graph(DOT_ROOT).bb, dimen, pos_flag, flip, rankdir);
+        st.graph_mut(DOT_ROOT).bb = bb;
     }
     if allow_translation {
         let bb = st.graph(DOT_ROOT).bb;
-        let offset: Pt = match rankdir {
-            0 => bb.0,
-            1 => (-bb.1.1, bb.0.0),
-            2 => (bb.0.0, -bb.1.1),
-            3 => (bb.0.1, bb.0.0),
-            _ => unreachable!("rankdir is two bits"),
-        };
+        let offset = postproc::root_label_offset(bb, rankdir);
         translate_drawing(ctx, g, st, rankdir as i32, offset);
     }
     if label_unset {
@@ -200,17 +160,7 @@ fn map_edge(
 }
 fn translate_bb(st: &mut DotState, gi: GraphIx, rankdir: i32, offset: Pt) {
     let bb = st.graph(gi).bb;
-    let new_bb = if rankdir == 1 || rankdir == 2 {
-        (
-            map_point((bb.0.0, bb.1.1), rankdir, offset),
-            map_point((bb.1.0, bb.0.1), rankdir, offset),
-        )
-    } else {
-        (
-            map_point(bb.0, rankdir, offset),
-            map_point(bb.1, rankdir, offset),
-        )
-    };
+    let new_bb = postproc::translate_bbox(bb, rankdir, offset);
     st.graph_mut(gi).bb = new_bb;
     if let Some(l) = st.graph_mut(gi).label.as_mut() {
         l.pos = map_point(l.pos, rankdir, offset);
@@ -471,20 +421,12 @@ fn add_x_labels(
             crate::layout::dot::dotinit::mapbool(&value)
         }
     };
-    let items: Vec<(Pt, Pt, Pt)> = objs.iter().map_collect(|o| {
-        let lsz = match o.lbl {
-            Some(l) => lbls[l].sz,
-            None => (0.0, 0.0),
-        };
-        (o.pos, o.sz, lsz)
-    });
-    let candidate_order = xlabel::hilbert_candidate_order(&items, placer_bb).map_err(|e| {
+    postproc::place_xlabels(&mut objs, &mut lbls, placer_bb, force).map_err(|e| {
         crate::layout::LayoutFailure::Aborted {
-            message: std::borrow::Cow::Owned(e.to_string()),
+            message: std::borrow::Cow::Owned(e),
             anchor: "postproc.c:573 placeLabels",
         }
     })?;
-    xlabel::place_labels(&mut objs, &mut lbls, &candidate_order, force);
     let mut slot_at = 0usize;
     let mut cnt = 0usize;
     for (kind, idx) in &slot_owner {
@@ -655,17 +597,3 @@ pub fn place_portlabel(
     let _ = ctx;
     true
 }
-fn late_double_edge(g: &Graph, e: usize, name: &str, dflt: f64, min: f64) -> f64 {
-    if g.attr_def(&[], AttrCat::Edge, name).is_none() {
-        return dflt;
-    }
-    match g.edges[e].attrs.get(name) {
-        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtod(raw) {
-            Some((v, _)) if v < min => min,
-            Some((v, _)) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
-}
-use crate::common::iter::IteratorExt as _;
