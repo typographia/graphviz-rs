@@ -521,11 +521,15 @@ fn activation_events(
 
 fn sequence_participant(node: &Operation) -> Option<SequenceParticipant> {
     let body = dict_at(&node.attrs, "body");
+    let mermaid = dict_at(&node.attrs, "mermaid");
     let seq = node.attrs.get("sequence").and_then(as_dict);
     let seq_kind = seq.and_then(|map| str_at(map, "kind"));
     let body_kind = body.and_then(|map| str_at(map, "kind"));
     let is_participant = seq_kind == Some("participant")
         || seq.is_some_and(|map| map.contains_key("participant_kind"))
+        || mermaid
+            .and_then(|map| str_at(map, "participant_kind"))
+            .is_some()
         || body
             .and_then(|map| str_at(map, "mermaid_participant_kind"))
             .is_some()
@@ -536,6 +540,7 @@ fn sequence_participant(node: &Operation) -> Option<SequenceParticipant> {
     let raw_kind = seq
         .and_then(|map| str_at(map, "participant_kind"))
         .or_else(|| body.and_then(|map| str_at(map, "participant_kind")))
+        .or_else(|| mermaid.and_then(|map| str_at(map, "participant_kind")))
         .or_else(|| body.and_then(|map| str_at(map, "mermaid_participant_kind")))
         .or_else(|| {
             node.attrs.get("element_kind").and_then(|attr| match attr {
@@ -592,6 +597,7 @@ fn sequence_message(
 ) -> Option<SequenceMessage> {
     let seq = edge.attrs.get("sequence").and_then(as_dict)?;
     let body = dict_at(&edge.attrs, "body");
+    let mermaid = dict_at(&edge.attrs, "mermaid");
     let arrow = str_at(seq, "arrow").map(str::to_string);
     let raw_kind = str_at(seq, "kind").map(str::to_string);
     let reply = bool_at(seq, "reply").unwrap_or(false);
@@ -600,6 +606,7 @@ fn sequence_message(
         .and_then(|b| str_at(b, "fragment_id").map(str::to_string))
         .or_else(|| {
             body.and_then(|b| str_at(b, "mermaid_scope"))
+                .or_else(|| mermaid.and_then(|b| str_at(b, "scope")))
                 .filter(|scope| fragment_ids.contains(*scope))
                 .map(str::to_string)
         });

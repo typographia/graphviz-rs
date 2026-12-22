@@ -40,6 +40,7 @@ def DiagramClusterOp : Op<DiagramDialect, "cluster", [Geometry], [IdentifiedOp, 
                             OptionalAttr<D2ClusterAttr>:$d2_cluster,
                             OptionalAttr<TextusmAttr>:$textusm,
                             OptionalAttr<PlantumlAttr>:$plantuml,
+                            OptionalAttr<MermaidAttr>:$mermaid,
                             OptionalAttr<ScreenAttr>:$screen),
                        arg_layer.args,
                        (ins OptionalAttr<LayoutOptionsAttr>:$layout_options,
@@ -65,6 +66,7 @@ def DiagramNodeOp : Op<DiagramDialect, "node", [Geometry], [IdentifiedOp, Elemen
                             OptionalAttr<D2NodeAttr>:$d2_node,
                             OptionalAttr<TextusmAttr>:$textusm,
                             OptionalAttr<PlantumlAttr>:$plantuml,
+                            OptionalAttr<MermaidAttr>:$mermaid,
                             OptionalAttr<StrAttr>:$icon,
                             OptionalAttr<SequenceAttr>:$sequence,
                             OptionalAttr<ActivityAttr>:$activity,
@@ -112,6 +114,7 @@ def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry], [IdentifiedOp, Elemen
                             OptionalAttr<D2EdgeAttr>:$d2_edge,
                             OptionalAttr<TextusmAttr>:$textusm,
                             OptionalAttr<PlantumlAttr>:$plantuml,
+                            OptionalAttr<MermaidAttr>:$mermaid,
                             OptionalAttr<SequenceAttr>:$sequence,
                             OptionalAttr<StateAttr>:$state,
                             OptionalAttr<ActivityAttr>:$activity,
@@ -133,7 +136,8 @@ def DiagramExtensionOp : Op<DiagramDialect, "extension", [Geometry]> {
   let arguments = !con(
       (ins ExtensionKindAttr:$kind,
            OptionalAttr<PayloadAttr>:$payload,
-           OptionalAttr<D2ExtensionAttr>:$d2_extension),
+           OptionalAttr<D2ExtensionAttr>:$d2_extension,
+           OptionalAttr<MermaidAttr>:$mermaid),
       arg_provenance.args);
   let results = (outs DiagramExtensionType:$result);
 }

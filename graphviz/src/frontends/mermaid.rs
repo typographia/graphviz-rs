@@ -123,7 +123,8 @@ impl TextFrontend for MermaidFrontend {
             | MermaidKind::Wardley
             | MermaidKind::Info => extra_kinds::parse_extra(&mut diagram, body)?,
         }
-        let module = encode_diagram(&diagram, &raw_body)?;
+        let mut module = encode_diagram(&diagram, &raw_body)?;
+        migrate_mermaid_payloads(&mut module.ops);
         verify_module(&module).map_err(|errors| {
             let details = errors
                 .iter()
@@ -147,6 +148,36 @@ pub fn register_mermaid_frontend(registry: &mut FrontendRegistry) -> Result<(), 
 /// Parse Mermaid source and return a verified Drawing IR module.
 pub fn parse_mermaid_to_module(source: &str) -> Result<Module, FrontendError> {
     MermaidFrontend.parse(source, &FrontendOptions::default())
+}
+
+fn migrate_mermaid_payloads(ops: &mut [Operation]) {
+    for op in ops {
+        let mut mermaid = BTreeMap::new();
+        for attr_name in ["body", "payload"] {
+            if let Some(Attr::Dict(mut map)) = op.attrs.remove(attr_name) {
+                let keys: Vec<String> = map
+                    .keys()
+                    .filter(|key| key.starts_with("mermaid_"))
+                    .cloned()
+                    .collect();
+                for key in keys {
+                    if let Some(value) = map.remove(&key) {
+                        let target = key.strip_prefix("mermaid_").unwrap_or(&key);
+                        mermaid.insert(target.to_string(), value);
+                    }
+                }
+                if !map.is_empty() {
+                    op.attrs.insert(attr_name.to_string(), Attr::Dict(map));
+                }
+            }
+        }
+        if !mermaid.is_empty() {
+            op.attrs.insert("mermaid".to_string(), Attr::Dict(mermaid));
+        }
+        for region in &mut op.regions {
+            migrate_mermaid_payloads(&mut region.ops);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

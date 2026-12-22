@@ -64,6 +64,10 @@ fn body_dict<'a>(op: &'a Operation) -> &'a BTreeMap<String, Attr> {
     attr_dict(op, "body").expect("body dict")
 }
 
+fn mermaid_dict<'a>(op: &'a Operation) -> &'a BTreeMap<String, Attr> {
+    attr_dict(op, "mermaid").expect("mermaid dict")
+}
+
 fn doc(module: &Module) -> &Operation {
     assert_eq!(module.ops.len(), 1, "expected single document op");
     let document = &module.ops[0];
@@ -117,14 +121,13 @@ fn flowchart_semantics_and_directives() {
     let a = node_by_label(&ops, "Start").expect("A label");
     assert_eq!(attr_str(a, "id"), Some("node:A"));
     assert_eq!(attr_str(a, "element_kind"), Some("task"));
-    let a_body = body_dict(a);
     assert!(
-        matches!(a_body.get("mermaid_classes"), Some(Attr::Array(items)) if items.contains(&Attr::str("red")))
+        matches!(mermaid_dict(a).get("classes"), Some(Attr::Array(items)) if items.contains(&Attr::str("red")))
     );
-    assert!(matches!(a_body.get("mermaid_click"), Some(Attr::Str(s)) if s.contains("example")));
+    assert!(matches!(mermaid_dict(a).get("click"), Some(Attr::Str(s)) if s.contains("example")));
     let b = node_by_label(&ops, "Decide").expect("B label");
     assert_eq!(attr_str(b, "shape"), Some("rhombus"));
-    assert!(matches!(body_dict(b).get("mermaid_style"), Some(Attr::Str(s)) if s.contains("#0f0")));
+    assert!(matches!(mermaid_dict(b).get("style"), Some(Attr::Str(s)) if s.contains("#0f0")));
     let c = node_by_label(&ops, "Done").expect("C label");
     assert_eq!(attr_str(c, "shape"), Some("stadium"));
     let clusters = ops_named(&ops, "diagram.cluster");
@@ -150,11 +153,11 @@ fn flowchart_semantics_and_directives() {
         .expect("B->C");
     assert_eq!(attr_str(bc, "edge_kind"), Some("directed"));
     assert_eq!(
-        body_dict(bc).get("mermaid_line_style"),
+        mermaid_dict(bc).get("line_style"),
         Some(&Attr::str("dotted"))
     );
     assert!(matches!(
-        body_dict(ab).get("mermaid_style"),
+        mermaid_dict(ab).get("style"),
         Some(Attr::Str(s)) if s.contains("#00f")
     ));
     let payload = extension_payload(&ops);
@@ -315,7 +318,7 @@ fn state_diagram_semantics() {
         .find(|n| attr_str(n, "label") == Some("fork_state"))
         .expect("fork");
     assert_eq!(attr_str(fork, "shape"), Some("fork"));
-    assert!(matches!(body_dict(fork).get("mermaid_stereotype"), Some(Attr::Str(s)) if s == "fork"));
+    assert!(matches!(mermaid_dict(fork).get("stereotype"), Some(Attr::Str(s)) if s == "fork"));
     let note = nodes
         .iter()
         .find(|n| attr_str(n, "element_kind") == Some("note"))
@@ -437,9 +440,9 @@ fn sequence_diagram_semantics() {
         other => panic!("alice activations {other:?}"),
     };
     assert!(activations.len() >= 2);
-    let payload = extension_payload(&ops);
+    let ext = ops_named(&ops, "diagram.extension")[0];
     assert!(
-        matches!(payload.get("mermaid_metadata"), Some(Attr::Dict(m)) if m.get("autonumber") == Some(&Attr::bool(true)))
+        matches!(mermaid_dict(ext).get("metadata"), Some(Attr::Dict(m)) if m.get("autonumber") == Some(&Attr::bool(true)))
     );
 }
 
@@ -599,7 +602,7 @@ fn mindmap_gitgraph_requirement_semantics() {
         .expect("root");
     assert_eq!(attr_str(root, "shape"), Some("circle"));
     let origins = node_by_label(&mops, "Origins").expect("origins");
-    assert!(matches!(body_dict(origins).get("mermaid_parent"), Some(Attr::Str(s)) if s == "root"));
+    assert!(matches!(mermaid_dict(origins).get("parent"), Some(Attr::Str(s)) if s == "root"));
     let medges = ops_named(&mops, "diagram.edge");
     assert_eq!(medges.len(), 4);
     assert!(
@@ -976,7 +979,7 @@ fn extended_kinds_semantic_details() {
     assert_eq!(attr_str(cn, "parent_id"), Some("cluster:block:grp"));
     assert_eq!(ops_named(&bops, "diagram.edge").len(), 1);
     assert_eq!(
-        extension_payload(&bops).get("mermaid_metadata"),
+        mermaid_dict(ops_named(&bops, "diagram.extension")[0]).get("metadata"),
         Some(&Attr::Dict(BTreeMap::from([(
             "columns".to_string(),
             Attr::int(2)
