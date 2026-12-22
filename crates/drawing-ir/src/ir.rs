@@ -800,7 +800,9 @@ impl ChunkDir {
 #[derive(Clone, Debug, Default)]
 pub struct SymbolTable {
     strings: Vec<String>,
-    lookup: BTreeMap<String, SymbolId>,
+    /// Built lazily: decoded containers only need `resolve` by id, so they
+    /// skip the reverse map entirely until someone interns/appends.
+    lookup: Option<BTreeMap<String, SymbolId>>,
 }
 
 impl SymbolTable {
@@ -809,13 +811,23 @@ impl SymbolTable {
     }
 
     pub fn intern(&mut self, value: &str) -> SymbolId {
-        if let Some(id) = self.lookup.get(value) {
+        let lookup = self.lookup.get_or_insert_with(BTreeMap::new);
+        if let Some(id) = lookup.get(value) {
             return *id;
         }
         let id = SymbolId(self.strings.len() as u32);
         self.strings.push(value.to_string());
-        self.lookup.insert(value.to_string(), id);
+        lookup.insert(value.to_string(), id);
         id
+    }
+
+    /// Build a table from an already ordered symbol list (container decode).
+    /// The reverse lookup stays unbuilt until the table is used as a writer.
+    pub fn from_ordered(strings: Vec<String>) -> SymbolTable {
+        SymbolTable {
+            strings,
+            lookup: None,
+        }
     }
 
     pub fn resolve(&self, id: SymbolId) -> Option<&str> {
@@ -823,7 +835,14 @@ impl SymbolTable {
     }
 
     pub fn get(&self, value: &str) -> Option<SymbolId> {
-        self.lookup.get(value).copied()
+        match &self.lookup {
+            Some(lookup) => lookup.get(value).copied(),
+            None => self
+                .strings
+                .iter()
+                .position(|existing| existing == value)
+                .map(|index| SymbolId(index as u32)),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -1779,13 +1798,14 @@ impl<'a> ContainerView<'a> {
         for i in 0..symbol_count {
             offsets.push(get_u32(bytes, strings_offset + i * 4)? as usize);
         }
-        let mut symbols = SymbolTable::new();
+        let mut strings = Vec::with_capacity(symbol_count);
         for (i, &start) in offsets.iter().enumerate() {
             let end = offsets.get(i + 1).copied().unwrap_or(blob.len());
             let slice = blob.get(start..end).ok_or(ChunkError::ContainerTooShort)?;
             let value = std::str::from_utf8(slice).map_err(|_| ChunkError::NonUtf8ColumnName)?;
-            symbols.intern(value);
+            strings.push(value.to_string());
         }
+        let symbols = SymbolTable::from_ordered(strings);
         let manifest = Manifest {
             ops: ChunkId(manifest_ids[0]),
             operands: ChunkId(manifest_ids[1]),
