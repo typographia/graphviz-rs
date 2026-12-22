@@ -1897,15 +1897,15 @@ fn tween_layout_geometries(
     let n_edges = end.edges.len();
     let n_clusters = end.layout.cluster_paths.len();
     let mut out = end_layout.clone();
-    out.pos = vec![None; n_nodes];
-    out.node_geom = vec![None; n_nodes];
-    out.node_xlabel_pos = vec![None; n_nodes];
-    out.record_rects = vec![None; n_nodes];
-    out.polygon = vec![None; n_nodes];
-    out.node_channel = vec![None; n_nodes];
-    out.node_label_channel = vec![None; n_nodes];
-    out.node_label_anchor = vec![None; n_nodes];
-    out.node_xlabel_anchor = vec![None; n_nodes];
+    out.pos.assign_filled(n_nodes, None);
+    out.node_geom.assign_filled(n_nodes, None);
+    out.node_xlabel_pos.assign_filled(n_nodes, None);
+    out.record_rects.assign_filled(n_nodes, None);
+    out.polygon.assign_filled(n_nodes, None);
+    out.node_channel.assign_filled(n_nodes, None);
+    out.node_label_channel.assign_filled(n_nodes, None);
+    out.node_label_anchor.assign_filled(n_nodes, None);
+    out.node_xlabel_anchor.assign_filled(n_nodes, None);
     let enter_opacity = TweenEasing::EaseInOut.fraction((progress / 0.32).clamp(0.0, 1.0));
     for eid in 0..n_nodes {
         let end_pos = end_layout.pos.get(eid).copied().flatten();
@@ -2001,20 +2001,20 @@ fn tween_layout_geometries(
             }
         }
     }
-    out.splines = vec![None; n_edges];
-    out.edge_label_pos = vec![None; n_edges];
-    out.edge_label_set = vec![false; n_edges];
-    out.edge_xlabel_pos = vec![None; n_edges];
-    out.head_label_pos = vec![None; n_edges];
-    out.head_label_set = vec![false; n_edges];
-    out.tail_label_pos = vec![None; n_edges];
-    out.tail_label_set = vec![false; n_edges];
-    out.edge_channel = vec![None; n_edges];
-    out.edge_label_channel = vec![None; n_edges];
-    out.edge_label_anchor = vec![None; n_edges];
-    out.edge_xlabel_anchor = vec![None; n_edges];
-    out.head_label_anchor = vec![None; n_edges];
-    out.tail_label_anchor = vec![None; n_edges];
+    out.splines.assign_filled(n_edges, None);
+    out.edge_label_pos.assign_filled(n_edges, None);
+    out.edge_label_set.assign_filled(n_edges, false);
+    out.edge_xlabel_pos.assign_filled(n_edges, None);
+    out.head_label_pos.assign_filled(n_edges, None);
+    out.head_label_set.assign_filled(n_edges, false);
+    out.tail_label_pos.assign_filled(n_edges, None);
+    out.tail_label_set.assign_filled(n_edges, false);
+    out.edge_channel.assign_filled(n_edges, None);
+    out.edge_label_channel.assign_filled(n_edges, None);
+    out.edge_label_anchor.assign_filled(n_edges, None);
+    out.edge_xlabel_anchor.assign_filled(n_edges, None);
+    out.head_label_anchor.assign_filled(n_edges, None);
+    out.tail_label_anchor.assign_filled(n_edges, None);
     for ei in 0..n_edges {
         let si = matches.end_to_start_edge.get(ei).copied().flatten();
         let start_spline = si.and_then(|s| start_layout.splines.get(s).and_then(|x| x.as_ref()));
@@ -2133,8 +2133,8 @@ fn tween_layout_geometries(
         );
     }
     out.clusters = end_layout.clusters.clone();
-    out.cluster_label_channels = vec![None; n_clusters];
-    out.cluster_label_anchors = vec![None; n_clusters];
+    out.cluster_label_channels.assign_filled(n_clusters, None);
+    out.cluster_label_anchors.assign_filled(n_clusters, None);
     for ci in 0..n_clusters {
         let end_cluster = match end_layout.clusters.get(ci) {
             Some(c) => c,
