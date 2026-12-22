@@ -1,7 +1,7 @@
 # Drawing IR 覆盖论证与验证
 
 > 结论：`crates/drawing-ir` 的 TableGen 方言（`plan/diagram/layout/draw/pptx/sysml/opm/
-> penrose/paperdraw/pipeline/layer`，97 ops / 94 named types / 126 named attrs）可以编码
+> penrose/paperdraw/pipeline/layer`，97 ops / 94 named types / 178 named attrs）可以编码
 > 当前本地生态中各类 text2graph / 建模 / PPT 绘图的**全部语义内容**，以及统一流水线
 > 与图层管理本身。本文件给出逐类映射论证与自动化验证入口；
 > 验证测试见 `crates/drawing-ir/tests/coverage.rs` 与 `tests/roundtrip.rs`。

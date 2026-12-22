@@ -36,6 +36,27 @@ impl LabelExtent {
     }
 }
 
+/// Measure a batch of label line blocks in deterministic input order (T-142).
+///
+/// The backend is pure and stateless, so each block is independent; with the
+/// opt-in `datapar` feature the batch uses [`crate::common::datapar::par_map_exact`]
+/// and produces byte-identical extents to the serial loop.
+pub fn measure_label_blocks(lines: &[Vec<String>], font: &FontSpec) -> Vec<LabelExtent> {
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    {
+        crate::common::datapar::par_map_exact(lines, |_, lines| {
+            measure_label_lines(&GraphvizTextMetrics, font, lines)
+        })
+    }
+    #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
+    {
+        lines
+            .iter()
+            .map(|lines| measure_label_lines(&GraphvizTextMetrics, font, lines))
+            .collect()
+    }
+}
+
 /// Measure every line of a label block through one memoized backend.
 ///
 /// An empty block still produces one line-box so callers can center a blank
@@ -246,5 +267,24 @@ mod label_extent_tests {
         assert_eq!(extent.line_count, 3);
         assert_eq!(metrics.misses(), 1);
         assert_eq!(metrics.hits(), 2);
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    #[test]
+    fn batch_matches_serial_measurement_in_order() {
+        let font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false).expect("font");
+        let blocks: Vec<Vec<String>> = (0..137)
+            .map(|i| vec![format!("label {i}"), format!("row {i} with more text")])
+            .collect();
+        let measured = measure_label_blocks(&blocks, &font);
+        let expected: Vec<LabelExtent> = blocks
+            .iter()
+            .map(|lines| measure_label_lines(&GraphvizTextMetrics, &font, lines))
+            .collect();
+        assert_eq!(measured, expected);
     }
 }

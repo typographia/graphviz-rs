@@ -17,6 +17,8 @@
 //! buffer or wasm linear memory: the read path only borrows.
 
 use crate::pages::{PageError, PageSize, PagedContainer};
+use crate::schema_gen;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::Arc;
@@ -49,6 +51,7 @@ pub enum ChunkKind {
     Draw = 5,
     Extension = 6,
     LayoutDelta = 7,
+    ElementPatch = 8,
 }
 
 impl ChunkKind {
@@ -61,6 +64,7 @@ impl ChunkKind {
             5 => ChunkKind::Draw,
             6 => ChunkKind::Extension,
             7 => ChunkKind::LayoutDelta,
+            8 => ChunkKind::ElementPatch,
             other => return Err(ChunkError::UnknownKind(other)),
         })
     }
@@ -202,6 +206,7 @@ pub enum ChunkError {
         expected: u32,
         actual: u32,
     },
+    BadPatch(String),
 }
 
 impl fmt::Display for ChunkError {
@@ -237,6 +242,7 @@ impl fmt::Display for ChunkError {
                     "schema hash mismatch: expected {expected:#x}, got {actual:#x}"
                 )
             }
+            ChunkError::BadPatch(message) => write!(f, "malformed element patch: {message}"),
         }
     }
 }
@@ -559,6 +565,20 @@ impl<'a> ChunkRef<'a> {
             bytes[0], bytes[1], bytes[2], bytes[3],
         ])))
     }
+
+    /// Borrow a raw byte range from the payload of a byte-valued chunk.
+    pub fn raw_bytes(&self, start: usize, len: usize) -> Result<&'a [u8], ChunkError> {
+        let end = start.checked_add(len).ok_or(ChunkError::LengthMismatch {
+            expected: self.meta.payload_len,
+            actual: usize::MAX,
+        })?;
+        self.payload()
+            .get(start..end)
+            .ok_or(ChunkError::LengthMismatch {
+                expected: self.meta.payload_len,
+                actual: end,
+            })
+    }
 }
 
 /// Immutable chunk: bytes plus parsed metadata.  Cloning is cheap (`Arc`).
@@ -617,6 +637,8 @@ impl Chunk {
 pub struct ChunkBuilder {
     kind: ChunkKind,
     spec: Vec<ColumnSpec>,
+    offsets: Vec<usize>,
+    lookup: HashMap<&'static str, usize>,
     pool: Pool,
     row_start: Option<usize>,
     rows: u32,
@@ -624,19 +646,23 @@ pub struct ChunkBuilder {
 
 impl ChunkBuilder {
     pub fn new(kind: ChunkKind, spec: &[ColumnSpec]) -> ChunkBuilder {
-        ChunkBuilder {
-            kind,
-            spec: spec.to_vec(),
-            pool: Pool::new(),
-            row_start: None,
-            rows: 0,
-        }
+        ChunkBuilder::with_pool(kind, spec, Pool::new())
     }
 
     pub fn with_pool(kind: ChunkKind, spec: &[ColumnSpec], pool: Pool) -> ChunkBuilder {
+        let mut offsets = Vec::with_capacity(spec.len());
+        let mut lookup = HashMap::with_capacity(spec.len());
+        let mut offset = 0usize;
+        for (index, column) in spec.iter().enumerate() {
+            offsets.push(offset);
+            lookup.insert(column.name, index);
+            offset += column.ty.width();
+        }
         ChunkBuilder {
             kind,
             spec: spec.to_vec(),
+            offsets,
+            lookup,
             pool,
             row_start: None,
             rows: 0,
@@ -653,10 +679,9 @@ impl ChunkBuilder {
     }
 
     fn write(&mut self, column: &str, cell: Cell) -> Result<(), ChunkError> {
-        let index = self
-            .spec
-            .iter()
-            .position(|c| c.name == column)
+        let &index = self
+            .lookup
+            .get(column)
             .ok_or_else(|| ChunkError::ColumnUnknown(column.to_string()))?;
         if !cell.matches(self.spec[index].ty) {
             return Err(ChunkError::ColumnTypeMismatch {
@@ -665,7 +690,7 @@ impl ChunkBuilder {
             });
         }
         let row = self.row_start.ok_or(ChunkError::BadColumnBlock)?;
-        let offset: usize = self.spec[..index].iter().map(|c| c.ty.width()).sum();
+        let offset = self.offsets[index];
         let width = self.spec[index].ty.width();
         let mut bytes = [0u8; 8];
         cell.write_into(&mut bytes[..width]);
@@ -708,6 +733,60 @@ impl ChunkBuilder {
 
     pub fn set_symbol(&mut self, column: &str, value: SymbolId) -> Result<(), ChunkError> {
         self.write(column, Cell::Symbol(value))
+    }
+
+    fn append_single_column(
+        &mut self,
+        expected: ColumnType,
+        rows: usize,
+    ) -> Result<(), ChunkError> {
+        if self.row_start.is_some() || self.spec.len() != 1 || self.spec[0].ty != expected {
+            return Err(ChunkError::BadColumnBlock);
+        }
+        let total = self
+            .rows
+            .checked_add(u32::try_from(rows).map_err(|_| ChunkError::LengthMismatch {
+                expected: u32::MAX as usize,
+                actual: rows,
+            })?)
+            .ok_or(ChunkError::LengthMismatch {
+                expected: u32::MAX as usize,
+                actual: rows,
+            })?;
+        self.rows = total;
+        Ok(())
+    }
+
+    /// Append a dense run of rows to a single-column U8 chunk without
+    /// building one row at a time (T-021/T-023).
+    pub fn append_u8_column(&mut self, bytes: &[u8]) -> Result<(), ChunkError> {
+        self.append_single_column(ColumnType::U8, bytes.len())?;
+        self.pool.write(bytes);
+        Ok(())
+    }
+
+    pub fn append_u32_column(&mut self, values: &[u32]) -> Result<(), ChunkError> {
+        self.append_single_column(ColumnType::U32, values.len())?;
+        for &value in values {
+            self.pool.write(&value.to_le_bytes());
+        }
+        Ok(())
+    }
+
+    pub fn append_i64_column(&mut self, values: &[i64]) -> Result<(), ChunkError> {
+        self.append_single_column(ColumnType::I64, values.len())?;
+        for &value in values {
+            self.pool.write(&value.to_le_bytes());
+        }
+        Ok(())
+    }
+
+    pub fn append_f64_column(&mut self, values: &[f64]) -> Result<(), ChunkError> {
+        self.append_single_column(ColumnType::F64, values.len())?;
+        for &value in values {
+            self.pool.write(&value.to_le_bytes());
+        }
+        Ok(())
     }
 
     pub fn end_row(&mut self) -> Result<(), ChunkError> {
@@ -862,6 +941,64 @@ impl SymbolTable {
     }
 }
 
+pub(crate) trait SymbolResolver {
+    fn resolve(&self, id: SymbolId) -> Option<&str>;
+}
+
+impl SymbolResolver for SymbolTable {
+    fn resolve(&self, id: SymbolId) -> Option<&str> {
+        SymbolTable::resolve(self, id)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct BorrowedSymbols<'a> {
+    offsets: &'a [u8],
+    blob: &'a [u8],
+}
+
+impl<'a> BorrowedSymbols<'a> {
+    fn len(&self) -> usize {
+        self.offsets.len() / 4
+    }
+
+    fn offset(&self, index: usize) -> Option<usize> {
+        let at = index * 4;
+        let bytes = self.offsets.get(at..at + 4)?;
+        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize)
+    }
+
+    fn slice(&self, index: usize) -> Option<&'a [u8]> {
+        if index >= self.len() {
+            return None;
+        }
+        let start = self.offset(index)?;
+        let end = self.offset(index + 1).unwrap_or(self.blob.len());
+        let blob: &'a [u8] = self.blob;
+        blob.get(start..end)
+    }
+
+    fn resolve_str(&self, id: SymbolId) -> Option<&'a str> {
+        let slice = self.slice(id.0 as usize)?;
+        std::str::from_utf8(slice).ok()
+    }
+
+    fn to_symbol_table(&self) -> SymbolTable {
+        let mut strings = Vec::with_capacity(self.len());
+        for index in 0..self.len() {
+            let slice = self.slice(index).unwrap_or_default();
+            strings.push(std::str::from_utf8(slice).unwrap_or("").to_string());
+        }
+        SymbolTable::from_ordered(strings)
+    }
+}
+
+impl SymbolResolver for BorrowedSymbols<'_> {
+    fn resolve(&self, id: SymbolId) -> Option<&str> {
+        self.resolve_str(id)
+    }
+}
+
 /// Location of an element's latest record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordPtr {
@@ -900,6 +1037,10 @@ impl Index {
 
     pub fn latest(&self, element: ElementId) -> Option<RecordPtr> {
         self.latest.get(&element).copied()
+    }
+
+    pub fn clear_latest(&mut self) {
+        self.latest.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -970,6 +1111,7 @@ pub struct StorageModule {
     pub appended_bytes: usize,
     /// Bytes of the chunks referenced by the current manifest.
     pub live_bytes: usize,
+    cached_model: Option<ModelModule>,
 }
 
 const ATTR_UNIT: u8 = 1;
@@ -981,48 +1123,11 @@ const ATTR_BYTES: u8 = 6;
 const ATTR_TYPE: u8 = 7;
 const ATTR_ARRAY: u8 = 8;
 const ATTR_DICT: u8 = 9;
-
-const OP_COLUMNS: &[ColumnSpec] = &[
-    ColumnSpec::new("name", ColumnType::Symbol),
-    ColumnSpec::new("span_file", ColumnType::Symbol),
-    ColumnSpec::new("span_line", ColumnType::U32),
-    ColumnSpec::new("span_col", ColumnType::U32),
-    ColumnSpec::new("has_span", ColumnType::Bool),
-    ColumnSpec::new("operand_start", ColumnType::U32),
-    ColumnSpec::new("operand_count", ColumnType::U32),
-    ColumnSpec::new("operand_type_start", ColumnType::U32),
-    ColumnSpec::new("operand_type_count", ColumnType::U32),
-    ColumnSpec::new("result_start", ColumnType::U32),
-    ColumnSpec::new("result_count", ColumnType::U32),
-    ColumnSpec::new("attr_start", ColumnType::U32),
-    ColumnSpec::new("attr_count", ColumnType::U32),
-    ColumnSpec::new("region_start", ColumnType::U32),
-    ColumnSpec::new("region_count", ColumnType::U32),
-    ColumnSpec::new("successor_start", ColumnType::U32),
-    ColumnSpec::new("successor_count", ColumnType::U32),
-    ColumnSpec::new("flat_count", ColumnType::U32),
-];
-
-const VALUE_COLUMNS: &[ColumnSpec] = &[ColumnSpec::new("value", ColumnType::U32)];
-const TYPE_COLUMNS: &[ColumnSpec] = &[ColumnSpec::new("type", ColumnType::Symbol)];
-const RESULT_COLUMNS: &[ColumnSpec] = &[
-    ColumnSpec::new("value", ColumnType::U32),
-    ColumnSpec::new("type", ColumnType::Symbol),
-];
-const ATTR_COLUMNS: &[ColumnSpec] = &[
-    ColumnSpec::new("kind", ColumnType::U8),
-    ColumnSpec::new("key", ColumnType::Symbol),
-    ColumnSpec::new("bits", ColumnType::U64),
-    ColumnSpec::new("child_count", ColumnType::U32),
-    ColumnSpec::new("byte_start", ColumnType::U32),
-    ColumnSpec::new("byte_len", ColumnType::U32),
-];
-const BYTE_COLUMNS: &[ColumnSpec] = &[ColumnSpec::new("byte", ColumnType::U8)];
-const REGION_COLUMNS: &[ColumnSpec] = &[
-    ColumnSpec::new("start", ColumnType::U32),
-    ColumnSpec::new("flat_count", ColumnType::U32),
-];
-const SUCCESSOR_COLUMNS: &[ColumnSpec] = &[ColumnSpec::new("value", ColumnType::U32)];
+const ATTR_F64_ARRAY: u8 = 10;
+const ATTR_I64_ARRAY: u8 = 11;
+const ATTR_U32_ARRAY: u8 = 12;
+const ATTR_BOOL_ARRAY: u8 = 13;
+const ATTR_F64_MATRIX: u8 = 14;
 
 #[derive(Clone, Debug, Default)]
 struct OpRec {
@@ -1052,14 +1157,68 @@ struct AttrRec {
     key: SymbolId,
     bits: u64,
     child_count: u32,
-    byte_start: u32,
-    byte_len: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 struct RegionRec {
     start: u32,
     flat_count: u32,
+}
+
+fn pack_range(start: usize, len: usize) -> u64 {
+    u64::from(start as u32) | (u64::from(len as u32) << 32)
+}
+
+fn unpack_range(bits: u64) -> (usize, usize) {
+    ((bits & 0xffff_ffff) as usize, (bits >> 32) as usize)
+}
+
+fn dense_array_kind(items: &[Attr]) -> Option<u8> {
+    if items.is_empty() {
+        return None;
+    }
+    if items
+        .iter()
+        .all(|item| matches!(item, Attr::Array(inner) if !inner.is_empty()))
+    {
+        let mut cols = None;
+        let mut all_float = true;
+        for item in items {
+            let Attr::Array(inner) = item else {
+                return None;
+            };
+            match cols {
+                None => cols = Some(inner.len()),
+                Some(cols) if cols == inner.len() => {}
+                Some(_) => return None,
+            }
+            if !inner.iter().all(|value| matches!(value, Attr::Float(_))) {
+                all_float = false;
+                break;
+            }
+        }
+        if all_float {
+            let _ = cols;
+            return Some(ATTR_F64_MATRIX);
+        }
+    }
+    if items.iter().all(|item| matches!(item, Attr::Float(_))) {
+        return Some(ATTR_F64_ARRAY);
+    }
+    if items.iter().all(|item| matches!(item, Attr::Int(_))) {
+        let fits_u32 = items.iter().all(
+            |item| matches!(item, Attr::Int(value) if *value >= 0 && *value <= i64::from(u32::MAX)),
+        );
+        return Some(if fits_u32 {
+            ATTR_U32_ARRAY
+        } else {
+            ATTR_I64_ARRAY
+        });
+    }
+    if items.iter().all(|item| matches!(item, Attr::Bool(_))) {
+        return Some(ATTR_BOOL_ARRAY);
+    }
+    None
 }
 
 struct Encoder {
@@ -1200,19 +1359,70 @@ impl Encoder {
             }
             Attr::Bytes(bytes) => {
                 self.attrs[index].kind = ATTR_BYTES;
-                self.attrs[index].byte_start = self.attr_bytes.len() as u32;
-                self.attrs[index].byte_len = bytes.len() as u32;
+                let start = self.attr_bytes.len();
                 self.attr_bytes.extend_from_slice(bytes);
+                self.attrs[index].bits = pack_range(start, bytes.len());
             }
             Attr::Type(ty) => {
                 self.attrs[index].kind = ATTR_TYPE;
                 self.attrs[index].bits = u64::from(self.symbols.intern(ty.name()).0);
             }
             Attr::Array(items) => {
-                self.attrs[index].kind = ATTR_ARRAY;
-                self.attrs[index].child_count = items.len() as u32;
-                for item in items {
-                    self.encode_attr(SymbolId::default(), item);
+                if let Some(kind) = dense_array_kind(items) {
+                    let mut bytes = Vec::new();
+                    match kind {
+                        ATTR_F64_ARRAY => {
+                            for item in items {
+                                if let Attr::Float(value) = item {
+                                    bytes.extend_from_slice(&value.to_le_bytes());
+                                }
+                            }
+                        }
+                        ATTR_I64_ARRAY => {
+                            for item in items {
+                                if let Attr::Int(value) = item {
+                                    bytes.extend_from_slice(&value.to_le_bytes());
+                                }
+                            }
+                        }
+                        ATTR_U32_ARRAY => {
+                            for item in items {
+                                if let Attr::Int(value) = item {
+                                    bytes.extend_from_slice(&(*value as u32).to_le_bytes());
+                                }
+                            }
+                        }
+                        ATTR_BOOL_ARRAY => {
+                            for item in items {
+                                if let Attr::Bool(value) = item {
+                                    bytes.push(u8::from(*value));
+                                }
+                            }
+                        }
+                        ATTR_F64_MATRIX => {
+                            for item in items {
+                                if let Attr::Array(inner) = item {
+                                    for value in inner {
+                                        if let Attr::Float(value) = value {
+                                            bytes.extend_from_slice(&value.to_le_bytes());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ => unreachable!("dense_array_kind returns a dense attr kind"),
+                    }
+                    self.attrs[index].kind = kind;
+                    self.attrs[index].child_count = items.len() as u32;
+                    let start = self.attr_bytes.len();
+                    self.attr_bytes.extend_from_slice(&bytes);
+                    self.attrs[index].bits = pack_range(start, bytes.len());
+                } else {
+                    self.attrs[index].kind = ATTR_ARRAY;
+                    self.attrs[index].child_count = items.len() as u32;
+                    for item in items {
+                        self.encode_attr(SymbolId::default(), item);
+                    }
                 }
             }
             Attr::Dict(map) => {
@@ -1229,7 +1439,8 @@ impl Encoder {
 
     fn finish(self) -> Result<(ChunkDir, Manifest, SymbolTable), ChunkError> {
         let mut dir = ChunkDir::new();
-        let mut build_ops = ChunkBuilder::new(ChunkKind::Element, OP_COLUMNS);
+        let mut build_ops =
+            ChunkBuilder::new(ChunkKind::Element, schema_gen::OPERATION_RECORD_COLUMNS);
         for op in &self.ops {
             build_ops.begin_row()?;
             build_ops.set_symbol("name", op.name)?;
@@ -1254,7 +1465,8 @@ impl Encoder {
         }
         let ops = dir.push(build_ops.finish()?);
 
-        let mut build_operands = ChunkBuilder::new(ChunkKind::Element, VALUE_COLUMNS);
+        let mut build_operands =
+            ChunkBuilder::new(ChunkKind::Element, schema_gen::VALUE_RECORD_COLUMNS);
         for &value in &self.operands {
             build_operands.begin_row()?;
             build_operands.set_u32("value", value)?;
@@ -1262,7 +1474,8 @@ impl Encoder {
         }
         let operands = dir.push(build_operands.finish()?);
 
-        let mut build_types = ChunkBuilder::new(ChunkKind::Element, TYPE_COLUMNS);
+        let mut build_types =
+            ChunkBuilder::new(ChunkKind::Element, schema_gen::TYPE_RECORD_COLUMNS);
         for &ty in &self.operand_types {
             build_types.begin_row()?;
             build_types.set_symbol("type", ty)?;
@@ -1270,7 +1483,8 @@ impl Encoder {
         }
         let operand_types = dir.push(build_types.finish()?);
 
-        let mut build_results = ChunkBuilder::new(ChunkKind::Element, RESULT_COLUMNS);
+        let mut build_results =
+            ChunkBuilder::new(ChunkKind::Element, schema_gen::RESULT_RECORD_COLUMNS);
         for &(value, ty) in &self.results {
             build_results.begin_row()?;
             build_results.set_u32("value", value)?;
@@ -1279,28 +1493,25 @@ impl Encoder {
         }
         let results = dir.push(build_results.finish()?);
 
-        let mut build_attrs = ChunkBuilder::new(ChunkKind::Attribute, ATTR_COLUMNS);
+        let mut build_attrs =
+            ChunkBuilder::new(ChunkKind::Attribute, schema_gen::ATTRIBUTE_RECORD_COLUMNS);
         for attr in &self.attrs {
             build_attrs.begin_row()?;
             build_attrs.set_u8("kind", attr.kind)?;
             build_attrs.set_symbol("key", attr.key)?;
             build_attrs.set_u64("bits", attr.bits)?;
             build_attrs.set_u32("child_count", attr.child_count)?;
-            build_attrs.set_u32("byte_start", attr.byte_start)?;
-            build_attrs.set_u32("byte_len", attr.byte_len)?;
             build_attrs.end_row()?;
         }
         let attrs = dir.push(build_attrs.finish()?);
 
-        let mut build_bytes = ChunkBuilder::new(ChunkKind::Extension, BYTE_COLUMNS);
-        for &byte in &self.attr_bytes {
-            build_bytes.begin_row()?;
-            build_bytes.set_u8("byte", byte)?;
-            build_bytes.end_row()?;
-        }
+        let mut build_bytes =
+            ChunkBuilder::new(ChunkKind::Extension, schema_gen::BYTE_RECORD_COLUMNS);
+        build_bytes.append_u8_column(&self.attr_bytes)?;
         let attr_bytes = dir.push(build_bytes.finish()?);
 
-        let mut build_regions = ChunkBuilder::new(ChunkKind::Element, REGION_COLUMNS);
+        let mut build_regions =
+            ChunkBuilder::new(ChunkKind::Element, schema_gen::REGION_RECORD_COLUMNS);
         for region in &self.regions {
             build_regions.begin_row()?;
             build_regions.set_u32("start", region.start)?;
@@ -1309,7 +1520,8 @@ impl Encoder {
         }
         let regions = dir.push(build_regions.finish()?);
 
-        let mut build_successors = ChunkBuilder::new(ChunkKind::Element, SUCCESSOR_COLUMNS);
+        let mut build_successors =
+            ChunkBuilder::new(ChunkKind::Element, schema_gen::SUCCESSOR_RECORD_COLUMNS);
         for &value in &self.successors {
             build_successors.begin_row()?;
             build_successors.set_u32("value", value)?;
@@ -1337,6 +1549,19 @@ impl StorageModule {
         let (dir, manifest, symbols) = Self::encode(module, SymbolTable::new())?;
         let mut index = Index::new();
         *index.symbols_mut() = symbols;
+        let rows = dir
+            .get(manifest.ops)
+            .map(Chunk::records)
+            .unwrap_or_default();
+        for row in 0..rows {
+            index.set_latest(
+                ElementId(u64::from(row)),
+                RecordPtr {
+                    chunk: manifest.ops,
+                    row,
+                },
+            );
+        }
         let live_bytes = manifest_bytes(&dir, &manifest);
         Ok(StorageModule {
             dir,
@@ -1345,6 +1570,7 @@ impl StorageModule {
             base: 0,
             appended_bytes: 0,
             live_bytes,
+            cached_model: Some(module.clone()),
         })
     }
 
@@ -1365,6 +1591,42 @@ impl StorageModule {
     /// appended to the directory; `manifest` and the symbol index move to the
     /// new revision.  Earlier chunks remain readable and unchanged.
     pub fn append_model(&mut self, model: &ModelModule) -> Result<(), ChunkError> {
+        if let Some(before) = self.cached_model.as_ref() {
+            let mut changes = Vec::new();
+            let mut flat = 0u64;
+            let attr_only =
+                collect_attr_changes(&before.ops, &model.ops, &mut flat, &mut changes).is_some();
+            if attr_only {
+                if changes.is_empty() {
+                    self.cached_model = Some(model.clone());
+                    return Ok(());
+                }
+                let mut symbols = self.index.symbols.clone();
+                let mut patches = Vec::with_capacity(changes.len());
+                let mut encoded = true;
+                for (element, op) in changes {
+                    match crate::op_storage::encode_patch(element, op, &mut symbols) {
+                        Ok(chunk) => patches.push((element, chunk)),
+                        Err(_) => {
+                            encoded = false;
+                            break;
+                        }
+                    }
+                }
+                if encoded {
+                    for (element, chunk) in patches {
+                        let bytes = chunk.byte_len();
+                        let id = self.dir.push(chunk);
+                        self.index
+                            .set_latest(ElementId(element), RecordPtr { chunk: id, row: 0 });
+                        self.appended_bytes += bytes;
+                    }
+                    *self.index.symbols_mut() = symbols;
+                    self.cached_model = Some(model.clone());
+                    return Ok(());
+                }
+            }
+        }
         let (new_dir, new_manifest, symbols) = Self::encode(model, self.index.symbols.clone())?;
         let offset = self.dir.len() as u32;
         let mut appended = 0usize;
@@ -1372,7 +1634,7 @@ impl StorageModule {
             appended += chunk.byte_len();
             self.dir.push(chunk.clone());
         }
-        self.manifest = Manifest {
+        let manifest = Manifest {
             ops: ChunkId(new_manifest.ops.0 + offset),
             operands: ChunkId(new_manifest.operands.0 + offset),
             operand_types: ChunkId(new_manifest.operand_types.0 + offset),
@@ -1382,9 +1644,26 @@ impl StorageModule {
             regions: ChunkId(new_manifest.regions.0 + offset),
             successors: ChunkId(new_manifest.successors.0 + offset),
         };
+        let rows = self
+            .dir
+            .get(manifest.ops)
+            .map(Chunk::records)
+            .unwrap_or_default();
+        self.index.clear_latest();
+        for row in 0..rows {
+            self.index.set_latest(
+                ElementId(u64::from(row)),
+                RecordPtr {
+                    chunk: manifest.ops,
+                    row,
+                },
+            );
+        }
+        self.manifest = manifest;
         *self.index.symbols_mut() = symbols;
         self.appended_bytes += appended;
         self.live_bytes = manifest_bytes(&self.dir, &self.manifest);
+        self.cached_model = Some(model.clone());
         Ok(())
     }
 
@@ -1404,66 +1683,165 @@ impl StorageModule {
 
     /// Decode the chunks back into an owned `model::Module`.
     pub fn to_model(&self) -> Result<ModelModule, ChunkError> {
-        let ops_chunk = self
-            .dir
-            .get(self.manifest.ops)
-            .ok_or(ChunkError::TooShort)?
-            .view();
-        let operands = self
-            .dir
-            .get(self.manifest.operands)
-            .ok_or(ChunkError::TooShort)?
-            .view();
-        let operand_types = self
-            .dir
-            .get(self.manifest.operand_types)
-            .ok_or(ChunkError::TooShort)?
-            .view();
-        let results = self
-            .dir
-            .get(self.manifest.results)
-            .ok_or(ChunkError::TooShort)?
-            .view();
-        let attrs = self
-            .dir
-            .get(self.manifest.attrs)
-            .ok_or(ChunkError::TooShort)?
-            .view();
-        let attr_bytes = self
-            .dir
-            .get(self.manifest.attr_bytes)
-            .ok_or(ChunkError::TooShort)?
-            .view();
-        let regions = self
-            .dir
-            .get(self.manifest.regions)
-            .ok_or(ChunkError::TooShort)?
-            .view();
-        let successors = self
-            .dir
-            .get(self.manifest.successors)
-            .ok_or(ChunkError::TooShort)?
-            .view();
-
-        let symbols = self.index.symbols();
-        let total = ops_chunk.records();
-        let mut decoder = Decoder {
-            ops_chunk,
-            operands,
-            operand_types,
-            results,
-            attrs,
-            attr_bytes,
-            regions,
-            successors,
-            symbols,
-        };
-        let ops = decoder.build_region(0, total)?;
-        Ok(ModelModule::new(ops))
+        let mut model = decode_model(
+            |id| {
+                self.dir
+                    .get(id)
+                    .ok_or(ChunkError::TooShort)
+                    .map(Chunk::view)
+            },
+            self.manifest,
+            self.index.symbols(),
+        )?;
+        let cutoff = manifest_max_id(self.manifest);
+        for (id, chunk) in self.dir.iter() {
+            if id.0 > cutoff && chunk.kind() == ChunkKind::ElementPatch {
+                apply_patch_chunk(&mut model, &chunk.view(), self.index.symbols())?;
+            }
+        }
+        Ok(model)
     }
 }
 
-struct Decoder<'a> {
+fn patch_storage_error(error: crate::op_storage::StorageError) -> ChunkError {
+    match error {
+        crate::op_storage::StorageError::Chunk(error) => error,
+        other => ChunkError::BadPatch(other.to_string()),
+    }
+}
+
+fn manifest_max_id(manifest: Manifest) -> u32 {
+    [
+        manifest.ops,
+        manifest.operands,
+        manifest.operand_types,
+        manifest.results,
+        manifest.attrs,
+        manifest.attr_bytes,
+        manifest.regions,
+        manifest.successors,
+    ]
+    .iter()
+    .map(|id| id.0)
+    .max()
+    .unwrap_or(0)
+}
+
+fn decode_model<'a, S: SymbolResolver + ?Sized>(
+    get: impl Fn(ChunkId) -> Result<ChunkRef<'a>, ChunkError>,
+    manifest: Manifest,
+    symbols: &S,
+) -> Result<ModelModule, ChunkError> {
+    let mut decoder = Decoder {
+        ops_chunk: get(manifest.ops)?,
+        operands: get(manifest.operands)?,
+        operand_types: get(manifest.operand_types)?,
+        results: get(manifest.results)?,
+        attrs: get(manifest.attrs)?,
+        attr_bytes: get(manifest.attr_bytes)?,
+        regions: get(manifest.regions)?,
+        successors: get(manifest.successors)?,
+        symbols,
+    };
+    let total = decoder.ops_chunk.records();
+    let ops = decoder.build_region(0, total)?;
+    Ok(ModelModule::new(ops))
+}
+
+fn structural_same(a: &Operation, b: &Operation) -> bool {
+    a.name == b.name
+        && a.operands == b.operands
+        && a.operand_types == b.operand_types
+        && a.results == b.results
+        && a.successors == b.successors
+        && a.span == b.span
+        && a.regions.len() == b.regions.len()
+}
+
+fn collect_attr_changes<'a>(
+    before: &[Operation],
+    after: &'a [Operation],
+    flat: &mut u64,
+    changes: &mut Vec<(u64, &'a Operation)>,
+) -> Option<()> {
+    if before.len() != after.len() {
+        return None;
+    }
+    for (old, new) in before.iter().zip(after.iter()) {
+        if !structural_same(old, new) {
+            return None;
+        }
+        let index = *flat;
+        *flat = flat.checked_add(1)?;
+        if old.attrs != new.attrs {
+            changes.push((index, new));
+        }
+        for (old_region, new_region) in old.regions.iter().zip(new.regions.iter()) {
+            collect_attr_changes(&old_region.ops, &new_region.ops, flat, changes)?;
+        }
+    }
+    Some(())
+}
+
+fn apply_patch_ops(
+    ops: &mut [Operation],
+    cursor: &mut u64,
+    element: u64,
+    op_name: &str,
+    attrs: &std::collections::BTreeMap<String, Attr>,
+) -> Result<bool, ChunkError> {
+    for op in ops {
+        let index = *cursor;
+        *cursor += 1;
+        if index == element {
+            if op.name != op_name {
+                return Err(ChunkError::BadPatch(format!(
+                    "element {element} is '{}', patch is for '{op_name}'",
+                    op.name
+                )));
+            }
+            op.attrs = attrs.clone();
+            return Ok(true);
+        }
+        for region in &mut op.regions {
+            if apply_patch_ops(&mut region.ops, cursor, element, op_name, attrs)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn apply_patch(
+    model: &mut ModelModule,
+    element: u64,
+    op_name: &str,
+    attrs: &std::collections::BTreeMap<String, Attr>,
+) -> Result<(), ChunkError> {
+    let mut cursor = 0u64;
+    if apply_patch_ops(&mut model.ops, &mut cursor, element, op_name, attrs)? {
+        Ok(())
+    } else {
+        Err(ChunkError::BadPatch(format!(
+            "element {element} is out of range"
+        )))
+    }
+}
+
+fn apply_patch_chunk(
+    model: &mut ModelModule,
+    chunk: &ChunkRef<'_>,
+    symbols: &SymbolTable,
+) -> Result<(), ChunkError> {
+    for row in 0..chunk.records() {
+        let (element, op_name, attrs) =
+            crate::op_storage::decode_patch(chunk, row, symbols).map_err(patch_storage_error)?;
+        apply_patch(model, element, &op_name, &attrs)?;
+    }
+    Ok(())
+}
+
+struct Decoder<'a, 's, S: SymbolResolver + ?Sized> {
     ops_chunk: ChunkRef<'a>,
     operands: ChunkRef<'a>,
     operand_types: ChunkRef<'a>,
@@ -1472,10 +1850,10 @@ struct Decoder<'a> {
     attr_bytes: ChunkRef<'a>,
     regions: ChunkRef<'a>,
     successors: ChunkRef<'a>,
-    symbols: &'a SymbolTable,
+    symbols: &'s S,
 }
 
-impl<'a> Decoder<'a> {
+impl<'a, 's, S: SymbolResolver + ?Sized> Decoder<'a, 's, S> {
     fn symbol(&self, id: SymbolId) -> Result<String, ChunkError> {
         self.symbols
             .resolve(id)
@@ -1492,7 +1870,7 @@ impl<'a> Decoder<'a> {
         let mut out = Vec::new();
         while cursor < end {
             let op = self.build_op(cursor)?;
-            let size = self.ops_chunk.u32_at("flat_count", cursor)?;
+            let size = self.ops_chunk.operation_record_flat_count(cursor)?;
             if size == 0 {
                 return Err(ChunkError::BadColumnBlock);
             }
@@ -1506,9 +1884,9 @@ impl<'a> Decoder<'a> {
     }
 
     fn build_op(&mut self, row: u32) -> Result<Operation, ChunkError> {
-        let mut op = Operation::new(self.symbol(self.ops_chunk.symbol_at("name", row)?)?);
-        if self.ops_chunk.bool_at("has_span", row)? {
-            let file_symbol = self.ops_chunk.symbol_at("span_file", row)?;
+        let mut op = Operation::new(self.symbol(self.ops_chunk.operation_record_name(row)?)?);
+        if self.ops_chunk.operation_record_has_span(row)? {
+            let file_symbol = self.ops_chunk.operation_record_span_file(row)?;
             let file = if file_symbol == SymbolId::default() {
                 None
             } else {
@@ -1516,51 +1894,53 @@ impl<'a> Decoder<'a> {
             };
             op.span = Some(Span {
                 file,
-                line: self.ops_chunk.u32_at("span_line", row)?,
-                column: self.ops_chunk.u32_at("span_col", row)?,
+                line: self.ops_chunk.operation_record_span_line(row)?,
+                column: self.ops_chunk.operation_record_span_col(row)?,
             });
         }
-        let operand_start = self.ops_chunk.u32_at("operand_start", row)?;
-        let operand_count = self.ops_chunk.u32_at("operand_count", row)?;
+        let operand_start = self.ops_chunk.operation_record_operand_start(row)?;
+        let operand_count = self.ops_chunk.operation_record_operand_count(row)?;
         for i in 0..operand_count {
             op.operands
-                .push(self.operands.u32_at("value", operand_start + i)?);
+                .push(self.operands.value_record_value(operand_start + i)?);
         }
-        let type_start = self.ops_chunk.u32_at("operand_type_start", row)?;
-        let type_count = self.ops_chunk.u32_at("operand_type_count", row)?;
+        let type_start = self.ops_chunk.operation_record_operand_type_start(row)?;
+        let type_count = self.ops_chunk.operation_record_operand_type_count(row)?;
         for i in 0..type_count {
-            let symbol = self.operand_types.symbol_at("type", type_start + i)?;
+            let symbol = self.operand_types.type_record_type(type_start + i)?;
             op.operand_types.push(Type::new(self.symbol(symbol)?));
         }
-        let result_start = self.ops_chunk.u32_at("result_start", row)?;
-        let result_count = self.ops_chunk.u32_at("result_count", row)?;
+        let result_start = self.ops_chunk.operation_record_result_start(row)?;
+        let result_count = self.ops_chunk.operation_record_result_count(row)?;
         for i in 0..result_count {
-            let value: ValueId = self.results.u32_at("value", result_start + i)?;
-            let symbol = self.results.symbol_at("type", result_start + i)?;
+            let value: ValueId = self.results.result_record_value(result_start + i)?;
+            let symbol = self.results.result_record_type(result_start + i)?;
             op.results.push((value, Type::new(self.symbol(symbol)?)));
         }
-        let attr_start = self.ops_chunk.u32_at("attr_start", row)?;
-        let attr_count = self.ops_chunk.u32_at("attr_count", row)?;
+        let attr_start = self.ops_chunk.operation_record_attr_start(row)?;
+        let attr_count = self.ops_chunk.operation_record_attr_count(row)?;
         let mut cursor = attr_start;
         let attr_end = attr_start + attr_count;
         while cursor < attr_end {
-            let key = self.symbol(self.attrs.symbol_at("key", cursor)?)?;
+            let key = self.symbol(self.attrs.attribute_record_key(cursor)?)?;
             let (value, next) = self.decode_attr(cursor)?;
             op.attrs.insert(key, value);
             cursor = next;
         }
-        let successor_start = self.ops_chunk.u32_at("successor_start", row)?;
-        let successor_count = self.ops_chunk.u32_at("successor_count", row)?;
+        let successor_start = self.ops_chunk.operation_record_successor_start(row)?;
+        let successor_count = self.ops_chunk.operation_record_successor_count(row)?;
         for i in 0..successor_count {
-            op.successors
-                .push(self.successors.u32_at("value", successor_start + i)?);
+            op.successors.push(
+                self.successors
+                    .successor_record_value(successor_start + i)?,
+            );
         }
-        let region_start = self.ops_chunk.u32_at("region_start", row)?;
-        let region_count = self.ops_chunk.u32_at("region_count", row)?;
+        let region_start = self.ops_chunk.operation_record_region_start(row)?;
+        let region_count = self.ops_chunk.operation_record_region_count(row)?;
         for i in 0..region_count {
             let index = region_start + i;
-            let start = self.regions.u32_at("start", index)?;
-            let flat_count = self.regions.u32_at("flat_count", index)?;
+            let start = self.regions.region_record_start(index)?;
+            let flat_count = self.regions.region_record_flat_count(index)?;
             op.regions.push(Region {
                 ops: self.build_region(start, flat_count)?,
             });
@@ -1569,30 +1949,107 @@ impl<'a> Decoder<'a> {
     }
 
     fn decode_attr(&mut self, row: u32) -> Result<(Attr, u32), ChunkError> {
-        let kind = self.attrs.u8_at("kind", row)?;
-        let child_count = self.attrs.u32_at("child_count", row)?;
+        let kind = self.attrs.attribute_record_kind(row)?;
+        let child_count = self.attrs.attribute_record_child_count(row)?;
         let mut next = row + 1;
         let attr = match kind {
             ATTR_UNIT => Attr::Unit,
-            ATTR_BOOL => Attr::Bool(self.attrs.u64_at("bits", row)? != 0),
-            ATTR_INT => Attr::Int(self.attrs.u64_at("bits", row)? as i64),
-            ATTR_FLOAT => Attr::Float(f64::from_bits(self.attrs.u64_at("bits", row)?)),
+            ATTR_BOOL => Attr::Bool(self.attrs.attribute_record_bits(row)? != 0),
+            ATTR_INT => Attr::Int(self.attrs.attribute_record_bits(row)? as i64),
+            ATTR_FLOAT => Attr::Float(f64::from_bits(self.attrs.attribute_record_bits(row)?)),
             ATTR_STR => {
-                let symbol = SymbolId(self.attrs.u64_at("bits", row)? as u32);
+                let symbol = SymbolId(self.attrs.attribute_record_bits(row)? as u32);
                 Attr::Str(self.symbol(symbol)?)
             }
             ATTR_BYTES => {
-                let start = self.attrs.u32_at("byte_start", row)?;
-                let len = self.attrs.u32_at("byte_len", row)?;
-                let mut bytes = Vec::with_capacity(len as usize);
-                for i in 0..len {
-                    bytes.push(self.attr_bytes.u8_at("byte", start + i)?);
-                }
-                Attr::Bytes(bytes)
+                let (start, len) = unpack_range(self.attrs.attribute_record_bits(row)?);
+                Attr::Bytes(self.attr_bytes.raw_bytes(start, len)?.to_vec())
             }
             ATTR_TYPE => {
-                let symbol = SymbolId(self.attrs.u64_at("bits", row)? as u32);
+                let symbol = SymbolId(self.attrs.attribute_record_bits(row)? as u32);
                 Attr::Type(Type::new(self.symbol(symbol)?))
+            }
+            ATTR_F64_ARRAY => {
+                let (start, len) = unpack_range(self.attrs.attribute_record_bits(row)?);
+                let bytes = self.attr_bytes.raw_bytes(start, len)?;
+                if len != child_count as usize * 8 {
+                    return Err(ChunkError::LengthMismatch {
+                        expected: child_count as usize * 8,
+                        actual: len,
+                    });
+                }
+                let mut items = Vec::with_capacity(child_count as usize);
+                for chunk in bytes.as_chunks::<8>().0 {
+                    items.push(Attr::Float(f64::from_le_bytes(*chunk)));
+                }
+                Attr::Array(items)
+            }
+            ATTR_I64_ARRAY => {
+                let (start, len) = unpack_range(self.attrs.attribute_record_bits(row)?);
+                let bytes = self.attr_bytes.raw_bytes(start, len)?;
+                if len != child_count as usize * 8 {
+                    return Err(ChunkError::LengthMismatch {
+                        expected: child_count as usize * 8,
+                        actual: len,
+                    });
+                }
+                let mut items = Vec::with_capacity(child_count as usize);
+                for chunk in bytes.as_chunks::<8>().0 {
+                    items.push(Attr::Int(i64::from_le_bytes(*chunk)));
+                }
+                Attr::Array(items)
+            }
+            ATTR_U32_ARRAY => {
+                let (start, len) = unpack_range(self.attrs.attribute_record_bits(row)?);
+                let bytes = self.attr_bytes.raw_bytes(start, len)?;
+                if len != child_count as usize * 4 {
+                    return Err(ChunkError::LengthMismatch {
+                        expected: child_count as usize * 4,
+                        actual: len,
+                    });
+                }
+                let mut items = Vec::with_capacity(child_count as usize);
+                for chunk in bytes.as_chunks::<4>().0 {
+                    items.push(Attr::Int(i64::from(u32::from_le_bytes(*chunk))));
+                }
+                Attr::Array(items)
+            }
+            ATTR_BOOL_ARRAY => {
+                let (start, len) = unpack_range(self.attrs.attribute_record_bits(row)?);
+                let bytes = self.attr_bytes.raw_bytes(start, len)?;
+                if len != child_count as usize {
+                    return Err(ChunkError::LengthMismatch {
+                        expected: child_count as usize,
+                        actual: len,
+                    });
+                }
+                Attr::Array(bytes.iter().map(|&value| Attr::Bool(value != 0)).collect())
+            }
+            ATTR_F64_MATRIX => {
+                let (start, len) = unpack_range(self.attrs.attribute_record_bits(row)?);
+                let bytes = self.attr_bytes.raw_bytes(start, len)?;
+                if child_count == 0 || len % (child_count as usize * 8) != 0 {
+                    return Err(ChunkError::LengthMismatch {
+                        expected: child_count as usize * 8,
+                        actual: len,
+                    });
+                }
+                let cols = len / (child_count as usize * 8);
+                let mut rows = Vec::with_capacity(child_count as usize);
+                let mut cursor = 0usize;
+                for _ in 0..child_count {
+                    let mut inner = Vec::with_capacity(cols);
+                    for _ in 0..cols {
+                        let chunk = &bytes[cursor..cursor + 8];
+                        inner.push(Attr::Float(f64::from_le_bytes([
+                            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6],
+                            chunk[7],
+                        ])));
+                        cursor += 8;
+                    }
+                    rows.push(Attr::Array(inner));
+                }
+                Attr::Array(rows)
             }
             ATTR_ARRAY => {
                 let mut items = Vec::with_capacity(child_count as usize);
@@ -1606,7 +2063,7 @@ impl<'a> Decoder<'a> {
             ATTR_DICT => {
                 let mut map = std::collections::BTreeMap::new();
                 for _ in 0..child_count {
-                    let key = self.symbol(self.attrs.symbol_at("key", next)?)?;
+                    let key = self.symbol(self.attrs.attribute_record_key(next)?)?;
                     let (value, after) = self.decode_attr(next)?;
                     map.insert(key, value);
                     next = after;
@@ -1733,7 +2190,8 @@ pub fn encode_container(module: &StorageModule) -> Vec<u8> {
 #[derive(Clone, Debug)]
 pub struct ContainerView<'a> {
     chunks: Vec<ChunkRef<'a>>,
-    symbols: SymbolTable,
+    symbols: BorrowedSymbols<'a>,
+    owned_symbols: OnceCell<SymbolTable>,
     manifest: Manifest,
     base: usize,
 }
@@ -1791,22 +2249,34 @@ impl<'a> ContainerView<'a> {
                 .ok_or(ChunkError::ContainerTooShort)?;
             chunks.push(ChunkRef::parse(slice)?);
         }
-        let offsets_end = strings_offset + symbol_count * 4;
+        let offsets_end = strings_offset
+            .checked_add(symbol_count * 4)
+            .ok_or(ChunkError::ContainerTooShort)?;
+        if offsets_end > chunks_offset || chunks_offset > bytes.len() {
+            return Err(ChunkError::ContainerTooShort);
+        }
+        let offsets = bytes
+            .get(strings_offset..offsets_end)
+            .ok_or(ChunkError::ContainerTooShort)?;
         let blob = bytes
             .get(offsets_end..chunks_offset)
             .ok_or(ChunkError::ContainerTooShort)?;
-        let mut offsets = Vec::with_capacity(symbol_count);
-        for i in 0..symbol_count {
-            offsets.push(get_u32(bytes, strings_offset + i * 4)? as usize);
+        let borrowed = BorrowedSymbols { offsets, blob };
+        let mut previous = 0usize;
+        for index in 0..symbol_count {
+            let start = borrowed
+                .offset(index)
+                .ok_or(ChunkError::ContainerTooShort)?;
+            if start < previous || start > blob.len() {
+                return Err(ChunkError::ContainerTooShort);
+            }
+            previous = start;
+            let end = borrowed.offset(index + 1).unwrap_or(blob.len());
+            if end < start || end > blob.len() {
+                return Err(ChunkError::ContainerTooShort);
+            }
+            std::str::from_utf8(&blob[start..end]).map_err(|_| ChunkError::NonUtf8ColumnName)?;
         }
-        let mut strings = Vec::with_capacity(symbol_count);
-        for (i, &start) in offsets.iter().enumerate() {
-            let end = offsets.get(i + 1).copied().unwrap_or(blob.len());
-            let slice = blob.get(start..end).ok_or(ChunkError::ContainerTooShort)?;
-            let value = std::str::from_utf8(slice).map_err(|_| ChunkError::NonUtf8ColumnName)?;
-            strings.push(value.to_string());
-        }
-        let symbols = SymbolTable::from_ordered(strings);
         let manifest = Manifest {
             ops: ChunkId(manifest_ids[0]),
             operands: ChunkId(manifest_ids[1]),
@@ -1819,7 +2289,8 @@ impl<'a> ContainerView<'a> {
         };
         Ok(ContainerView {
             chunks,
-            symbols,
+            symbols: borrowed,
+            owned_symbols: OnceCell::new(),
             manifest,
             base: 0,
         })
@@ -1834,7 +2305,17 @@ impl<'a> ContainerView<'a> {
     }
 
     pub fn symbols(&self) -> &SymbolTable {
-        &self.symbols
+        self.owned_symbols
+            .get_or_init(|| self.symbols.to_symbol_table())
+    }
+
+    pub fn symbol_count(&self) -> usize {
+        self.symbols.len()
+    }
+
+    /// Zero-copy symbol lookup into the borrowed container bytes.
+    pub fn resolve_symbol(&self, id: SymbolId) -> Option<&'a str> {
+        self.symbols.resolve_str(id)
     }
 
     pub fn manifest(&self) -> Manifest {
@@ -1852,19 +2333,22 @@ impl<'a> ContainerView<'a> {
         let get = |id: ChunkId| -> Result<ChunkRef<'a>, ChunkError> {
             self.chunk(id).cloned().ok_or(ChunkError::ContainerTooShort)
         };
-        let mut decoder = Decoder {
-            ops_chunk: get(self.manifest.ops)?,
-            operands: get(self.manifest.operands)?,
-            operand_types: get(self.manifest.operand_types)?,
-            results: get(self.manifest.results)?,
-            attrs: get(self.manifest.attrs)?,
-            attr_bytes: get(self.manifest.attr_bytes)?,
-            regions: get(self.manifest.regions)?,
-            successors: get(self.manifest.successors)?,
-            symbols: &self.symbols,
-        };
-        let total = decoder.ops_chunk.records();
-        Ok(ModelModule::new(decoder.build_region(0, total)?))
+        let mut model = decode_model(get, self.manifest, &self.symbols)?;
+        let cutoff = manifest_max_id(self.manifest);
+        if self
+            .chunks
+            .iter()
+            .enumerate()
+            .any(|(id, chunk)| id as u32 > cutoff && chunk.kind() == ChunkKind::ElementPatch)
+        {
+            let symbols = self.symbols();
+            for (id, chunk) in self.chunks.iter().enumerate() {
+                if id as u32 > cutoff && chunk.kind() == ChunkKind::ElementPatch {
+                    apply_patch_chunk(&mut model, chunk, symbols)?;
+                }
+            }
+        }
+        Ok(model)
     }
 }
 
@@ -2200,6 +2684,173 @@ mod tests {
             ContainerView::parse(&corrupted).unwrap_err(),
             ChunkError::ContainerTooShort
         ));
+    }
+
+    #[test]
+    fn dense_numeric_attr_arrays_roundtrip_with_minimal_records() {
+        let mut doc = Operation::new("draw.scene");
+        doc.attrs.insert(
+            "points".into(),
+            Attr::Array(vec![
+                Attr::Array(vec![Attr::Float(1.0), Attr::Float(2.0)]),
+                Attr::Array(vec![Attr::Float(3.5), Attr::Float(-4.25)]),
+            ]),
+        );
+        doc.attrs.insert(
+            "coords".into(),
+            Attr::Array(vec![Attr::Float(1.25), Attr::Float(-0.5)]),
+        );
+        doc.attrs.insert(
+            "counts".into(),
+            Attr::Array(vec![Attr::Int(0), Attr::Int(7), Attr::Int(u32::MAX as i64)]),
+        );
+        doc.attrs.insert(
+            "signed".into(),
+            Attr::Array(vec![Attr::Int(-1), Attr::Int(9)]),
+        );
+        doc.attrs.insert(
+            "flags".into(),
+            Attr::Array(vec![Attr::Bool(true), Attr::Bool(false), Attr::Bool(true)]),
+        );
+        let module = ModelModule::new(vec![doc]);
+        let stored = StorageModule::from_model(&module).unwrap();
+        let attrs = stored.dir.get(stored.manifest.attrs).unwrap();
+        assert!(attrs.records() < 20, "numeric arrays should use dense rows");
+        assert_eq!(stored.to_model().unwrap(), module);
+        let bytes = stored.to_container();
+        let view = ContainerView::parse(&bytes).unwrap();
+        assert_eq!(view.to_model().unwrap(), module);
+    }
+
+    #[test]
+    fn container_symbol_lookup_borrows_zero_copy() {
+        let module = sample_model();
+        let stored = StorageModule::from_model(&module).unwrap();
+        let bytes = stored.to_container();
+        let view = ContainerView::parse(&bytes).unwrap();
+        assert_eq!(view.symbol_count(), stored.index.symbols().len());
+        let base = bytes.as_ptr() as usize;
+        for (id, text) in stored.index.symbols().iter() {
+            let resolved = view.resolve_symbol(id).expect("borrowed symbol");
+            assert_eq!(resolved, text);
+            let ptr = resolved.as_ptr() as usize;
+            assert!(ptr >= base && ptr < base + bytes.len());
+        }
+        assert_eq!(view.symbols().len(), stored.index.symbols().len());
+    }
+
+    #[test]
+    fn attribute_only_append_uses_one_element_patch_and_index_latest() {
+        let base = ModelModule::new(vec![
+            Operation::new("diagram.node").with_attr("id", Attr::str("a")),
+            Operation::new("diagram.node").with_attr("id", Attr::str("b")),
+            Operation::new("diagram.node").with_attr("id", Attr::str("c")),
+        ]);
+        let mut changed = base.clone();
+        changed.ops[1]
+            .attrs
+            .insert("label".into(), Attr::str("updated"));
+        let mut stored = StorageModule::from_model(&base).unwrap();
+        let before_chunks = stored.dir.len();
+        let before_bytes = stored.dir.get(ChunkId(0)).unwrap().as_bytes().to_vec();
+        let before_live = stored.live_bytes;
+
+        stored.append_model(&changed).unwrap();
+        assert_eq!(stored.dir.len(), before_chunks + 1);
+        let patch_id = ChunkId(before_chunks as u32);
+        let patch = stored.dir.get(patch_id).unwrap();
+        assert_eq!(patch.kind(), ChunkKind::ElementPatch);
+        assert!(stored.appended_bytes < before_live);
+        assert_eq!(stored.live_bytes, before_live);
+        assert_eq!(stored.dir.get(ChunkId(0)).unwrap().as_bytes(), before_bytes);
+        assert_eq!(
+            stored.index.latest(ElementId(1)),
+            Some(RecordPtr {
+                chunk: patch_id,
+                row: 0
+            })
+        );
+        assert_eq!(
+            stored.index.latest(ElementId(0)).unwrap().chunk,
+            stored.manifest.ops
+        );
+        assert_eq!(stored.to_model().unwrap(), changed);
+
+        let bytes = stored.to_container();
+        let view = ContainerView::parse(&bytes).unwrap();
+        assert_eq!(view.to_model().unwrap(), changed);
+        assert_eq!(
+            stored.to_canonical_container().unwrap(),
+            StorageModule::from_model(&changed).unwrap().to_container()
+        );
+    }
+
+    #[test]
+    fn structural_append_after_patch_ignores_stale_patches() {
+        let base = ModelModule::new(vec![
+            Operation::new("diagram.node").with_attr("id", Attr::str("a")),
+        ]);
+        let mut edited = base.clone();
+        edited.ops[0].attrs.insert("label".into(), Attr::str("v1"));
+        let mut structural = edited.clone();
+        structural
+            .ops
+            .push(Operation::new("diagram.node").with_attr("id", Attr::str("b")));
+        let mut stored = StorageModule::from_model(&base).unwrap();
+        stored.append_model(&edited).unwrap();
+        let patch_id = ChunkId(stored.dir.len() as u32 - 1);
+        assert_eq!(
+            stored.dir.get(patch_id).unwrap().kind(),
+            ChunkKind::ElementPatch
+        );
+        stored.append_model(&structural).unwrap();
+        assert_eq!(stored.dir.len(), 8 + 1 + 8);
+        assert_eq!(stored.to_model().unwrap(), structural);
+        let bytes = stored.to_container();
+        let view = ContainerView::parse(&bytes).unwrap();
+        assert_eq!(view.to_model().unwrap(), structural);
+    }
+
+    #[test]
+    fn attr_only_append_falls_back_for_non_schema_ops_without_partial_patches() {
+        let base = ModelModule::new(vec![
+            Operation::new("diagram.node").with_attr("id", Attr::str("a")),
+            Operation::new("vendor.custom").with_attr("id", Attr::str("b")),
+        ]);
+        let mut changed = base.clone();
+        changed.ops[0].attrs.insert("label".into(), Attr::str("edit"));
+        changed.ops[1].attrs.insert("label".into(), Attr::str("edit"));
+        let mut stored = StorageModule::from_model(&base).unwrap();
+        let chunks = stored.dir.len();
+        stored.append_model(&changed).unwrap();
+        assert_eq!(
+            stored.dir.len(),
+            chunks * 2,
+            "a failed element patch must fall back to one structural revision"
+        );
+        assert_eq!(stored.to_model().unwrap(), changed);
+    }
+
+    #[test]
+    fn nested_attribute_patch_addresses_preorder_element() {
+        let inner = Operation::new("diagram.node")
+            .with_attr("id", Attr::str("inner"))
+            .with_attr("label", Attr::str("old"));
+        let mut doc = Operation::new("diagram.document");
+        doc.attrs.insert("kind".into(), Attr::str("dot"));
+        doc.regions.push(Region { ops: vec![inner] });
+        let base = ModelModule::new(vec![doc.clone()]);
+        let mut changed = base.clone();
+        changed.ops[0].regions[0].ops[0]
+            .attrs
+            .insert("label".into(), Attr::str("new"));
+        let mut stored = StorageModule::from_model(&base).unwrap();
+        stored.append_model(&changed).unwrap();
+        assert_eq!(stored.to_model().unwrap(), changed);
+        assert_eq!(
+            stored.dir.get(ChunkId(8)).unwrap().kind(),
+            ChunkKind::ElementPatch
+        );
     }
 
     #[test]

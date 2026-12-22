@@ -129,7 +129,9 @@ pub fn render_svg_str(module: &Module) -> Result<String, SvgRenderError> {
         match op_kind(&op.name) {
             Some(OpKind::DrawMetadata) => {}
             Some(OpKind::DrawScene | OpKind::DrawPage | OpKind::DrawGroup) => roots.push(op),
-            _ if op.name.starts_with("draw.") => loose.push(op),
+            _ if crate::schema_gen::lookup(&op.name).is_some_and(|info| info.dialect == "draw") => {
+                loose.push(op)
+            }
             _ => {
                 return Err(SvgRenderError::UnsupportedOp {
                     op: op.name.clone(),

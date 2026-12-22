@@ -8,8 +8,12 @@
 //! cargo run -q -p graphviz-rs --example datapar_parity --features datapar
 //! ```
 
+use drawing_ir::text_metrics::{FontSpec, TextMetrics};
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::common::datapar::par_map_exact;
+use graphviz::common::text_metrics::{
+    DEFAULT_FONT_FAMILY, GraphvizTextMetrics, measure_label_blocks, measure_label_lines,
+};
 use graphviz::gvc::{self, Engine};
 use graphviz::render::plain::render_plain;
 
@@ -61,4 +65,30 @@ fn main() {
         plain_hash = (plain_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
     }
     println!("plain bytes={} hash={plain_hash:016x}", plain.len());
+
+    // Text-metrics batch parity: deterministic input order across threads.
+    let font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false).expect("font");
+    let blocks: Vec<Vec<String>> = (0..257)
+        .map(|i| vec![format!("node {i}"), format!("label {i} ✓")])
+        .collect();
+    let batch = measure_label_blocks(&blocks, &font);
+    let serial: Vec<_> = blocks
+        .iter()
+        .map(|lines| measure_label_lines(&GraphvizTextMetrics, &font, lines))
+        .collect();
+    assert_eq!(batch, serial);
+    let mut text_hash = FNV_OFFSET;
+    for extent in &batch {
+        for byte in extent.width.to_bits().to_le_bytes() {
+            text_hash = (text_hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+        }
+        for byte in extent.height.to_bits().to_le_bytes() {
+            text_hash = (text_hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+        }
+        for byte in (extent.line_count as u64).to_le_bytes() {
+            text_hash = (text_hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+        }
+    }
+    let _ = GraphvizTextMetrics.measure("probe", &font);
+    println!("text_metrics blocks={} hash={text_hash:016x}", batch.len());
 }

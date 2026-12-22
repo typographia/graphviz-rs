@@ -1,6 +1,9 @@
 //! T-021: generated typed-storage column schema is closed and complete.
 
-use drawing_ir::schema_gen::{OPS, op_attr, op_storage};
+use drawing_ir::ir::{ChunkBuilder, ChunkKind, ColumnType, SymbolId};
+use drawing_ir::schema_gen::{
+    ATTRS, OPS, StorageKind, attr_type, op_attr, op_storage, record_chunk_kind, record_columns,
+};
 
 #[test]
 fn every_op_has_generated_storage_columns() {
@@ -33,4 +36,101 @@ fn storage_columns_cover_scalar_and_dense_kinds() {
     assert!(geom.iter().any(|c| c.kind == "f64"));
     let draw = op_storage("draw.path").expect("draw.path");
     assert!(draw.iter().any(|c| c.name == "d" && c.kind == "path_data"));
+}
+
+#[test]
+fn generated_hash_lookups_cover_every_schema_entry() {
+    for op in OPS {
+        let columns = op_storage(op.name).unwrap();
+        assert_eq!(
+            op.required_attrs,
+            columns
+                .iter()
+                .filter(|column| !column.optional)
+                .map(|column| column.name)
+                .collect::<Vec<_>>()
+                .as_slice()
+        );
+        for column in columns {
+            let found = (op.attr_lookup)(column.name).expect("generated attr lookup");
+            assert_eq!(found.name, column.name);
+            assert_eq!(found.kind, column.kind);
+            assert_eq!(found.attr_type.is_some(), attr_type(column.kind).is_some());
+        }
+        assert!((op.attr_lookup)("__missing_attr__").is_none());
+    }
+    for attr in ATTRS {
+        for key in attr.keys {
+            let found = (attr.key_lookup)(key.name).expect("generated key lookup");
+            assert_eq!(found.name, key.name);
+            assert_eq!(found.kind, key.kind);
+            assert_eq!(found.required, key.required);
+        }
+        assert!((attr.key_lookup)("__missing_key__").is_none());
+    }
+}
+
+#[test]
+fn storage_columns_are_sorted_and_typed() {
+    for op in OPS {
+        let columns = op_storage(op.name).unwrap();
+        assert!(
+            columns.windows(2).all(|pair| pair[0].name < pair[1].name),
+            "{} storage columns are sorted for binary search",
+            op.name
+        );
+    }
+    let node = op_storage("diagram.node").unwrap();
+    let id = node.iter().find(|c| c.name == "id").unwrap();
+    assert_eq!(id.storage, StorageKind::Str);
+    let layout_node = op_storage("layout.node").unwrap();
+    let x = layout_node.iter().find(|c| c.name == "x").unwrap();
+    assert_eq!(x.storage, StorageKind::F64);
+    let draw_path = op_storage("draw.path").unwrap();
+    let d = draw_path.iter().find(|c| c.name == "d").unwrap();
+    assert_eq!(d.storage, StorageKind::Complex);
+}
+
+#[test]
+fn generated_record_accessors_roundtrip() {
+    let columns = record_columns("operation").expect("operation record layout");
+    let kind = record_chunk_kind("operation").expect("operation record chunk kind");
+    assert_eq!(kind, ChunkKind::Element);
+    assert_eq!(columns.iter().filter(|c| c.name == "flat_count").count(), 1);
+    assert!(record_columns("not_a_record").is_none());
+    assert!(record_chunk_kind("not_a_record").is_none());
+
+    let mut builder = ChunkBuilder::new(kind, columns);
+    builder.begin_row().unwrap();
+    builder.set_operation_record_name(SymbolId(7)).unwrap();
+    builder.set_operation_record_span_file(SymbolId(3)).unwrap();
+    builder.set_operation_record_span_line(11).unwrap();
+    builder.set_operation_record_span_col(5).unwrap();
+    builder.set_operation_record_has_span(true).unwrap();
+    builder.set_operation_record_operand_start(1).unwrap();
+    builder.set_operation_record_operand_count(2).unwrap();
+    builder.set_operation_record_operand_type_count(2).unwrap();
+    builder.set_operation_record_result_start(4).unwrap();
+    builder.set_operation_record_result_count(1).unwrap();
+    builder.set_operation_record_attr_start(6).unwrap();
+    builder.set_operation_record_attr_count(3).unwrap();
+    builder.set_operation_record_region_start(9).unwrap();
+    builder.set_operation_record_region_count(1).unwrap();
+    builder.set_operation_record_successor_count(0).unwrap();
+    builder.set_operation_record_flat_count(1).unwrap();
+    builder.end_row().unwrap();
+    let chunk = builder.finish().unwrap();
+    let view = chunk.view();
+    assert_eq!(view.operation_record_name(0).unwrap(), SymbolId(7));
+    assert_eq!(view.operation_record_span_line(0).unwrap(), 11);
+    assert!(view.operation_record_has_span(0).unwrap());
+    assert_eq!(view.operation_record_attr_count(0).unwrap(), 3);
+    assert_eq!(view.operation_record_flat_count(0).unwrap(), 1);
+    assert_eq!(
+        view.columns()
+            .find(|(name, _)| *name == "flat_count")
+            .unwrap()
+            .1,
+        ColumnType::U32
+    );
 }

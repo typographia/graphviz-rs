@@ -143,6 +143,14 @@ impl Session {
         })
     }
 
+    /// Apply an editor's current model as the next revision (T-090).
+    pub fn apply_editor(
+        &mut self,
+        editor: &crate::incremental::ModuleEditor,
+    ) -> Result<RevisionInfo, ChunkError> {
+        self.apply(editor.module())
+    }
+
     /// Append `model` and retain the supplied layout chunk for the next
     /// continuity revision.  Passing `None` keeps whatever chunk the session
     /// already holds; use [`Session::set_layout_chunk`] to clear it explicitly.
@@ -349,21 +357,36 @@ mod tests {
         assert_eq!(info_add.total_appended_bytes, info_add.appended_bytes);
         assert!(info_add.appended_bytes > 0);
         assert_eq!(session.revisions(), 2);
+        assert_eq!(session.storage().dir.len(), baseline_chunks * 2);
         assert_current(&session, &added);
 
         let modified = model(&[("a", 9), ("b", 2)]);
         let info_modify = session.apply(&modified).unwrap();
         assert_eq!(info_modify.revision, 2);
         assert!(info_modify.total_appended_bytes > info_add.total_appended_bytes);
+        assert!(
+            info_modify.appended_bytes < info_add.appended_bytes,
+            "attribute-only edits append one element patch, not a full revision"
+        );
+        assert_eq!(session.storage().dir.len(), baseline_chunks * 2 + 1);
+        let latest = session
+            .storage()
+            .index
+            .latest(crate::ir::ElementId(0))
+            .expect("element 0 is indexed");
+        assert_eq!(
+            session.storage().dir.get(latest.chunk).unwrap().kind(),
+            crate::ir::ChunkKind::ElementPatch
+        );
         assert_current(&session, &modified);
 
         let removed = model(&[("a", 9)]);
         let info_remove = session.apply(&removed).unwrap();
         assert_eq!(info_remove.revision, 3);
         assert_eq!(session.revisions(), 4);
+        assert_eq!(session.storage().dir.len(), baseline_chunks * 3 + 1);
         assert_current(&session, &removed);
 
-        assert_eq!(session.storage().dir.len(), baseline_chunks * 4);
         let kept = session.storage().dir.get(crate::ir::ChunkId(0)).unwrap();
         assert_eq!(
             kept.as_bytes().as_ptr(),

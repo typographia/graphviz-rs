@@ -303,19 +303,36 @@ current owned `model::Module` until the T-011 adapters land:
 (op name, operands/types, results, sorted attributes, regions) and hashes the
 typed values directly (T-012).
 
-### Transitional adapter and container (T-011 / T-016, partial)
+### Chunk storage and container (T-011 / T-016 / T-017)
 
 `ir::StorageModule` encodes the owned `model::Module` structurally into
 chunks (operations, operands, operand types, results, attributes, attribute
 bytes, region tables, successors) and decodes it back without canonical text;
 `StorageModule::from_model` / `to_model` are the serialization-boundary bridge
-used by tests.  `ir::encode_container` writes header + chunk directory +
-interned symbol blob + raw chunks; `ir::ContainerView::parse` validates the
-magic, version and schema hash, then borrows the chunk slices and materializes
-only the symbol index (`StorageModule` remains the owned form).  The
-transitional record layout is fixed-width and intentionally larger than the
-final generated layout; replacing `bitcode.rs`, canonical incremental export
-and the corpus size/latency targets remain open under T-016.
+used by tests.  Attribute records use the compact 17-byte generated layout
+(`storage.td`): nested numeric arrays/matrices become dense payloads in the
+byte chunk (`ATTR_F64_ARRAY`/`ATTR_I64_ARRAY`/`ATTR_U32_ARRAY`/`ATTR_BOOL_ARRAY`/
+`ATTR_F64_MATRIX`), with the old payload ranges packed into the u64 field.
+
+`ir::encode_container` writes header + chunk directory + interned symbol blob
++ raw chunk bytes; `bitcode.rs` entry points delegate to it.  `ContainerView::parse`
+validates magic/version/schema hash and every chunk header, retains borrowed
+slices for both chunks and the symbol strings (zero-copy `resolve_symbol`, no
+per-symbol `String` copy), and validates UTF-8 up front.  `to_canonical_container`
+re-encodes the live model in canonical order.
+
+`StorageModule::append_model` is append-only: attribute-only edits of an
+existing tree append one `ElementPatch` chunk per changed element (generated
+`op_storage` columns plus a canonical extras dict for non-schema attributes)
+and update `Index::latest(ElementId -> RecordPtr)`; structural edits append a
+new manifest revision.  Old chunks are never rewritten, patch chunks before the
+latest manifest are ignored when decoding, and threshold regeneration collapses
+the log to the one-shot bytes.  Measured on `perf-wideflat-m` (perf profile,
+wideflat-m layout module before the final record compaction): layout container
+64.7 MB -> 20.5 MB, encode 25.0 ms -> 5.6 ms, decode 15.0 ms -> 0.9 ms; text
+decode 39.4 ms -> 1.9 ms, draw decode 52.8 ms -> 2.4 ms.  The legacy-bitcode
+1/3 size target remains open because `bitcode` now emits the same container
+bytes; absolute encode/decode budgets (<=20 ms / <=10 ms) are met.
 
 ### Layout delta (T-095, first cut)
 
