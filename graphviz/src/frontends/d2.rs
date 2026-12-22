@@ -2652,16 +2652,13 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
         }
         if !node.class_members.is_empty() {
             if let Attr::Array(items) = columns_payload(&node.class_members) {
-                op = op.with_attr("member", Attr::Array(items));
+                op = op.with_attr("member", drawing_ir::features::members(items));
             }
         }
         if !node.columns.is_empty() {
             op = op.with_attr(
                 "entity",
-                Attr::dict([
-                    ("name", Attr::str(node.label.clone())),
-                    ("fields", columns_payload(&node.columns)),
-                ]),
+                drawing_ir::features::entity(node.label.clone(), columns_payload(&node.columns)),
             );
         }
         if let Some(style) = style_to_attr(&node.style) {

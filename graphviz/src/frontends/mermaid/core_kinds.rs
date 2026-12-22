@@ -2033,10 +2033,7 @@ fn ensure_participant(
         }
         node.extra_attrs.insert(
             "sequence".to_string(),
-            dict_from([
-                ("kind", Attr::str("participant")),
-                ("participant", Attr::str(kind)),
-            ]),
+            drawing_ir::features::sequence_participant(kind),
         );
     }
     id.to_string()

@@ -25,6 +25,7 @@ pub mod delta_chunk;
 pub mod dense;
 pub mod diff;
 pub mod emit;
+pub mod features;
 pub mod frontend;
 pub mod incremental;
 pub mod ir;
@@ -61,6 +62,7 @@ pub use dense::{DenseBytes, DenseF64, DenseI64, DenseU32};
 pub use diff::{
     ChunkDiff, OpLocation, PathStep, StructuralChange, StructuralDiff, chunk_content_hash,
 };
+pub use features::{entity, fragment, members, sequence_participant};
 pub use frontend::{FrontendError, FrontendOptions, FrontendRegistry, TextFrontend, text_to_ir};
 pub use incremental::{IncrementalError, ModuleEditor, append_region, operation_identity};
 pub use ir::{

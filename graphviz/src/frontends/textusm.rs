@@ -1661,10 +1661,10 @@ fn emit_er(
             .with_attr("shape", Attr::str("table"))
             .with_attr(
                 "entity",
-                Attr::dict([
-                    ("name", Attr::str(table.name.clone())),
-                    ("fields", Attr::Array(table.columns.clone())),
-                ]),
+                drawing_ir::features::entity(
+                    table.name.clone(),
+                    Attr::Array(table.columns.clone()),
+                ),
             )
             .with_attr("body", Attr::Dict(body))
             .with_attr("provenance", provenance(table.node.no, table.node.col));
@@ -2160,10 +2160,7 @@ fn emit_sequence(
             .with_attr("element_kind", Attr::str("lifeline"))
             .with_attr(
                 "sequence",
-                Attr::dict([
-                    ("kind", Attr::str("participant")),
-                    ("participant", Attr::str("lifeline")),
-                ]),
+                drawing_ir::features::sequence_participant("lifeline"),
             )
             .with_attr("body", Attr::Dict(body))
             .with_attr(
@@ -2192,10 +2189,7 @@ fn emit_sequence(
             .with_attr("element_kind", Attr::str("lifeline"))
             .with_attr(
                 "sequence",
-                Attr::dict([
-                    ("kind", Attr::str("participant")),
-                    ("participant", Attr::str("lifeline")),
-                ]),
+                drawing_ir::features::sequence_participant("lifeline"),
             )
             .with_attr("body", Attr::Dict(body))
             .with_attr("provenance", provenance(message.node.no, message.node.col));
