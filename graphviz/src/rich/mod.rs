@@ -10,6 +10,7 @@ use crate::common::warn_stderr;
 use crate::common::xlabel;
 use crate::layout_storage::LayoutView;
 use crate::render::fmt::{fmt_f_into, fmt_g};
+use std::cell::Cell;
 use std::io;
 use std::sync::Arc;
 pub const DEFAULT_COLOR: &str = "black";
@@ -238,6 +239,7 @@ pub struct RichResult {
     pub prims: Vec<Prim>,
     pub layers: Vec<LayerPage>,
     pub layer_total: usize,
+    pub(crate) device_colors: color::DeviceColors,
 }
 impl RichResult {
     pub fn raw_lines(&self) -> Vec<String> {
@@ -1395,13 +1397,17 @@ fn parse_style(style: &str) -> (Vec<StyleWord>, Option<String>) {
         None,
     )
 }
-fn colorscheme_of(graph: &Graph) -> color::ColorScheme {
-    let mut scheme = color::ColorScheme::default();
+fn colorscheme_of(graph: &Graph, device: color::DeviceColors) -> color::ColorScheme {
+    let mut scheme = color::ColorScheme::default().with_device(device);
     scheme.set(graph.attr(&[], AttrCat::Graph, "colorscheme"));
     scheme
 }
-fn object_colorscheme(own: Option<&str>, dflt: Option<&str>) -> color::ColorScheme {
-    let mut scheme = color::ColorScheme::default();
+fn object_colorscheme(
+    own: Option<&str>,
+    dflt: Option<&str>,
+    device: color::DeviceColors,
+) -> color::ColorScheme {
+    let mut scheme = color::ColorScheme::default().with_device(device);
     scheme.set(match own {
         Some(v) => Some(v),
         None => dflt,
@@ -1468,10 +1474,48 @@ enum LoadImageEngine {
     Svg,
     Null,
 }
-thread_local! {
-static LOADIMAGE_ENGINE: std::cell::Cell<Option<LoadImageEngine>> = const { std::cell::Cell::new(None) }; }
-fn reset_loadimage_engine() {
-    LOADIMAGE_ENGINE.with(|c| c.set(None));
+/// Explicit per-render device/construction context.  Owns the color model,
+/// device geometry, layer/language settings, image-plugin choice and anchor
+/// counter so construction is independent of ambient thread-local state.
+#[derive(Debug)]
+pub struct RenderContext {
+    pub colors: color::DeviceColors,
+    pub truecolor: bool,
+    pub no_white_bg: bool,
+    pub pad: f64,
+    pub dpi: f64,
+    pub layers: bool,
+    pub langname: String,
+    anchors: Cell<usize>,
+    loadimage_engine: Cell<Option<LoadImageEngine>>,
+}
+impl Default for RenderContext {
+    fn default() -> RenderContext {
+        RenderContext {
+            colors: color::DeviceColors::default(),
+            truecolor: true,
+            no_white_bg: false,
+            pad: DEFAULT_PAD,
+            dpi: DEFAULT_DPI,
+            layers: false,
+            langname: String::new(),
+            anchors: Cell::new(0),
+            loadimage_engine: Cell::new(None),
+        }
+    }
+}
+impl RenderContext {
+    fn next_anchor_id(&self) -> usize {
+        let id = self.anchors.get();
+        self.anchors.set(id + 1);
+        id
+    }
+    fn loadimage_engine(&self) -> Option<LoadImageEngine> {
+        self.loadimage_engine.get()
+    }
+    fn set_loadimage_engine(&self, engine: Option<LoadImageEngine>) {
+        self.loadimage_engine.set(engine);
+    }
 }
 fn image_plugin(
     kind: crate::common::usershape::Kind,
@@ -1516,7 +1560,7 @@ fn image_pos(s: &str) -> ImagePos {
         _ => ImagePos::MiddleCenter,
     }
 }
-fn node_image(graph: &Graph, id: NodeId, shape_name: &str) -> Option<NodeImage> {
+fn node_image(graph: &Graph, id: NodeId, shape_name: &str, device_dpi: f64) -> Option<NodeImage> {
     let usershape = shape_name == "custom";
     let name = if usershape {
         graph.node_attr(id, "shapefile").filter(|s| !s.is_empty())?
@@ -1529,7 +1573,7 @@ fn node_image(graph: &Graph, id: NodeId, shape_name: &str) -> Option<NodeImage> 
     let dpi = if file_dpi != 0 {
         file_dpi as f64
     } else {
-        init_job_dpi(graph)
+        init_job_dpi(graph, device_dpi)
     };
     let conv = |v: i32| (v as f64 * 72.0 / dpi) as i32 as f64;
     Some(NodeImage {
@@ -1750,10 +1794,12 @@ fn setup_node(
     boundary: &mut Option<String>,
     loud: bool,
     error_seen: &mut bool,
+    render: &RenderContext,
 ) -> NodeRt {
     let scheme = object_colorscheme(
         graph.node_attr(id, "colorscheme"),
         graph.attr(&[], AttrCat::Node, "colorscheme"),
+        render.colors,
     );
     let scheme = &scheme;
     let font = text::node_font(graph, id);
@@ -2099,7 +2145,7 @@ fn setup_node(
             ) {
             None
         } else {
-            node_image(graph, id, &shape_name)
+            node_image(graph, id, &shape_name, render.dpi)
         },
         tala_lines,
         tala_label_center,
@@ -2134,10 +2180,12 @@ fn setup_edge(
     loud: bool,
     has_spl: bool,
     error_seen: &mut bool,
+    render: &RenderContext,
 ) -> EdgeRt {
     let scheme = object_colorscheme(
         e.attrs.get("colorscheme"),
         graph.attr(&[], AttrCat::Edge, "colorscheme"),
+        render.colors,
     );
     let scheme = &scheme;
     let attr = |name: &str| -> Option<&str> { e.attrs.get(name).filter(|v| !v.is_empty()) };
@@ -3070,6 +3118,7 @@ fn setup_objects(
     warned: &mut Vec<String>,
     boundary: &mut Option<String>,
     error_seen: &mut bool,
+    render: &RenderContext,
 ) -> (Vec<NodeRt>, Vec<EdgeRt>) {
     let n_nodes = graph.iter_nodes().count();
     let mut nodes: Vec<Option<NodeRt>> = (0..n_nodes).map_collect(|_| None);
@@ -3084,14 +3133,14 @@ fn setup_objects(
     for id in 0..n_nodes {
         if nodes[id].is_none() {
             nodes[id] = Some(setup_node(
-                graph, id, page_fill, warned, boundary, false, error_seen,
+                graph, id, page_fill, warned, boundary, false, error_seen, render,
             ));
         }
         for &ei in &out_edges[id] {
             let head = graph.edges[ei].head;
             if nodes[head].is_none() {
                 nodes[head] = Some(setup_node(
-                    graph, head, page_fill, warned, boundary, false, error_seen,
+                    graph, head, page_fill, warned, boundary, false, error_seen, render,
                 ));
             }
             if edges[ei].is_none() {
@@ -3101,6 +3150,7 @@ fn setup_objects(
                     false,
                     edge_has_splines(graph, layout, ei),
                     error_seen,
+                    render,
                 ));
             }
         }
@@ -3118,18 +3168,38 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     let layout = LayoutView::from_columns(&graph.layout);
     from_graph_post_nop_with_layout(graph, &layout, target, adjust_loud)
 }
+
+pub(crate) fn from_graph_post_nop_ctx(
+    graph: &Graph,
+    target: ImageTarget,
+    adjust_loud: bool,
+    render: &RenderContext,
+) -> RichResult {
+    let layout = LayoutView::from_columns(&graph.layout);
+    from_graph_post_nop_with_layout_ctx(graph, &layout, target, adjust_loud, render)
+}
 pub(crate) fn from_graph_post_nop_with_layout(
     graph: &Graph,
     layout: &LayoutView<'_>,
     target: ImageTarget,
     adjust_loud: bool,
 ) -> RichResult {
-    reset_loadimage_engine();
+    let render = RenderContext::default();
+    from_graph_post_nop_with_layout_ctx(graph, layout, target, adjust_loud, &render)
+}
+
+pub(crate) fn from_graph_post_nop_with_layout_ctx(
+    graph: &Graph,
+    layout: &LayoutView<'_>,
+    target: ImageTarget,
+    adjust_loud: bool,
+    render: &RenderContext,
+) -> RichResult {
     let layers = layers::Layers::parse(graph);
     warn_pagedir_ignored(graph);
-    let plan = layers::plan(&layers, device_layers(), &output_langname());
-    let bg = background_paint(graph);
-    graph_label_font_diag(graph);
+    let plan = layers::plan(&layers, render.layers, &render.langname);
+    let bg = background_paint(graph, render);
+    graph_label_font_diag(graph, render);
     let layout_ok = nop_layout_ok(graph, layout);
     let mut clusters: Vec<(Vec<usize>, ((f64, f64), (f64, f64)))> = if layout_ok {
         crate::common::cluster::registered(graph)
@@ -3138,7 +3208,7 @@ pub(crate) fn from_graph_post_nop_with_layout(
     };
     let cluster_paths: Vec<Vec<usize>> = clusters.iter().map_collect(|(p, _)| p.clone());
     let mut error_seen = false;
-    let cluster_draws = cluster_draw_pass(graph, &cluster_paths, &mut error_seen);
+    let cluster_draws = cluster_draw_pass(graph, &cluster_paths, &mut error_seen, render);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
     let page_fill = match &bg {
@@ -3152,6 +3222,7 @@ pub(crate) fn from_graph_post_nop_with_layout(
         &mut warned,
         &mut boundary,
         &mut error_seen,
+        render,
     );
     apply_layout_node_anchors(layout, &mut nodes);
     for (i, e) in graph.edges.iter().enumerate() {
@@ -3398,7 +3469,7 @@ pub(crate) fn from_graph_post_nop_with_layout(
     let viewport = viewport_of(
         graph,
         &bb,
-        size_zoom_of(graph, &bb, init_job_pad(graph)),
+        size_zoom_of(graph, &bb, init_job_pad(graph, render.pad)),
         |name| {
             graph
                 .iter_nodes()
@@ -3406,6 +3477,7 @@ pub(crate) fn from_graph_post_nop_with_layout(
                 .and_then(|(id, _)| nodes.get(id))
                 .map(|n| (n.coord.0, n.coord.1))
         },
+        render,
     );
     let landscape = match graph.attr(&[], AttrCat::Graph, "rotate") {
         Some(r) => text::c_atoi(r) == 90,
@@ -3416,15 +3488,15 @@ pub(crate) fn from_graph_post_nop_with_layout(
                 .is_some_and(shape::mapbool),
         },
     };
-    let zoom = size_zoom_of(graph, &bb, init_job_pad(graph));
+    let zoom = size_zoom_of(graph, &bb, init_job_pad(graph, render.pad));
     let page = paginate_view(
         &bb,
         zoom,
         if landscape { 90 } else { 0 },
-        init_job_pad(graph),
+        init_job_pad(graph, render.pad),
         init_job_margin(graph),
         graph_centered(graph),
-        init_job_dpi(graph),
+        init_job_dpi(graph, render.dpi),
         viewport,
         crate::render::size_points(graph.attr(&[], AttrCat::Graph, "size")),
     );
@@ -3439,7 +3511,7 @@ pub(crate) fn from_graph_post_nop_with_layout(
     });
     let root_label_text = if let Some((pos, dimen)) = root_glabel {
         let mut label_prims = Vec::new();
-        let text = graph_label_prims(graph, pos, dimen, &mut label_prims);
+        let text = graph_label_prims(graph, pos, dimen, &mut label_prims, render);
         base_prefix.extend(wrap_render_channel(
             label_prims,
             layout.root_label_channel(),
@@ -3478,6 +3550,7 @@ pub(crate) fn from_graph_post_nop_with_layout(
         &layers,
         &plan,
         &root_id,
+        render,
     );
     let prims = layer_pages
         .first()
@@ -3539,26 +3612,45 @@ pub(crate) fn from_graph_post_nop_with_layout(
         prims,
         layers: layer_pages,
         layer_total: plan.num,
+        device_colors: render.colors,
     }
 }
 pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
     let layout = LayoutView::from_columns(&graph.layout);
     from_graph_post_dot_with_layout(graph, &layout, target)
 }
+
+pub(crate) fn from_graph_post_dot_ctx(
+    graph: &Graph,
+    target: ImageTarget,
+    render: &RenderContext,
+) -> RichResult {
+    let layout = LayoutView::from_columns(&graph.layout);
+    from_graph_post_dot_with_layout_ctx(graph, &layout, target, render)
+}
 pub(crate) fn from_graph_post_dot_with_layout(
     graph: &Graph,
     layout: &LayoutView<'_>,
     target: ImageTarget,
 ) -> RichResult {
-    reset_loadimage_engine();
+    let render = RenderContext::default();
+    from_graph_post_dot_with_layout_ctx(graph, layout, target, &render)
+}
+
+pub(crate) fn from_graph_post_dot_with_layout_ctx(
+    graph: &Graph,
+    layout: &LayoutView<'_>,
+    target: ImageTarget,
+    render: &RenderContext,
+) -> RichResult {
     let layers = layers::Layers::parse(graph);
     warn_pagedir_ignored(graph);
-    let plan = layers::plan(&layers, device_layers(), &output_langname());
-    let bg = background_paint(graph);
-    graph_label_font_diag(graph);
+    let plan = layers::plan(&layers, render.layers, &render.langname);
+    let bg = background_paint(graph, render);
+    graph_label_font_diag(graph, render);
     let mut error_seen = false;
     let cluster_paths = layout.cluster_paths();
-    let cluster_draws = cluster_draw_pass(graph, &cluster_paths, &mut error_seen);
+    let cluster_draws = cluster_draw_pass(graph, &cluster_paths, &mut error_seen, render);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
     let page_fill = match &bg {
@@ -3572,6 +3664,7 @@ pub(crate) fn from_graph_post_dot_with_layout(
         &mut warned,
         &mut boundary,
         &mut error_seen,
+        render,
     );
     for (id, n) in nodes.iter_mut().enumerate() {
         n.coord = layout.pos(id).unwrap_or((0.0, 0.0));
@@ -3639,7 +3732,7 @@ pub(crate) fn from_graph_post_dot_with_layout(
     };
     let root_label_text = if let Some((pos, dimen)) = dot_root {
         let mut label_prims = Vec::new();
-        let text = graph_label_prims(graph, pos, dimen, &mut label_prims);
+        let text = graph_label_prims(graph, pos, dimen, &mut label_prims, render);
         base_prefix.extend(wrap_render_channel(
             label_prims,
             layout.root_label_channel(),
@@ -3653,7 +3746,7 @@ pub(crate) fn from_graph_post_dot_with_layout(
     let viewport = viewport_of(
         graph,
         &bb,
-        size_zoom_of(graph, &bb, init_job_pad(graph)),
+        size_zoom_of(graph, &bb, init_job_pad(graph, render.pad)),
         |name| {
             graph
                 .iter_nodes()
@@ -3661,6 +3754,7 @@ pub(crate) fn from_graph_post_dot_with_layout(
                 .and_then(|(id, _)| nodes.get(id))
                 .map(|n| (n.coord.0, n.coord.1))
         },
+        render,
     );
     let landscape = match graph.attr(&[], AttrCat::Graph, "rotate") {
         Some(r) => text::c_atoi(r) == 90,
@@ -3671,15 +3765,15 @@ pub(crate) fn from_graph_post_dot_with_layout(
                 .is_some_and(shape::mapbool),
         },
     };
-    let zoom = size_zoom_of(graph, &bb, init_job_pad(graph));
+    let zoom = size_zoom_of(graph, &bb, init_job_pad(graph, render.pad));
     let page = paginate_view(
         &bb,
         zoom,
         if landscape { 90 } else { 0 },
-        init_job_pad(graph),
+        init_job_pad(graph, render.pad),
         init_job_margin(graph),
         graph_centered(graph),
-        init_job_dpi(graph),
+        init_job_dpi(graph, render.dpi),
         viewport,
         crate::render::size_points(graph.attr(&[], AttrCat::Graph, "size")),
     );
@@ -3726,6 +3820,7 @@ pub(crate) fn from_graph_post_dot_with_layout(
         &layers,
         &plan,
         &root_id,
+        render,
     );
     let prims = layer_pages
         .first()
@@ -3763,6 +3858,7 @@ pub(crate) fn from_graph_post_dot_with_layout(
         prims,
         layers: layer_pages,
         layer_total: plan.num,
+        device_colors: render.colors,
     }
 }
 struct ClusterDraw {
@@ -3776,11 +3872,17 @@ struct ClusterDraw {
     stripes: Vec<(f64, Paint, bool)>,
     label: Option<crate::common::shape::text::TextLabel>,
 }
-fn cluster_draw(graph: &Graph, path: &[usize], error_seen: &mut bool) -> ClusterDraw {
+fn cluster_draw(
+    graph: &Graph,
+    path: &[usize],
+    error_seen: &mut bool,
+    render: &RenderContext,
+) -> ClusterDraw {
     let sg = graph.subgraph(path);
     let scheme = object_colorscheme(
         sg.attrs.own.get("colorscheme"),
         graph.attr(&[], AttrCat::Graph, "colorscheme"),
+        render.colors,
     );
     let (style_words, style_error) = parse_style(sg.attrs.own.get("style").unwrap_or(""));
     if let Some(err) = &style_error {
@@ -3919,6 +4021,7 @@ fn cluster_draw_pass(
     graph: &Graph,
     paths: &[Vec<usize>],
     error_seen: &mut bool,
+    render: &RenderContext,
 ) -> Vec<ClusterDraw> {
     fn walk(
         graph: &Graph,
@@ -3927,10 +4030,19 @@ fn cluster_draw_pass(
         slots: &[usize],
         draws: &mut [Option<ClusterDraw>],
         error_seen: &mut bool,
+        render: &RenderContext,
     ) {
         for &i in slots {
-            draws[i] = Some(cluster_draw(graph, &paths[i], error_seen));
-            walk(graph, paths, children, &children[i + 1], draws, error_seen);
+            draws[i] = Some(cluster_draw(graph, &paths[i], error_seen, render));
+            walk(
+                graph,
+                paths,
+                children,
+                &children[i + 1],
+                draws,
+                error_seen,
+                render,
+            );
         }
     }
     let children = crate::render::plain::cluster_tree(paths);
@@ -3942,6 +4054,7 @@ fn cluster_draw_pass(
         &children[0],
         &mut draws,
         error_seen,
+        render,
     );
     draws
         .into_iter()
@@ -3976,6 +4089,7 @@ fn emit_clusters_prims(
     out: &mut Vec<Prim>,
     boundary: &mut Option<String>,
     layer: Option<&layers::LayerSel<'_>>,
+    render: &RenderContext,
 ) {
     let pfx = layer
         .and_then(layers::LayerSel::id_prefix)
@@ -4118,6 +4232,7 @@ fn emit_clusters_prims(
                 obj_tooltip: ctooltip.clone(),
                 explicit_tooltip: ctooltip_attr.is_some(),
                 subst: &subst,
+                render,
             };
             children.push(Prim::Role(Role::CLabel));
             if !invisible {
@@ -4161,6 +4276,7 @@ fn emit_clusters_prims(
             out,
             boundary,
             layer,
+            render,
         );
     }
 }
@@ -4173,6 +4289,7 @@ fn emit_cluster_prefix(
     out: &mut Vec<Prim>,
     boundary: &mut Option<String>,
     layer: Option<&layers::LayerSel<'_>>,
+    render: &RenderContext,
 ) {
     let children = crate::render::plain::cluster_tree(paths);
     let mut ranks = vec![0usize; paths.len()];
@@ -4197,6 +4314,7 @@ fn emit_cluster_prefix(
         out,
         boundary,
         layer,
+        render,
     );
 }
 fn nodesep(graph: &Graph) -> f64 {
@@ -4217,8 +4335,9 @@ fn viewport_of(
     bb: &(Pt, Pt),
     zoom: f64,
     coord: impl Fn(&str) -> Option<Pt>,
+    render: &RenderContext,
 ) -> Option<crate::render::ViewportOverride> {
-    let pad = init_job_pad(graph);
+    let pad = init_job_pad(graph, render.pad);
     let view_default = (
         (bb.1.0 - bb.0.0 + 2.0 * pad.0) * zoom,
         (bb.1.1 - bb.0.1 + 2.0 * pad.1) * zoom,
@@ -4562,46 +4681,18 @@ fn init_job_margin(graph: &Graph) -> Pt {
         .map(|(x, y)| (x * POINTS_PER_INCH, y * POINTS_PER_INCH))
         .unwrap_or(SVG_DEFAULT_MARGIN)
 }
-pub(crate) fn init_job_pad(graph: &Graph) -> Pt {
+pub(crate) fn init_job_pad(graph: &Graph, device_pad: f64) -> Pt {
     graph
         .attr(&[], AttrCat::Graph, "pad")
         .and_then(shape::sscanf_margin)
         .map(|(x, y)| (x * POINTS_PER_INCH, y * POINTS_PER_INCH))
-        .unwrap_or_else(|| {
-            let pad = DEVICE_PAD.with(|c| c.get());
-            (pad, pad)
-        })
+        .unwrap_or((device_pad, device_pad))
 }
-thread_local! {
-static DEVICE_PAD: std::cell::Cell<f64> = const { std::cell::Cell::new(DEFAULT_PAD) }; }
-pub fn set_device_pad(pad: f64) {
-    DEVICE_PAD.with(|c| c.set(pad));
-}
-thread_local! {
-static DEVICE_DPI: std::cell::Cell<f64> = const { std::cell::Cell::new(DEFAULT_DPI) }; }
-pub fn set_device_dpi(dpi: f64) {
-    DEVICE_DPI.with(|c| c.set(dpi));
-}
-thread_local! {
-static DEVICE_LAYERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-pub fn set_device_layers(does_layers: bool) {
-    DEVICE_LAYERS.with(|c| c.set(does_layers));
-}
-pub fn device_layers() -> bool {
-    DEVICE_LAYERS.with(|c| c.get())
-}
-thread_local! { static OUTPUT_LANGNAME: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
-pub fn set_output_langname(name: &str) {
-    OUTPUT_LANGNAME.with(|c| *c.borrow_mut() = name.to_string());
-}
-pub fn output_langname() -> String {
-    OUTPUT_LANGNAME.with(|c| c.borrow().clone())
-}
-pub fn announce_layer_support(graph: &Graph) {
+pub fn announce_layer_support(graph: &Graph, has_layers: bool, langname: &str) {
     let layers = layers::Layers::parse(graph);
-    let _ = layers::plan(&layers, device_layers(), &output_langname());
+    let _ = layers::plan(&layers, has_layers, langname);
 }
-fn init_job_dpi(graph: &Graph) -> f64 {
+fn init_job_dpi(graph: &Graph, device_dpi: f64) -> f64 {
     let late_double = |name: &str, default: f64| -> f64 {
         match graph.attr(&[], AttrCat::Graph, name) {
             Some(v) if !v.is_empty() => match crate::common::strconv::c_strtod(v) {
@@ -4618,11 +4709,7 @@ fn init_job_dpi(graph: &Graph) -> f64 {
         }
     };
     let dpi = late_double("dpi", late_double("resolution", 0.0));
-    if dpi > 0.0 {
-        dpi
-    } else {
-        DEVICE_DPI.with(|c| c.get())
-    }
+    if dpi > 0.0 { dpi } else { device_dpi }
 }
 fn graph_centered(graph: &Graph) -> bool {
     graph
@@ -6131,7 +6218,7 @@ fn emit_node_prims(
                 let sized = !(img.w <= 0.0 && img.h <= 0.0);
                 if sized {
                     match image_plugin(img.kind, target) {
-                        Some(engine) => LOADIMAGE_ENGINE.with(|c| c.set(Some(engine))),
+                        Some(engine) => ctx.render.set_loadimage_engine(Some(engine)),
                         None => crate::common::warn_stderr(&format!(
                             "No loadimage plugin for \"{}:{}\"\n",
                             img.kind.stringtype(),
@@ -6139,7 +6226,7 @@ fn emit_node_prims(
                         )),
                     }
                 }
-                let engine = LOADIMAGE_ENGINE.with(|c| c.get());
+                let engine = ctx.render.loadimage_engine();
                 if sized && engine == Some(LoadImageEngine::Svg) {
                     let pts: Vec<Pt> = (0..sides).map_collect(|i| {
                         let v = info.vertices.get(i).copied().unwrap_or((0.0, 0.0));
@@ -6428,6 +6515,7 @@ struct HtmlAnchorCtx<'a> {
     obj_tooltip: Option<String>,
     explicit_tooltip: bool,
     subst: &'a dyn Fn(&str) -> String,
+    render: &'a RenderContext,
 }
 struct EdgeMapState {
     obj_url: Option<String>,
@@ -6511,15 +6599,6 @@ fn edge_map_state(graph: &Graph, e: &EdgeRt, ge: &crate::cgraph::model::Edge) ->
             .or_else(|| dflt_target.clone()),
         explicit_tail_tooltip,
     }
-}
-fn next_anchor_id() -> usize {
-    thread_local! {
-    static ANCHOR_ID: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-    ANCHOR_ID.with(|c| {
-        let v = c.get();
-        c.set(v + 1);
-        v
-    })
 }
 fn own_nonempty(v: &Option<String>) -> Option<&str> {
     v.as_deref().filter(|s| !s.is_empty())
@@ -7000,7 +7079,7 @@ fn emit_html_tbl(
     let id = ctx.filter(|_| do_anchor).map(|ctx| {
         match tbl.data.id.as_deref().filter(|i| !i.is_empty()) {
             Some(i) => (ctx.subst)(i),
-            None => format!("{}_{}", ctx.obj_id, next_anchor_id()),
+            None => format!("{}_{}", ctx.obj_id, ctx.render.next_anchor_id()),
         }
     });
     let anchor = match (&state, &id) {
@@ -7016,6 +7095,7 @@ fn emit_html_tbl(
         obj_target: st.2,
         explicit_tooltip: st.3,
         subst: ctx.subst,
+        render: ctx.render,
     });
     let mut tbl_prims = Vec::new();
     let tbl_out: &mut Vec<Prim> = &mut tbl_prims;
@@ -7143,7 +7223,7 @@ fn emit_html_cell(
     let id = ctx.filter(|_| do_anchor).map(|ctx| {
         match cell.data.id.as_deref().filter(|i| !i.is_empty()) {
             Some(i) => (ctx.subst)(i),
-            None => format!("{}_{}", ctx.obj_id, next_anchor_id()),
+            None => format!("{}_{}", ctx.obj_id, ctx.render.next_anchor_id()),
         }
     });
     let anchor = match (&state, &id) {
@@ -7159,6 +7239,7 @@ fn emit_html_cell(
         obj_target: st.2,
         explicit_tooltip: st.3,
         subst: ctx.subst,
+        render: ctx.render,
     });
     let mut cell_prims = Vec::new();
     let cell_out: &mut Vec<Prim> = &mut cell_prims;
@@ -7934,8 +8015,11 @@ fn spline_bb(spl: &spline::Bezier) -> (Pt, Pt) {
     }
     bb
 }
-fn background_paint(graph: &Graph) -> Option<(Paint, Paint, Option<Gradient>)> {
-    let scheme = colorscheme_of(graph);
+fn background_paint(
+    graph: &Graph,
+    render: &RenderContext,
+) -> Option<(Paint, Paint, Option<Gradient>)> {
+    let scheme = colorscheme_of(graph, render.colors);
     let scheme = &scheme;
     let bgcolor = graph
         .attr(&[], AttrCat::Graph, "bgcolor")
@@ -7943,12 +8027,11 @@ fn background_paint(graph: &Graph) -> Option<(Paint, Paint, Option<Gradient>)> {
         .to_string();
     let mut dflt = bgcolor.is_empty();
     let mut spec = if dflt { "white".to_string() } else { bgcolor };
-    if !color::device_truecolor() && spec == "transparent" {
+    if !render.truecolor && spec == "transparent" {
         spec = "white".to_string();
         dflt = true;
     }
-    if (color::device_truecolor() && spec == "transparent") || (color::device_no_white_bg() && dflt)
-    {
+    if (render.truecolor && spec == "transparent") || (render.no_white_bg && dflt) {
         return None;
     }
     let mut gradient = None;
@@ -7981,14 +8064,14 @@ fn background_paint(graph: &Graph) -> Option<(Paint, Paint, Option<Gradient>)> {
     };
     Some((fill, pen, gradient))
 }
-fn graph_label_font_diag(graph: &Graph) {
+fn graph_label_font_diag(graph: &Graph, render: &RenderContext) {
     if graph
         .attr(&[], AttrCat::Graph, "label")
         .is_none_or(str::is_empty)
     {
         return;
     }
-    let scheme = colorscheme_of(graph);
+    let scheme = colorscheme_of(graph, render.colors);
     let font = text::graph_font(graph);
     let _ = color::resolve(&scheme, &font.color);
 }
@@ -8010,16 +8093,17 @@ fn emit_background(
         filled: true,
     });
 }
-fn xdot_paint(graph: &Graph, s: &str) -> Paint {
-    let scheme = colorscheme_of(graph);
+fn xdot_paint(graph: &Graph, s: &str, render: &RenderContext) -> Paint {
+    let scheme = colorscheme_of(graph, render.colors);
     to_paint(color::resolve(&scheme, s))
 }
 fn xdot_color_value(
     graph: &Graph,
     c: &crate::render::xdot::XColor,
+    render: &RenderContext,
 ) -> (Paint, Option<Gradient>, bool) {
     match c {
-        crate::render::xdot::XColor::None(s) => (xdot_paint(graph, s), None, false),
+        crate::render::xdot::XColor::None(s) => (xdot_paint(graph, s, render), None, false),
         crate::render::xdot::XColor::Linear {
             x0,
             y0,
@@ -8030,11 +8114,11 @@ fn xdot_color_value(
         } => {
             let first = stops
                 .first()
-                .map(|(_, c)| xdot_paint(graph, c))
+                .map(|(_, c)| xdot_paint(graph, c, render))
                 .unwrap_or_else(|| Paint::Str(DEFAULT_COLOR.into()));
             let second = stops
                 .get(1)
-                .map(|(_, c)| xdot_paint(graph, c))
+                .map(|(_, c)| xdot_paint(graph, c, render))
                 .unwrap_or_else(|| Paint::Str(DEFAULT_COLOR.into()));
             let frac = stops.get(1).map(|(f, _)| *f).unwrap_or(0.0);
             let angle = (180.0 * (y1 - y0).atan2(x1 - x0) / std::f64::consts::PI) as i32;
@@ -8060,11 +8144,11 @@ fn xdot_color_value(
         } => {
             let first = stops
                 .first()
-                .map(|(_, c)| xdot_paint(graph, c))
+                .map(|(_, c)| xdot_paint(graph, c, render))
                 .unwrap_or_else(|| Paint::Str(DEFAULT_COLOR.into()));
             let second = stops
                 .get(1)
-                .map(|(_, c)| xdot_paint(graph, c))
+                .map(|(_, c)| xdot_paint(graph, c, render))
                 .unwrap_or_else(|| Paint::Str(DEFAULT_COLOR.into()));
             let frac = stops.get(1).map(|(f, _)| *f).unwrap_or(0.0);
             let angle = if *x1 == *x0 && *y1 == *y0 {
@@ -8092,6 +8176,7 @@ fn emit_xdot_background(
     graph: &Graph,
     out: &mut Vec<Prim>,
     bg: Option<&(Paint, Paint, Option<Gradient>)>,
+    render: &RenderContext,
 ) {
     let attr = graph
         .attr(&[], AttrCat::Graph, "_background")
@@ -8226,7 +8311,7 @@ fn emit_xdot_background(
                 fill: is_fill,
                 color,
             } => {
-                let (paint, grad, is_grad) = xdot_color_value(graph, color);
+                let (paint, grad, is_grad) = xdot_color_value(graph, color, render);
                 if *is_fill {
                     fill = paint;
                     gradient = grad;
@@ -8346,7 +8431,13 @@ fn root_label_side(graph: &Graph) -> u8 {
     }
     bits
 }
-fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) -> Option<String> {
+fn graph_label_prims(
+    graph: &Graph,
+    pos: Pt,
+    dimen: Pt,
+    out: &mut Vec<Prim>,
+    render: &RenderContext,
+) -> Option<String> {
     let font = text::graph_font(graph);
     let raw = graph
         .attr(&[], AttrCat::Graph, "label")
@@ -8356,7 +8447,7 @@ fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) -> 
     label.pos = pos;
     label.dimen = dimen;
     label.set = true;
-    let scheme = colorscheme_of(graph);
+    let scheme = colorscheme_of(graph, render.colors);
     let subst = |v: &str| text::subst_obj_graph(&graph.name, Some(&label.text), v, true);
     let gurl = graph
         .attr(&[], AttrCat::Graph, "href")
@@ -8389,6 +8480,7 @@ fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) -> 
         obj_tooltip: gtooltip,
         explicit_tooltip: gtooltip_attr.is_some(),
         subst: &subst,
+        render,
     };
     out.push(Prim::Role(Role::GLabel));
     emit_plain_label(out, &label, &scheme, Some(&ctx));
@@ -8405,13 +8497,14 @@ fn emit_prefixed(
     prefix: Vec<Prim>,
     target: ImageTarget,
     layer: Option<&layers::LayerSel<'_>>,
+    render: &RenderContext,
 ) -> Vec<Prim> {
     let mut out: Vec<Prim> = Vec::new();
     let pfx = layer
         .and_then(layers::LayerSel::id_prefix)
         .unwrap_or_default();
     emit_background(&mut out, clip, bg.cloned());
-    emit_xdot_background(graph, &mut out, bg);
+    emit_xdot_background(graph, &mut out, bg, render);
     out.extend(prefix);
     let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
     for (ei, ge) in graph.edges.iter().enumerate() {
@@ -8435,7 +8528,17 @@ fn emit_prefixed(
         if live[id] && !drawn[id] && node_in_box(&nodes[id]) {
             drawn[id] = true;
             if node_on_layer(id) {
-                emit_node(&mut out, graph, layout, nodes, id, id + 1, target, &pfx);
+                emit_node(
+                    &mut out,
+                    graph,
+                    layout,
+                    nodes,
+                    id,
+                    id + 1,
+                    target,
+                    &pfx,
+                    render,
+                );
             }
         }
         for &ei in &out_edges[id] {
@@ -8444,7 +8547,17 @@ fn emit_prefixed(
             if live[head] && !drawn[head] && node_in_box(&nodes[head]) {
                 drawn[head] = true;
                 if node_on_layer(head) {
-                    emit_node(&mut out, graph, layout, nodes, head, head + 1, target, &pfx);
+                    emit_node(
+                        &mut out,
+                        graph,
+                        layout,
+                        nodes,
+                        head,
+                        head + 1,
+                        target,
+                        &pfx,
+                        render,
+                    );
                 }
             }
             if !edge_in_box(&edges[ei], clip) || !edge_on_layer(ei) {
@@ -8462,6 +8575,7 @@ fn emit_prefixed(
                 title,
                 comment,
                 &pfx,
+                render,
             );
         }
     }
@@ -8483,6 +8597,7 @@ fn emit_layer_pages(
     layers: &layers::Layers,
     plan: &layers::Plan,
     root_id: &str,
+    render: &RenderContext,
 ) -> Vec<LayerPage> {
     let mut pages = Vec::with_capacity(plan.order.len());
     for &num in &plan.order {
@@ -8501,6 +8616,7 @@ fn emit_layer_pages(
             &mut prefix,
             boundary,
             Some(&sel),
+            render,
         );
         let prims = emit_prefixed(
             graph,
@@ -8512,6 +8628,7 @@ fn emit_layer_pages(
             prefix,
             target,
             Some(&sel),
+            render,
         );
         let mut graph_id = sel.id_prefix().unwrap_or_default();
         graph_id.push_str(&root_id);
@@ -8639,6 +8756,7 @@ fn emit_node(
     seq: usize,
     image_target: ImageTarget,
     pfx: &str,
+    render: &RenderContext,
 ) {
     let n = &nodes[id];
     out.push(Prim::Comment(graph.node(id).name.clone()));
@@ -8676,6 +8794,7 @@ fn emit_node(
         obj_tooltip: tooltip.clone(),
         explicit_tooltip: tooltip_attr.is_some(),
         subst: &subst,
+        render,
     };
     let mut children = emit_node_prims(n, &graph.node(id).name, &ctx, image_target);
     if url.is_some() || tooltip_attr.is_some() {
@@ -8727,6 +8846,7 @@ fn emit_edge(
     title: String,
     comment: String,
     pfx: &str,
+    render: &RenderContext,
 ) {
     let e = &edges[index];
     let ge = &graph.edges[index];
@@ -8758,6 +8878,7 @@ fn emit_edge(
         obj_tooltip: st.obj_tooltip.clone(),
         explicit_tooltip: st.explicit_tooltip,
         subst: &subst,
+        render,
     };
     let (spline_prims, label_prims) = emit_edge_prims(e, &ctx, &st);
     let label_channel = layout.edge_label_channel(index);

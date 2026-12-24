@@ -1,6 +1,5 @@
 //! Color resolution — port of `lib/common/colxlate.c` (`colorxlate`,
 use super::color_names::{COLOR_COUNT, color_name, color_rgba, svg_known};
-use std::cell::Cell;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorKind {
     String,
@@ -13,38 +12,18 @@ pub enum KnownColors {
     Fig,
     Pov,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceColors {
     pub known: Option<KnownColors>,
     pub kind: ColorKind,
 }
-thread_local! { static DEVICE_COLORS: Cell<DeviceColors> = const { Cell::new(DeviceColors { known: Some(KnownColors::Svg),
-kind: ColorKind::RgbaByte, }) }; static DEVICE_TRUECOLOR: Cell<bool> = const { Cell::new(true) }; static DEVICE_NO_WHITE_BG: Cell<bool> = const { Cell::new(false) };
-}
-pub fn set_device_colors(spec: DeviceColors) -> DeviceColors {
-    DEVICE_COLORS.with(|c| c.replace(spec))
-}
-pub fn set_device_known_colors(v: bool) -> bool {
-    let prev = set_device_colors(DeviceColors {
-        known: if v { Some(KnownColors::Svg) } else { None },
-        kind: ColorKind::RgbaByte,
-    });
-    prev.known.is_some()
-}
-pub fn set_device_truecolor(v: bool) -> bool {
-    DEVICE_TRUECOLOR.with(|c| c.replace(v))
-}
-pub fn device_has_known_colors() -> bool {
-    DEVICE_COLORS.with(|c| c.get().known.is_some())
-}
-pub fn device_truecolor() -> bool {
-    DEVICE_TRUECOLOR.with(|c| c.get())
-}
-pub fn set_device_no_white_bg(v: bool) -> bool {
-    DEVICE_NO_WHITE_BG.with(|c| c.replace(v))
-}
-pub fn device_no_white_bg() -> bool {
-    DEVICE_NO_WHITE_BG.with(|c| c.get())
+impl Default for DeviceColors {
+    fn default() -> DeviceColors {
+        DeviceColors {
+            known: Some(KnownColors::Svg),
+            kind: ColorKind::RgbaByte,
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum GvColor {
@@ -91,14 +70,24 @@ fn color_lib_index(name: &str) -> Option<usize> {
     None
 }
 #[derive(Clone, Default)]
-pub struct ColorScheme(Option<String>);
+pub struct ColorScheme {
+    name: Option<Box<str>>,
+    device: DeviceColors,
+}
 impl ColorScheme {
     pub fn set(&mut self, s: Option<&str>) {
-        self.0 = s.map(str::to_string);
+        self.name = s.map(Box::<str>::from);
+    }
+    pub fn with_device(mut self, device: DeviceColors) -> ColorScheme {
+        self.device = device;
+        self
+    }
+    pub fn set_device(&mut self, device: DeviceColors) {
+        self.device = device;
     }
 }
 fn is_nondflt(scheme: &ColorScheme) -> bool {
-    match &scheme.0 {
+    match &scheme.name {
         Some(s) => !s.is_empty() && s.get(..4).is_none_or(|p| !p.eq_ignore_ascii_case("X11")),
         None => false,
     }
@@ -114,7 +103,7 @@ fn resolve_color(scheme: &ColorScheme, s: &str) -> String {
             Some(slash) => {
                 if c2.starts_with('/') {
                     if is_nondflt(scheme) {
-                        return format!("/{}/{}", scheme.0.as_ref().expect("checked"), &c2[1..]);
+                        return format!("/{}/{}", scheme.name.as_ref().expect("checked"), &c2[1..]);
                     }
                     return c2[1..].to_string();
                 }
@@ -127,7 +116,7 @@ fn resolve_color(scheme: &ColorScheme, s: &str) -> String {
         }
     }
     if is_nondflt(scheme) {
-        return format!("/{}/{}", scheme.0.as_ref().expect("checked"), s);
+        return format!("/{}/{}", scheme.name.as_ref().expect("checked"), s);
     }
     s.to_string()
 }
@@ -304,7 +293,7 @@ fn hsv2rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64) {
 }
 pub fn resolve(scheme: &ColorScheme, name: &str) -> GvColor {
     let first = name.split(':').next().unwrap_or(name);
-    let spec = DEVICE_COLORS.with(|c| c.get());
+    let spec = scheme.device;
     if let Some(list) = spec.known
         && match list {
             KnownColors::Svg => svg_known(first),

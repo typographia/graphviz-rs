@@ -147,3 +147,39 @@ fn scratch_reuse_covers_sparse_value_ids_and_errors() {
     );
     verify_at_boundary(&valid).expect("scratch state does not leak across calls");
 }
+
+#[test]
+fn boundary_verification_is_thread_independent() {
+    let valid = Module::new(vec![
+        Operation::new("draw.text")
+            .with_attr("id", Attr::str("a"))
+            .with_attr("text_layout", Attr::dict([("lines", Attr::Array(vec![]))]))
+            .with_result(0, Type::new("draw.text")),
+        Operation::new("draw.text")
+            .with_attr("id", Attr::str("b"))
+            .with_attr("text_layout", Attr::dict([("lines", Attr::Array(vec![]))]))
+            .with_result(1, Type::new("draw.text")),
+    ]);
+    let invalid = Module::new(vec![
+        Operation::new("draw.text")
+            .with_attr("id", Attr::str("dup"))
+            .with_result(0, Type::new("draw.text")),
+        Operation::new("draw.text")
+            .with_attr("id", Attr::str("dup"))
+            .with_result(0, Type::new("draw.text")),
+    ]);
+    let expected_valid = verify_at_boundary(&valid);
+    let expected_invalid = verify_at_boundary(&invalid);
+    assert!(expected_valid.is_ok());
+    assert!(expected_invalid.is_err());
+    let (got_valid, got_invalid) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| verify_at_boundary(&valid));
+        let b = scope.spawn(|| verify_at_boundary(&invalid));
+        (
+            a.join().expect("valid thread"),
+            b.join().expect("invalid thread"),
+        )
+    });
+    assert_eq!(got_valid, expected_valid);
+    assert_eq!(got_invalid, expected_invalid);
+}

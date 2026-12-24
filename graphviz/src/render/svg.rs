@@ -17,10 +17,32 @@ pub(crate) fn render_svg_raw_with_layout(
     w: &mut dyn io::Write,
     inline: bool,
 ) -> io::Result<bool> {
+    let render = crate::rich::RenderContext::default();
+    render_svg_raw_with_layout_ctx(g, layout, w, inline, &render)
+}
+
+pub(crate) fn render_svg_raw_with_layout_ctx(
+    g: &Graph,
+    layout: &LayoutView<'_>,
+    w: &mut dyn io::Write,
+    inline: bool,
+    render: &crate::rich::RenderContext,
+) -> io::Result<bool> {
     let rich = if layout.nop_level() == 0 {
-        crate::rich::from_graph_post_dot_with_layout(g, layout, crate::rich::ImageTarget::Svg)
+        crate::rich::from_graph_post_dot_with_layout_ctx(
+            g,
+            layout,
+            crate::rich::ImageTarget::Svg,
+            render,
+        )
     } else {
-        crate::rich::from_graph_post_nop_with_layout(g, layout, crate::rich::ImageTarget::Svg, true)
+        crate::rich::from_graph_post_nop_with_layout_ctx(
+            g,
+            layout,
+            crate::rich::ImageTarget::Svg,
+            true,
+            render,
+        )
     };
     rich.to_svg_compat(w, inline).map(|()| rich.error_seen)
 }
@@ -35,6 +57,7 @@ pub(crate) fn render_svg_with_engine(
     w: &mut dyn io::Write,
     inline: bool,
     _engine: &str,
+    render: &crate::rich::RenderContext,
 ) -> io::Result<bool> {
     #[cfg(feature = "ir-stats")]
     let started = std::time::Instant::now();
@@ -47,12 +70,13 @@ pub(crate) fn render_svg_with_engine(
     );
     crate::ir_pipeline::note_default_svg_projection();
     let layout = LayoutView::from_chunk(layout_chunk.view());
-    render_svg_raw_with_layout(g, &layout, w, inline)
+    render_svg_raw_with_layout_ctx(g, &layout, w, inline, render)
 }
 
 pub fn render_svg(g: &Graph, w: &mut dyn io::Write, inline: bool) -> io::Result<bool> {
     let engine = g.attr(&[], AttrCat::Graph, "layout").unwrap_or("dot");
-    render_svg_with_engine(g, w, inline, engine)
+    let render = crate::rich::RenderContext::default();
+    render_svg_with_engine(g, w, inline, engine, &render)
 }
 
 #[cfg(all(test, feature = "layout-dot"))]

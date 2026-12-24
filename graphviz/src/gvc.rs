@@ -730,10 +730,12 @@ impl Job {
             ),
             _ => (None, crate::rich::color::ColorKind::RgbaByte, false, false),
         };
-        crate::rich::color::set_device_colors(crate::rich::color::DeviceColors { known, kind });
-        crate::rich::color::set_device_truecolor(truecolor);
-        crate::rich::color::set_device_no_white_bg(no_white_bg);
-        crate::rich::set_device_pad(match self.format {
+        crate::rich::layers::Layers::announce(g);
+        let mut render_ctx = crate::rich::RenderContext::default();
+        render_ctx.colors = crate::rich::color::DeviceColors { known, kind };
+        render_ctx.truecolor = truecolor;
+        render_ctx.no_white_bg = no_white_bg;
+        render_ctx.pad = match self.format {
             Format::Svg
             | Format::SvgInline
             | Format::Svgz
@@ -748,8 +750,8 @@ impl Job {
             | Format::Pic
             | Format::Pov => crate::rich::DEFAULT_PAD,
             _ => 0.0,
-        });
-        crate::rich::set_device_dpi(match self.format {
+        };
+        render_ctx.dpi = match self.format {
             Format::Cmap
             | Format::Cmapx
             | Format::CmapxNp
@@ -759,17 +761,17 @@ impl Job {
             | Format::Tk => 96.0,
             Format::Fig => 1440.0,
             _ => crate::rich::DEFAULT_DPI,
-        });
-        crate::rich::layers::Layers::announce(g);
-        crate::rich::set_device_layers(matches!(
+        };
+        render_ctx.layers = matches!(
             self.format,
             Format::Svg | Format::SvgInline | Format::Svgz | Format::Pov
-        ));
-        crate::rich::set_output_langname(self.format.name());
+        );
+        render_ctx.langname = self.format.name().to_string();
         let mode = match self.format {
             Format::Canon => write::Mode::Canon,
             Format::Dot | Format::Gv => {
-                let published = crate::render::plain::publish_nop_geometry(g);
+                let published =
+                    crate::render::plain::publish_nop_geometry_with_pad(g, render_ctx.pad);
                 published?;
                 crate::render::plain::attach_attrs(g, self.y_invert);
                 #[cfg(feature = "layout-fdp")]
@@ -782,6 +784,7 @@ impl Job {
                     w,
                     self.format == Format::SvgInline,
                     self.engine.name(),
+                    &render_ctx,
                 )?;
                 if seen {
                     self.diagnostics
@@ -791,44 +794,50 @@ impl Job {
                 return Ok(());
             }
             Format::Plain => {
-                write_raw(w, &self.emit_walk(g))?;
-                return self.plain_quiet(g, w, false);
+                write_raw(w, &self.emit_walk(g, &render_ctx))?;
+                return self.plain_quiet(g, w, false, render_ctx.pad);
             }
             Format::PlainExt => {
-                write_raw(w, &self.emit_walk(g))?;
-                return self.plain_quiet(g, w, true);
+                write_raw(w, &self.emit_walk(g, &render_ctx))?;
+                return self.plain_quiet(g, w, true, render_ctx.pad);
             }
             Format::Json0 => {
-                crate::render::plain::publish_nop_geometry(g)?;
+                crate::render::plain::publish_nop_geometry_with_pad(g, render_ctx.pad)?;
                 crate::render::plain::attach_attrs(g, self.y_invert);
-                crate::rich::announce_layer_support(g);
+                crate::rich::announce_layer_support(g, render_ctx.layers, &render_ctx.langname);
                 return crate::render::json::render_json(g, w, false);
             }
             Format::DotJson => {
-                crate::rich::announce_layer_support(g);
+                crate::rich::announce_layer_support(g, render_ctx.layers, &render_ctx.langname);
                 return crate::render::json::render_json(g, w, false);
             }
             Format::Json => {
-                crate::render::plain::publish_nop_geometry(g)?;
+                crate::render::plain::publish_nop_geometry_with_pad(g, render_ctx.pad)?;
                 crate::rich::layers::Layers::announce(g);
-                crate::rich::set_output_langname("xdot");
-                self.json_clone_pass(g);
-                crate::rich::set_output_langname("json");
-                self.attach_xdot(g, None)?;
+                let mut xdot_ctx = crate::rich::RenderContext::default();
+                xdot_ctx.colors = render_ctx.colors;
+                xdot_ctx.truecolor = render_ctx.truecolor;
+                xdot_ctx.no_white_bg = render_ctx.no_white_bg;
+                xdot_ctx.pad = render_ctx.pad;
+                xdot_ctx.dpi = render_ctx.dpi;
+                xdot_ctx.layers = render_ctx.layers;
+                xdot_ctx.langname = "xdot".to_string();
+                self.json_clone_pass(g, &xdot_ctx);
+                self.attach_xdot(g, None, &render_ctx)?;
                 return crate::render::json::render_json(g, w, true);
             }
             Format::XdotJson => {
-                crate::rich::announce_layer_support(g);
+                crate::rich::announce_layer_support(g, render_ctx.layers, &render_ctx.langname);
                 return crate::render::json::render_json(g, w, true);
             }
             Format::Xdot | Format::Xdot12 | Format::Xdot14 => {
-                crate::render::plain::publish_nop_geometry(g)?;
+                crate::render::plain::publish_nop_geometry_with_pad(g, render_ctx.pad)?;
                 let pinned = match self.format {
                     Format::Xdot12 => Some(12),
                     Format::Xdot14 => Some(14),
                     _ => None,
                 };
-                let raw = self.attach_xdot(g, pinned)?;
+                let raw = self.attach_xdot(g, pinned, &render_ctx)?;
                 write_raw(w, &raw)?;
                 return write::agwrite_mode(g, w, write::Mode::Dot);
             }
@@ -839,11 +848,20 @@ impl Job {
             | Format::Imap
             | Format::ImapNp
             | Format::Ismap => {
-                crate::render::plain::publish_nop_geometry(g)?;
+                crate::render::plain::publish_nop_geometry_with_pad(g, render_ctx.pad)?;
                 let rich = if g.layout.nop_level == 0 {
-                    crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot)
+                    crate::rich::from_graph_post_dot_ctx(
+                        g,
+                        crate::rich::ImageTarget::Dot,
+                        &render_ctx,
+                    )
                 } else {
-                    crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Dot, false)
+                    crate::rich::from_graph_post_nop_ctx(
+                        g,
+                        crate::rich::ImageTarget::Dot,
+                        false,
+                        &render_ctx,
+                    )
                 };
                 if rich.error_seen {
                     self.diagnostics
@@ -862,11 +880,20 @@ impl Job {
             }
             #[cfg(feature = "render-extra")]
             Format::Tk | Format::Fig | Format::Pic | Format::Pov => {
-                crate::render::plain::publish_nop_geometry(g)?;
+                crate::render::plain::publish_nop_geometry_with_pad(g, render_ctx.pad)?;
                 let rich = if g.layout.nop_level == 0 {
-                    crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot)
+                    crate::rich::from_graph_post_dot_ctx(
+                        g,
+                        crate::rich::ImageTarget::Dot,
+                        &render_ctx,
+                    )
                 } else {
-                    crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Dot, false)
+                    crate::rich::from_graph_post_nop_ctx(
+                        g,
+                        crate::rich::ImageTarget::Dot,
+                        false,
+                        &render_ctx,
+                    )
                 };
                 if rich.error_seen {
                     self.diagnostics
@@ -924,28 +951,44 @@ impl Job {
         };
         #[cfg(feature = "layout-fdp")]
         crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
-        write_raw(w, &self.emit_walk(g))?;
+        write_raw(w, &self.emit_walk(g, &render_ctx))?;
         write::agwrite_mode(g, w, mode)
     }
-    fn plain_quiet(&self, g: &Graph, w: &mut dyn io::Write, ext: bool) -> io::Result<()> {
+    fn plain_quiet(&self, g: &Graph, w: &mut dyn io::Write, ext: bool, pad: f64) -> io::Result<()> {
         let prev = crate::common::spline::suppress_arrow_warnings(true);
-        let out = crate::render::plain::render_plain(g, w, self.y_invert, ext);
+        let out = crate::render::plain::render_plain_with_pad(g, w, self.y_invert, ext, pad);
         crate::common::spline::suppress_arrow_warnings(prev);
         out
     }
-    fn json_clone_pass(&self, g: &Graph) {
+    fn json_clone_pass(&self, g: &Graph, render_ctx: &crate::rich::RenderContext) {
         if g.layout.nop_level == 0 {
-            let _ = crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot);
+            let _ =
+                crate::rich::from_graph_post_dot_ctx(g, crate::rich::ImageTarget::Dot, render_ctx);
         } else {
-            let _ = crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Dot, false);
+            let _ = crate::rich::from_graph_post_nop_ctx(
+                g,
+                crate::rich::ImageTarget::Dot,
+                false,
+                render_ctx,
+            );
         }
     }
-    fn attach_xdot(&self, g: &mut Graph, pinned: Option<u16>) -> io::Result<Vec<String>> {
+    fn attach_xdot(
+        &self,
+        g: &mut Graph,
+        pinned: Option<u16>,
+        render_ctx: &crate::rich::RenderContext,
+    ) -> io::Result<Vec<String>> {
         let (version, version_s) = crate::render::xdot::version_for(g, pinned);
         let rich = if g.layout.nop_level == 0 {
-            crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot)
+            crate::rich::from_graph_post_dot_ctx(g, crate::rich::ImageTarget::Dot, render_ctx)
         } else {
-            crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Dot, false)
+            crate::rich::from_graph_post_nop_ctx(
+                g,
+                crate::rich::ImageTarget::Dot,
+                false,
+                render_ctx,
+            )
         };
         if rich.error_seen {
             self.diagnostics
@@ -960,14 +1003,15 @@ impl Job {
         crate::render::xdot::attach(g, &paths, &draws, &version_s);
         Ok(rich.raw_lines())
     }
-    fn emit_walk(&self, g: &Graph) -> Vec<String> {
+    fn emit_walk(&self, g: &Graph, render_ctx: &crate::rich::RenderContext) -> Vec<String> {
         let rich = if g.layout.nop_level == 0 {
-            crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot)
+            crate::rich::from_graph_post_dot_ctx(g, crate::rich::ImageTarget::Dot, render_ctx)
         } else {
-            crate::rich::from_graph_post_nop(
+            crate::rich::from_graph_post_nop_ctx(
                 g,
                 crate::rich::ImageTarget::Dot,
                 matches!(self.format, Format::Canon),
+                render_ctx,
             )
         };
         if rich.error_seen {

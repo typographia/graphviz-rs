@@ -142,11 +142,18 @@ fn set_u32(
     Ok(())
 }
 
+fn geometry_point_count(geometry: Option<&ElementGeometry>) -> u32 {
+    match geometry {
+        Some(ElementGeometry::Edge { points, .. }) => points.len() as u32,
+        _ => 0,
+    }
+}
+
 fn write_geometry(
     elements: &mut ChunkBuilder,
-    points: &mut ChunkBuilder,
-    point_rows: &mut u32,
     prefix: &str,
+    point_start: u32,
+    point_count: u32,
     geometry: Option<&ElementGeometry>,
 ) -> Result<(), LayoutChunkError> {
     let mut x = 0.0;
@@ -161,8 +168,6 @@ fn write_geometry(
     let mut tail = (0.0, 0.0);
     let mut has_xlabel = false;
     let mut xlabel = (0.0, 0.0);
-    let mut point_start = 0;
-    let mut point_count = 0;
     match geometry {
         Some(ElementGeometry::Node {
             x: gx,
@@ -192,7 +197,7 @@ fn write_geometry(
             }
         }
         Some(ElementGeometry::Edge {
-            points: edge_points,
+            points: _,
             label_pos,
             head_label_pos,
             tail_label_pos,
@@ -213,15 +218,6 @@ fn write_geometry(
             if let Some(p) = xlabel_pos {
                 has_xlabel = true;
                 xlabel = (p.x, p.y);
-            }
-            point_start = *point_rows;
-            point_count = edge_points.len() as u32;
-            for p in edge_points {
-                points.begin_row()?;
-                points.set_f64("x", p.x)?;
-                points.set_f64("y", p.y)?;
-                points.end_row()?;
-                *point_rows += 1;
             }
         }
         None => {}
@@ -356,84 +352,177 @@ pub struct LayoutDeltaChunk {
     chunks: Vec<Chunk>,
 }
 
+#[derive(Clone, Copy)]
+enum DeltaChunkJob {
+    StringIndex,
+    StringBytes,
+    Graph,
+    Elements,
+    Points,
+}
+
+const DELTA_CHUNK_JOBS: [DeltaChunkJob; CHUNK_COUNT] = [
+    DeltaChunkJob::StringIndex,
+    DeltaChunkJob::StringBytes,
+    DeltaChunkJob::Graph,
+    DeltaChunkJob::Elements,
+    DeltaChunkJob::Points,
+];
+
+fn encode_string_index_chunk(values: &[String]) -> Result<Chunk, LayoutChunkError> {
+    let mut string_index = ChunkBuilder::new(ChunkKind::LayoutDelta, STRING_INDEX_COLUMNS);
+    let mut offset = 0u32;
+    for value in values {
+        string_index.begin_row()?;
+        string_index.set_u32("start", offset)?;
+        string_index.set_u32("len", value.len() as u32)?;
+        string_index.end_row()?;
+        offset += value.len() as u32;
+    }
+    Ok(string_index.finish()?)
+}
+
+fn encode_string_bytes_chunk(values: &[String]) -> Result<Chunk, LayoutChunkError> {
+    let total: usize = values.iter().map(String::len).sum();
+    let mut blob = Vec::with_capacity(total);
+    for value in values {
+        blob.extend_from_slice(value.as_bytes());
+    }
+    let mut string_bytes = ChunkBuilder::new(ChunkKind::LayoutDelta, BYTE_COLUMNS);
+    string_bytes.append_u8_rows("byte", &blob)?;
+    Ok(string_bytes.finish()?)
+}
+
+fn encode_graph_chunk(delta: &LayoutDelta) -> Result<Chunk, LayoutChunkError> {
+    let mut graph = ChunkBuilder::new(ChunkKind::LayoutDelta, GRAPH_COLUMNS);
+    graph.begin_row()?;
+    graph.set_f64("b_w", delta.before_size.x)?;
+    graph.set_f64("b_h", delta.before_size.y)?;
+    graph.set_f64("a_w", delta.after_size.x)?;
+    graph.set_f64("a_h", delta.after_size.y)?;
+    graph.end_row()?;
+    Ok(graph.finish()?)
+}
+
+fn encode_elements_chunk(
+    delta: &LayoutDelta,
+    element_ids: &[u32],
+) -> Result<Chunk, LayoutChunkError> {
+    let mut elements = ChunkBuilder::new(ChunkKind::LayoutDelta, ELEMENT_COLUMNS);
+    let mut point_rows = 0u32;
+    for (element, &id) in delta.elements.iter().zip(element_ids) {
+        elements.begin_row()?;
+        elements.set_u8("kind", kind_to_u8(element.kind))?;
+        elements.set_u32("id", id)?;
+        let mut flags = 0u8;
+        if element.added {
+            flags |= FLAG_ADDED;
+        }
+        if element.removed {
+            flags |= FLAG_REMOVED;
+        }
+        if element.moved {
+            flags |= FLAG_MOVED;
+        }
+        if element.resized {
+            flags |= FLAG_RESIZED;
+        }
+        if element.rerouted {
+            flags |= FLAG_REROUTED;
+        }
+        elements.set_u8("flags", flags)?;
+        elements.set_bool("bp", element.before.is_some())?;
+        elements.set_bool("ap", element.after.is_some())?;
+        let before_points = geometry_point_count(element.before.as_ref());
+        write_geometry(
+            &mut elements,
+            "b",
+            point_rows,
+            before_points,
+            element.before.as_ref(),
+        )?;
+        point_rows += before_points;
+        let after_points = geometry_point_count(element.after.as_ref());
+        write_geometry(
+            &mut elements,
+            "a",
+            point_rows,
+            after_points,
+            element.after.as_ref(),
+        )?;
+        point_rows += after_points;
+        elements.end_row()?;
+    }
+    Ok(elements.finish()?)
+}
+
+fn encode_points_chunk(delta: &LayoutDelta) -> Result<Chunk, LayoutChunkError> {
+    let mut points = ChunkBuilder::new(ChunkKind::LayoutDelta, POINT_COLUMNS);
+    for element in &delta.elements {
+        for geometry in [element.before.as_ref(), element.after.as_ref()] {
+            if let Some(ElementGeometry::Edge {
+                points: edge_points,
+                ..
+            }) = geometry
+            {
+                for p in edge_points {
+                    points.begin_row()?;
+                    points.set_f64("x", p.x)?;
+                    points.set_f64("y", p.y)?;
+                    points.end_row()?;
+                }
+            }
+        }
+    }
+    Ok(points.finish()?)
+}
+
 impl LayoutDeltaChunk {
     /// Encode a layout delta.
     pub fn encode(delta: &LayoutDelta) -> Result<LayoutDeltaChunk, LayoutChunkError> {
+        Self::encode_with_threads(delta, None)
+    }
+
+    fn encode_with_threads(
+        delta: &LayoutDelta,
+        threads: Option<usize>,
+    ) -> Result<LayoutDeltaChunk, LayoutChunkError> {
         let mut strings = StringTable::default();
-        let mut graph = ChunkBuilder::new(ChunkKind::LayoutDelta, GRAPH_COLUMNS);
-        graph.begin_row()?;
-        graph.set_f64("b_w", delta.before_size.x)?;
-        graph.set_f64("b_h", delta.before_size.y)?;
-        graph.set_f64("a_w", delta.after_size.x)?;
-        graph.set_f64("a_h", delta.after_size.y)?;
-        graph.end_row()?;
-
-        let mut elements = ChunkBuilder::new(ChunkKind::LayoutDelta, ELEMENT_COLUMNS);
-        let mut points = ChunkBuilder::new(ChunkKind::LayoutDelta, POINT_COLUMNS);
-        let mut point_rows = 0u32;
+        let mut element_ids = Vec::with_capacity(delta.elements.len());
         for element in &delta.elements {
-            elements.begin_row()?;
-            elements.set_u8("kind", kind_to_u8(element.kind))?;
-            elements.set_u32("id", strings.intern(&element.id))?;
-            let mut flags = 0u8;
-            if element.added {
-                flags |= FLAG_ADDED;
-            }
-            if element.removed {
-                flags |= FLAG_REMOVED;
-            }
-            if element.moved {
-                flags |= FLAG_MOVED;
-            }
-            if element.resized {
-                flags |= FLAG_RESIZED;
-            }
-            if element.rerouted {
-                flags |= FLAG_REROUTED;
-            }
-            elements.set_u8("flags", flags)?;
-            elements.set_bool("bp", element.before.is_some())?;
-            elements.set_bool("ap", element.after.is_some())?;
-            write_geometry(
-                &mut elements,
-                &mut points,
-                &mut point_rows,
-                "b",
-                element.before.as_ref(),
-            )?;
-            write_geometry(
-                &mut elements,
-                &mut points,
-                &mut point_rows,
-                "a",
-                element.after.as_ref(),
-            )?;
-            elements.end_row()?;
+            element_ids.push(strings.intern(&element.id));
         }
-
-        let mut string_index = ChunkBuilder::new(ChunkKind::LayoutDelta, STRING_INDEX_COLUMNS);
-        let mut string_bytes = ChunkBuilder::new(ChunkKind::LayoutDelta, BYTE_COLUMNS);
-        let mut offset = 0u32;
-        for value in &strings.values {
-            string_index.begin_row()?;
-            string_index.set_u32("start", offset)?;
-            string_index.set_u32("len", value.len() as u32)?;
-            string_index.end_row()?;
-            for &byte in value.as_bytes() {
-                string_bytes.begin_row()?;
-                string_bytes.set_u8("byte", byte)?;
-                string_bytes.end_row()?;
+        let run = |job: DeltaChunkJob| -> Result<Chunk, LayoutChunkError> {
+            match job {
+                DeltaChunkJob::StringIndex => encode_string_index_chunk(&strings.values),
+                DeltaChunkJob::StringBytes => encode_string_bytes_chunk(&strings.values),
+                DeltaChunkJob::Graph => encode_graph_chunk(delta),
+                DeltaChunkJob::Elements => encode_elements_chunk(delta, &element_ids),
+                DeltaChunkJob::Points => encode_points_chunk(delta),
             }
-            offset += value.len() as u32;
+        };
+        let mut chunks = Vec::with_capacity(CHUNK_COUNT);
+        #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+        {
+            let results = match threads {
+                Some(threads) => crate::datapar::par_map_exact_with_threads(
+                    &DELTA_CHUNK_JOBS,
+                    threads,
+                    |_, &job| run(job),
+                ),
+                None => crate::datapar::par_map_exact(&DELTA_CHUNK_JOBS, |_, &job| run(job)),
+            };
+            for result in results {
+                chunks.push(result?);
+            }
         }
-
-        let chunks = vec![
-            string_index.finish()?,
-            string_bytes.finish()?,
-            graph.finish()?,
-            elements.finish()?,
-            points.finish()?,
-        ];
+        #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
+        {
+            let _ = threads;
+            for &job in &DELTA_CHUNK_JOBS {
+                chunks.push(run(job)?);
+            }
+        }
         let chunk = LayoutDeltaChunk { chunks };
         chunk.decode()?;
         Ok(chunk)
@@ -631,6 +720,21 @@ mod tests {
             chunk.byte_len()
         );
         assert!(chunk.equivalent(&LayoutDeltaChunk::encode(&delta).unwrap()));
+    }
+
+    #[test]
+    fn delta_chunk_encoding_is_identical_at_1_2_4_threads() {
+        let (before, after) = sample();
+        let delta = before.delta(&after).unwrap();
+        let reference = LayoutDeltaChunk::encode_with_threads(&delta, Some(1)).unwrap();
+        assert_eq!(reference.decode().unwrap(), delta);
+        for threads in [2usize, 4] {
+            let parallel = LayoutDeltaChunk::encode_with_threads(&delta, Some(threads)).unwrap();
+            assert!(
+                parallel.equivalent(&reference),
+                "thread count {threads} changed layout delta chunk bytes"
+            );
+        }
     }
 
     #[test]

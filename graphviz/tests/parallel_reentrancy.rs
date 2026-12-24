@@ -121,3 +121,64 @@ fn fdp_parameters_are_explicit_per_run_contexts() {
     assert_eq!(got_first, expected_first);
     assert_eq!(got_second, expected_second);
 }
+
+#[cfg(feature = "layout-dot")]
+fn render_job(source: &str, format: gvc::Format) -> Vec<u8> {
+    let mut graph = parse_dot(source).expect("parse");
+    gvc::layout(&mut graph, Engine::Dot).expect("layout");
+    let job = gvc::Job {
+        engine: Engine::Dot,
+        format,
+        diagnostics: std::cell::RefCell::new(graphviz::layout::Diagnostics::default()),
+        y_invert: false,
+        subgraph_layouts: false,
+    };
+    let mut out = Vec::new();
+    job.render(&mut graph, &mut out).expect("render");
+    out
+}
+
+#[cfg(feature = "layout-dot")]
+#[test]
+fn rich_svg_context_is_reentrant_and_anchor_ids_reset_per_render() {
+    const HTML: &str = r#"digraph G {
+        a [label=<<TABLE HREF="u"><TR><TD>x</TD><TD>y</TD></TR></TABLE>>];
+        b [style=filled, fillcolor="red:blue"];
+        a -> b;
+    }"#;
+    let first = render_job(HTML, gvc::Format::Svg);
+    let second = render_job(HTML, gvc::Format::Svg);
+    assert_eq!(first, second, "render context leaked across constructions");
+    let text = String::from_utf8_lossy(&first);
+    assert!(
+        text.contains("a_node1_0"),
+        "HTML table anchor id missing: {text}"
+    );
+    const OTHER: &str =
+        r#"digraph H { x [label="other"]; y [style=filled, fillcolor="green:yellow"]; x -> y; }"#;
+    let expected_html = render_job(HTML, gvc::Format::Svg);
+    let expected_other = render_job(OTHER, gvc::Format::Svg);
+    let (got_html, got_other) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| render_job(HTML, gvc::Format::Svg));
+        let b = scope.spawn(|| render_job(OTHER, gvc::Format::Svg));
+        (
+            a.join().expect("html thread"),
+            b.join().expect("other thread"),
+        )
+    });
+    assert_eq!(got_html, expected_html);
+    assert_eq!(got_other, expected_other);
+}
+
+#[cfg(all(feature = "render-extra", feature = "layout-dot"))]
+#[test]
+fn rich_device_context_does_not_leak_between_formats() {
+    const SOURCE: &str = r#"digraph G { a [label="x", style=filled, fillcolor="red:blue"]; }"#;
+    let svg = render_job(SOURCE, gvc::Format::Svg);
+    let fig = render_job(SOURCE, gvc::Format::Fig);
+    let svg_again = render_job(SOURCE, gvc::Format::Svg);
+    let fig_again = render_job(SOURCE, gvc::Format::Fig);
+    assert_eq!(svg, svg_again);
+    assert_eq!(fig, fig_again);
+    assert_ne!(svg, fig);
+}

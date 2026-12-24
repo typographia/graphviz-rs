@@ -8,7 +8,11 @@
 //! cargo run -q -p graphviz-rs --example datapar_parity --features datapar,layout-tala
 //! ```
 
+use drawing_ir::layout_problem::{
+    LayoutResult, PlacedCluster, PlacedEdge, PlacedNode, Point, SplineKind,
+};
 use drawing_ir::text_metrics::{FontSpec, TextMetrics};
+use drawing_ir::{Attr, LayoutDeltaChunk, Module, Operation, Type, verify_at_boundary};
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::common::datapar::par_map_exact;
 use graphviz::common::text_metrics::{
@@ -193,6 +197,156 @@ fn main() {
         svg_hash = (svg_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
     }
     println!("svg bytes={} hash={svg_hash:016x}", svg.len());
+
+    // IR verification: isolated per-call scratch and parallel op checks must
+    // produce the same diagnostics and ordering at every thread count.
+    let mut ops = Vec::with_capacity(257);
+    for i in 0..256u32 {
+        ops.push(
+            Operation::new("draw.text")
+                .with_attr("id", Attr::str(format!("t{i}")))
+                .with_attr(
+                    "text_layout",
+                    Attr::dict([(
+                        "lines",
+                        Attr::Array(vec![Attr::dict([(
+                            "runs",
+                            Attr::Array(vec![Attr::dict([(
+                                "text",
+                                Attr::str(format!("line {i}")),
+                            )])]),
+                        )])]),
+                    )]),
+                )
+                .with_result(i, Type::new("draw.text")),
+        );
+    }
+    let valid_module = Module::new(ops.clone());
+    let valid_result = verify_at_boundary(&valid_module);
+    assert!(valid_result.is_ok(), "parity module verifies");
+    let mut invalid_ops = ops;
+    invalid_ops.push(
+        Operation::new("draw.text")
+            .with_attr("id", Attr::str("t0"))
+            .with_attr("text_layout", Attr::dict([("lines", Attr::Array(vec![]))]))
+            .with_operand(9999, Type::new("draw.text"))
+            .with_result(0, Type::new("draw.text")),
+    );
+    let invalid_module = Module::new(invalid_ops);
+    let invalid_errors = verify_at_boundary(&invalid_module).expect_err("invalid module fails");
+    let mut verify_hash = FNV_OFFSET;
+    for error in &invalid_errors {
+        for byte in error.op.as_bytes().iter().chain(error.message.as_bytes()) {
+            verify_hash = (verify_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+        }
+    }
+    println!(
+        "verify valid_ops={} errors={} hash={verify_hash:016x}",
+        256,
+        invalid_errors.len()
+    );
+
+    // Diagram chunk encoding: row construction stays serial, while finalizing
+    // the fixed 11 chunks from immutable builders is thread-count invariant.
+    let diagram = graphviz::diagram_storage::graph_to_diagram_chunk(&svg_graph)
+        .expect("diagram chunk encode");
+    let mut diagram_hash = FNV_OFFSET;
+    for chunk in diagram.chunks() {
+        for byte in chunk.as_bytes() {
+            diagram_hash = (diagram_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+        }
+    }
+    println!(
+        "diagram_chunk chunks={} bytes={} hash={diagram_hash:016x}",
+        diagram.chunks().len(),
+        diagram.byte_len()
+    );
+
+    // Layout delta chunk encoding: deterministic string intern pre-pass,
+    // independent element/point/string chunks encoded in parallel.
+    let before = LayoutResult {
+        nodes: vec![
+            PlacedNode {
+                id: "a".into(),
+                x: 1.0,
+                y: 2.0,
+                width: 3.0,
+                height: 4.0,
+                ..PlacedNode::default()
+            },
+            PlacedNode {
+                id: "b".into(),
+                x: 5.0,
+                y: 6.0,
+                width: 7.0,
+                height: 8.0,
+                ..PlacedNode::default()
+            },
+        ],
+        edges: vec![PlacedEdge {
+            id: "e".into(),
+            points: vec![Point::new(0.0, 0.0), Point::new(1.5, 2.5)],
+            label_pos: Some(Point::new(0.5, 0.5)),
+            routing_kind: Some(SplineKind::Spline),
+            ..PlacedEdge::default()
+        }],
+        clusters: vec![PlacedCluster {
+            id: "c".into(),
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+            label_pos: Some(Point::new(1.0, 1.0)),
+            ..PlacedCluster::default()
+        }],
+        graph_size: Point::new(10.0, 10.0),
+    };
+    let after = LayoutResult {
+        nodes: vec![
+            PlacedNode {
+                id: "a".into(),
+                x: 1.0,
+                y: 2.0,
+                width: 3.0,
+                height: 4.0,
+                ..PlacedNode::default()
+            },
+            PlacedNode {
+                id: "b".into(),
+                x: 15.0,
+                y: 16.0,
+                width: 17.0,
+                height: 18.0,
+                ..PlacedNode::default()
+            },
+        ],
+        edges: vec![PlacedEdge {
+            id: "e".into(),
+            points: vec![
+                Point::new(0.0, 0.0),
+                Point::new(2.0, 3.0),
+                Point::new(4.0, 5.0),
+            ],
+            label_pos: None,
+            routing_kind: Some(SplineKind::Spline),
+            ..PlacedEdge::default()
+        }],
+        clusters: Vec::new(),
+        graph_size: Point::new(20.0, 20.0),
+    };
+    let delta = drawing_ir::LayoutDelta::compute(&before, &after);
+    let delta_chunk = LayoutDeltaChunk::encode(&delta).expect("layout delta chunk");
+    let mut delta_hash = FNV_OFFSET;
+    for chunk in delta_chunk.chunks() {
+        for byte in chunk.as_bytes() {
+            delta_hash = (delta_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+        }
+    }
+    println!(
+        "layout_delta chunks={} bytes={} hash={delta_hash:016x}",
+        delta_chunk.chunks().len(),
+        delta_chunk.byte_len()
+    );
 
     #[cfg(feature = "layout-tala")]
     {
