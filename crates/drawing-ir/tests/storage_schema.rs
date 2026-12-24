@@ -134,3 +134,109 @@ fn generated_record_accessors_roundtrip() {
         ColumnType::U32
     );
 }
+
+#[test]
+fn generated_whole_record_accessors_roundtrip() {
+    use drawing_ir::schema_gen::{
+        OPERATION_RECORD_ATTR_COUNT_COL, OPERATION_RECORD_FLAT_COUNT_COL,
+        OPERATION_RECORD_HAS_SPAN_COL, OPERATION_RECORD_NAME_COL, OperationRecord,
+        REGION_RECORD_FLAT_COUNT_COL, REGION_RECORD_START_COL, RegionRecord,
+    };
+
+    let operation = OperationRecord {
+        name: SymbolId(9),
+        span_file: SymbolId(4),
+        span_line: 17,
+        span_col: 3,
+        has_span: true,
+        operand_start: 1,
+        operand_count: 2,
+        operand_type_start: 5,
+        operand_type_count: 2,
+        result_start: 8,
+        result_count: 1,
+        attr_start: 11,
+        attr_count: 6,
+        region_start: 13,
+        region_count: 1,
+        successor_start: 0,
+        successor_count: 0,
+        flat_count: 4,
+    };
+    let region = RegionRecord {
+        start: 13,
+        flat_count: 2,
+    };
+    assert_eq!(OPERATION_RECORD_NAME_COL, 0);
+    assert_eq!(OPERATION_RECORD_HAS_SPAN_COL, 4);
+    assert_eq!(OPERATION_RECORD_ATTR_COUNT_COL, 12);
+    assert_eq!(OPERATION_RECORD_FLAT_COUNT_COL, 17);
+    assert_eq!(REGION_RECORD_START_COL, 0);
+    assert_eq!(REGION_RECORD_FLAT_COUNT_COL, 1);
+
+    let mut builder = ChunkBuilder::new(
+        ChunkKind::Element,
+        drawing_ir::schema_gen::OPERATION_RECORD_COLUMNS,
+    );
+    builder.begin_row().unwrap();
+    builder.set_operation_record(&operation).unwrap();
+    builder.end_row().unwrap();
+    let chunk = builder.finish().unwrap();
+    assert_eq!(chunk.view().operation_record(0).unwrap(), operation);
+
+    let mut builder = ChunkBuilder::new(
+        ChunkKind::Element,
+        drawing_ir::schema_gen::REGION_RECORD_COLUMNS,
+    );
+    builder.begin_row().unwrap();
+    builder.set_region_record(&region).unwrap();
+    builder.end_row().unwrap();
+    let chunk = builder.finish().unwrap();
+    assert_eq!(chunk.view().region_record(0).unwrap(), region);
+
+    let mut builder = ChunkBuilder::new(
+        ChunkKind::Element,
+        drawing_ir::schema_gen::VALUE_RECORD_COLUMNS,
+    );
+    assert!(builder.set_value_record_value(7).is_err());
+    builder.begin_row().unwrap();
+    assert!(builder.set_u8_col(0, 1).is_err());
+    builder.set_value_record_value(7).unwrap();
+    builder.end_row().unwrap();
+    assert!(builder.set_value_record_value(8).is_err());
+}
+
+#[test]
+fn generated_key_kinds_cover_every_declared_key_schema() {
+    use drawing_ir::schema_gen::{ATTRS, KeyKind, Shape};
+    for attr in ATTRS {
+        for key in attr.keys {
+            let matches_kind = match key.kind_code {
+                KeyKind::Str => key.kind == "str",
+                KeyKind::Bytes => key.kind == "bytes",
+                KeyKind::Bool => key.kind == "bool",
+                KeyKind::I64 => key.kind == "i64",
+                KeyKind::F64 => key.kind == "f64",
+                KeyKind::List => key.kind == "list",
+                KeyKind::Dict => key.kind == "dict",
+                KeyKind::Any => key.kind == "any",
+                KeyKind::ListInner => key.kind.starts_with("list<"),
+                KeyKind::EnumAttr => {
+                    let resolved = ATTRS
+                        .get(usize::from(key.enum_index))
+                        .expect("enum index points into ATTRS");
+                    resolved.name == key.kind && resolved.shape == Shape::Enum
+                }
+                KeyKind::Other => true,
+            };
+            assert!(
+                matches_kind,
+                "{} key {} kind {} has wrong generated kind code",
+                attr.name, key.name, key.kind
+            );
+            if !matches!(key.kind_code, KeyKind::EnumAttr) {
+                assert_eq!(key.enum_index, u16::MAX);
+            }
+        }
+    }
+}

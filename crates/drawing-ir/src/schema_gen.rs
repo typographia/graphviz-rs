@@ -53,10 +53,28 @@ pub struct TypeInfo {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyKind {
+    Str = 0,
+    Bytes = 1,
+    Bool = 2,
+    I64 = 3,
+    F64 = 4,
+    List = 5,
+    Dict = 6,
+    Any = 7,
+    ListInner = 8,
+    EnumAttr = 9,
+    Other = 10,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyInfo {
     pub name: &'static str,
     pub kind: &'static str,
     pub required: bool,
+    pub kind_code: KeyKind,
+    pub enum_index: u16,
 }
 
 /// How a named attr's values are shaped.  `Opaque` attrs are plain `Attr`
@@ -295,8 +313,8 @@ pub static TYPES: &[TypeInfo] = &[
 
 #[rustfmt::skip]
 static ATTR_KEYS_ARROWS: &[KeyInfo] = &[
-    KeyInfo { name: "end", kind: "str", required: false },
-    KeyInfo { name: "start", kind: "str", required: false },
+    KeyInfo { name: "end", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "start", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_ARROWS_HASH: &[u16] = &[
@@ -326,9 +344,9 @@ fn lookup_attr_keys_ARROWS(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_BINDING: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "required", kind: "bool", required: false },
-    KeyInfo { name: "target", kind: "str", required: false },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "required", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "target", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_BINDING_HASH: &[u16] = &[
@@ -358,8 +376,8 @@ fn lookup_attr_keys_BINDING(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_BLEND: &[KeyInfo] = &[
-    KeyInfo { name: "mode", kind: "str", required: true },
-    KeyInfo { name: "opacity", kind: "f64", required: false },
+    KeyInfo { name: "mode", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_BLEND_HASH: &[u16] = &[
@@ -389,7 +407,7 @@ fn lookup_attr_keys_BLEND(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_BOARD: &[KeyInfo] = &[
-    KeyInfo { name: "columns", kind: "list", required: true },
+    KeyInfo { name: "columns", kind: "list", required: true, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_BOARD_HASH: &[u16] = &[
@@ -419,10 +437,10 @@ fn lookup_attr_keys_BOARD(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_BOX: &[KeyInfo] = &[
-    KeyInfo { name: "x", kind: "f64", required: true },
-    KeyInfo { name: "y", kind: "f64", required: true },
-    KeyInfo { name: "w", kind: "f64", required: true },
-    KeyInfo { name: "h", kind: "f64", required: true },
+    KeyInfo { name: "x", kind: "f64", required: true, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "y", kind: "f64", required: true, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "w", kind: "f64", required: true, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "h", kind: "f64", required: true, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_BOX_HASH: &[u16] = &[
@@ -452,11 +470,11 @@ fn lookup_attr_keys_BOX(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_CANVAS: &[KeyInfo] = &[
-    KeyInfo { name: "emu_per_px", kind: "i64", required: false },
-    KeyInfo { name: "height", kind: "f64", required: true },
-    KeyInfo { name: "unit", kind: "str", required: true },
-    KeyInfo { name: "viewBox", kind: "str", required: false },
-    KeyInfo { name: "width", kind: "f64", required: true },
+    KeyInfo { name: "emu_per_px", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "height", kind: "f64", required: true, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "unit", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "viewBox", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "width", kind: "f64", required: true, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_CANVAS_HASH: &[u16] = &[
@@ -486,48 +504,48 @@ fn lookup_attr_keys_CANVAS(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_CHART: &[KeyInfo] = &[
-    KeyInfo { name: "actors", kind: "list", required: false },
-    KeyInfo { name: "axes", kind: "any", required: false },
-    KeyInfo { name: "categories", kind: "list", required: false },
-    KeyInfo { name: "data", kind: "list", required: false },
-    KeyInfo { name: "dateFormat", kind: "str", required: false },
-    KeyInfo { name: "details", kind: "list", required: false },
-    KeyInfo { name: "edges", kind: "list", required: false },
-    KeyInfo { name: "events", kind: "list", required: false },
-    KeyInfo { name: "flows", kind: "list", required: false },
-    KeyInfo { name: "hierarchy", kind: "list", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "links", kind: "list", required: false },
-    KeyInfo { name: "max", kind: "any", required: false },
-    KeyInfo { name: "nodes", kind: "list", required: false },
-    KeyInfo { name: "periods", kind: "list", required: false },
-    KeyInfo { name: "points", kind: "list", required: false },
-    KeyInfo { name: "quadrants", kind: "any", required: false },
-    KeyInfo { name: "sections", kind: "list", required: false },
-    KeyInfo { name: "series", kind: "list", required: false },
-    KeyInfo { name: "sets", kind: "list", required: false },
-    KeyInfo { name: "showData", kind: "bool", required: false },
-    KeyInfo { name: "slices", kind: "list", required: false },
-    KeyInfo { name: "statements", kind: "list", required: false },
-    KeyInfo { name: "styles", kind: "list", required: false },
-    KeyInfo { name: "tasks", kind: "list", required: false },
-    KeyInfo { name: "unions", kind: "list", required: false },
-    KeyInfo { name: "v_axis", kind: "list", required: false },
-    KeyInfo { name: "values", kind: "list", required: false },
-    KeyInfo { name: "xAxis", kind: "any", required: false },
-    KeyInfo { name: "yAxis", kind: "any", required: false },
-    KeyInfo { name: "axisFormat", kind: "str", required: false },
-    KeyInfo { name: "excludes", kind: "any", required: false },
-    KeyInfo { name: "todayMarker", kind: "any", required: false },
-    KeyInfo { name: "tickInterval", kind: "any", required: false },
-    KeyInfo { name: "min", kind: "any", required: false },
-    KeyInfo { name: "inclusiveEndDates", kind: "any", required: false },
-    KeyInfo { name: "weekend", kind: "any", required: false },
-    KeyInfo { name: "weekday", kind: "any", required: false },
-    KeyInfo { name: "showLegend", kind: "any", required: false },
-    KeyInfo { name: "includes", kind: "any", required: false },
-    KeyInfo { name: "ticks", kind: "any", required: false },
-    KeyInfo { name: "graticule", kind: "any", required: false },
+    KeyInfo { name: "actors", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "axes", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "categories", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "data", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "dateFormat", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "details", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "edges", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "events", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "flows", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "hierarchy", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "links", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "max", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "nodes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "periods", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "points", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "quadrants", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "sections", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "series", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "sets", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "showData", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "slices", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "statements", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "styles", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "tasks", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "unions", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "v_axis", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "values", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "xAxis", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "yAxis", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "axisFormat", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "excludes", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "todayMarker", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "tickInterval", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "min", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "inclusiveEndDates", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "weekend", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "weekday", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "showLegend", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "includes", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "ticks", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "graticule", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_CHART_HASH: &[u16] = &[
@@ -564,8 +582,8 @@ fn lookup_attr_keys_CHART(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_CLIP: &[KeyInfo] = &[
-    KeyInfo { name: "bounds", kind: "str", required: false },
-    KeyInfo { name: "shape", kind: "str", required: false },
+    KeyInfo { name: "bounds", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "shape", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_CLIP_HASH: &[u16] = &[
@@ -595,10 +613,10 @@ fn lookup_attr_keys_CLIP(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_COMPOSITING: &[KeyInfo] = &[
-    KeyInfo { name: "isolation", kind: "bool", required: false },
-    KeyInfo { name: "clip", kind: "str", required: false },
-    KeyInfo { name: "mask", kind: "str", required: false },
-    KeyInfo { name: "alpha", kind: "f64", required: false },
+    KeyInfo { name: "isolation", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "clip", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "mask", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "alpha", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_COMPOSITING_HASH: &[u16] = &[
@@ -628,8 +646,8 @@ fn lookup_attr_keys_COMPOSITING(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_CONNECTION: &[KeyInfo] = &[
-    KeyInfo { name: "flow", kind: "str", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
+    KeyInfo { name: "flow", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_CONNECTION_HASH: &[u16] = &[
@@ -659,12 +677,12 @@ fn lookup_attr_keys_CONNECTION(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_CONSTRAINT: &[KeyInfo] = &[
-    KeyInfo { name: "constraint", kind: "str", required: false },
-    KeyInfo { name: "minlen", kind: "i64", required: false },
-    KeyInfo { name: "overlap", kind: "str", required: false },
-    KeyInfo { name: "rank", kind: "str", required: false },
-    KeyInfo { name: "splines", kind: "str", required: false },
-    KeyInfo { name: "weight", kind: "i64", required: false },
+    KeyInfo { name: "constraint", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "minlen", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "overlap", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "rank", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "splines", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "weight", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_CONSTRAINT_HASH: &[u16] = &[
@@ -694,7 +712,7 @@ fn lookup_attr_keys_CONSTRAINT(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_CROP_POLICY: &[KeyInfo] = &[
-    KeyInfo { name: "policy", kind: "str", required: true },
+    KeyInfo { name: "policy", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_CROP_POLICY_HASH: &[u16] = &[
@@ -724,9 +742,9 @@ fn lookup_attr_keys_CROP_POLICY(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_D2_CLASS: &[KeyInfo] = &[
-    KeyInfo { name: "name", kind: "str", required: false },
-    KeyInfo { name: "key", kind: "str", required: false },
-    KeyInfo { name: "members", kind: "list", required: false },
+    KeyInfo { name: "name", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "key", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "members", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_D2_CLASS_HASH: &[u16] = &[
@@ -756,11 +774,11 @@ fn lookup_attr_keys_D2_CLASS(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_D2_IMAGE: &[KeyInfo] = &[
-    KeyInfo { name: "key", kind: "str", required: false },
-    KeyInfo { name: "href", kind: "str", required: true },
-    KeyInfo { name: "icon", kind: "str", required: false },
-    KeyInfo { name: "width", kind: "f64", required: false },
-    KeyInfo { name: "height", kind: "f64", required: false },
+    KeyInfo { name: "key", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "href", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "icon", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "width", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_D2_IMAGE_HASH: &[u16] = &[
@@ -790,14 +808,14 @@ fn lookup_attr_keys_D2_IMAGE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_D2_METADATA: &[KeyInfo] = &[
-    KeyInfo { name: "direction", kind: "str", required: false },
-    KeyInfo { name: "layout", kind: "str", required: false },
-    KeyInfo { name: "shape", kind: "str", required: false },
-    KeyInfo { name: "width", kind: "str", required: false },
-    KeyInfo { name: "height", kind: "str", required: false },
-    KeyInfo { name: "vars", kind: "dict", required: false },
-    KeyInfo { name: "classes", kind: "dict", required: false },
-    KeyInfo { name: "root_props", kind: "dict", required: false },
+    KeyInfo { name: "direction", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "layout", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "shape", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "width", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "height", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "vars", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "classes", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "root_props", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_D2_METADATA_HASH: &[u16] = &[
@@ -828,8 +846,8 @@ fn lookup_attr_keys_D2_METADATA(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_D2_SEQUENCE: &[KeyInfo] = &[
-    KeyInfo { name: "key", kind: "str", required: false },
-    KeyInfo { name: "shape", kind: "str", required: true },
+    KeyInfo { name: "key", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "shape", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_D2_SEQUENCE_HASH: &[u16] = &[
@@ -859,9 +877,9 @@ fn lookup_attr_keys_D2_SEQUENCE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_D2_SQL_TABLE: &[KeyInfo] = &[
-    KeyInfo { name: "name", kind: "str", required: false },
-    KeyInfo { name: "key", kind: "str", required: false },
-    KeyInfo { name: "columns", kind: "list", required: false },
+    KeyInfo { name: "name", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "key", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "columns", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_D2_SQL_TABLE_HASH: &[u16] = &[
@@ -891,9 +909,9 @@ fn lookup_attr_keys_D2_SQL_TABLE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_D2CLUSTER: &[KeyInfo] = &[
-    KeyInfo { name: "key", kind: "str", required: false },
-    KeyInfo { name: "props", kind: "dict", required: false },
-    KeyInfo { name: "shape", kind: "str", required: false },
+    KeyInfo { name: "key", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "props", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "shape", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_D2CLUSTER_HASH: &[u16] = &[
@@ -923,10 +941,10 @@ fn lookup_attr_keys_D2CLUSTER(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_D2EDGE: &[KeyInfo] = &[
-    KeyInfo { name: "arrow", kind: "str", required: false },
-    KeyInfo { name: "from", kind: "str", required: false },
-    KeyInfo { name: "to", kind: "str", required: false },
-    KeyInfo { name: "props", kind: "dict", required: false },
+    KeyInfo { name: "arrow", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "from", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "to", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "props", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_D2EDGE_HASH: &[u16] = &[
@@ -956,12 +974,12 @@ fn lookup_attr_keys_D2EDGE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_D2NODE: &[KeyInfo] = &[
-    KeyInfo { name: "key", kind: "str", required: false },
-    KeyInfo { name: "props", kind: "dict", required: false },
-    KeyInfo { name: "classes", kind: "list", required: false },
-    KeyInfo { name: "columns", kind: "list", required: false },
-    KeyInfo { name: "class_members", kind: "list", required: false },
-    KeyInfo { name: "label_kind", kind: "str", required: false },
+    KeyInfo { name: "key", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "props", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "classes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "columns", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "class_members", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "label_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_D2NODE_HASH: &[u16] = &[
@@ -991,11 +1009,11 @@ fn lookup_attr_keys_D2NODE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_DOTEDGE: &[KeyInfo] = &[
-    KeyInfo { name: "attributes", kind: "list", required: false },
-    KeyInfo { name: "scope", kind: "str", required: true },
-    KeyInfo { name: "order", kind: "i64", required: true },
-    KeyInfo { name: "label_html", kind: "bool", required: false },
-    KeyInfo { name: "label_kind", kind: "str", required: false },
+    KeyInfo { name: "attributes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "scope", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "order", kind: "i64", required: true, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "label_html", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "label_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_DOTEDGE_HASH: &[u16] = &[
@@ -1025,20 +1043,20 @@ fn lookup_attr_keys_DOTEDGE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_DOTGRAPH: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: true },
-    KeyInfo { name: "path", kind: "list", required: false },
-    KeyInfo { name: "strict", kind: "bool", required: false },
-    KeyInfo { name: "name", kind: "str", required: false },
-    KeyInfo { name: "name_html", kind: "bool", required: false },
-    KeyInfo { name: "anonymous", kind: "bool", required: false },
-    KeyInfo { name: "seq", kind: "i64", required: false },
-    KeyInfo { name: "nodes", kind: "list", required: false },
-    KeyInfo { name: "parse_events", kind: "list", required: false },
-    KeyInfo { name: "cmd_graph_attrs", kind: "list", required: false },
-    KeyInfo { name: "graph_attributes", kind: "list", required: false },
-    KeyInfo { name: "node_attributes", kind: "list", required: false },
-    KeyInfo { name: "edge_attributes", kind: "list", required: false },
-    KeyInfo { name: "own_attributes", kind: "list", required: false },
+    KeyInfo { name: "kind", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "path", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "strict", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "name", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "name_html", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "anonymous", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "seq", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "nodes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "parse_events", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "cmd_graph_attrs", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "graph_attributes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "node_attributes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "edge_attributes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "own_attributes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_DOTGRAPH_HASH: &[u16] = &[
@@ -1069,14 +1087,14 @@ fn lookup_attr_keys_DOTGRAPH(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_DOTNODE: &[KeyInfo] = &[
-    KeyInfo { name: "attributes", kind: "list", required: false },
-    KeyInfo { name: "index", kind: "i64", required: true },
-    KeyInfo { name: "name", kind: "str", required: true },
-    KeyInfo { name: "html", kind: "bool", required: false },
-    KeyInfo { name: "label_html", kind: "bool", required: false },
-    KeyInfo { name: "label_kind", kind: "str", required: false },
-    KeyInfo { name: "ports", kind: "list", required: false },
-    KeyInfo { name: "memberships", kind: "list", required: false },
+    KeyInfo { name: "attributes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "index", kind: "i64", required: true, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "name", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "html", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "label_html", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "label_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "ports", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "memberships", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_DOTNODE_HASH: &[u16] = &[
@@ -1107,10 +1125,10 @@ fn lookup_attr_keys_DOTNODE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_EFFECT: &[KeyInfo] = &[
-    KeyInfo { name: "blur", kind: "str", required: false },
-    KeyInfo { name: "reflection", kind: "str", required: false },
-    KeyInfo { name: "shadow", kind: "str", required: false },
-    KeyInfo { name: "text_bake", kind: "str", required: false },
+    KeyInfo { name: "blur", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "reflection", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "shadow", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_bake", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_EFFECT_HASH: &[u16] = &[
@@ -1140,9 +1158,9 @@ fn lookup_attr_keys_EFFECT(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_EXPRESSION: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "source", kind: "str", required: false },
-    KeyInfo { name: "unit", kind: "str", required: false },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "source", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "unit", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_EXPRESSION_HASH: &[u16] = &[
@@ -1172,7 +1190,7 @@ fn lookup_attr_keys_EXPRESSION(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_FALLBACK_HASH: &[KeyInfo] = &[
-    KeyInfo { name: "sha256", kind: "str", required: true },
+    KeyInfo { name: "sha256", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_FALLBACK_HASH_HASH: &[u16] = &[
@@ -1202,7 +1220,7 @@ fn lookup_attr_keys_FALLBACK_HASH(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_FIDELITY: &[KeyInfo] = &[
-    KeyInfo { name: "level", kind: "fidelity_level", required: true },
+    KeyInfo { name: "level", kind: "fidelity_level", required: true, kind_code: KeyKind::EnumAttr, enum_index: 64 },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_FIDELITY_HASH: &[u16] = &[
@@ -1232,13 +1250,13 @@ fn lookup_attr_keys_FIDELITY(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_FILL: &[KeyInfo] = &[
-    KeyInfo { name: "alpha", kind: "f64", required: false },
-    KeyInfo { name: "color", kind: "str", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "opacity", kind: "f64", required: false },
-    KeyInfo { name: "paint", kind: "str", required: false },
-    KeyInfo { name: "stops", kind: "list", required: false },
-    KeyInfo { name: "value", kind: "str", required: false },
+    KeyInfo { name: "alpha", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "color", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "paint", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "stops", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "value", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_FILL_HASH: &[u16] = &[
@@ -1268,32 +1286,32 @@ fn lookup_attr_keys_FILL(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_FONT: &[KeyInfo] = &[
-    KeyInfo { name: "anchor", kind: "str", required: false },
-    KeyInfo { name: "baseline_shift", kind: "str", required: false },
-    KeyInfo { name: "color", kind: "str", required: false },
-    KeyInfo { name: "decoration", kind: "str", required: false },
-    KeyInfo { name: "dx", kind: "f64", required: false },
-    KeyInfo { name: "dy", kind: "f64", required: false },
-    KeyInfo { name: "fallback", kind: "str", required: false },
-    KeyInfo { name: "family", kind: "str", required: false },
-    KeyInfo { name: "font-family", kind: "str", required: false },
-    KeyInfo { name: "font-fallback", kind: "str", required: false },
-    KeyInfo { name: "font_family", kind: "str", required: false },
-    KeyInfo { name: "font_fallback", kind: "str", required: false },
-    KeyInfo { name: "font_size", kind: "any", required: false },
-    KeyInfo { name: "font_style", kind: "str", required: false },
-    KeyInfo { name: "font_weight", kind: "any", required: false },
-    KeyInfo { name: "letter_spacing", kind: "f64", required: false },
-    KeyInfo { name: "line_height", kind: "f64", required: false },
-    KeyInfo { name: "opacity", kind: "f64", required: false },
-    KeyInfo { name: "size", kind: "any", required: false },
-    KeyInfo { name: "strike", kind: "bool", required: false },
-    KeyInfo { name: "style", kind: "any", required: false },
-    KeyInfo { name: "underline", kind: "bool", required: false },
-    KeyInfo { name: "weight", kind: "any", required: false },
-    KeyInfo { name: "width", kind: "f64", required: false },
-    KeyInfo { name: "x", kind: "f64", required: false },
-    KeyInfo { name: "y", kind: "f64", required: false },
+    KeyInfo { name: "anchor", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "baseline_shift", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "color", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "decoration", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "dx", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "dy", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font-family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font-fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font_family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font_fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font_size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font_style", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font_weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "letter_spacing", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "line_height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "strike", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "underline", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "width", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "x", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "y", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_FONT_HASH: &[u16] = &[
@@ -1326,10 +1344,10 @@ fn lookup_attr_keys_FONT(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_FORMULA: &[KeyInfo] = &[
-    KeyInfo { name: "display", kind: "bool", required: false },
-    KeyInfo { name: "engine", kind: "str", required: false },
-    KeyInfo { name: "omml", kind: "str", required: false },
-    KeyInfo { name: "source", kind: "str", required: false },
+    KeyInfo { name: "display", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "engine", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "omml", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "source", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_FORMULA_HASH: &[u16] = &[
@@ -1359,9 +1377,9 @@ fn lookup_attr_keys_FORMULA(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_FRAGMENT: &[KeyInfo] = &[
-    KeyInfo { name: "guards", kind: "list", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "operands", kind: "i64", required: false },
+    KeyInfo { name: "guards", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "operands", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_FRAGMENT_HASH: &[u16] = &[
@@ -1391,8 +1409,8 @@ fn lookup_attr_keys_FRAGMENT(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_FRONTEND: &[KeyInfo] = &[
-    KeyInfo { name: "id", kind: "str", required: true },
-    KeyInfo { name: "aliases", kind: "list", required: false },
+    KeyInfo { name: "id", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "aliases", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_FRONTEND_HASH: &[u16] = &[
@@ -1422,16 +1440,16 @@ fn lookup_attr_keys_FRONTEND(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_GEOMETRY: &[KeyInfo] = &[
-    KeyInfo { name: "d", kind: "str", required: false },
-    KeyInfo { name: "height", kind: "f64", required: false },
-    KeyInfo { name: "points", kind: "list", required: false },
-    KeyInfo { name: "preset", kind: "str", required: false },
-    KeyInfo { name: "record_rects", kind: "list", required: false },
-    KeyInfo { name: "rects", kind: "list", required: false },
-    KeyInfo { name: "shape", kind: "str", required: false },
-    KeyInfo { name: "width", kind: "f64", required: false },
-    KeyInfo { name: "x", kind: "f64", required: false },
-    KeyInfo { name: "y", kind: "f64", required: false },
+    KeyInfo { name: "d", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "points", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "preset", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "record_rects", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "rects", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "shape", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "width", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "x", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "y", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_GEOMETRY_HASH: &[u16] = &[
@@ -1462,8 +1480,8 @@ fn lookup_attr_keys_GEOMETRY(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_HYPERLINK: &[KeyInfo] = &[
-    KeyInfo { name: "target", kind: "str", required: true },
-    KeyInfo { name: "text", kind: "str", required: false },
+    KeyInfo { name: "target", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_HYPERLINK_HASH: &[u16] = &[
@@ -1493,10 +1511,10 @@ fn lookup_attr_keys_HYPERLINK(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER: &[KeyInfo] = &[
-    KeyInfo { name: "stack", kind: "str", required: false },
-    KeyInfo { name: "group", kind: "str", required: false },
-    KeyInfo { name: "role", kind: "str", required: false },
-    KeyInfo { name: "z", kind: "i64", required: false },
+    KeyInfo { name: "stack", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "group", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "role", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "z", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_HASH: &[u16] = &[
@@ -1526,8 +1544,8 @@ fn lookup_attr_keys_LAYER(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_GROUP: &[KeyInfo] = &[
-    KeyInfo { name: "expanded", kind: "bool", required: false },
-    KeyInfo { name: "label", kind: "str", required: false },
+    KeyInfo { name: "expanded", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "label", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_GROUP_HASH: &[u16] = &[
@@ -1557,9 +1575,9 @@ fn lookup_attr_keys_LAYER_GROUP(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_INHERITANCE: &[KeyInfo] = &[
-    KeyInfo { name: "transform", kind: "str", required: false },
-    KeyInfo { name: "style", kind: "str", required: false },
-    KeyInfo { name: "clip", kind: "str", required: false },
+    KeyInfo { name: "transform", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "style", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "clip", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_INHERITANCE_HASH: &[u16] = &[
@@ -1589,8 +1607,8 @@ fn lookup_attr_keys_LAYER_INHERITANCE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_ITEM: &[KeyInfo] = &[
-    KeyInfo { name: "element", kind: "str", required: true },
-    KeyInfo { name: "kind", kind: "str", required: true },
+    KeyInfo { name: "element", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_ITEM_HASH: &[u16] = &[
@@ -1620,9 +1638,9 @@ fn lookup_attr_keys_LAYER_ITEM(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_ORDER: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: true },
-    KeyInfo { name: "target", kind: "str", required: false },
-    KeyInfo { name: "z", kind: "i64", required: false },
+    KeyInfo { name: "kind", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "target", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "z", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_ORDER_HASH: &[u16] = &[
@@ -1652,8 +1670,8 @@ fn lookup_attr_keys_LAYER_ORDER(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_REF: &[KeyInfo] = &[
-    KeyInfo { name: "target", kind: "str", required: true },
-    KeyInfo { name: "instance", kind: "str", required: false },
+    KeyInfo { name: "target", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "instance", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_REF_HASH: &[u16] = &[
@@ -1683,8 +1701,8 @@ fn lookup_attr_keys_LAYER_REF(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_STACK: &[KeyInfo] = &[
-    KeyInfo { name: "order", kind: "str", required: true },
-    KeyInfo { name: "default_visibility", kind: "str", required: false },
+    KeyInfo { name: "order", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "default_visibility", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_STACK_HASH: &[u16] = &[
@@ -1714,10 +1732,10 @@ fn lookup_attr_keys_LAYER_STACK(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_VISIBILITY: &[KeyInfo] = &[
-    KeyInfo { name: "visible", kind: "bool", required: false },
-    KeyInfo { name: "locked", kind: "bool", required: false },
-    KeyInfo { name: "printable", kind: "bool", required: false },
-    KeyInfo { name: "exportable", kind: "bool", required: false },
+    KeyInfo { name: "visible", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "locked", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "printable", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "exportable", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_LAYER_VISIBILITY_HASH: &[u16] = &[
@@ -1747,171 +1765,171 @@ fn lookup_attr_keys_LAYER_VISIBILITY(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_LAYOUT_OPTIONS: &[KeyInfo] = &[
-    KeyInfo { name: "K", kind: "f64", required: false },
-    KeyInfo { name: "actor_gap", kind: "f64", required: false },
-    KeyInfo { name: "acyclicer", kind: "dagre_acyclicer", required: false },
-    KeyInfo { name: "align", kind: "str", required: false },
-    KeyInfo { name: "approx", kind: "str", required: false },
-    KeyInfo { name: "area", kind: "f64", required: false },
-    KeyInfo { name: "aspect", kind: "f64", required: false },
-    KeyInfo { name: "branch_gap", kind: "f64", required: false },
-    KeyInfo { name: "columns", kind: "i64", required: false },
-    KeyInfo { name: "compound", kind: "bool", required: false },
-    KeyInfo { name: "concentrate", kind: "bool", required: false },
-    KeyInfo { name: "cycle_radius", kind: "f64", required: false },
-    KeyInfo { name: "d2_direction", kind: "str", required: false },
-    KeyInfo { name: "d2_layout", kind: "str", required: false },
-    KeyInfo { name: "direction", kind: "layout_direction", required: false },
-    KeyInfo { name: "edge_routing", kind: "edge_routing", required: false },
-    KeyInfo { name: "edgesep", kind: "f64", required: false },
-    KeyInfo { name: "elk.aspectRatio", kind: "f64", required: false },
-    KeyInfo { name: "elk.box.packingMode", kind: "elk_box_packing_mode", required: false },
-    KeyInfo { name: "elk.compaction.compactionStrategy", kind: "elk_spore_compaction", required: false },
-    KeyInfo { name: "elk.compaction.orthogonal", kind: "bool", required: false },
-    KeyInfo { name: "elk.debugMode", kind: "bool", required: false },
-    KeyInfo { name: "elk.direction", kind: "elk_direction", required: false },
-    KeyInfo { name: "elk.edgeLabels.inline", kind: "bool", required: false },
-    KeyInfo { name: "elk.edgeRouting", kind: "elk_edge_routing", required: false },
-    KeyInfo { name: "elk.expandNodes", kind: "bool", required: false },
-    KeyInfo { name: "elk.force.iterations", kind: "i64", required: false },
-    KeyInfo { name: "elk.force.model", kind: "elk_force_model", required: false },
-    KeyInfo { name: "elk.force.repulsion", kind: "f64", required: false },
-    KeyInfo { name: "elk.force.repulsivePower", kind: "i64", required: false },
-    KeyInfo { name: "elk.force.temperature", kind: "f64", required: false },
-    KeyInfo { name: "elk.interactive", kind: "bool", required: false },
-    KeyInfo { name: "elk.layered.considerModelOrder.strategy", kind: "str", required: false },
-    KeyInfo { name: "elk.layered.crossingMinimization.forceNodeModelOrder", kind: "bool", required: false },
-    KeyInfo { name: "elk.layered.crossingMinimization.strategy", kind: "str", required: false },
-    KeyInfo { name: "elk.layered.cycleBreaking.strategy", kind: "str", required: false },
-    KeyInfo { name: "elk.layered.layering.coffmanGraham.layerBound", kind: "i64", required: false },
-    KeyInfo { name: "elk.layered.layering.strategy", kind: "str", required: false },
-    KeyInfo { name: "elk.layered.nodePlacement.bk.fixedAlignment", kind: "str", required: false },
-    KeyInfo { name: "elk.layered.nodePlacement.strategy", kind: "str", required: false },
-    KeyInfo { name: "elk.layered.spacing.edgeEdgeBetweenLayers", kind: "f64", required: false },
-    KeyInfo { name: "elk.layered.spacing.edgeNodeBetweenLayers", kind: "f64", required: false },
-    KeyInfo { name: "elk.layered.spacing.nodeNodeBetweenLayers", kind: "f64", required: false },
-    KeyInfo { name: "elk.mrtree.compaction", kind: "bool", required: false },
-    KeyInfo { name: "elk.mrtree.edgeEndTextureLength", kind: "f64", required: false },
-    KeyInfo { name: "elk.mrtree.edgeRoutingMode", kind: "elk_mrtree_edge_routing_mode", required: false },
-    KeyInfo { name: "elk.mrtree.positionConstraint", kind: "i64", required: false },
-    KeyInfo { name: "elk.mrtree.searchOrder", kind: "elk_mrtree_search_order", required: false },
-    KeyInfo { name: "elk.mrtree.treeLevel", kind: "i64", required: false },
-    KeyInfo { name: "elk.mrtree.weighting", kind: "elk_mrtree_weighting", required: false },
-    KeyInfo { name: "elk.omitNodeMicroLayout", kind: "bool", required: false },
-    KeyInfo { name: "elk.overlapRemoval.maxIterations", kind: "i64", required: false },
-    KeyInfo { name: "elk.overlapRemoval.runScanline", kind: "bool", required: false },
-    KeyInfo { name: "elk.padding", kind: "str", required: false },
-    KeyInfo { name: "elk.portConstraints", kind: "elk_port_constraints", required: false },
-    KeyInfo { name: "elk.priority", kind: "i64", required: false },
-    KeyInfo { name: "elk.processingOrder.preferredRoot", kind: "str", required: false },
-    KeyInfo { name: "elk.processingOrder.rootSelection", kind: "elk_spore_root_selection", required: false },
-    KeyInfo { name: "elk.processingOrder.spanningTreeCostFunction", kind: "elk_spore_spanning_tree_cost", required: false },
-    KeyInfo { name: "elk.processingOrder.treeConstruction", kind: "elk_spore_tree_construction", required: false },
-    KeyInfo { name: "elk.radial.centerOnRoot", kind: "bool", required: false },
-    KeyInfo { name: "elk.radial.compactionStepSize", kind: "i64", required: false },
-    KeyInfo { name: "elk.radial.compactor", kind: "elk_radial_compactor", required: false },
-    KeyInfo { name: "elk.radial.optimizationCriteria", kind: "elk_radial_optimization_criteria", required: false },
-    KeyInfo { name: "elk.radial.orderId", kind: "i64", required: false },
-    KeyInfo { name: "elk.radial.radius", kind: "f64", required: false },
-    KeyInfo { name: "elk.radial.rotate", kind: "bool", required: false },
-    KeyInfo { name: "elk.radial.rotation.computeAdditionalWedgeSpace", kind: "bool", required: false },
-    KeyInfo { name: "elk.radial.rotation.outgoingEdgeAngles", kind: "bool", required: false },
-    KeyInfo { name: "elk.radial.rotation.targetAngle", kind: "f64", required: false },
-    KeyInfo { name: "elk.radial.sorter", kind: "elk_radial_sorter", required: false },
-    KeyInfo { name: "elk.radial.wedgeCriteria", kind: "elk_radial_wedge_criteria", required: false },
-    KeyInfo { name: "elk.randomSeed", kind: "i64", required: false },
-    KeyInfo { name: "elk.rectpacking.currentPosition", kind: "i64", required: false },
-    KeyInfo { name: "elk.rectpacking.desiredPosition", kind: "i64", required: false },
-    KeyInfo { name: "elk.rectpacking.inNewRow", kind: "bool", required: false },
-    KeyInfo { name: "elk.rectpacking.orderBySize", kind: "bool", required: false },
-    KeyInfo { name: "elk.rectpacking.packing.compaction.iterations", kind: "i64", required: false },
-    KeyInfo { name: "elk.rectpacking.packing.compaction.rowHeightReevaluation", kind: "bool", required: false },
-    KeyInfo { name: "elk.rectpacking.packing.strategy", kind: "elk_rectpacking_strategy", required: false },
-    KeyInfo { name: "elk.rectpacking.trybox", kind: "bool", required: false },
-    KeyInfo { name: "elk.rectpacking.whiteSpaceElimination.strategy", kind: "elk_rectpacking_white_space", required: false },
-    KeyInfo { name: "elk.rectpacking.widthApproximation.lastPlaceShift", kind: "bool", required: false },
-    KeyInfo { name: "elk.rectpacking.widthApproximation.optimizationGoal", kind: "elk_rectpacking_optimization_goal", required: false },
-    KeyInfo { name: "elk.rectpacking.widthApproximation.strategy", kind: "elk_rectpacking_width_strategy", required: false },
-    KeyInfo { name: "elk.rectpacking.widthApproximation.targetWidth", kind: "f64", required: false },
-    KeyInfo { name: "elk.separateConnectedComponents", kind: "bool", required: false },
-    KeyInfo { name: "elk.spacing.edgeEdge", kind: "f64", required: false },
-    KeyInfo { name: "elk.spacing.edgeLabel", kind: "f64", required: false },
-    KeyInfo { name: "elk.spacing.edgeNode", kind: "f64", required: false },
-    KeyInfo { name: "elk.spacing.nodeNode", kind: "f64", required: false },
-    KeyInfo { name: "elk.spacing.nodeSelfLoop", kind: "f64", required: false },
-    KeyInfo { name: "elk.spacing.portPort", kind: "f64", required: false },
-    KeyInfo { name: "elk.stress.desiredEdgeLength", kind: "f64", required: false },
-    KeyInfo { name: "elk.stress.dimension", kind: "elk_stress_dimension", required: false },
-    KeyInfo { name: "elk.stress.epsilon", kind: "f64", required: false },
-    KeyInfo { name: "elk.stress.fixed", kind: "bool", required: false },
-    KeyInfo { name: "elk.stress.iterationLimit", kind: "i64", required: false },
-    KeyInfo { name: "elk.structure.structureExtractionStrategy", kind: "elk_spore_structure", required: false },
-    KeyInfo { name: "elk.underlyingLayoutAlgorithm", kind: "str", required: false },
-    KeyInfo { name: "entropy", kind: "f64", required: false },
-    KeyInfo { name: "gap", kind: "f64", required: false },
-    KeyInfo { name: "gravity", kind: "f64", required: false },
-    KeyInfo { name: "grid_columns", kind: "f64", required: false },
-    KeyInfo { name: "grid_gap", kind: "f64", required: false },
-    KeyInfo { name: "grid_rows", kind: "f64", required: false },
-    KeyInfo { name: "horizontal_gap", kind: "f64", required: false },
-    KeyInfo { name: "iterations", kind: "i64", required: false },
-    KeyInfo { name: "lane_step", kind: "f64", required: false },
-    KeyInfo { name: "layer_gap", kind: "f64", required: false },
-    KeyInfo { name: "marginx", kind: "f64", required: false },
-    KeyInfo { name: "marginy", kind: "f64", required: false },
-    KeyInfo { name: "max_levels", kind: "i64", required: false },
-    KeyInfo { name: "max_width", kind: "f64", required: false },
-    KeyInfo { name: "maxiter", kind: "i64", required: false },
-    KeyInfo { name: "message_gap", kind: "f64", required: false },
-    KeyInfo { name: "mindist", kind: "f64", required: false },
-    KeyInfo { name: "mode", kind: "str", required: false },
-    KeyInfo { name: "newrank", kind: "bool", required: false },
-    KeyInfo { name: "ngrid", kind: "i64", required: false },
-    KeyInfo { name: "node_gap", kind: "f64", required: false },
-    KeyInfo { name: "nodesep", kind: "f64", required: false },
-    KeyInfo { name: "ordering", kind: "str", required: false },
-    KeyInfo { name: "orientation", kind: "str", required: false },
-    KeyInfo { name: "overlap", kind: "str", required: false },
-    KeyInfo { name: "overlap_scaling", kind: "f64", required: false },
-    KeyInfo { name: "overlap_shrink", kind: "bool", required: false },
-    KeyInfo { name: "pack", kind: "f64", required: false },
-    KeyInfo { name: "packmode", kind: "str", required: false },
-    KeyInfo { name: "padding", kind: "f64", required: false },
-    KeyInfo { name: "paint", kind: "str", required: false },
-    KeyInfo { name: "pivots", kind: "i64", required: false },
-    KeyInfo { name: "port_constraints", kind: "port_constraints", required: false },
-    KeyInfo { name: "prevent_overlap", kind: "bool", required: false },
-    KeyInfo { name: "profile", kind: "profile", required: false },
-    KeyInfo { name: "quad_method", kind: "str", required: false },
-    KeyInfo { name: "rankalign", kind: "dagre_rankalign", required: false },
-    KeyInfo { name: "rankdir", kind: "str", required: false },
-    KeyInfo { name: "ranker", kind: "dagre_ranker", required: false },
-    KeyInfo { name: "ranksep", kind: "f64", required: false },
-    KeyInfo { name: "repulsiveforce", kind: "f64", required: false },
-    KeyInfo { name: "ring_gap", kind: "f64", required: false },
-    KeyInfo { name: "root", kind: "str", required: false },
-    KeyInfo { name: "rows", kind: "i64", required: false },
-    KeyInfo { name: "scale", kind: "f64", required: false },
-    KeyInfo { name: "scaling_ratio", kind: "f64", required: false },
-    KeyInfo { name: "sibling_gap", kind: "f64", required: false },
-    KeyInfo { name: "smoothing", kind: "str", required: false },
-    KeyInfo { name: "spacing", kind: "f64", required: false },
-    KeyInfo { name: "spacing_edge_node", kind: "f64", required: false },
-    KeyInfo { name: "spacing_layer_layer", kind: "f64", required: false },
-    KeyInfo { name: "spacing_node_node", kind: "f64", required: false },
-    KeyInfo { name: "splines", kind: "str", required: false },
-    KeyInfo { name: "start", kind: "str", required: false },
-    KeyInfo { name: "start_angle", kind: "f64", required: false },
-    KeyInfo { name: "subtree_gap", kind: "f64", required: false },
-    KeyInfo { name: "tala-continuity", kind: "bool", required: false },
-    KeyInfo { name: "tala-export-previous", kind: "bool", required: false },
-    KeyInfo { name: "tala-nested-hints", kind: "bool", required: false },
-    KeyInfo { name: "tala-paint", kind: "bool", required: false },
-    KeyInfo { name: "tala-seeds", kind: "str", required: false },
-    KeyInfo { name: "tala-tween", kind: "str", required: false },
-    KeyInfo { name: "tala-tween-easing", kind: "tween_easing", required: false },
-    KeyInfo { name: "theta", kind: "f64", required: false },
-    KeyInfo { name: "vertical_gap", kind: "f64", required: false },
+    KeyInfo { name: "K", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "actor_gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "acyclicer", kind: "dagre_acyclicer", required: false, kind_code: KeyKind::EnumAttr, enum_index: 25 },
+    KeyInfo { name: "align", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "approx", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "area", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "aspect", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "branch_gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "columns", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "compound", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "concentrate", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "cycle_radius", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "d2_direction", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "d2_layout", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "direction", kind: "layout_direction", required: false, kind_code: KeyKind::EnumAttr, enum_index: 81 },
+    KeyInfo { name: "edge_routing", kind: "edge_routing", required: false, kind_code: KeyKind::EnumAttr, enum_index: 34 },
+    KeyInfo { name: "edgesep", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.aspectRatio", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.box.packingMode", kind: "elk_box_packing_mode", required: false, kind_code: KeyKind::EnumAttr, enum_index: 37 },
+    KeyInfo { name: "elk.compaction.compactionStrategy", kind: "elk_spore_compaction", required: false, kind_code: KeyKind::EnumAttr, enum_index: 53 },
+    KeyInfo { name: "elk.compaction.orthogonal", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.debugMode", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.direction", kind: "elk_direction", required: false, kind_code: KeyKind::EnumAttr, enum_index: 38 },
+    KeyInfo { name: "elk.edgeLabels.inline", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.edgeRouting", kind: "elk_edge_routing", required: false, kind_code: KeyKind::EnumAttr, enum_index: 39 },
+    KeyInfo { name: "elk.expandNodes", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.force.iterations", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.force.model", kind: "elk_force_model", required: false, kind_code: KeyKind::EnumAttr, enum_index: 40 },
+    KeyInfo { name: "elk.force.repulsion", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.force.repulsivePower", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.force.temperature", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.interactive", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.layered.considerModelOrder.strategy", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "elk.layered.crossingMinimization.forceNodeModelOrder", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.layered.crossingMinimization.strategy", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "elk.layered.cycleBreaking.strategy", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "elk.layered.layering.coffmanGraham.layerBound", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.layered.layering.strategy", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "elk.layered.nodePlacement.bk.fixedAlignment", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "elk.layered.nodePlacement.strategy", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "elk.layered.spacing.edgeEdgeBetweenLayers", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.layered.spacing.edgeNodeBetweenLayers", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.layered.spacing.nodeNodeBetweenLayers", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.mrtree.compaction", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.mrtree.edgeEndTextureLength", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.mrtree.edgeRoutingMode", kind: "elk_mrtree_edge_routing_mode", required: false, kind_code: KeyKind::EnumAttr, enum_index: 41 },
+    KeyInfo { name: "elk.mrtree.positionConstraint", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.mrtree.searchOrder", kind: "elk_mrtree_search_order", required: false, kind_code: KeyKind::EnumAttr, enum_index: 42 },
+    KeyInfo { name: "elk.mrtree.treeLevel", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.mrtree.weighting", kind: "elk_mrtree_weighting", required: false, kind_code: KeyKind::EnumAttr, enum_index: 43 },
+    KeyInfo { name: "elk.omitNodeMicroLayout", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.overlapRemoval.maxIterations", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.overlapRemoval.runScanline", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.padding", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "elk.portConstraints", kind: "elk_port_constraints", required: false, kind_code: KeyKind::EnumAttr, enum_index: 44 },
+    KeyInfo { name: "elk.priority", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.processingOrder.preferredRoot", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "elk.processingOrder.rootSelection", kind: "elk_spore_root_selection", required: false, kind_code: KeyKind::EnumAttr, enum_index: 54 },
+    KeyInfo { name: "elk.processingOrder.spanningTreeCostFunction", kind: "elk_spore_spanning_tree_cost", required: false, kind_code: KeyKind::EnumAttr, enum_index: 55 },
+    KeyInfo { name: "elk.processingOrder.treeConstruction", kind: "elk_spore_tree_construction", required: false, kind_code: KeyKind::EnumAttr, enum_index: 57 },
+    KeyInfo { name: "elk.radial.centerOnRoot", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.radial.compactionStepSize", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.radial.compactor", kind: "elk_radial_compactor", required: false, kind_code: KeyKind::EnumAttr, enum_index: 45 },
+    KeyInfo { name: "elk.radial.optimizationCriteria", kind: "elk_radial_optimization_criteria", required: false, kind_code: KeyKind::EnumAttr, enum_index: 46 },
+    KeyInfo { name: "elk.radial.orderId", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.radial.radius", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.radial.rotate", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.radial.rotation.computeAdditionalWedgeSpace", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.radial.rotation.outgoingEdgeAngles", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.radial.rotation.targetAngle", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.radial.sorter", kind: "elk_radial_sorter", required: false, kind_code: KeyKind::EnumAttr, enum_index: 47 },
+    KeyInfo { name: "elk.radial.wedgeCriteria", kind: "elk_radial_wedge_criteria", required: false, kind_code: KeyKind::EnumAttr, enum_index: 48 },
+    KeyInfo { name: "elk.randomSeed", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.rectpacking.currentPosition", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.rectpacking.desiredPosition", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.rectpacking.inNewRow", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.rectpacking.orderBySize", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.rectpacking.packing.compaction.iterations", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.rectpacking.packing.compaction.rowHeightReevaluation", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.rectpacking.packing.strategy", kind: "elk_rectpacking_strategy", required: false, kind_code: KeyKind::EnumAttr, enum_index: 50 },
+    KeyInfo { name: "elk.rectpacking.trybox", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.rectpacking.whiteSpaceElimination.strategy", kind: "elk_rectpacking_white_space", required: false, kind_code: KeyKind::EnumAttr, enum_index: 51 },
+    KeyInfo { name: "elk.rectpacking.widthApproximation.lastPlaceShift", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.rectpacking.widthApproximation.optimizationGoal", kind: "elk_rectpacking_optimization_goal", required: false, kind_code: KeyKind::EnumAttr, enum_index: 49 },
+    KeyInfo { name: "elk.rectpacking.widthApproximation.strategy", kind: "elk_rectpacking_width_strategy", required: false, kind_code: KeyKind::EnumAttr, enum_index: 52 },
+    KeyInfo { name: "elk.rectpacking.widthApproximation.targetWidth", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.separateConnectedComponents", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.spacing.edgeEdge", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.spacing.edgeLabel", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.spacing.edgeNode", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.spacing.nodeNode", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.spacing.nodeSelfLoop", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.spacing.portPort", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.stress.desiredEdgeLength", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.stress.dimension", kind: "elk_stress_dimension", required: false, kind_code: KeyKind::EnumAttr, enum_index: 58 },
+    KeyInfo { name: "elk.stress.epsilon", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.stress.fixed", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "elk.stress.iterationLimit", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "elk.structure.structureExtractionStrategy", kind: "elk_spore_structure", required: false, kind_code: KeyKind::EnumAttr, enum_index: 56 },
+    KeyInfo { name: "elk.underlyingLayoutAlgorithm", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "entropy", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "gravity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "grid_columns", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "grid_gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "grid_rows", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "horizontal_gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "iterations", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "lane_step", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "layer_gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "marginx", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "marginy", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "max_levels", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "max_width", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "maxiter", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "message_gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "mindist", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "mode", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "newrank", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "ngrid", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "node_gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "nodesep", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "ordering", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "orientation", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "overlap", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "overlap_scaling", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "overlap_shrink", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "pack", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "packmode", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "padding", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "paint", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "pivots", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "port_constraints", kind: "port_constraints", required: false, kind_code: KeyKind::EnumAttr, enum_index: 141 },
+    KeyInfo { name: "prevent_overlap", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "profile", kind: "profile", required: false, kind_code: KeyKind::EnumAttr, enum_index: 144 },
+    KeyInfo { name: "quad_method", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "rankalign", kind: "dagre_rankalign", required: false, kind_code: KeyKind::EnumAttr, enum_index: 26 },
+    KeyInfo { name: "rankdir", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "ranker", kind: "dagre_ranker", required: false, kind_code: KeyKind::EnumAttr, enum_index: 27 },
+    KeyInfo { name: "ranksep", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "repulsiveforce", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "ring_gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "root", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "rows", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "scale", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "scaling_ratio", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "sibling_gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "smoothing", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "spacing", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "spacing_edge_node", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "spacing_layer_layer", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "spacing_node_node", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "splines", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "start", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "start_angle", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "subtree_gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "tala-continuity", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "tala-export-previous", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "tala-nested-hints", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "tala-paint", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "tala-seeds", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "tala-tween", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "tala-tween-easing", kind: "tween_easing", required: false, kind_code: KeyKind::EnumAttr, enum_index: 176 },
+    KeyInfo { name: "theta", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "vertical_gap", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_LAYOUT_OPTIONS_HASH: &[u16] = &[
@@ -1972,9 +1990,9 @@ fn lookup_attr_keys_LAYOUT_OPTIONS(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_LOWERING_RULE: &[KeyInfo] = &[
-    KeyInfo { name: "name", kind: "str", required: true },
-    KeyInfo { name: "source", kind: "str", required: true },
-    KeyInfo { name: "target", kind: "str", required: true },
+    KeyInfo { name: "name", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "source", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "target", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_LOWERING_RULE_HASH: &[u16] = &[
@@ -2004,41 +2022,41 @@ fn lookup_attr_keys_LOWERING_RULE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID: &[KeyInfo] = &[
-    KeyInfo { name: "activation", kind: "any", required: false },
-    KeyInfo { name: "arrow", kind: "str", required: false },
-    KeyInfo { name: "block", kind: "any", required: false },
-    KeyInfo { name: "block_span", kind: "any", required: false },
-    KeyInfo { name: "class", kind: "str", required: false },
-    KeyInfo { name: "classes", kind: "any", required: false },
-    KeyInfo { name: "click", kind: "str", required: false },
-    KeyInfo { name: "column", kind: "any", required: false },
-    KeyInfo { name: "composite", kind: "any", required: false },
-    KeyInfo { name: "depth", kind: "i64", required: false },
-    KeyInfo { name: "edge_id", kind: "str", required: false },
-    KeyInfo { name: "end_arrow", kind: "str", required: false },
-    KeyInfo { name: "from", kind: "str", required: false },
-    KeyInfo { name: "id", kind: "str", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "label", kind: "str", required: false },
-    KeyInfo { name: "line_style", kind: "str", required: false },
-    KeyInfo { name: "marker", kind: "str", required: false },
-    KeyInfo { name: "metadata", kind: "dict", required: false },
-    KeyInfo { name: "mindmap_shape", kind: "str", required: false },
-    KeyInfo { name: "parent", kind: "str", required: false },
-    KeyInfo { name: "participant_kind", kind: "str", required: false },
-    KeyInfo { name: "raw", kind: "str", required: false },
-    KeyInfo { name: "relation", kind: "str", required: false },
-    KeyInfo { name: "role", kind: "str", required: false },
-    KeyInfo { name: "scope", kind: "str", required: false },
-    KeyInfo { name: "source", kind: "str", required: false },
-    KeyInfo { name: "source_circle", kind: "any", required: false },
-    KeyInfo { name: "start_arrow", kind: "str", required: false },
-    KeyInfo { name: "stereotype", kind: "str", required: false },
-    KeyInfo { name: "style", kind: "str", required: false },
-    KeyInfo { name: "target", kind: "str", required: false },
-    KeyInfo { name: "target_circle", kind: "any", required: false },
-    KeyInfo { name: "to", kind: "str", required: false },
-    KeyInfo { name: "transition", kind: "any", required: false },
+    KeyInfo { name: "activation", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "arrow", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "block", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "block_span", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "class", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "classes", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "click", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "column", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "composite", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "depth", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "edge_id", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "end_arrow", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "from", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "id", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "label", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "line_style", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "marker", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "metadata", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "mindmap_shape", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "parent", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "participant_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "raw", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "relation", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "role", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "scope", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "source", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "source_circle", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "start_arrow", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "stereotype", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "style", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "target", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "target_circle", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "to", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "transition", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_HASH: &[u16] = &[
@@ -2075,10 +2093,10 @@ fn lookup_attr_keys_MERMAID(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_ARCHITECTURE: &[KeyInfo] = &[
-    KeyInfo { name: "c4_type", kind: "str", required: false },
-    KeyInfo { name: "args", kind: "list", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "icon", kind: "str", required: false },
+    KeyInfo { name: "c4_type", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "args", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "icon", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_ARCHITECTURE_HASH: &[u16] = &[
@@ -2108,15 +2126,15 @@ fn lookup_attr_keys_MERMAID_ARCHITECTURE(key: &str) -> Option<&'static KeyInfo> 
 }
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_GITGRAPH: &[KeyInfo] = &[
-    KeyInfo { name: "id", kind: "str", required: false },
-    KeyInfo { name: "type", kind: "str", required: false },
-    KeyInfo { name: "branch", kind: "str", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "order", kind: "i64", required: false },
-    KeyInfo { name: "parents", kind: "list", required: false },
-    KeyInfo { name: "tags", kind: "list", required: false },
-    KeyInfo { name: "merged_branch", kind: "str", required: false },
-    KeyInfo { name: "source", kind: "str", required: false },
+    KeyInfo { name: "id", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "type", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "branch", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "order", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "parents", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "tags", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "merged_branch", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "source", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_GITGRAPH_HASH: &[u16] = &[
@@ -2147,9 +2165,9 @@ fn lookup_attr_keys_MERMAID_GITGRAPH(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_NOTE: &[KeyInfo] = &[
-    KeyInfo { name: "text", kind: "str", required: true },
-    KeyInfo { name: "position", kind: "str", required: false },
-    KeyInfo { name: "index", kind: "i64", required: false },
+    KeyInfo { name: "text", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "position", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "index", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_NOTE_HASH: &[u16] = &[
@@ -2179,10 +2197,10 @@ fn lookup_attr_keys_MERMAID_NOTE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_PACKET: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "title", kind: "str", required: false },
-    KeyInfo { name: "fields", kind: "list", required: false },
-    KeyInfo { name: "bits", kind: "i64", required: false },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "title", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "fields", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "bits", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_PACKET_HASH: &[u16] = &[
@@ -2212,14 +2230,14 @@ fn lookup_attr_keys_MERMAID_PACKET(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_REQUIREMENT: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: true },
-    KeyInfo { name: "id", kind: "str", required: false },
-    KeyInfo { name: "text", kind: "str", required: false },
-    KeyInfo { name: "risk", kind: "str", required: false },
-    KeyInfo { name: "verify_method", kind: "str", required: false },
-    KeyInfo { name: "verifyMethod", kind: "str", required: false },
-    KeyInfo { name: "rationale", kind: "str", required: false },
-    KeyInfo { name: "fields", kind: "list", required: false },
+    KeyInfo { name: "kind", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "id", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "risk", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "verify_method", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "verifyMethod", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "rationale", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "fields", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_REQUIREMENT_HASH: &[u16] = &[
@@ -2250,13 +2268,13 @@ fn lookup_attr_keys_MERMAID_REQUIREMENT(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_SOURCE: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "mermaid_source_kind", required: true },
-    KeyInfo { name: "raw_body", kind: "str", required: true },
-    KeyInfo { name: "title", kind: "str", required: false },
-    KeyInfo { name: "direction", kind: "str", required: false },
-    KeyInfo { name: "header_rest", kind: "str", required: false },
-    KeyInfo { name: "attributes", kind: "list", required: false },
-    KeyInfo { name: "metadata", kind: "mermaid_source_metadata", required: false },
+    KeyInfo { name: "kind", kind: "mermaid_source_kind", required: true, kind_code: KeyKind::EnumAttr, enum_index: 92 },
+    KeyInfo { name: "raw_body", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "title", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "direction", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "header_rest", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "attributes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "metadata", kind: "mermaid_source_metadata", required: false, kind_code: KeyKind::Other, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_SOURCE_HASH: &[u16] = &[
@@ -2286,9 +2304,9 @@ fn lookup_attr_keys_MERMAID_SOURCE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_SOURCE_METADATA: &[KeyInfo] = &[
-    KeyInfo { name: "autonumber", kind: "bool", required: false },
-    KeyInfo { name: "columns", kind: "i64", required: false },
-    KeyInfo { name: "mainBranchName", kind: "str", required: false },
+    KeyInfo { name: "autonumber", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "columns", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "mainBranchName", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_MERMAID_SOURCE_METADATA_HASH: &[u16] = &[
@@ -2318,44 +2336,44 @@ fn lookup_attr_keys_MERMAID_SOURCE_METADATA(key: &str) -> Option<&'static KeyInf
 }
 #[rustfmt::skip]
 static ATTR_KEYS_METADATA: &[KeyInfo] = &[
-    KeyInfo { name: "URL", kind: "str", required: false },
-    KeyInfo { name: "bbox", kind: "dict", required: false },
-    KeyInfo { name: "constraints", kind: "list", required: false },
-    KeyInfo { name: "diagram_type", kind: "str", required: false },
-    KeyInfo { name: "dot_label_kind", kind: "str", required: false },
-    KeyInfo { name: "dot_order", kind: "i64", required: false },
-    KeyInfo { name: "element_id", kind: "str", required: false },
-    KeyInfo { name: "fidelity", kind: "str", required: false },
-    KeyInfo { name: "frontend", kind: "str", required: false },
-    KeyInfo { name: "graphviz_engine", kind: "str", required: false },
-    KeyInfo { name: "graphviz_version", kind: "str", required: false },
-    KeyInfo { name: "headlabel", kind: "str", required: false },
-    KeyInfo { name: "ir_index", kind: "i64", required: false },
-    KeyInfo { name: "ir_label_size", kind: "dict", required: false },
-    KeyInfo { name: "ir_ports", kind: "list", required: false },
-    KeyInfo { name: "ir_routing_kind", kind: "str", required: false },
-    KeyInfo { name: "ir_source_port", kind: "str", required: false },
-    KeyInfo { name: "ir_target_port", kind: "str", required: false },
-    KeyInfo { name: "label", kind: "str", required: false },
-    KeyInfo { name: "label_role", kind: "str", required: false },
-    KeyInfo { name: "native_data_ref", kind: "str", required: false },
-    KeyInfo { name: "objectives", kind: "list", required: false },
-    KeyInfo { name: "page_role", kind: "str", required: false },
-    KeyInfo { name: "pptx", kind: "dict", required: false },
-    KeyInfo { name: "pts", kind: "list", required: false },
-    KeyInfo { name: "semantic_role", kind: "str", required: false },
-    KeyInfo { name: "source_frontend", kind: "str", required: false },
-    KeyInfo { name: "source_id", kind: "str", required: false },
-    KeyInfo { name: "source_port", kind: "str", required: false },
-    KeyInfo { name: "style", kind: "str", required: false },
-    KeyInfo { name: "taillabel", kind: "str", required: false },
-    KeyInfo { name: "target_id", kind: "str", required: false },
-    KeyInfo { name: "target_port", kind: "str", required: false },
-    KeyInfo { name: "text_policy", kind: "str", required: false },
-    KeyInfo { name: "tooltip", kind: "str", required: false },
-    KeyInfo { name: "unsupported_shape_kinds", kind: "list", required: false },
-    KeyInfo { name: "variation", kind: "str", required: false },
-    KeyInfo { name: "xlabel", kind: "str", required: false },
+    KeyInfo { name: "URL", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "bbox", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "constraints", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "diagram_type", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "dot_label_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "dot_order", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "element_id", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "fidelity", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "frontend", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "graphviz_engine", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "graphviz_version", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "headlabel", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "ir_index", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "ir_label_size", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "ir_ports", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "ir_routing_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "ir_source_port", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "ir_target_port", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "label", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "label_role", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "native_data_ref", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "objectives", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "page_role", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "pptx", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "pts", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "semantic_role", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "source_frontend", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "source_id", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "source_port", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "style", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "taillabel", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "target_id", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "target_port", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_policy", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "tooltip", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "unsupported_shape_kinds", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "variation", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "xlabel", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_METADATA_HASH: &[u16] = &[
@@ -2392,14 +2410,14 @@ fn lookup_attr_keys_METADATA(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_MOTION: &[KeyInfo] = &[
-    KeyInfo { name: "autoplay", kind: "bool", required: false },
-    KeyInfo { name: "duration", kind: "f64", required: false },
-    KeyInfo { name: "effect", kind: "str", required: false },
-    KeyInfo { name: "order", kind: "i64", required: false },
-    KeyInfo { name: "purpose", kind: "str", required: false },
-    KeyInfo { name: "start", kind: "f64", required: false },
-    KeyInfo { name: "start_silence_ms", kind: "i64", required: false },
-    KeyInfo { name: "trigger", kind: "str", required: false },
+    KeyInfo { name: "autoplay", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "duration", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "effect", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "order", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "purpose", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "start", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "start_silence_ms", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "trigger", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_MOTION_HASH: &[u16] = &[
@@ -2430,8 +2448,8 @@ fn lookup_attr_keys_MOTION(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_MULTIPLICITY: &[KeyInfo] = &[
-    KeyInfo { name: "lower", kind: "i64", required: false },
-    KeyInfo { name: "upper", kind: "i64", required: false },
+    KeyInfo { name: "lower", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "upper", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_MULTIPLICITY_HASH: &[u16] = &[
@@ -2461,8 +2479,8 @@ fn lookup_attr_keys_MULTIPLICITY(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_NATIVE_DATA_REF: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "sidecar", kind: "str", required: false },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "sidecar", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_NATIVE_DATA_REF_HASH: &[u16] = &[
@@ -2492,10 +2510,10 @@ fn lookup_attr_keys_NATIVE_DATA_REF(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_OPM_DURATION: &[KeyInfo] = &[
-    KeyInfo { name: "max", kind: "f64", required: false },
-    KeyInfo { name: "min", kind: "f64", required: false },
-    KeyInfo { name: "nominal", kind: "f64", required: false },
-    KeyInfo { name: "unit", kind: "str", required: false },
+    KeyInfo { name: "max", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "min", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "nominal", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "unit", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_OPM_DURATION_HASH: &[u16] = &[
@@ -2525,8 +2543,8 @@ fn lookup_attr_keys_OPM_DURATION(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_OPM_LINK_MODIFIERS: &[KeyInfo] = &[
-    KeyInfo { name: "condition", kind: "str", required: false },
-    KeyInfo { name: "probability", kind: "str", required: false },
+    KeyInfo { name: "condition", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "probability", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_OPM_LINK_MODIFIERS_HASH: &[u16] = &[
@@ -2556,8 +2574,8 @@ fn lookup_attr_keys_OPM_LINK_MODIFIERS(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_OPM_ZOOM: &[KeyInfo] = &[
-    KeyInfo { name: "in_zoom", kind: "str", required: false },
-    KeyInfo { name: "unfold", kind: "str", required: false },
+    KeyInfo { name: "in_zoom", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "unfold", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_OPM_ZOOM_HASH: &[u16] = &[
@@ -2587,9 +2605,9 @@ fn lookup_attr_keys_OPM_ZOOM(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_ARTIST_VARIANT: &[KeyInfo] = &[
-    KeyInfo { name: "model", kind: "str", required: false },
-    KeyInfo { name: "selected", kind: "bool", required: false },
-    KeyInfo { name: "variant", kind: "str", required: false },
+    KeyInfo { name: "model", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "selected", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "variant", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_ARTIST_VARIANT_HASH: &[u16] = &[
@@ -2619,10 +2637,10 @@ fn lookup_attr_keys_PAPERDRAW_ARTIST_VARIANT(key: &str) -> Option<&'static KeyIn
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_FIGURE_PLAN: &[KeyInfo] = &[
-    KeyInfo { name: "colors", kind: "str", required: false },
-    KeyInfo { name: "composition", kind: "str", required: false },
-    KeyInfo { name: "content", kind: "str", required: false },
-    KeyInfo { name: "labels", kind: "list", required: false },
+    KeyInfo { name: "colors", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "composition", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "content", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "labels", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_FIGURE_PLAN_HASH: &[u16] = &[
@@ -2652,9 +2670,9 @@ fn lookup_attr_keys_PAPERDRAW_FIGURE_PLAN(key: &str) -> Option<&'static KeyInfo>
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_INSTALL: &[KeyInfo] = &[
-    KeyInfo { name: "figure_env", kind: "str", required: false },
-    KeyInfo { name: "installed", kind: "bool", required: false },
-    KeyInfo { name: "target", kind: "str", required: false },
+    KeyInfo { name: "figure_env", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "installed", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "target", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_INSTALL_HASH: &[u16] = &[
@@ -2684,9 +2702,9 @@ fn lookup_attr_keys_PAPERDRAW_INSTALL(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_LATEX_SOURCE: &[KeyInfo] = &[
-    KeyInfo { name: "figure_env", kind: "str", required: false },
-    KeyInfo { name: "file", kind: "str", required: false },
-    KeyInfo { name: "section", kind: "str", required: false },
+    KeyInfo { name: "figure_env", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "file", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "section", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_LATEX_SOURCE_HASH: &[u16] = &[
@@ -2716,10 +2734,10 @@ fn lookup_attr_keys_PAPERDRAW_LATEX_SOURCE(key: &str) -> Option<&'static KeyInfo
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_PLAN: &[KeyInfo] = &[
-    KeyInfo { name: "conclusion", kind: "str", required: false },
-    KeyInfo { name: "figure_type", kind: "str", required: false },
-    KeyInfo { name: "layout_width", kind: "str", required: false },
-    KeyInfo { name: "palette", kind: "str", required: false },
+    KeyInfo { name: "conclusion", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "figure_type", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "layout_width", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "palette", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_PLAN_HASH: &[u16] = &[
@@ -2749,12 +2767,12 @@ fn lookup_attr_keys_PAPERDRAW_PLAN(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_PREFERENCE: &[KeyInfo] = &[
-    KeyInfo { name: "avoid_ai_habits", kind: "bool", required: false },
-    KeyInfo { name: "colors", kind: "list", required: false },
-    KeyInfo { name: "density", kind: "str", required: false },
-    KeyInfo { name: "icons", kind: "str", required: false },
-    KeyInfo { name: "palette", kind: "str", required: false },
-    KeyInfo { name: "typefaces", kind: "list", required: false },
+    KeyInfo { name: "avoid_ai_habits", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "colors", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "density", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "icons", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "palette", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "typefaces", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_PREFERENCE_HASH: &[u16] = &[
@@ -2784,8 +2802,8 @@ fn lookup_attr_keys_PAPERDRAW_PREFERENCE(key: &str) -> Option<&'static KeyInfo> 
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_PROOFREAD: &[KeyInfo] = &[
-    KeyInfo { name: "fact_errors", kind: "list", required: false },
-    KeyInfo { name: "technical_errors", kind: "list", required: false },
+    KeyInfo { name: "fact_errors", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "technical_errors", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_PROOFREAD_HASH: &[u16] = &[
@@ -2815,8 +2833,8 @@ fn lookup_attr_keys_PAPERDRAW_PROOFREAD(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_REFERENCE: &[KeyInfo] = &[
-    KeyInfo { name: "paths", kind: "list", required: false },
-    KeyInfo { name: "standard", kind: "str", required: false },
+    KeyInfo { name: "paths", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "standard", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_REFERENCE_HASH: &[u16] = &[
@@ -2846,10 +2864,10 @@ fn lookup_attr_keys_PAPERDRAW_REFERENCE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_TABLE_PLAN: &[KeyInfo] = &[
-    KeyInfo { name: "caption", kind: "str", required: false },
-    KeyInfo { name: "columns", kind: "list", required: false },
-    KeyInfo { name: "notes", kind: "str", required: false },
-    KeyInfo { name: "rows", kind: "list", required: false },
+    KeyInfo { name: "caption", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "columns", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "notes", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "rows", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PAPERDRAW_TABLE_PLAN_HASH: &[u16] = &[
@@ -2879,7 +2897,7 @@ fn lookup_attr_keys_PAPERDRAW_TABLE_PLAN(key: &str) -> Option<&'static KeyInfo> 
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PATTERN: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: true },
+    KeyInfo { name: "kind", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PATTERN_HASH: &[u16] = &[
@@ -2909,132 +2927,132 @@ fn lookup_attr_keys_PATTERN(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PAYLOAD: &[KeyInfo] = &[
-    KeyInfo { name: "activation", kind: "str", required: false },
-    KeyInfo { name: "args", kind: "any", required: false },
-    KeyInfo { name: "arrow", kind: "str", required: false },
-    KeyInfo { name: "arrowhead", kind: "str", required: false },
-    KeyInfo { name: "attributes", kind: "list", required: false },
-    KeyInfo { name: "bits", kind: "i64", required: false },
-    KeyInfo { name: "body", kind: "any", required: false },
-    KeyInfo { name: "branches", kind: "list", required: false },
-    KeyInfo { name: "c4_type", kind: "str", required: false },
-    KeyInfo { name: "caption", kind: "str", required: false },
-    KeyInfo { name: "card_index", kind: "i64", required: false },
-    KeyInfo { name: "cardinality", kind: "str", required: false },
-    KeyInfo { name: "cardinality_from", kind: "str", required: false },
-    KeyInfo { name: "cardinality_to", kind: "str", required: false },
-    KeyInfo { name: "cells", kind: "any", required: false },
-    KeyInfo { name: "child_path", kind: "str", required: false },
-    KeyInfo { name: "child_role", kind: "str", required: false },
-    KeyInfo { name: "classes", kind: "dict", required: false },
-    KeyInfo { name: "column", kind: "str", required: false },
-    KeyInfo { name: "column_index", kind: "i64", required: false },
-    KeyInfo { name: "columns", kind: "any", required: false },
-    KeyInfo { name: "comments", kind: "list", required: false },
-    KeyInfo { name: "compound", kind: "bool", required: false },
-    KeyInfo { name: "connected", kind: "str", required: false },
-    KeyInfo { name: "count", kind: "i64", required: false },
-    KeyInfo { name: "created", kind: "bool", required: false },
-    KeyInfo { name: "depth", kind: "i64", required: false },
-    KeyInfo { name: "destroyed", kind: "bool", required: false },
-    KeyInfo { name: "details", kind: "list", required: false },
-    KeyInfo { name: "diagram_kind", kind: "str", required: false },
-    KeyInfo { name: "direction", kind: "str", required: false },
-    KeyInfo { name: "edges", kind: "list", required: false },
-    KeyInfo { name: "features", kind: "list", required: false },
-    KeyInfo { name: "fields", kind: "list", required: false },
-    KeyInfo { name: "fragment_id", kind: "str", required: false },
-    KeyInfo { name: "fragment_kind", kind: "str", required: false },
-    KeyInfo { name: "gradient", kind: "str", required: false },
-    KeyInfo { name: "header_line", kind: "i64", required: false },
-    KeyInfo { name: "header_rest", kind: "str", required: false },
-    KeyInfo { name: "height", kind: "i64", required: false },
-    KeyInfo { name: "href", kind: "str", required: false },
-    KeyInfo { name: "icon", kind: "str", required: false },
-    KeyInfo { name: "in_zoom", kind: "str", required: false },
-    KeyInfo { name: "index", kind: "i64", required: false },
-    KeyInfo { name: "key", kind: "str", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "label", kind: "str", required: false },
-    KeyInfo { name: "label_line", kind: "i64", required: false },
-    KeyInfo { name: "latex_source", kind: "str", required: false },
-    KeyInfo { name: "left_cardinality", kind: "str", required: false },
-    KeyInfo { name: "line", kind: "i64", required: false },
-    KeyInfo { name: "lines", kind: "any", required: false },
-    KeyInfo { name: "links", kind: "list", required: false },
-    KeyInfo { name: "margin", kind: "f64", required: false },
-    KeyInfo { name: "members", kind: "any", required: false },
-    KeyInfo { name: "merged_branch", kind: "str", required: false },
-    KeyInfo { name: "messages", kind: "list", required: false },
-    KeyInfo { name: "metadata", kind: "dict", required: false },
-    KeyInfo { name: "multiplicity", kind: "str", required: false },
-    KeyInfo { name: "name", kind: "str", required: false },
-    KeyInfo { name: "node_id", kind: "str", required: false },
-    KeyInfo { name: "nodes", kind: "list", required: false },
-    KeyInfo { name: "number", kind: "i64", required: false },
-    KeyInfo { name: "operator", kind: "str", required: false },
-    KeyInfo { name: "order", kind: "i64", required: false },
-    KeyInfo { name: "paperdraw_figure", kind: "str", required: false },
-    KeyInfo { name: "paperdraw_kind", kind: "str", required: false },
-    KeyInfo { name: "paperdraw_node", kind: "str", required: false },
-    KeyInfo { name: "parent_path", kind: "str", required: false },
-    KeyInfo { name: "participants", kind: "list", required: false },
-    KeyInfo { name: "path", kind: "str", required: false },
-    KeyInfo { name: "port_kind", kind: "str", required: false },
-    KeyInfo { name: "participant_kind", kind: "str", required: false },
-    KeyInfo { name: "ports", kind: "any", required: false },
-    KeyInfo { name: "properties", kind: "dict", required: false },
-    KeyInfo { name: "raw", kind: "str", required: false },
-    KeyInfo { name: "raw_body", kind: "str", required: false },
-    KeyInfo { name: "record_fields", kind: "list", required: false },
-    KeyInfo { name: "relation", kind: "str", required: false },
-    KeyInfo { name: "reversed", kind: "bool", required: false },
-    KeyInfo { name: "right_cardinality", kind: "str", required: false },
-    KeyInfo { name: "role", kind: "str", required: false },
-    KeyInfo { name: "scope", kind: "str", required: false },
-    KeyInfo { name: "section", kind: "str", required: false },
-    KeyInfo { name: "separator", kind: "str", required: false },
-    KeyInfo { name: "sequence_kind", kind: "str", required: false },
-    KeyInfo { name: "sets", kind: "list", required: false },
-    KeyInfo { name: "shape", kind: "str", required: false },
-    KeyInfo { name: "source", kind: "str", required: false },
-    KeyInfo { name: "statements", kind: "list", required: false },
-    KeyInfo { name: "styles", kind: "list", required: false },
-    KeyInfo { name: "tag", kind: "str", required: false },
-    KeyInfo { name: "text", kind: "str", required: false },
-    KeyInfo { name: "title", kind: "str", required: false },
-    KeyInfo { name: "tooltip", kind: "str", required: false },
-    KeyInfo { name: "uml_kind", kind: "str", required: false },
-    KeyInfo { name: "unions", kind: "list", required: false },
-    KeyInfo { name: "variant_count", kind: "i64", required: false },
-    KeyInfo { name: "vars", kind: "dict", required: false },
-    KeyInfo { name: "width", kind: "i64", required: false },
-    KeyInfo { name: "activations", kind: "list", required: false },
-    KeyInfo { name: "annotations", kind: "list", required: false },
-    KeyInfo { name: "c4_relation", kind: "str", required: false },
-    KeyInfo { name: "identifying", kind: "bool", required: false },
-    KeyInfo { name: "raw_cardinality_from", kind: "str", required: false },
-    KeyInfo { name: "raw_cardinality_to", kind: "str", required: false },
-    KeyInfo { name: "technology", kind: "str", required: false },
-    KeyInfo { name: "wardley_position", kind: "any", required: false },
-    KeyInfo { name: "branch", kind: "str", required: false },
-    KeyInfo { name: "commit_type", kind: "str", required: false },
-    KeyInfo { name: "flow_value", kind: "any", required: false },
-    KeyInfo { name: "element_kind_detail", kind: "str", required: false },
-    KeyInfo { name: "arch_kind", kind: "any", required: false },
-    KeyInfo { name: "chen_operator", kind: "any", required: false },
-    KeyInfo { name: "composite", kind: "any", required: false },
-    KeyInfo { name: "description", kind: "str", required: false },
-    KeyInfo { name: "erd_flavor", kind: "str", required: false },
-    KeyInfo { name: "target_multiplicity", kind: "any", required: false },
-    KeyInfo { name: "color", kind: "any", required: false },
-    KeyInfo { name: "source_cardinality", kind: "any", required: false },
-    KeyInfo { name: "stereotype", kind: "any", required: false },
-    KeyInfo { name: "target_cardinality", kind: "any", required: false },
-    KeyInfo { name: "cardinality_source", kind: "str", required: false },
-    KeyInfo { name: "cardinality_target", kind: "str", required: false },
-    KeyInfo { name: "box_color", kind: "any", required: false },
-    KeyInfo { name: "bidirectional", kind: "any", required: false },
+    KeyInfo { name: "activation", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "args", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "arrow", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "arrowhead", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "attributes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "bits", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "body", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "branches", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "c4_type", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "caption", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "card_index", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "cardinality", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "cardinality_from", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "cardinality_to", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "cells", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "child_path", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "child_role", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "classes", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "column", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "column_index", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "columns", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "comments", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "compound", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "connected", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "count", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "created", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "depth", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "destroyed", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "details", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "diagram_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "direction", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "edges", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "features", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "fields", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "fragment_id", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "fragment_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "gradient", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "header_line", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "header_rest", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "height", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "href", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "icon", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "in_zoom", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "index", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "key", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "label", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "label_line", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "latex_source", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "left_cardinality", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "line", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "lines", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "links", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "margin", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "members", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "merged_branch", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "messages", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "metadata", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "multiplicity", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "name", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "node_id", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "nodes", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "number", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "operator", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "order", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "paperdraw_figure", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "paperdraw_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "paperdraw_node", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "parent_path", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "participants", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "path", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "port_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "participant_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "ports", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "properties", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "raw", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "raw_body", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "record_fields", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "relation", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "reversed", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "right_cardinality", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "role", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "scope", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "section", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "separator", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "sequence_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "sets", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "shape", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "source", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "statements", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "styles", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "tag", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "title", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "tooltip", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "uml_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "unions", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "variant_count", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "vars", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "width", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "activations", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "annotations", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "c4_relation", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "identifying", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "raw_cardinality_from", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "raw_cardinality_to", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "technology", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "wardley_position", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "branch", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "commit_type", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "flow_value", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "element_kind_detail", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "arch_kind", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "chen_operator", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "composite", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "description", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "erd_flavor", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "target_multiplicity", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "color", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "source_cardinality", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "stereotype", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "target_cardinality", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "cardinality_source", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "cardinality_target", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "box_color", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "bidirectional", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PAYLOAD_HASH: &[u16] = &[
@@ -3079,15 +3097,15 @@ fn lookup_attr_keys_PAYLOAD(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_BLOCK: &[KeyInfo] = &[
-    KeyInfo { name: "assignments", kind: "list", required: false },
-    KeyInfo { name: "encourage", kind: "list", required: false },
-    KeyInfo { name: "ensure", kind: "list", required: false },
-    KeyInfo { name: "layer", kind: "str", required: false },
-    KeyInfo { name: "layers", kind: "list", required: false },
-    KeyInfo { name: "path_assignments", kind: "list", required: false },
-    KeyInfo { name: "shape_assignments", kind: "list", required: false },
-    KeyInfo { name: "unsupported", kind: "list", required: false },
-    KeyInfo { name: "warnings", kind: "list", required: false },
+    KeyInfo { name: "assignments", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "encourage", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "ensure", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "layer", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "layers", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "path_assignments", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "shape_assignments", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "unsupported", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "warnings", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_BLOCK_HASH: &[u16] = &[
@@ -3118,9 +3136,9 @@ fn lookup_attr_keys_PENROSE_BLOCK(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_DOMAIN_PROGRAM: &[KeyInfo] = &[
-    KeyInfo { name: "functions", kind: "list", required: false },
-    KeyInfo { name: "predicates", kind: "list", required: false },
-    KeyInfo { name: "types", kind: "list", required: false },
+    KeyInfo { name: "functions", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "predicates", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "types", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_DOMAIN_PROGRAM_HASH: &[u16] = &[
@@ -3150,11 +3168,11 @@ fn lookup_attr_keys_PENROSE_DOMAIN_PROGRAM(key: &str) -> Option<&'static KeyInfo
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_LABEL: &[KeyInfo] = &[
-    KeyInfo { name: "A", kind: "str", required: false },
-    KeyInfo { name: "B", kind: "str", required: false },
-    KeyInfo { name: "fontSize", kind: "str", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "string", kind: "str", required: false },
+    KeyInfo { name: "A", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "B", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "fontSize", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "string", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_LABEL_HASH: &[u16] = &[
@@ -3184,9 +3202,9 @@ fn lookup_attr_keys_PENROSE_LABEL(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_OPTIMIZATION: &[KeyInfo] = &[
-    KeyInfo { name: "constraints", kind: "list", required: false },
-    KeyInfo { name: "method", kind: "str", required: false },
-    KeyInfo { name: "objectives", kind: "list", required: false },
+    KeyInfo { name: "constraints", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "method", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "objectives", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_OPTIMIZATION_HASH: &[u16] = &[
@@ -3216,9 +3234,9 @@ fn lookup_attr_keys_PENROSE_OPTIMIZATION(key: &str) -> Option<&'static KeyInfo> 
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_SHAPE: &[KeyInfo] = &[
-    KeyInfo { name: "center", kind: "list", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "r", kind: "f64", required: false },
+    KeyInfo { name: "center", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "r", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_SHAPE_HASH: &[u16] = &[
@@ -3248,15 +3266,15 @@ fn lookup_attr_keys_PENROSE_SHAPE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_STYLE_PROGRAM: &[KeyInfo] = &[
-    KeyInfo { name: "assignments", kind: "list", required: false },
-    KeyInfo { name: "canvas", kind: "dict", required: false },
-    KeyInfo { name: "namespace_assignments", kind: "dict", required: false },
-    KeyInfo { name: "namespaces", kind: "list", required: false },
-    KeyInfo { name: "raw", kind: "str", required: false },
-    KeyInfo { name: "selectors", kind: "list", required: false },
-    KeyInfo { name: "shape_kinds", kind: "list", required: false },
-    KeyInfo { name: "unsupported", kind: "list", required: false },
-    KeyInfo { name: "warnings", kind: "list", required: false },
+    KeyInfo { name: "assignments", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "canvas", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "namespace_assignments", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "namespaces", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "raw", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "selectors", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "shape_kinds", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "unsupported", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "warnings", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_STYLE_PROGRAM_HASH: &[u16] = &[
@@ -3287,9 +3305,9 @@ fn lookup_attr_keys_PENROSE_STYLE_PROGRAM(key: &str) -> Option<&'static KeyInfo>
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_SUBSTANCE_PROGRAM: &[KeyInfo] = &[
-    KeyInfo { name: "autolabel", kind: "str", required: false },
-    KeyInfo { name: "declarations", kind: "list", required: false },
-    KeyInfo { name: "predicates", kind: "list", required: false },
+    KeyInfo { name: "autolabel", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "declarations", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "predicates", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_SUBSTANCE_PROGRAM_HASH: &[u16] = &[
@@ -3319,8 +3337,8 @@ fn lookup_attr_keys_PENROSE_SUBSTANCE_PROGRAM(key: &str) -> Option<&'static KeyI
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_VARIATION: &[KeyInfo] = &[
-    KeyInfo { name: "name", kind: "str", required: false },
-    KeyInfo { name: "seed", kind: "i64", required: false },
+    KeyInfo { name: "name", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "seed", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PENROSE_VARIATION_HASH: &[u16] = &[
@@ -3350,8 +3368,8 @@ fn lookup_attr_keys_PENROSE_VARIATION(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PIPELINE_OPTIONS: &[KeyInfo] = &[
-    KeyInfo { name: "deterministic", kind: "bool", required: true },
-    KeyInfo { name: "diagnostics", kind: "str", required: false },
+    KeyInfo { name: "deterministic", kind: "bool", required: true, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "diagnostics", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PIPELINE_OPTIONS_HASH: &[u16] = &[
@@ -3381,11 +3399,11 @@ fn lookup_attr_keys_PIPELINE_OPTIONS(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PLANTUML: &[KeyInfo] = &[
-    KeyInfo { name: "key", kind: "str", required: false },
-    KeyInfo { name: "line", kind: "i64", required: false },
-    KeyInfo { name: "from", kind: "str", required: false },
-    KeyInfo { name: "to", kind: "str", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
+    KeyInfo { name: "key", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "line", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "from", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "to", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PLANTUML_HASH: &[u16] = &[
@@ -3415,9 +3433,9 @@ fn lookup_attr_keys_PLANTUML(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PLANTUML_ARCHITECTURE: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: true },
-    KeyInfo { name: "layer", kind: "str", required: false },
-    KeyInfo { name: "stereotype", kind: "str", required: false },
+    KeyInfo { name: "kind", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "layer", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "stereotype", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PLANTUML_ARCHITECTURE_HASH: &[u16] = &[
@@ -3447,14 +3465,14 @@ fn lookup_attr_keys_PLANTUML_ARCHITECTURE(key: &str) -> Option<&'static KeyInfo>
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PLANTUML_EXTENSION: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "plantuml_extension_kind", required: true },
-    KeyInfo { name: "source", kind: "str", required: false },
-    KeyInfo { name: "diagram_kind", kind: "str", required: false },
-    KeyInfo { name: "title", kind: "str", required: false },
-    KeyInfo { name: "direction", kind: "str", required: false },
-    KeyInfo { name: "separator", kind: "str", required: false },
-    KeyInfo { name: "text", kind: "str", required: false },
-    KeyInfo { name: "line", kind: "i64", required: false },
+    KeyInfo { name: "kind", kind: "plantuml_extension_kind", required: true, kind_code: KeyKind::EnumAttr, enum_index: 136 },
+    KeyInfo { name: "source", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "diagram_kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "title", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "direction", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "separator", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "line", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PLANTUML_EXTENSION_HASH: &[u16] = &[
@@ -3485,9 +3503,9 @@ fn lookup_attr_keys_PLANTUML_EXTENSION(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PLANTUML_METADATA: &[KeyInfo] = &[
-    KeyInfo { name: "diagram_kind", kind: "str", required: true },
-    KeyInfo { name: "direction", kind: "str", required: false },
-    KeyInfo { name: "title", kind: "str", required: false },
+    KeyInfo { name: "diagram_kind", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "direction", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "title", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PLANTUML_METADATA_HASH: &[u16] = &[
@@ -3517,11 +3535,11 @@ fn lookup_attr_keys_PLANTUML_METADATA(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PLANTUML_NOTE: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "text", kind: "str", required: true },
-    KeyInfo { name: "position", kind: "str", required: false },
-    KeyInfo { name: "floating", kind: "bool", required: false },
-    KeyInfo { name: "line", kind: "i64", required: false },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "position", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "floating", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "line", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PLANTUML_NOTE_HASH: &[u16] = &[
@@ -3551,8 +3569,8 @@ fn lookup_attr_keys_PLANTUML_NOTE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_POINT: &[KeyInfo] = &[
-    KeyInfo { name: "x", kind: "f64", required: true },
-    KeyInfo { name: "y", kind: "f64", required: true },
+    KeyInfo { name: "x", kind: "f64", required: true, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "y", kind: "f64", required: true, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_POINT_HASH: &[u16] = &[
@@ -3582,8 +3600,8 @@ fn lookup_attr_keys_POINT(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PORT: &[KeyInfo] = &[
-    KeyInfo { name: "compass", kind: "str", required: false },
-    KeyInfo { name: "n", kind: "str", required: false },
+    KeyInfo { name: "compass", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "n", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PORT_HASH: &[u16] = &[
@@ -3613,33 +3631,33 @@ fn lookup_attr_keys_PORT(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_PROVENANCE: &[KeyInfo] = &[
-    KeyInfo { name: "auto_labels", kind: "list", required: false },
-    KeyInfo { name: "bindings", kind: "list", required: false },
-    KeyInfo { name: "calls", kind: "list", required: false },
-    KeyInfo { name: "col", kind: "i64", required: false },
-    KeyInfo { name: "command", kind: "str", required: false },
-    KeyInfo { name: "constructor_signatures", kind: "list", required: false },
-    KeyInfo { name: "constructors", kind: "list", required: false },
-    KeyInfo { name: "declarations", kind: "list", required: false },
-    KeyInfo { name: "file", kind: "str", required: false },
-    KeyInfo { name: "format", kind: "str", required: false },
-    KeyInfo { name: "frontend", kind: "str", required: false },
-    KeyInfo { name: "function_signatures", kind: "list", required: false },
-    KeyInfo { name: "functions", kind: "list", required: false },
-    KeyInfo { name: "input", kind: "str", required: false },
-    KeyInfo { name: "label_kinds", kind: "dict", required: false },
-    KeyInfo { name: "line", kind: "i64", required: false },
-    KeyInfo { name: "metadata", kind: "dict", required: false },
-    KeyInfo { name: "namespaces", kind: "list", required: false },
-    KeyInfo { name: "nolabel", kind: "any", required: false },
-    KeyInfo { name: "predicate_signatures", kind: "list", required: false },
-    KeyInfo { name: "raw_program", kind: "str", required: false },
-    KeyInfo { name: "raw_source", kind: "str", required: false },
-    KeyInfo { name: "source", kind: "str", required: false },
-    KeyInfo { name: "symmetric_predicates", kind: "list", required: false },
-    KeyInfo { name: "tool", kind: "str", required: false },
-    KeyInfo { name: "type_hierarchy", kind: "dict", required: false },
-    KeyInfo { name: "warnings", kind: "list", required: false },
+    KeyInfo { name: "auto_labels", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "bindings", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "calls", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "col", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "command", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "constructor_signatures", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "constructors", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "declarations", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "file", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "format", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "frontend", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "function_signatures", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "functions", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "input", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "label_kinds", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "line", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "metadata", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "namespaces", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "nolabel", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "predicate_signatures", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "raw_program", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "raw_source", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "source", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "symmetric_predicates", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "tool", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "type_hierarchy", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "warnings", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_PROVENANCE_HASH: &[u16] = &[
@@ -3672,10 +3690,10 @@ fn lookup_attr_keys_PROVENANCE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_RANGE: &[KeyInfo] = &[
-    KeyInfo { name: "expr", kind: "str", required: false },
-    KeyInfo { name: "lower", kind: "str", required: false },
-    KeyInfo { name: "unit", kind: "str", required: false },
-    KeyInfo { name: "upper", kind: "str", required: false },
+    KeyInfo { name: "expr", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "lower", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "unit", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "upper", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_RANGE_HASH: &[u16] = &[
@@ -3705,10 +3723,10 @@ fn lookup_attr_keys_RANGE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_RELATIONSHIPS: &[KeyInfo] = &[
-    KeyInfo { name: "order", kind: "str", required: false },
-    KeyInfo { name: "parent", kind: "str", required: false },
-    KeyInfo { name: "satisfy", kind: "str", required: false },
-    KeyInfo { name: "verify", kind: "str", required: false },
+    KeyInfo { name: "order", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "parent", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "satisfy", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "verify", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_RELATIONSHIPS_HASH: &[u16] = &[
@@ -3738,13 +3756,13 @@ fn lookup_attr_keys_RELATIONSHIPS(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_SEQUENCE: &[KeyInfo] = &[
-    KeyInfo { name: "activation", kind: "any", required: false },
-    KeyInfo { name: "arrow", kind: "str", required: false },
-    KeyInfo { name: "destroy", kind: "any", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "number", kind: "i64", required: false },
-    KeyInfo { name: "participant", kind: "any", required: false },
-    KeyInfo { name: "reply", kind: "bool", required: false },
+    KeyInfo { name: "activation", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "arrow", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "destroy", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "number", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "participant", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "reply", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_SEQUENCE_HASH: &[u16] = &[
@@ -3774,8 +3792,8 @@ fn lookup_attr_keys_SEQUENCE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_SIZE: &[KeyInfo] = &[
-    KeyInfo { name: "width", kind: "f64", required: true },
-    KeyInfo { name: "height", kind: "f64", required: true },
+    KeyInfo { name: "width", kind: "f64", required: true, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "height", kind: "f64", required: true, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_SIZE_HASH: &[u16] = &[
@@ -3805,11 +3823,11 @@ fn lookup_attr_keys_SIZE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_SPLINE: &[KeyInfo] = &[
-    KeyInfo { name: "beziers", kind: "list", required: false },
-    KeyInfo { name: "eflag", kind: "bool", required: false },
-    KeyInfo { name: "kind", kind: "spline_kind", required: false },
-    KeyInfo { name: "points", kind: "list", required: false },
-    KeyInfo { name: "sflag", kind: "bool", required: false },
+    KeyInfo { name: "beziers", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "eflag", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "spline_kind", required: false, kind_code: KeyKind::EnumAttr, enum_index: 153 },
+    KeyInfo { name: "points", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "sflag", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_SPLINE_HASH: &[u16] = &[
@@ -3839,9 +3857,9 @@ fn lookup_attr_keys_SPLINE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_STATE_MACHINE: &[KeyInfo] = &[
-    KeyInfo { name: "final", kind: "str", required: false },
-    KeyInfo { name: "initial", kind: "str", required: false },
-    KeyInfo { name: "owner", kind: "str", required: false },
+    KeyInfo { name: "final", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "initial", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "owner", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_STATE_MACHINE_HASH: &[u16] = &[
@@ -3871,22 +3889,22 @@ fn lookup_attr_keys_STATE_MACHINE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_STROKE: &[KeyInfo] = &[
-    KeyInfo { name: "alpha", kind: "f64", required: false },
-    KeyInfo { name: "cap", kind: "str", required: false },
-    KeyInfo { name: "color", kind: "str", required: false },
-    KeyInfo { name: "dash", kind: "any", required: false },
-    KeyInfo { name: "dash_array", kind: "any", required: false },
-    KeyInfo { name: "dasharray", kind: "any", required: false },
-    KeyInfo { name: "join", kind: "str", required: false },
-    KeyInfo { name: "line_cap", kind: "str", required: false },
-    KeyInfo { name: "line_join", kind: "str", required: false },
-    KeyInfo { name: "linecap", kind: "str", required: false },
-    KeyInfo { name: "linejoin", kind: "str", required: false },
-    KeyInfo { name: "miterlimit", kind: "f64", required: false },
-    KeyInfo { name: "opacity", kind: "f64", required: false },
-    KeyInfo { name: "paint", kind: "str", required: false },
-    KeyInfo { name: "value", kind: "str", required: false },
-    KeyInfo { name: "width", kind: "f64", required: false },
+    KeyInfo { name: "alpha", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "cap", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "color", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "dash", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "dash_array", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "dasharray", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "join", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "line_cap", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "line_join", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "linecap", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "linejoin", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "miterlimit", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "paint", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "value", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "width", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_STROKE_HASH: &[u16] = &[
@@ -3919,59 +3937,59 @@ fn lookup_attr_keys_STROKE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_STYLE: &[KeyInfo] = &[
-    KeyInfo { name: "3d", kind: "any", required: false },
-    KeyInfo { name: "Nd", kind: "any", required: false },
-    KeyInfo { name: "animated", kind: "any", required: false },
-    KeyInfo { name: "bold", kind: "any", required: false },
-    KeyInfo { name: "border", kind: "any", required: false },
-    KeyInfo { name: "border-color", kind: "any", required: false },
-    KeyInfo { name: "border-radius", kind: "any", required: false },
-    KeyInfo { name: "border-style", kind: "any", required: false },
-    KeyInfo { name: "border-width", kind: "any", required: false },
-    KeyInfo { name: "double-border", kind: "any", required: false },
-    KeyInfo { name: "fill", kind: "str", required: false },
-    KeyInfo { name: "fill-opacity", kind: "any", required: false },
-    KeyInfo { name: "fill-pattern", kind: "any", required: false },
-    KeyInfo { name: "font", kind: "str", required: false },
-    KeyInfo { name: "font-color", kind: "any", required: false },
-    KeyInfo { name: "font-family", kind: "any", required: false },
-    KeyInfo { name: "font-size", kind: "any", required: false },
-    KeyInfo { name: "font-style", kind: "any", required: false },
-    KeyInfo { name: "font-weight", kind: "any", required: false },
-    KeyInfo { name: "height", kind: "any", required: false },
-    KeyInfo { name: "horizontal-align", kind: "any", required: false },
-    KeyInfo { name: "icon", kind: "any", required: false },
-    KeyInfo { name: "italic", kind: "any", required: false },
-    KeyInfo { name: "underline", kind: "any", required: false },
-    KeyInfo { name: "text-decoration", kind: "any", required: false },
-    KeyInfo { name: "line-width", kind: "any", required: false },
-    KeyInfo { name: "corner-radius", kind: "any", required: false },
-    KeyInfo { name: "label", kind: "any", required: false },
-    KeyInfo { name: "color", kind: "any", required: false },
-    KeyInfo { name: "background-color", kind: "any", required: false },
-    KeyInfo { name: "stroke-linecap", kind: "any", required: false },
-    KeyInfo { name: "stroke-linejoin", kind: "any", required: false },
-    KeyInfo { name: "fill-background", kind: "any", required: false },
-    KeyInfo { name: "label-position", kind: "any", required: false },
-    KeyInfo { name: "margin", kind: "any", required: false },
-    KeyInfo { name: "max-height", kind: "any", required: false },
-    KeyInfo { name: "max-width", kind: "any", required: false },
-    KeyInfo { name: "min-height", kind: "any", required: false },
-    KeyInfo { name: "min-width", kind: "any", required: false },
-    KeyInfo { name: "multiple", kind: "any", required: false },
-    KeyInfo { name: "near", kind: "any", required: false },
-    KeyInfo { name: "opacity", kind: "f64", required: false },
-    KeyInfo { name: "padding", kind: "any", required: false },
-    KeyInfo { name: "shadow", kind: "any", required: false },
-    KeyInfo { name: "stroke", kind: "str", required: false },
-    KeyInfo { name: "stroke-dash", kind: "any", required: false },
-    KeyInfo { name: "stroke-dasharray", kind: "any", required: false },
-    KeyInfo { name: "stroke-opacity", kind: "any", required: false },
-    KeyInfo { name: "stroke-width", kind: "any", required: false },
-    KeyInfo { name: "text-align", kind: "any", required: false },
-    KeyInfo { name: "text-transform", kind: "any", required: false },
-    KeyInfo { name: "vertical-align", kind: "any", required: false },
-    KeyInfo { name: "width", kind: "any", required: false },
+    KeyInfo { name: "3d", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "Nd", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "animated", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "bold", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "border", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "border-color", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "border-radius", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "border-style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "border-width", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "double-border", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "fill", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "fill-opacity", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "fill-pattern", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font-color", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-family", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "height", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "horizontal-align", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "icon", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "italic", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "underline", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "text-decoration", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "line-width", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "corner-radius", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "label", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "color", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "background-color", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "stroke-linecap", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "stroke-linejoin", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "fill-background", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "label-position", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "margin", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "max-height", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "max-width", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "min-height", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "min-width", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "multiple", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "near", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "padding", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "shadow", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "stroke", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "stroke-dash", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "stroke-dasharray", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "stroke-opacity", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "stroke-width", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "text-align", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "text-transform", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "vertical-align", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "width", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_STYLE_HASH: &[u16] = &[
@@ -4008,11 +4026,11 @@ fn lookup_attr_keys_STYLE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_TABLE: &[KeyInfo] = &[
-    KeyInfo { name: "caption", kind: "str", required: false },
-    KeyInfo { name: "columns", kind: "list", required: false },
-    KeyInfo { name: "header", kind: "bool", required: false },
-    KeyInfo { name: "notes", kind: "str", required: false },
-    KeyInfo { name: "rows", kind: "list", required: false },
+    KeyInfo { name: "caption", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "columns", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "header", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "notes", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "rows", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_TABLE_HASH: &[u16] = &[
@@ -4042,58 +4060,58 @@ fn lookup_attr_keys_TABLE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_TEXT_LAYOUT: &[KeyInfo] = &[
-    KeyInfo { name: "align", kind: "str", required: false },
-    KeyInfo { name: "anchor", kind: "str", required: false },
-    KeyInfo { name: "baseline-shift", kind: "str", required: false },
-    KeyInfo { name: "baseline_shift", kind: "str", required: false },
-    KeyInfo { name: "color", kind: "str", required: false },
-    KeyInfo { name: "content", kind: "str", required: false },
-    KeyInfo { name: "decoration", kind: "str", required: false },
-    KeyInfo { name: "dx", kind: "f64", required: false },
-    KeyInfo { name: "dy", kind: "f64", required: false },
-    KeyInfo { name: "fallback", kind: "str", required: false },
-    KeyInfo { name: "family", kind: "str", required: false },
-    KeyInfo { name: "fill-opacity", kind: "f64", required: false },
-    KeyInfo { name: "fill_opacity", kind: "f64", required: false },
-    KeyInfo { name: "font", kind: "dict", required: false },
-    KeyInfo { name: "font-fallback", kind: "str", required: false },
-    KeyInfo { name: "font-family", kind: "str", required: false },
-    KeyInfo { name: "font-size", kind: "any", required: false },
-    KeyInfo { name: "font-style", kind: "any", required: false },
-    KeyInfo { name: "font-weight", kind: "any", required: false },
-    KeyInfo { name: "font_fallback", kind: "str", required: false },
-    KeyInfo { name: "font_family", kind: "str", required: false },
-    KeyInfo { name: "font_size", kind: "any", required: false },
-    KeyInfo { name: "font_style", kind: "any", required: false },
-    KeyInfo { name: "font_weight", kind: "any", required: false },
-    KeyInfo { name: "height", kind: "f64", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "label", kind: "str", required: false },
-    KeyInfo { name: "letter-spacing", kind: "f64", required: false },
-    KeyInfo { name: "letter_spacing", kind: "f64", required: false },
-    KeyInfo { name: "line-height", kind: "f64", required: false },
-    KeyInfo { name: "line_height", kind: "f64", required: false },
-    KeyInfo { name: "lines", kind: "list<text_line>", required: false },
-    KeyInfo { name: "opacity", kind: "f64", required: false },
-    KeyInfo { name: "overflow", kind: "str", required: false },
-    KeyInfo { name: "size", kind: "any", required: false },
-    KeyInfo { name: "strike", kind: "bool", required: false },
-    KeyInfo { name: "strike_through", kind: "bool", required: false },
-    KeyInfo { name: "strikethrough", kind: "bool", required: false },
-    KeyInfo { name: "style", kind: "any", required: false },
-    KeyInfo { name: "text", kind: "str", required: false },
-    KeyInfo { name: "text-decoration", kind: "str", required: false },
-    KeyInfo { name: "text_anchor", kind: "str", required: false },
-    KeyInfo { name: "text_color", kind: "str", required: false },
-    KeyInfo { name: "text_decoration", kind: "str", required: false },
-    KeyInfo { name: "text_flow", kind: "str", required: false },
-    KeyInfo { name: "tracking", kind: "f64", required: false },
-    KeyInfo { name: "underline", kind: "bool", required: false },
-    KeyInfo { name: "value", kind: "str", required: false },
-    KeyInfo { name: "weight", kind: "any", required: false },
-    KeyInfo { name: "width", kind: "f64", required: false },
-    KeyInfo { name: "x", kind: "f64", required: false },
-    KeyInfo { name: "y", kind: "f64", required: false },
+    KeyInfo { name: "align", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "anchor", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "baseline-shift", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "baseline_shift", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "color", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "content", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "decoration", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "dx", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "dy", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "fill-opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "fill_opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "font", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "font-fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font-family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font-size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font_fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font_family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font_size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font_style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font_weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "label", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "letter-spacing", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "letter_spacing", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "line-height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "line_height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "lines", kind: "list<text_line>", required: false, kind_code: KeyKind::ListInner, enum_index: u16::MAX },
+    KeyInfo { name: "opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "overflow", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "strike", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "strike_through", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "strikethrough", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "text", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text-decoration", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_anchor", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_color", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_decoration", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_flow", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "tracking", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "underline", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "value", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "width", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "x", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "y", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_TEXT_LAYOUT_HASH: &[u16] = &[
@@ -4130,58 +4148,58 @@ fn lookup_attr_keys_TEXT_LAYOUT(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_TEXT_LINE: &[KeyInfo] = &[
-    KeyInfo { name: "runs", kind: "list<text_run>", required: false },
-    KeyInfo { name: "spans", kind: "list<text_run>", required: false },
-    KeyInfo { name: "text", kind: "str", required: false },
-    KeyInfo { name: "value", kind: "str", required: false },
-    KeyInfo { name: "content", kind: "str", required: false },
-    KeyInfo { name: "label", kind: "str", required: false },
-    KeyInfo { name: "x", kind: "f64", required: false },
-    KeyInfo { name: "y", kind: "f64", required: false },
-    KeyInfo { name: "dx", kind: "f64", required: false },
-    KeyInfo { name: "dy", kind: "f64", required: false },
-    KeyInfo { name: "width", kind: "f64", required: false },
-    KeyInfo { name: "height", kind: "f64", required: false },
-    KeyInfo { name: "size", kind: "any", required: false },
-    KeyInfo { name: "font_size", kind: "any", required: false },
-    KeyInfo { name: "font-size", kind: "any", required: false },
-    KeyInfo { name: "weight", kind: "any", required: false },
-    KeyInfo { name: "font_weight", kind: "any", required: false },
-    KeyInfo { name: "font-weight", kind: "any", required: false },
-    KeyInfo { name: "font_style", kind: "any", required: false },
-    KeyInfo { name: "font-style", kind: "any", required: false },
-    KeyInfo { name: "family", kind: "str", required: false },
-    KeyInfo { name: "font_family", kind: "str", required: false },
-    KeyInfo { name: "font-family", kind: "str", required: false },
-    KeyInfo { name: "fallback", kind: "str", required: false },
-    KeyInfo { name: "font_fallback", kind: "str", required: false },
-    KeyInfo { name: "font-fallback", kind: "str", required: false },
-    KeyInfo { name: "color", kind: "str", required: false },
-    KeyInfo { name: "text_color", kind: "str", required: false },
-    KeyInfo { name: "fill", kind: "str", required: false },
-    KeyInfo { name: "opacity", kind: "f64", required: false },
-    KeyInfo { name: "fill_opacity", kind: "f64", required: false },
-    KeyInfo { name: "fill-opacity", kind: "f64", required: false },
-    KeyInfo { name: "decoration", kind: "str", required: false },
-    KeyInfo { name: "text_decoration", kind: "str", required: false },
-    KeyInfo { name: "text-decoration", kind: "str", required: false },
-    KeyInfo { name: "underline", kind: "bool", required: false },
-    KeyInfo { name: "strike", kind: "bool", required: false },
-    KeyInfo { name: "strike_through", kind: "bool", required: false },
-    KeyInfo { name: "strikethrough", kind: "bool", required: false },
-    KeyInfo { name: "letter_spacing", kind: "f64", required: false },
-    KeyInfo { name: "letter-spacing", kind: "f64", required: false },
-    KeyInfo { name: "tracking", kind: "f64", required: false },
-    KeyInfo { name: "line_height", kind: "f64", required: false },
-    KeyInfo { name: "line-height", kind: "f64", required: false },
-    KeyInfo { name: "baseline_shift", kind: "str", required: false },
-    KeyInfo { name: "baseline-shift", kind: "str", required: false },
-    KeyInfo { name: "anchor", kind: "str", required: false },
-    KeyInfo { name: "text_anchor", kind: "str", required: false },
-    KeyInfo { name: "align", kind: "str", required: false },
-    KeyInfo { name: "style", kind: "any", required: false },
-    KeyInfo { name: "font", kind: "dict", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
+    KeyInfo { name: "runs", kind: "list<text_run>", required: false, kind_code: KeyKind::ListInner, enum_index: u16::MAX },
+    KeyInfo { name: "spans", kind: "list<text_run>", required: false, kind_code: KeyKind::ListInner, enum_index: u16::MAX },
+    KeyInfo { name: "text", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "value", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "content", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "label", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "x", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "y", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "dx", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "dy", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "width", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font_size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font_weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font_style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font_family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font-family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font_fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font-fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "color", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_color", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "fill", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "fill_opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "fill-opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "decoration", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_decoration", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text-decoration", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "underline", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "strike", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "strike_through", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "strikethrough", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "letter_spacing", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "letter-spacing", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "tracking", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "line_height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "line-height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "baseline_shift", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "baseline-shift", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "anchor", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_anchor", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "align", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_TEXT_LINE_HASH: &[u16] = &[
@@ -4218,55 +4236,55 @@ fn lookup_attr_keys_TEXT_LINE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_TEXT_RUN: &[KeyInfo] = &[
-    KeyInfo { name: "text", kind: "str", required: false },
-    KeyInfo { name: "value", kind: "str", required: false },
-    KeyInfo { name: "content", kind: "str", required: false },
-    KeyInfo { name: "label", kind: "str", required: false },
-    KeyInfo { name: "x", kind: "f64", required: false },
-    KeyInfo { name: "y", kind: "f64", required: false },
-    KeyInfo { name: "dx", kind: "f64", required: false },
-    KeyInfo { name: "dy", kind: "f64", required: false },
-    KeyInfo { name: "width", kind: "f64", required: false },
-    KeyInfo { name: "height", kind: "f64", required: false },
-    KeyInfo { name: "size", kind: "any", required: false },
-    KeyInfo { name: "font_size", kind: "any", required: false },
-    KeyInfo { name: "font-size", kind: "any", required: false },
-    KeyInfo { name: "weight", kind: "any", required: false },
-    KeyInfo { name: "font_weight", kind: "any", required: false },
-    KeyInfo { name: "font-weight", kind: "any", required: false },
-    KeyInfo { name: "font_style", kind: "any", required: false },
-    KeyInfo { name: "font-style", kind: "any", required: false },
-    KeyInfo { name: "family", kind: "str", required: false },
-    KeyInfo { name: "font_family", kind: "str", required: false },
-    KeyInfo { name: "font-family", kind: "str", required: false },
-    KeyInfo { name: "fallback", kind: "str", required: false },
-    KeyInfo { name: "font_fallback", kind: "str", required: false },
-    KeyInfo { name: "font-fallback", kind: "str", required: false },
-    KeyInfo { name: "color", kind: "str", required: false },
-    KeyInfo { name: "text_color", kind: "str", required: false },
-    KeyInfo { name: "fill", kind: "str", required: false },
-    KeyInfo { name: "opacity", kind: "f64", required: false },
-    KeyInfo { name: "fill_opacity", kind: "f64", required: false },
-    KeyInfo { name: "fill-opacity", kind: "f64", required: false },
-    KeyInfo { name: "decoration", kind: "str", required: false },
-    KeyInfo { name: "text_decoration", kind: "str", required: false },
-    KeyInfo { name: "text-decoration", kind: "str", required: false },
-    KeyInfo { name: "underline", kind: "bool", required: false },
-    KeyInfo { name: "strike", kind: "bool", required: false },
-    KeyInfo { name: "strike_through", kind: "bool", required: false },
-    KeyInfo { name: "strikethrough", kind: "bool", required: false },
-    KeyInfo { name: "letter_spacing", kind: "f64", required: false },
-    KeyInfo { name: "letter-spacing", kind: "f64", required: false },
-    KeyInfo { name: "tracking", kind: "f64", required: false },
-    KeyInfo { name: "line_height", kind: "f64", required: false },
-    KeyInfo { name: "line-height", kind: "f64", required: false },
-    KeyInfo { name: "baseline_shift", kind: "str", required: false },
-    KeyInfo { name: "baseline-shift", kind: "str", required: false },
-    KeyInfo { name: "anchor", kind: "str", required: false },
-    KeyInfo { name: "text_anchor", kind: "str", required: false },
-    KeyInfo { name: "align", kind: "str", required: false },
-    KeyInfo { name: "style", kind: "any", required: false },
-    KeyInfo { name: "font", kind: "dict", required: false },
+    KeyInfo { name: "text", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "value", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "content", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "label", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "x", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "y", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "dx", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "dy", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "width", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font_size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-size", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font_weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-weight", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font_style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font-style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font_family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font-family", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font_fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "font-fallback", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "color", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_color", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "fill", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "fill_opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "fill-opacity", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "decoration", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_decoration", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text-decoration", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "underline", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "strike", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "strike_through", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "strikethrough", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "letter_spacing", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "letter-spacing", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "tracking", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "line_height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "line-height", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "baseline_shift", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "baseline-shift", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "anchor", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "text_anchor", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "align", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "style", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "font", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_TEXT_RUN_HASH: &[u16] = &[
@@ -4303,9 +4321,9 @@ fn lookup_attr_keys_TEXT_RUN(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_TEXTUSM: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "role", kind: "str", required: false },
-    KeyInfo { name: "attributes", kind: "any", required: false },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "role", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "attributes", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_TEXTUSM_HASH: &[u16] = &[
@@ -4335,13 +4353,13 @@ fn lookup_attr_keys_TEXTUSM(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_TEXTUSM_SOURCE: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "textusm_kind", required: true },
-    KeyInfo { name: "raw", kind: "str", required: true },
-    KeyInfo { name: "body", kind: "str", required: true },
-    KeyInfo { name: "lines", kind: "i64", required: false },
-    KeyInfo { name: "header_line", kind: "i64", required: false },
-    KeyInfo { name: "comments", kind: "list", required: false },
-    KeyInfo { name: "properties", kind: "dict", required: false },
+    KeyInfo { name: "kind", kind: "textusm_kind", required: true, kind_code: KeyKind::EnumAttr, enum_index: 171 },
+    KeyInfo { name: "raw", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "body", kind: "str", required: true, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "lines", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "header_line", kind: "i64", required: false, kind_code: KeyKind::I64, enum_index: u16::MAX },
+    KeyInfo { name: "comments", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "properties", kind: "dict", required: false, kind_code: KeyKind::Dict, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_TEXTUSM_SOURCE_HASH: &[u16] = &[
@@ -4371,8 +4389,8 @@ fn lookup_attr_keys_TEXTUSM_SOURCE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_THEME: &[KeyInfo] = &[
-    KeyInfo { name: "colors", kind: "str", required: false },
-    KeyInfo { name: "roles", kind: "str", required: false },
+    KeyInfo { name: "colors", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "roles", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_THEME_HASH: &[u16] = &[
@@ -4402,27 +4420,27 @@ fn lookup_attr_keys_THEME(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_TRANSFORM: &[KeyInfo] = &[
-    KeyInfo { name: "center_x", kind: "f64", required: false },
-    KeyInfo { name: "center_y", kind: "f64", required: false },
-    KeyInfo { name: "cx", kind: "f64", required: false },
-    KeyInfo { name: "cy", kind: "f64", required: false },
-    KeyInfo { name: "matrix", kind: "any", required: false },
-    KeyInfo { name: "mirror", kind: "bool", required: false },
-    KeyInfo { name: "rotate", kind: "f64", required: false },
-    KeyInfo { name: "scale", kind: "any", required: false },
-    KeyInfo { name: "scale_x", kind: "f64", required: false },
-    KeyInfo { name: "scale_y", kind: "f64", required: false },
-    KeyInfo { name: "skew_x", kind: "f64", required: false },
-    KeyInfo { name: "skew_y", kind: "f64", required: false },
-    KeyInfo { name: "skewx", kind: "f64", required: false },
-    KeyInfo { name: "skewy", kind: "f64", required: false },
-    KeyInfo { name: "sx", kind: "f64", required: false },
-    KeyInfo { name: "sy", kind: "f64", required: false },
-    KeyInfo { name: "translate", kind: "any", required: false },
-    KeyInfo { name: "translate_x", kind: "f64", required: false },
-    KeyInfo { name: "translate_y", kind: "f64", required: false },
-    KeyInfo { name: "tx", kind: "f64", required: false },
-    KeyInfo { name: "ty", kind: "f64", required: false },
+    KeyInfo { name: "center_x", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "center_y", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "cx", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "cy", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "matrix", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "mirror", kind: "bool", required: false, kind_code: KeyKind::Bool, enum_index: u16::MAX },
+    KeyInfo { name: "rotate", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "scale", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "scale_x", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "scale_y", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "skew_x", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "skew_y", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "skewx", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "skewy", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "sx", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "sy", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "translate", kind: "any", required: false, kind_code: KeyKind::Any, enum_index: u16::MAX },
+    KeyInfo { name: "translate_x", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "translate_y", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "tx", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "ty", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_TRANSFORM_HASH: &[u16] = &[
@@ -4455,8 +4473,8 @@ fn lookup_attr_keys_TRANSFORM(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_TRANSITION: &[KeyInfo] = &[
-    KeyInfo { name: "duration", kind: "f64", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
+    KeyInfo { name: "duration", kind: "f64", required: false, kind_code: KeyKind::F64, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_TRANSITION_HASH: &[u16] = &[
@@ -4486,9 +4504,9 @@ fn lookup_attr_keys_TRANSITION(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_TYPOGRAPHY: &[KeyInfo] = &[
-    KeyInfo { name: "body", kind: "str", required: false },
-    KeyInfo { name: "roles", kind: "str", required: false },
-    KeyInfo { name: "title", kind: "str", required: false },
+    KeyInfo { name: "body", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "roles", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "title", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_TYPOGRAPHY_HASH: &[u16] = &[
@@ -4518,8 +4536,8 @@ fn lookup_attr_keys_TYPOGRAPHY(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_UI: &[KeyInfo] = &[
-    KeyInfo { name: "kind", kind: "str", required: false },
-    KeyInfo { name: "tree", kind: "list", required: false },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "tree", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_UI_HASH: &[u16] = &[
@@ -4549,8 +4567,8 @@ fn lookup_attr_keys_UI(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_UNIT_MEASURE: &[KeyInfo] = &[
-    KeyInfo { name: "dimension", kind: "str", required: false },
-    KeyInfo { name: "unit", kind: "str", required: false },
+    KeyInfo { name: "dimension", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
+    KeyInfo { name: "unit", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_UNIT_MEASURE_HASH: &[u16] = &[
@@ -4580,8 +4598,8 @@ fn lookup_attr_keys_UNIT_MEASURE(key: &str) -> Option<&'static KeyInfo> {
 }
 #[rustfmt::skip]
 static ATTR_KEYS_VIEW: &[KeyInfo] = &[
-    KeyInfo { name: "filters", kind: "list", required: false },
-    KeyInfo { name: "kind", kind: "str", required: false },
+    KeyInfo { name: "filters", kind: "list", required: false, kind_code: KeyKind::List, enum_index: u16::MAX },
+    KeyInfo { name: "kind", kind: "str", required: false, kind_code: KeyKind::Str, enum_index: u16::MAX },
 ];
 #[rustfmt::skip]
 static ATTR_KEYS_VIEW_HASH: &[u16] = &[
@@ -12116,10 +12134,28 @@ pub static ATTRIBUTE_RECORD_COLUMNS: &[crate::ir::ColumnSpec] = &[
     crate::ir::ColumnSpec::new("bits", crate::ir::ColumnType::U64),
     crate::ir::ColumnSpec::new("child_count", crate::ir::ColumnType::U32),
 ];
+pub const ATTRIBUTE_RECORD_KIND_COL: usize = 0;
+pub const ATTRIBUTE_RECORD_KEY_COL: usize = 1;
+pub const ATTRIBUTE_RECORD_BITS_COL: usize = 2;
+pub const ATTRIBUTE_RECORD_CHILD_COUNT_COL: usize = 3;
+#[rustfmt::skip]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AttributeRecord {
+    pub kind: u8,
+    pub key: crate::ir::SymbolId,
+    pub bits: u64,
+    pub child_count: u32,
+}
 #[rustfmt::skip]
 pub static BYTE_RECORD_COLUMNS: &[crate::ir::ColumnSpec] = &[
     crate::ir::ColumnSpec::new("byte", crate::ir::ColumnType::U8),
 ];
+pub const BYTE_RECORD_BYTE_COL: usize = 0;
+#[rustfmt::skip]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ByteRecord {
+    pub byte: u8,
+}
 #[rustfmt::skip]
 pub static OPERATION_RECORD_COLUMNS: &[crate::ir::ColumnSpec] = &[
     crate::ir::ColumnSpec::new("name", crate::ir::ColumnType::Symbol),
@@ -12141,28 +12177,102 @@ pub static OPERATION_RECORD_COLUMNS: &[crate::ir::ColumnSpec] = &[
     crate::ir::ColumnSpec::new("successor_count", crate::ir::ColumnType::U32),
     crate::ir::ColumnSpec::new("flat_count", crate::ir::ColumnType::U32),
 ];
+pub const OPERATION_RECORD_NAME_COL: usize = 0;
+pub const OPERATION_RECORD_SPAN_FILE_COL: usize = 1;
+pub const OPERATION_RECORD_SPAN_LINE_COL: usize = 2;
+pub const OPERATION_RECORD_SPAN_COL_COL: usize = 3;
+pub const OPERATION_RECORD_HAS_SPAN_COL: usize = 4;
+pub const OPERATION_RECORD_OPERAND_START_COL: usize = 5;
+pub const OPERATION_RECORD_OPERAND_COUNT_COL: usize = 6;
+pub const OPERATION_RECORD_OPERAND_TYPE_START_COL: usize = 7;
+pub const OPERATION_RECORD_OPERAND_TYPE_COUNT_COL: usize = 8;
+pub const OPERATION_RECORD_RESULT_START_COL: usize = 9;
+pub const OPERATION_RECORD_RESULT_COUNT_COL: usize = 10;
+pub const OPERATION_RECORD_ATTR_START_COL: usize = 11;
+pub const OPERATION_RECORD_ATTR_COUNT_COL: usize = 12;
+pub const OPERATION_RECORD_REGION_START_COL: usize = 13;
+pub const OPERATION_RECORD_REGION_COUNT_COL: usize = 14;
+pub const OPERATION_RECORD_SUCCESSOR_START_COL: usize = 15;
+pub const OPERATION_RECORD_SUCCESSOR_COUNT_COL: usize = 16;
+pub const OPERATION_RECORD_FLAT_COUNT_COL: usize = 17;
+#[rustfmt::skip]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OperationRecord {
+    pub name: crate::ir::SymbolId,
+    pub span_file: crate::ir::SymbolId,
+    pub span_line: u32,
+    pub span_col: u32,
+    pub has_span: bool,
+    pub operand_start: u32,
+    pub operand_count: u32,
+    pub operand_type_start: u32,
+    pub operand_type_count: u32,
+    pub result_start: u32,
+    pub result_count: u32,
+    pub attr_start: u32,
+    pub attr_count: u32,
+    pub region_start: u32,
+    pub region_count: u32,
+    pub successor_start: u32,
+    pub successor_count: u32,
+    pub flat_count: u32,
+}
 #[rustfmt::skip]
 pub static REGION_RECORD_COLUMNS: &[crate::ir::ColumnSpec] = &[
     crate::ir::ColumnSpec::new("start", crate::ir::ColumnType::U32),
     crate::ir::ColumnSpec::new("flat_count", crate::ir::ColumnType::U32),
 ];
+pub const REGION_RECORD_START_COL: usize = 0;
+pub const REGION_RECORD_FLAT_COUNT_COL: usize = 1;
+#[rustfmt::skip]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RegionRecord {
+    pub start: u32,
+    pub flat_count: u32,
+}
 #[rustfmt::skip]
 pub static RESULT_RECORD_COLUMNS: &[crate::ir::ColumnSpec] = &[
     crate::ir::ColumnSpec::new("value", crate::ir::ColumnType::U32),
     crate::ir::ColumnSpec::new("type", crate::ir::ColumnType::Symbol),
 ];
+pub const RESULT_RECORD_VALUE_COL: usize = 0;
+pub const RESULT_RECORD_TYPE_COL: usize = 1;
+#[rustfmt::skip]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResultRecord {
+    pub value: u32,
+    pub r#type: crate::ir::SymbolId,
+}
 #[rustfmt::skip]
 pub static SUCCESSOR_RECORD_COLUMNS: &[crate::ir::ColumnSpec] = &[
     crate::ir::ColumnSpec::new("value", crate::ir::ColumnType::U32),
 ];
+pub const SUCCESSOR_RECORD_VALUE_COL: usize = 0;
+#[rustfmt::skip]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SuccessorRecord {
+    pub value: u32,
+}
 #[rustfmt::skip]
 pub static TYPE_RECORD_COLUMNS: &[crate::ir::ColumnSpec] = &[
     crate::ir::ColumnSpec::new("type", crate::ir::ColumnType::Symbol),
 ];
+pub const TYPE_RECORD_TYPE_COL: usize = 0;
+#[rustfmt::skip]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TypeRecord {
+    pub r#type: crate::ir::SymbolId,
+}
 #[rustfmt::skip]
 pub static VALUE_RECORD_COLUMNS: &[crate::ir::ColumnSpec] = &[
     crate::ir::ColumnSpec::new("value", crate::ir::ColumnType::U32),
 ];
+pub const VALUE_RECORD_VALUE_COL: usize = 0;
+#[rustfmt::skip]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ValueRecord {
+    pub value: u32,
+}
 
 #[rustfmt::skip]
 pub fn record_columns(name: &str) -> Option<&'static [crate::ir::ColumnSpec]> {
@@ -12197,188 +12307,304 @@ pub fn record_chunk_kind(name: &str) -> Option<crate::ir::ChunkKind> {
 #[rustfmt::skip]
 impl<'a> crate::ir::ChunkRef<'a> {
     pub fn attribute_record_kind(&self, row: u32) -> Result<u8, crate::ir::ChunkError> {
-        self.u8_at("kind", row)
+        self.u8_col(0, row)
     }
     pub fn attribute_record_key(&self, row: u32) -> Result<crate::ir::SymbolId, crate::ir::ChunkError> {
-        self.symbol_at("key", row)
+        self.symbol_col(1, row)
     }
     pub fn attribute_record_bits(&self, row: u32) -> Result<u64, crate::ir::ChunkError> {
-        self.u64_at("bits", row)
+        self.u64_col(2, row)
     }
     pub fn attribute_record_child_count(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("child_count", row)
+        self.u32_col(3, row)
+    }
+    pub fn attribute_record(&self, row: u32) -> Result<AttributeRecord, crate::ir::ChunkError> {
+        Ok(AttributeRecord {
+            kind: self.attribute_record_kind(row)?,
+            key: self.attribute_record_key(row)?,
+            bits: self.attribute_record_bits(row)?,
+            child_count: self.attribute_record_child_count(row)?,
+        })
     }
     pub fn byte_record_byte(&self, row: u32) -> Result<u8, crate::ir::ChunkError> {
-        self.u8_at("byte", row)
+        self.u8_col(0, row)
+    }
+    pub fn byte_record(&self, row: u32) -> Result<ByteRecord, crate::ir::ChunkError> {
+        Ok(ByteRecord {
+            byte: self.byte_record_byte(row)?,
+        })
     }
     pub fn operation_record_name(&self, row: u32) -> Result<crate::ir::SymbolId, crate::ir::ChunkError> {
-        self.symbol_at("name", row)
+        self.symbol_col(0, row)
     }
     pub fn operation_record_span_file(&self, row: u32) -> Result<crate::ir::SymbolId, crate::ir::ChunkError> {
-        self.symbol_at("span_file", row)
+        self.symbol_col(1, row)
     }
     pub fn operation_record_span_line(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("span_line", row)
+        self.u32_col(2, row)
     }
     pub fn operation_record_span_col(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("span_col", row)
+        self.u32_col(3, row)
     }
     pub fn operation_record_has_span(&self, row: u32) -> Result<bool, crate::ir::ChunkError> {
-        self.bool_at("has_span", row)
+        self.bool_col(4, row)
     }
     pub fn operation_record_operand_start(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("operand_start", row)
+        self.u32_col(5, row)
     }
     pub fn operation_record_operand_count(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("operand_count", row)
+        self.u32_col(6, row)
     }
     pub fn operation_record_operand_type_start(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("operand_type_start", row)
+        self.u32_col(7, row)
     }
     pub fn operation_record_operand_type_count(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("operand_type_count", row)
+        self.u32_col(8, row)
     }
     pub fn operation_record_result_start(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("result_start", row)
+        self.u32_col(9, row)
     }
     pub fn operation_record_result_count(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("result_count", row)
+        self.u32_col(10, row)
     }
     pub fn operation_record_attr_start(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("attr_start", row)
+        self.u32_col(11, row)
     }
     pub fn operation_record_attr_count(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("attr_count", row)
+        self.u32_col(12, row)
     }
     pub fn operation_record_region_start(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("region_start", row)
+        self.u32_col(13, row)
     }
     pub fn operation_record_region_count(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("region_count", row)
+        self.u32_col(14, row)
     }
     pub fn operation_record_successor_start(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("successor_start", row)
+        self.u32_col(15, row)
     }
     pub fn operation_record_successor_count(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("successor_count", row)
+        self.u32_col(16, row)
     }
     pub fn operation_record_flat_count(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("flat_count", row)
+        self.u32_col(17, row)
+    }
+    pub fn operation_record(&self, row: u32) -> Result<OperationRecord, crate::ir::ChunkError> {
+        Ok(OperationRecord {
+            name: self.operation_record_name(row)?,
+            span_file: self.operation_record_span_file(row)?,
+            span_line: self.operation_record_span_line(row)?,
+            span_col: self.operation_record_span_col(row)?,
+            has_span: self.operation_record_has_span(row)?,
+            operand_start: self.operation_record_operand_start(row)?,
+            operand_count: self.operation_record_operand_count(row)?,
+            operand_type_start: self.operation_record_operand_type_start(row)?,
+            operand_type_count: self.operation_record_operand_type_count(row)?,
+            result_start: self.operation_record_result_start(row)?,
+            result_count: self.operation_record_result_count(row)?,
+            attr_start: self.operation_record_attr_start(row)?,
+            attr_count: self.operation_record_attr_count(row)?,
+            region_start: self.operation_record_region_start(row)?,
+            region_count: self.operation_record_region_count(row)?,
+            successor_start: self.operation_record_successor_start(row)?,
+            successor_count: self.operation_record_successor_count(row)?,
+            flat_count: self.operation_record_flat_count(row)?,
+        })
     }
     pub fn region_record_start(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("start", row)
+        self.u32_col(0, row)
     }
     pub fn region_record_flat_count(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("flat_count", row)
+        self.u32_col(1, row)
+    }
+    pub fn region_record(&self, row: u32) -> Result<RegionRecord, crate::ir::ChunkError> {
+        Ok(RegionRecord {
+            start: self.region_record_start(row)?,
+            flat_count: self.region_record_flat_count(row)?,
+        })
     }
     pub fn result_record_value(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("value", row)
+        self.u32_col(0, row)
     }
     pub fn result_record_type(&self, row: u32) -> Result<crate::ir::SymbolId, crate::ir::ChunkError> {
-        self.symbol_at("type", row)
+        self.symbol_col(1, row)
+    }
+    pub fn result_record(&self, row: u32) -> Result<ResultRecord, crate::ir::ChunkError> {
+        Ok(ResultRecord {
+            value: self.result_record_value(row)?,
+            r#type: self.result_record_type(row)?,
+        })
     }
     pub fn successor_record_value(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("value", row)
+        self.u32_col(0, row)
+    }
+    pub fn successor_record(&self, row: u32) -> Result<SuccessorRecord, crate::ir::ChunkError> {
+        Ok(SuccessorRecord {
+            value: self.successor_record_value(row)?,
+        })
     }
     pub fn type_record_type(&self, row: u32) -> Result<crate::ir::SymbolId, crate::ir::ChunkError> {
-        self.symbol_at("type", row)
+        self.symbol_col(0, row)
+    }
+    pub fn type_record(&self, row: u32) -> Result<TypeRecord, crate::ir::ChunkError> {
+        Ok(TypeRecord {
+            r#type: self.type_record_type(row)?,
+        })
     }
     pub fn value_record_value(&self, row: u32) -> Result<u32, crate::ir::ChunkError> {
-        self.u32_at("value", row)
+        self.u32_col(0, row)
+    }
+    pub fn value_record(&self, row: u32) -> Result<ValueRecord, crate::ir::ChunkError> {
+        Ok(ValueRecord {
+            value: self.value_record_value(row)?,
+        })
     }
 }
 
 #[rustfmt::skip]
 impl crate::ir::ChunkBuilder {
     pub fn set_attribute_record_kind(&mut self, value: u8) -> Result<(), crate::ir::ChunkError> {
-        self.set_u8("kind", value)
+        self.set_u8_col(0, value)
     }
     pub fn set_attribute_record_key(&mut self, value: crate::ir::SymbolId) -> Result<(), crate::ir::ChunkError> {
-        self.set_symbol("key", value)
+        self.set_symbol_col(1, value)
     }
     pub fn set_attribute_record_bits(&mut self, value: u64) -> Result<(), crate::ir::ChunkError> {
-        self.set_u64("bits", value)
+        self.set_u64_col(2, value)
     }
     pub fn set_attribute_record_child_count(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("child_count", value)
+        self.set_u32_col(3, value)
+    }
+    pub fn set_attribute_record(&mut self, record: &AttributeRecord) -> Result<(), crate::ir::ChunkError> {
+        self.set_attribute_record_kind(record.kind)?;
+        self.set_attribute_record_key(record.key)?;
+        self.set_attribute_record_bits(record.bits)?;
+        self.set_attribute_record_child_count(record.child_count)?;
+        Ok(())
     }
     pub fn set_byte_record_byte(&mut self, value: u8) -> Result<(), crate::ir::ChunkError> {
-        self.set_u8("byte", value)
+        self.set_u8_col(0, value)
+    }
+    pub fn set_byte_record(&mut self, record: &ByteRecord) -> Result<(), crate::ir::ChunkError> {
+        self.set_byte_record_byte(record.byte)?;
+        Ok(())
     }
     pub fn set_operation_record_name(&mut self, value: crate::ir::SymbolId) -> Result<(), crate::ir::ChunkError> {
-        self.set_symbol("name", value)
+        self.set_symbol_col(0, value)
     }
     pub fn set_operation_record_span_file(&mut self, value: crate::ir::SymbolId) -> Result<(), crate::ir::ChunkError> {
-        self.set_symbol("span_file", value)
+        self.set_symbol_col(1, value)
     }
     pub fn set_operation_record_span_line(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("span_line", value)
+        self.set_u32_col(2, value)
     }
     pub fn set_operation_record_span_col(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("span_col", value)
+        self.set_u32_col(3, value)
     }
     pub fn set_operation_record_has_span(&mut self, value: bool) -> Result<(), crate::ir::ChunkError> {
-        self.set_bool("has_span", value)
+        self.set_bool_col(4, value)
     }
     pub fn set_operation_record_operand_start(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("operand_start", value)
+        self.set_u32_col(5, value)
     }
     pub fn set_operation_record_operand_count(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("operand_count", value)
+        self.set_u32_col(6, value)
     }
     pub fn set_operation_record_operand_type_start(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("operand_type_start", value)
+        self.set_u32_col(7, value)
     }
     pub fn set_operation_record_operand_type_count(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("operand_type_count", value)
+        self.set_u32_col(8, value)
     }
     pub fn set_operation_record_result_start(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("result_start", value)
+        self.set_u32_col(9, value)
     }
     pub fn set_operation_record_result_count(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("result_count", value)
+        self.set_u32_col(10, value)
     }
     pub fn set_operation_record_attr_start(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("attr_start", value)
+        self.set_u32_col(11, value)
     }
     pub fn set_operation_record_attr_count(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("attr_count", value)
+        self.set_u32_col(12, value)
     }
     pub fn set_operation_record_region_start(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("region_start", value)
+        self.set_u32_col(13, value)
     }
     pub fn set_operation_record_region_count(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("region_count", value)
+        self.set_u32_col(14, value)
     }
     pub fn set_operation_record_successor_start(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("successor_start", value)
+        self.set_u32_col(15, value)
     }
     pub fn set_operation_record_successor_count(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("successor_count", value)
+        self.set_u32_col(16, value)
     }
     pub fn set_operation_record_flat_count(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("flat_count", value)
+        self.set_u32_col(17, value)
+    }
+    pub fn set_operation_record(&mut self, record: &OperationRecord) -> Result<(), crate::ir::ChunkError> {
+        self.set_operation_record_name(record.name)?;
+        self.set_operation_record_span_file(record.span_file)?;
+        self.set_operation_record_span_line(record.span_line)?;
+        self.set_operation_record_span_col(record.span_col)?;
+        self.set_operation_record_has_span(record.has_span)?;
+        self.set_operation_record_operand_start(record.operand_start)?;
+        self.set_operation_record_operand_count(record.operand_count)?;
+        self.set_operation_record_operand_type_start(record.operand_type_start)?;
+        self.set_operation_record_operand_type_count(record.operand_type_count)?;
+        self.set_operation_record_result_start(record.result_start)?;
+        self.set_operation_record_result_count(record.result_count)?;
+        self.set_operation_record_attr_start(record.attr_start)?;
+        self.set_operation_record_attr_count(record.attr_count)?;
+        self.set_operation_record_region_start(record.region_start)?;
+        self.set_operation_record_region_count(record.region_count)?;
+        self.set_operation_record_successor_start(record.successor_start)?;
+        self.set_operation_record_successor_count(record.successor_count)?;
+        self.set_operation_record_flat_count(record.flat_count)?;
+        Ok(())
     }
     pub fn set_region_record_start(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("start", value)
+        self.set_u32_col(0, value)
     }
     pub fn set_region_record_flat_count(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("flat_count", value)
+        self.set_u32_col(1, value)
+    }
+    pub fn set_region_record(&mut self, record: &RegionRecord) -> Result<(), crate::ir::ChunkError> {
+        self.set_region_record_start(record.start)?;
+        self.set_region_record_flat_count(record.flat_count)?;
+        Ok(())
     }
     pub fn set_result_record_value(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("value", value)
+        self.set_u32_col(0, value)
     }
     pub fn set_result_record_type(&mut self, value: crate::ir::SymbolId) -> Result<(), crate::ir::ChunkError> {
-        self.set_symbol("type", value)
+        self.set_symbol_col(1, value)
+    }
+    pub fn set_result_record(&mut self, record: &ResultRecord) -> Result<(), crate::ir::ChunkError> {
+        self.set_result_record_value(record.value)?;
+        self.set_result_record_type(record.r#type)?;
+        Ok(())
     }
     pub fn set_successor_record_value(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("value", value)
+        self.set_u32_col(0, value)
+    }
+    pub fn set_successor_record(&mut self, record: &SuccessorRecord) -> Result<(), crate::ir::ChunkError> {
+        self.set_successor_record_value(record.value)?;
+        Ok(())
     }
     pub fn set_type_record_type(&mut self, value: crate::ir::SymbolId) -> Result<(), crate::ir::ChunkError> {
-        self.set_symbol("type", value)
+        self.set_symbol_col(0, value)
+    }
+    pub fn set_type_record(&mut self, record: &TypeRecord) -> Result<(), crate::ir::ChunkError> {
+        self.set_type_record_type(record.r#type)?;
+        Ok(())
     }
     pub fn set_value_record_value(&mut self, value: u32) -> Result<(), crate::ir::ChunkError> {
-        self.set_u32("value", value)
+        self.set_u32_col(0, value)
+    }
+    pub fn set_value_record(&mut self, record: &ValueRecord) -> Result<(), crate::ir::ChunkError> {
+        self.set_value_record_value(record.value)?;
+        Ok(())
     }
 }
 

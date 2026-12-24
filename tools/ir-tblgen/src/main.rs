@@ -1207,10 +1207,28 @@ pub struct TypeInfo {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyKind {
+    Str = 0,
+    Bytes = 1,
+    Bool = 2,
+    I64 = 3,
+    F64 = 4,
+    List = 5,
+    Dict = 6,
+    Any = 7,
+    ListInner = 8,
+    EnumAttr = 9,
+    Other = 10,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyInfo {
     pub name: &'static str,
     pub kind: &'static str,
     pub required: bool,
+    pub kind_code: KeyKind,
+    pub enum_index: u16,
 }
 
 /// How a named attr's values are shaped.  `Opaque` attrs are plain `Attr`
@@ -1330,6 +1348,12 @@ pub type AttrInfo = StorageColumnInfo;
         );
     }
     out.push_str("];\n\n");
+    let attr_index: std::collections::HashMap<&str, usize> = schema
+        .attrs
+        .iter()
+        .enumerate()
+        .map(|(index, attr)| (attr.name.as_str(), index))
+        .collect();
     let mut keyed: Vec<(String, &AttrType)> =
         schema.attrs.iter().map(|a| (ident(&a.name), a)).collect();
     keyed.retain(|(_, a)| !a.keys.is_empty());
@@ -1337,12 +1361,23 @@ pub type AttrInfo = StorageColumnInfo;
         out.push_str("#[rustfmt::skip]\n");
         let _ = writeln!(out, "static ATTR_KEYS_{id}: &[KeyInfo] = &[");
         for (name, kind, required) in &a.keys {
+            let kind_code = key_kind_name(kind, &attr_index, schema);
+            let enum_index = if kind_code == "EnumAttr" {
+                attr_index
+                    .get(kind.as_str())
+                    .map(|index| index.to_string())
+                    .unwrap_or_else(|| "u16::MAX".to_string())
+            } else {
+                "u16::MAX".to_string()
+            };
             let _ = writeln!(
                 out,
-                "    KeyInfo {{ name: {}, kind: {}, required: {} }},",
+                "    KeyInfo {{ name: {}, kind: {}, required: {}, kind_code: KeyKind::{}, enum_index: {} }},",
                 rstr(name),
                 rstr(kind),
-                required
+                required,
+                kind_code,
+                enum_index
             );
         }
         out.push_str("];\n");
@@ -1884,16 +1919,60 @@ fn record_column_type(kind: &str) -> &'static str {
 
 fn record_accessor_parts(kind: &str) -> (&'static str, &'static str, &'static str) {
     match kind {
-        "u8" => ("u8", "u8_at", "set_u8"),
-        "u16" => ("u16", "u16_at", "set_u16"),
-        "u32" => ("u32", "u32_at", "set_u32"),
-        "u64" => ("u64", "u64_at", "set_u64"),
-        "i32" => ("i32", "i32_at", "set_i32"),
-        "i64" => ("i64", "i64_at", "set_i64"),
-        "f64" => ("f64", "f64_at", "set_f64"),
-        "bool" => ("bool", "bool_at", "set_bool"),
-        "symbol" => ("crate::ir::SymbolId", "symbol_at", "set_symbol"),
+        "u8" => ("u8", "u8_col", "set_u8_col"),
+        "u16" => ("u16", "u16_col", "set_u16_col"),
+        "u32" => ("u32", "u32_col", "set_u32_col"),
+        "u64" => ("u64", "u64_col", "set_u64_col"),
+        "i32" => ("i32", "i32_col", "set_i32_col"),
+        "i64" => ("i64", "i64_col", "set_i64_col"),
+        "f64" => ("f64", "f64_col", "set_f64_col"),
+        "bool" => ("bool", "bool_col", "set_bool_col"),
+        "symbol" => ("crate::ir::SymbolId", "symbol_col", "set_symbol_col"),
         other => panic!("unknown record column kind {other}"),
+    }
+}
+
+fn rust_field(name: &str) -> String {
+    if matches!(
+        name,
+        "as" | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "dyn"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+    ) {
+        format!("r#{name}")
+    } else {
+        name.to_string()
     }
 }
 
@@ -1914,6 +1993,24 @@ fn render_record_accessors(out: &mut String, schema: &Schema) {
             );
         }
         out.push_str("];\n");
+        for (index, (name, _)) in record.columns.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "pub const {}_RECORD_{}_COL: usize = {index};",
+                id,
+                ident(name)
+            );
+        }
+        let struct_name = format!("{}Record", record.name);
+        let _ = writeln!(
+            out,
+            "#[rustfmt::skip]\n#[derive(Clone, Copy, Debug, PartialEq)]\npub struct {struct_name} {{"
+        );
+        for (name, kind) in &record.columns {
+            let (ret, _, _) = record_accessor_parts(kind);
+            let _ = writeln!(out, "    pub {}: {ret},", rust_field(name));
+        }
+        out.push_str("}\n");
     }
     out.push_str("\n#[rustfmt::skip]\npub fn record_columns(name: &str) -> Option<&'static [crate::ir::ColumnSpec]> {\n    match name {\n");
     for record in &schema.records {
@@ -1940,26 +2037,50 @@ fn render_record_accessors(out: &mut String, schema: &Schema) {
     out.push_str("\n#[rustfmt::skip]\nimpl<'a> crate::ir::ChunkRef<'a> {\n");
     for record in &schema.records {
         let prefix = record_snake(&record.name);
-        for (name, kind) in &record.columns {
+        for (index, (name, kind)) in record.columns.iter().enumerate() {
             let (ret, getter, _) = record_accessor_parts(kind);
             let _ = writeln!(
                 out,
-                "    pub fn {prefix}_record_{name}(&self, row: u32) -> Result<{ret}, crate::ir::ChunkError> {{\n        self.{getter}({}, row)\n    }}",
-                rstr(name)
+                "    pub fn {prefix}_record_{name}(&self, row: u32) -> Result<{ret}, crate::ir::ChunkError> {{\n        self.{getter}({index}, row)\n    }}"
             );
         }
+        let struct_name = format!("{}Record", record.name);
+        let _ = writeln!(
+            out,
+            "    pub fn {prefix}_record(&self, row: u32) -> Result<{struct_name}, crate::ir::ChunkError> {{\n        Ok({struct_name} {{"
+        );
+        for (name, _) in &record.columns {
+            let _ = writeln!(
+                out,
+                "            {}: self.{prefix}_record_{name}(row)?,",
+                rust_field(name)
+            );
+        }
+        out.push_str("        })\n    }\n");
     }
     out.push_str("}\n\n#[rustfmt::skip]\nimpl crate::ir::ChunkBuilder {\n");
     for record in &schema.records {
         let prefix = record_snake(&record.name);
-        for (name, kind) in &record.columns {
+        for (index, (name, kind)) in record.columns.iter().enumerate() {
             let (ret, _, setter) = record_accessor_parts(kind);
             let _ = writeln!(
                 out,
-                "    pub fn set_{prefix}_record_{name}(&mut self, value: {ret}) -> Result<(), crate::ir::ChunkError> {{\n        self.{setter}({}, value)\n    }}",
-                rstr(name)
+                "    pub fn set_{prefix}_record_{name}(&mut self, value: {ret}) -> Result<(), crate::ir::ChunkError> {{\n        self.{setter}({index}, value)\n    }}"
             );
         }
+        let struct_name = format!("{}Record", record.name);
+        let _ = writeln!(
+            out,
+            "    pub fn set_{prefix}_record(&mut self, record: &{struct_name}) -> Result<(), crate::ir::ChunkError> {{"
+        );
+        for (name, _) in &record.columns {
+            let _ = writeln!(
+                out,
+                "        self.set_{prefix}_record_{name}(record.{})?;",
+                rust_field(name)
+            );
+        }
+        out.push_str("        Ok(())\n    }\n");
     }
     out.push_str("}\n");
 }
@@ -2002,6 +2123,33 @@ fn render_id_enum(out: &mut String, enum_name: &str, prefix: &str, names: &[impl
         let _ = writeln!(out, "            {} => Self::Id{index},", index + 1);
     }
     out.push_str("            _ => Self::Unknown,\n        }\n    }\n}\n");
+}
+
+fn key_kind_name(
+    kind: &str,
+    attr_index: &std::collections::HashMap<&str, usize>,
+    schema: &Schema,
+) -> &'static str {
+    match kind {
+        "str" => return "Str",
+        "bytes" => return "Bytes",
+        "bool" => return "Bool",
+        "i64" => return "I64",
+        "f64" => return "F64",
+        "list" => return "List",
+        "dict" => return "Dict",
+        "any" => return "Any",
+        _ => {}
+    }
+    if kind.starts_with("list<") {
+        return "ListInner";
+    }
+    if let Some(index) = attr_index.get(kind)
+        && schema.attrs[*index].shape == Some("Enum")
+    {
+        return "EnumAttr";
+    }
+    "Other"
 }
 
 fn render_port(out: &mut String, p: &Port) {

@@ -91,4 +91,49 @@ fn main() {
     }
     let _ = GraphvizTextMetrics.measure("probe", &font);
     println!("text_metrics blocks={} hash={text_hash:016x}", batch.len());
+
+    // Non-orthogonal neato spline routing: obstacle routes are computed per
+    // independent edge and merged in edge order, so the geometry bytes are
+    // identical at every thread count.
+    let mut neato_source = String::from("graph par { splines=true; overlap=false;\n");
+    for i in 0..64 {
+        let row = i % 8;
+        let col = i / 8;
+        neato_source.push_str(&format!(
+            "  n{i} [pos=\"{},{}\"];\n",
+            col as f64 * 90.0,
+            row as f64 * 90.0
+        ));
+    }
+    for i in 0..63 {
+        if i % 8 != 7 {
+            neato_source.push_str(&format!("  n{i} -- n{};\n", i + 1));
+        }
+        if i % 8 == 3 {
+            neato_source.push_str(&format!("  n{i} -- n{};\n", i + 11));
+        }
+    }
+    neato_source.push_str("}\n");
+    let mut neato = parse_dot(&neato_source).expect("parse neato parity graph");
+    gvc::layout(&mut neato, Engine::Neato).expect("layout neato parity graph");
+    let mut spline_count = 0usize;
+    let mut neato_hash = FNV_OFFSET;
+    for spline in neato.layout.splines.iter().flatten() {
+        for bezier in &spline.list {
+            spline_count += 1;
+            for point in &bezier.list {
+                for byte in point.0.to_bits().to_le_bytes() {
+                    neato_hash = (neato_hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+                }
+                for byte in point.1.to_bits().to_le_bytes() {
+                    neato_hash = (neato_hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+                }
+            }
+        }
+    }
+    assert!(spline_count > 0, "neato parity graph must route splines");
+    println!(
+        "neato_splines beziers={} hash={neato_hash:016x}",
+        spline_count
+    );
 }

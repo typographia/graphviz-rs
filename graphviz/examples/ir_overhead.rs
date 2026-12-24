@@ -13,8 +13,11 @@
 //! workspace is scanned.  Timings are min-of-N; allocation counts are taken
 //! from one additional pass per path.
 
+#[path = "legacy_codecs/bitcode.rs"]
+mod legacy_bitcode;
+
 use drawing_ir::ir::{ContainerView, StorageModule, encode_container};
-use drawing_ir::{Module, encode_bitcode, semantic_hash};
+use drawing_ir::{Module, semantic_hash};
 use graphviz::cgraph::model::Graph;
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::gvc::{self, Engine};
@@ -235,7 +238,7 @@ struct ModuleBudget {
     encode_ns: u64,
     decode_ns: u64,
     container_bytes: usize,
-    bitcode_bytes: usize,
+    legacy_bitcode_bytes: usize,
     roundtrip: bool,
 }
 
@@ -254,7 +257,7 @@ fn measure_container(path: &Path, rounds: usize) -> Result<Vec<ModuleBudget>, St
     for (name, module) in modules {
         let storage = StorageModule::from_model(module).map_err(|err| format!("encode: {err}"))?;
         let bytes = encode_container(&storage);
-        let bitcode_bytes = encode_bitcode(module).map(|bytes| bytes.len()).unwrap_or(0);
+        let legacy_bitcode_bytes = legacy_bitcode::encoded_len(module);
         let mut best_encode = u64::MAX;
         let mut best_decode = u64::MAX;
         for _ in 0..rounds {
@@ -276,7 +279,7 @@ fn measure_container(path: &Path, rounds: usize) -> Result<Vec<ModuleBudget>, St
             encode_ns: best_encode,
             decode_ns: best_decode,
             container_bytes: bytes.len(),
-            bitcode_bytes,
+            legacy_bitcode_bytes,
             roundtrip,
         });
     }
@@ -422,14 +425,17 @@ fn print_json(
                 let _ = writeln!(
                     out,
                     "      \"{}\": {{\"encode_ms\": {:.4}, \"decode_ms\": {:.4}, \
-                     \"container_bytes\": {}, \"bitcode_bytes\": {}, \"size_ratio\": {:.4}, \
+                     \"container_bytes\": {}, \"legacy_bitcode_bytes\": {}, \"size_ratio\": {:.4}, \
                      \"roundtrip\": {}}}{comma}",
                     budget.name,
                     budget.encode_ns as f64 / 1.0e6,
                     budget.decode_ns as f64 / 1.0e6,
                     budget.container_bytes,
-                    budget.bitcode_bytes,
-                    ratio(budget.container_bytes as u64, budget.bitcode_bytes as u64),
+                    budget.legacy_bitcode_bytes,
+                    ratio(
+                        budget.container_bytes as u64,
+                        budget.legacy_bitcode_bytes as u64
+                    ),
                     budget.roundtrip,
                 );
             }
