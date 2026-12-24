@@ -42,9 +42,9 @@
 //!
 //! # Layout/render bridge
 //!
-//! materialize_draw_module lowers any parsed module to a verified DrawIR
-//! draw.scene with deterministic grid placement and renders through
-//! drawing_ir::render_svg_str (shared smoke path). d2_module_to_graph
+//! materialize_draw_module lowers any parsed module through the shared
+//! diagram -> layout -> draw pipeline with the D2 profile and renders through
+//! drawing_ir::render_svg_str. d2_module_to_graph
 //! lowers the verified DiagramIR to a cgraph Graph with profile=d2 and
 //! layout_d2_module_with_engine dispatches it through the existing gvc layout
 //! registry/profile (TALA, Grid, Sequence2, D2Ports, ... depending on the
@@ -65,9 +65,9 @@
 //! - The cgraph bridge skips edges whose endpoint is a container cluster
 //!   because cgraph edges require node endpoints; such edges remain fully
 //!   preserved in the Drawing IR (cluster endpoints carry cluster operands).
-//! - D2 layout semantics beyond direction/grid/layout props are not
-//!   replicated by the grid DrawIR smoke materializer; use the cgraph
-//!   bridge with a compiled layout engine for engine-backed layout.
+//! - D2 layout semantics beyond direction/grid/layout props are not fully
+//!   replicated by the shared DrawIR materializer; use the cgraph bridge
+//!   with a compiled layout engine for engine-backed layout.
 
 #![allow(
     clippy::result_large_err,
@@ -3191,7 +3191,8 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
             format!("diagram.document kind '{kind}' is not d2"),
         ));
     }
-    let engine = crate::ir_lowering::default_layout_engine().ok_or_else(|| {
+    let engine = crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::D2)
+        .ok_or_else(|| {
         FrontendError::new(
             FRONTEND_ID,
             "no layout engine compiled into this build for D2 lowering",

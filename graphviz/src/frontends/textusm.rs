@@ -31,11 +31,11 @@
 //! line/column spans (never panics).  Output is deterministic.
 //!
 //! Shared SVG preview: render_preview_svg / materialize_draw_module lower the
-//! parsed nodes/edges or table into a deterministic grid DrawIR/SceneIR and
+//! parsed nodes/edges or table into a shared-layout DrawIR/SceneIR and
 //! render it through drawing_ir::render_svg.  Limitations: this is a parsing
 //! and IR frontend, not a port of the TextUSM Elm layout/renderer (card sizes,
 //! colors, lanes, sequence fragments and exact coordinates are semantic IR
-//! and metadata here; preview positions are deterministic grid smoke geometry).
+//! and metadata here; preview positions come from the shared layout engine).
 
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,

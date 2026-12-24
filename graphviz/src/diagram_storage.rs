@@ -7,7 +7,8 @@
 //! IR artifacts carry the post-layout attribute state without a blob sidecar.
 
 use crate::cdt::Dict;
-use crate::cgraph::model::{AttrList, AttrLists, Edge, Graph, GraphKind, Node, NodeId, ParseEvent};
+use crate::cgraph::model::{AttrList, AttrLists, Edge, Graph, GraphKind, NodeId, ParseEvent};
+use crate::graph_view::GraphFacade;
 use drawing_ir::diagram_chunk::{
     AttrTableWriter, DiagramChunk, DiagramChunkBuilder, DiagramChunkError, DiagramEvent,
     GraphRecord,
@@ -291,109 +292,132 @@ pub fn attach_diagram_chunk(
     attach_diagram_chunk_impl(graph, chunk, true)
 }
 
-fn assemble(index: usize, parts: &mut [Option<Graph>], children: &[Vec<usize>]) -> Option<Graph> {
-    let mut graph = parts[index].take()?;
-    for &child in &children[index] {
-        graph.subgraphs.push(assemble(child, parts, children)?);
+struct ChunkGraphParts {
+    edges: Vec<Edge>,
+    nodes: Dict<NodeId>,
+    events: Vec<ParseEvent>,
+    cmd_attrs: Vec<(String, String)>,
+    attrs: AttrLists,
+}
+
+fn decode_graph_parts(
+    chunk: &Arc<DiagramChunk>,
+    record: &drawing_ir::diagram_chunk::DiagramGraph<'_>,
+) -> Result<ChunkGraphParts, DiagramChunkError> {
+    if record.edge_start as usize + record.edge_count as usize > chunk.edge_count()? as usize {
+        return Err(DiagramChunkError::RowOutOfRange {
+            what: "edge",
+            row: record.edge_start,
+            count: chunk.edge_count()?,
+        });
     }
-    Some(graph)
+    let mut edges = Vec::with_capacity(record.edge_count as usize);
+    for local in 0..record.edge_count {
+        let edge = chunk.edge(record.edge_start + local)?;
+        edges.push(Edge {
+            tail: edge.tail as NodeId,
+            head: edge.head as NodeId,
+            key: edge.key.to_string(),
+            attrs: AttrList::from_chunk(chunk.clone(), edge.attrs)?,
+        });
+    }
+    let mut dict_entries = Vec::with_capacity(record.dict_count as usize);
+    for local in 0..record.dict_count {
+        let (key, node) = chunk.dict_entry(record.dict_start + local)?;
+        dict_entries.push((key.to_string(), node as NodeId));
+    }
+    let mut events = Vec::with_capacity(record.event_count as usize);
+    for local in 0..record.event_count {
+        events.push(match chunk.event(record.event_start + local)? {
+            DiagramEvent::GraphOpen => ParseEvent::GraphOpen,
+            DiagramEvent::SubgraphOpen => ParseEvent::SubgraphOpen,
+            DiagramEvent::Node(id) => ParseEvent::Node(id as NodeId),
+        });
+    }
+    let mut cmd_attrs = Vec::with_capacity(record.cmd_count as usize);
+    for local in 0..record.cmd_count {
+        let (name, value) = chunk.cmd_attr(record.cmd_start + local)?;
+        cmd_attrs.push((name.to_string(), value.to_string()));
+    }
+    let attrs = AttrLists {
+        graph: AttrList::from_chunk(chunk.clone(), record.graph_attrs)?,
+        node: AttrList::from_chunk(chunk.clone(), record.node_attrs)?,
+        edge: AttrList::from_chunk(chunk.clone(), record.edge_attrs)?,
+        own: AttrList::from_chunk(chunk.clone(), record.own_attrs)?,
+    };
+    Ok(ChunkGraphParts {
+        edges,
+        nodes: Dict::from_ordered(dict_entries),
+        events,
+        cmd_attrs,
+        attrs,
+    })
 }
 
 pub fn graph_from_diagram_chunk(chunk: &Arc<DiagramChunk>) -> Result<Graph, DiagramChunkError> {
-    let node_count = chunk.node_count()?;
-    let mut node_table = Vec::with_capacity(node_count as usize);
-    for index in 0..node_count {
-        let record = chunk.node(index)?;
-        node_table.push(Node {
-            name: record.name.to_string(),
-            html: record.html,
-            attrs: AttrList::from_chunk(chunk.clone(), record.attrs)?,
-        });
-    }
     let graph_count = chunk.graph_count()?;
     if graph_count == 0 {
         return Err(DiagramChunkError::MissingRoot);
     }
-    let mut parts: Vec<Option<Graph>> = Vec::with_capacity(graph_count as usize);
-    let mut children: Vec<Vec<usize>> = (0..graph_count as usize).map(|_| Vec::new()).collect();
-    let mut root_nodes = Some(node_table);
-    for index in 0..graph_count {
-        let record = chunk.graph(index)?;
-        if index == 0 && record.parent.is_some() {
-            return Err(DiagramChunkError::InvalidParent(-1));
-        }
-        if let Some(parent) = record.parent {
-            if parent >= index {
-                return Err(DiagramChunkError::InvalidParent(parent as i32));
-            }
-            children[parent as usize].push(index as usize);
-        } else if index != 0 {
-            return Err(DiagramChunkError::MissingRoot);
-        }
-        let mut edges = Vec::with_capacity(record.edge_count as usize);
-        if record.edge_start as usize + record.edge_count as usize > chunk.edge_count()? as usize {
-            return Err(DiagramChunkError::RowOutOfRange {
-                what: "edge",
-                row: record.edge_start,
-                count: chunk.edge_count()?,
-            });
-        }
-        for local in 0..record.edge_count {
-            let edge = chunk.edge(record.edge_start + local)?;
-            edges.push(Edge {
-                tail: edge.tail as NodeId,
-                head: edge.head as NodeId,
-                key: edge.key.to_string(),
-                attrs: AttrList::from_chunk(chunk.clone(), edge.attrs)?,
-            });
-        }
-        let mut dict_entries = Vec::with_capacity(record.dict_count as usize);
-        for local in 0..record.dict_count {
-            let (key, node) = chunk.dict_entry(record.dict_start + local)?;
-            dict_entries.push((key.to_string(), node as NodeId));
-        }
-        let mut events = Vec::with_capacity(record.event_count as usize);
-        for local in 0..record.event_count {
-            events.push(match chunk.event(record.event_start + local)? {
-                DiagramEvent::GraphOpen => ParseEvent::GraphOpen,
-                DiagramEvent::SubgraphOpen => ParseEvent::SubgraphOpen,
-                DiagramEvent::Node(id) => ParseEvent::Node(id as NodeId),
-            });
-        }
-        let mut cmd_attrs = Vec::with_capacity(record.cmd_count as usize);
-        for local in 0..record.cmd_count {
-            let (name, value) = chunk.cmd_attr(record.cmd_start + local)?;
-            cmd_attrs.push((name.to_string(), value.to_string()));
-        }
-        let attrs = AttrLists {
-            graph: AttrList::from_chunk(chunk.clone(), record.graph_attrs)?,
-            node: AttrList::from_chunk(chunk.clone(), record.node_attrs)?,
-            edge: AttrList::from_chunk(chunk.clone(), record.edge_attrs)?,
-            own: AttrList::from_chunk(chunk.clone(), record.own_attrs)?,
-        };
-        let node_table = if index == 0 {
-            root_nodes.take().unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        parts.push(Some(Graph::from_parts(
-            kind_from_u8(record.kind)?,
-            record.name.to_string(),
-            record.name_html,
-            record.strict,
-            record.seq,
-            attrs,
-            Dict::from_ordered(dict_entries),
-            edges,
-            Vec::new(),
-            events,
-            cmd_attrs,
-            record.anon_seq,
-            record.graph_seq,
-            node_table,
-        )));
+    let root_record = chunk.graph(0)?;
+    if root_record.parent.is_some() {
+        return Err(DiagramChunkError::InvalidParent(-1));
     }
-    assemble(0, &mut parts, &children).ok_or(DiagramChunkError::MissingRoot)
+    let root_kind = kind_from_u8(root_record.kind)?;
+    let mut facade =
+        GraphFacade::new_with_html(root_kind, root_record.name, root_record.name_html, root_record.strict);
+
+    let node_count = chunk.node_count()?;
+    for index in 0..node_count {
+        let record = chunk.node(index)?;
+        let node_id = facade.add_node_at(&index.to_string(), &[], record.name, record.html);
+        let attrs = AttrList::from_chunk(chunk.clone(), record.attrs)?;
+        facade.graph_mut().node_mut(node_id).attrs = attrs;
+    }
+
+    let root_parts = decode_graph_parts(chunk, &root_record)?;
+    {
+        let root = facade.graph_mut();
+        root.kind = root_kind;
+        root.name = root_record.name.to_string();
+        root.name_html = root_record.name_html;
+        root.strict = root_record.strict;
+        root.seq = root_record.seq;
+        root.anon_seq = root_record.anon_seq;
+        root.graph_seq = root_record.graph_seq;
+        root.attrs = root_parts.attrs;
+        root.nodes = root_parts.nodes;
+        root.edges = root_parts.edges;
+        root.parse_events = root_parts.events;
+        root.cmd_graph_attrs = root_parts.cmd_attrs;
+    }
+    let mut paths: Vec<Vec<usize>> = vec![Vec::new()];
+    for index in 1..graph_count {
+        let record = chunk.graph(index)?;
+        let parent = record.parent.ok_or(DiagramChunkError::MissingRoot)?;
+        if parent >= index {
+            return Err(DiagramChunkError::InvalidParent(parent as i32));
+        }
+        let parts = decode_graph_parts(chunk, &record)?;
+        let path = facade.append_cluster_at(&paths[parent as usize], record.name, record.name_html);
+        {
+            let graph = facade.graph_mut().subgraph_mut(&path);
+            graph.kind = kind_from_u8(record.kind)?;
+            graph.name = record.name.to_string();
+            graph.name_html = record.name_html;
+            graph.strict = record.strict;
+            graph.seq = record.seq;
+            graph.anon_seq = record.anon_seq;
+            graph.graph_seq = record.graph_seq;
+            graph.attrs = parts.attrs;
+            graph.nodes = parts.nodes;
+            graph.edges = parts.edges;
+            graph.parse_events = parts.events;
+            graph.cmd_graph_attrs = parts.cmd_attrs;
+        }
+        paths.push(path);
+    }
+    Ok(facade.finish())
 }
 
 pub fn attach_parsed_diagram(graph: &mut Graph) -> bool {

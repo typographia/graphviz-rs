@@ -1245,7 +1245,8 @@ pub fn render_diagram_svg_with_engine(
     module: &Module,
     engine: Option<Engine>,
 ) -> Result<String, DiagramLoweringError> {
-    let Some(engine) = engine.or_else(default_layout_engine) else {
+    let profile = profile_for_module(module);
+    let Some(engine) = engine.or_else(|| layout_engine_for(profile)) else {
         return Err(DiagramLoweringError::Layout(
             "no layout engine compiled into this build".to_string(),
         ));

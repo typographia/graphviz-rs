@@ -150,6 +150,20 @@ impl GraphFacade {
         path
     }
 
+    pub fn append_cluster_at(
+        &mut self,
+        parent_path: &[usize],
+        name: &str,
+        name_html: bool,
+    ) -> Vec<usize> {
+        let idx = self
+            .graph
+            .append_subgraph_html(parent_path, name, name_html);
+        let mut path = parent_path.to_vec();
+        path.push(idx);
+        path
+    }
+
     pub fn open_cluster(
         &mut self,
         id: &str,

@@ -44,7 +44,8 @@
 //!
 //! A lightweight shared visual path is provided by
 //! [\`materialize_draw_module\`]: it lowers any parsed PlantUML module into a
-//! verified DrawIR \`draw.scene\` with deterministic grid placement and
+//! verified DrawIR \`draw.scene\` through the shared diagram -> layout -> draw
+//! pipeline with the PlantUML profile and
 //! connectors, which \`drawing_ir::render_svg\` renders to SVG.  This is a
 //! semantic smoke/fallback materializer, not a replacement for the dedicated
 //! Graphviz/sequence layout engines.
@@ -2398,7 +2399,7 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
 /// Lower a verified PlantUML (or diagram.*) Drawing IR module to a verified
 /// DrawIR scene through the shared lowering (T-080).
 pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
-    crate::ir_lowering::default_layout_engine()
+    crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::PlantUml)
         .ok_or_else(|| {
             FrontendError::new(
                 FRONTEND_ID,
