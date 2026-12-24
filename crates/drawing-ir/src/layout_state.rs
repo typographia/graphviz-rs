@@ -7,7 +7,7 @@
 //! fixed-column chunks (one column per layout field) so the pipeline can
 //! reconstruct an exact layout without an encoded metadata blob.
 
-use crate::ir::{Chunk, ChunkBuilder, ChunkError, ChunkKind, ColumnSpec, ColumnType};
+use crate::ir::{Cell, Chunk, ChunkBuilder, ChunkError, ChunkKind, ColumnSpec, ColumnType};
 use crate::layout_chunk::LayoutChunkError;
 
 const CHUNK_COUNT: usize = 39;
@@ -266,55 +266,53 @@ const ANCHOR_COLUMNS: &[ColumnSpec] = &[
 fn encode_points(values: &[Option<StatePoint>]) -> Result<Chunk, ChunkError> {
     let mut b = ChunkBuilder::new(ChunkKind::Layout, POINT_COLUMNS);
     for value in values {
-        b.begin_row()?;
-        match value {
-            Some(p) => {
-                b.set_bool("has", true)?;
-                b.set_f64("x", p.x)?;
-                b.set_f64("y", p.y)?;
-            }
-            None => {
-                b.set_bool("has", false)?;
-                b.set_f64("x", 0.0)?;
-                b.set_f64("y", 0.0)?;
-            }
-        }
-        b.end_row()?;
+        let (has, x, y) = match value {
+            Some(p) => (true, p.x, p.y),
+            None => (false, 0.0, 0.0),
+        };
+        b.push_row(&[Cell::Bool(has), Cell::F64(x), Cell::F64(y)])?;
     }
     b.finish()
 }
 
-fn decode_points(chunk: &Chunk) -> Result<Vec<Option<StatePoint>>, LayoutChunkError> {
-    let mut out = Vec::with_capacity(chunk.records() as usize);
-    for row in 0..chunk.records() {
-        if chunk.bool_at("has", row)? {
-            out.push(Some(StatePoint::new(
-                chunk.f64_at("x", row)?,
-                chunk.f64_at("y", row)?,
-            )));
-        } else {
-            out.push(None);
-        }
+fn row_point(chunk: &Chunk, row: u32) -> Result<Option<StatePoint>, LayoutChunkError> {
+    if row >= chunk.records() {
+        return Err(LayoutChunkError::BadGeometry);
     }
-    Ok(out)
+    if !chunk.bool_at("has", row)? {
+        return Ok(None);
+    }
+    Ok(Some(StatePoint::new(
+        chunk.f64_at("x", row)?,
+        chunk.f64_at("y", row)?,
+    )))
+}
+
+fn decode_points(chunk: &Chunk) -> Result<Vec<Option<StatePoint>>, LayoutChunkError> {
+    (0..chunk.records())
+        .map(|row| row_point(chunk, row))
+        .collect()
 }
 
 fn encode_bools(values: &[bool]) -> Result<Chunk, ChunkError> {
     let mut b = ChunkBuilder::new(ChunkKind::Layout, BOOL_COLUMNS);
     for value in values {
-        b.begin_row()?;
-        b.set_bool("value", *value)?;
-        b.end_row()?;
+        b.push_row(&[Cell::Bool(*value)])?;
     }
     b.finish()
 }
 
-fn decode_bools(chunk: &Chunk) -> Result<Vec<bool>, LayoutChunkError> {
-    let mut out = Vec::with_capacity(chunk.records() as usize);
-    for row in 0..chunk.records() {
-        out.push(chunk.bool_at("value", row)?);
+fn row_bool(chunk: &Chunk, row: u32) -> Result<bool, LayoutChunkError> {
+    if row >= chunk.records() {
+        return Err(LayoutChunkError::BadGeometry);
     }
-    Ok(out)
+    Ok(chunk.bool_at("value", row)?)
+}
+
+fn decode_bools(chunk: &Chunk) -> Result<Vec<bool>, LayoutChunkError> {
+    (0..chunk.records())
+        .map(|row| row_bool(chunk, row))
+        .collect()
 }
 
 fn encode_splines(values: &[Option<StateSpline>]) -> Result<(Chunk, Chunk, Chunk), ChunkError> {
@@ -328,49 +326,96 @@ fn encode_splines(values: &[Option<StateSpline>]) -> Result<(Chunk, Chunk, Chunk
             Some(spline) => {
                 let start = bezier_rows;
                 for bezier in &spline.bezier {
-                    beziers.begin_row()?;
-                    beziers.set_u32("point_start", point_rows)?;
-                    beziers.set_u32("point_count", bezier.points.len() as u32)?;
-                    beziers.set_u32("sflag", bezier.sflag)?;
-                    beziers.set_u32("eflag", bezier.eflag)?;
-                    beziers.set_f64("sp_x", bezier.sp.x)?;
-                    beziers.set_f64("sp_y", bezier.sp.y)?;
-                    beziers.set_f64("ep_x", bezier.ep.x)?;
-                    beziers.set_f64("ep_y", bezier.ep.y)?;
-                    beziers.end_row()?;
+                    beziers.push_row(&[
+                        Cell::U32(point_rows),
+                        Cell::U32(bezier.points.len() as u32),
+                        Cell::U32(bezier.sflag),
+                        Cell::U32(bezier.eflag),
+                        Cell::F64(bezier.sp.x),
+                        Cell::F64(bezier.sp.y),
+                        Cell::F64(bezier.ep.x),
+                        Cell::F64(bezier.ep.y),
+                    ])?;
                     bezier_rows += 1;
                     for point in &bezier.points {
-                        points.begin_row()?;
-                        points.set_f64("x", point.x)?;
-                        points.set_f64("y", point.y)?;
-                        points.end_row()?;
+                        points.push_row(&[Cell::F64(point.x), Cell::F64(point.y)])?;
                         point_rows += 1;
                     }
                 }
-                meta.begin_row()?;
-                meta.set_bool("has", true)?;
-                meta.set_u32("bezier_start", start)?;
-                meta.set_u32("bezier_count", bezier_rows - start)?;
-                meta.set_f64("bb_x0", spline.bb.x0)?;
-                meta.set_f64("bb_y0", spline.bb.y0)?;
-                meta.set_f64("bb_x1", spline.bb.x1)?;
-                meta.set_f64("bb_y1", spline.bb.y1)?;
-                meta.end_row()?;
+                meta.push_row(&[
+                    Cell::Bool(true),
+                    Cell::U32(start),
+                    Cell::U32(bezier_rows - start),
+                    Cell::F64(spline.bb.x0),
+                    Cell::F64(spline.bb.y0),
+                    Cell::F64(spline.bb.x1),
+                    Cell::F64(spline.bb.y1),
+                ])?;
             }
             None => {
-                meta.begin_row()?;
-                meta.set_bool("has", false)?;
-                meta.set_u32("bezier_start", bezier_rows)?;
-                meta.set_u32("bezier_count", 0)?;
-                meta.set_f64("bb_x0", 0.0)?;
-                meta.set_f64("bb_y0", 0.0)?;
-                meta.set_f64("bb_x1", 0.0)?;
-                meta.set_f64("bb_y1", 0.0)?;
-                meta.end_row()?;
+                meta.push_row(&[
+                    Cell::Bool(false),
+                    Cell::U32(bezier_rows),
+                    Cell::U32(0),
+                    Cell::F64(0.0),
+                    Cell::F64(0.0),
+                    Cell::F64(0.0),
+                    Cell::F64(0.0),
+                ])?;
             }
         }
     }
     Ok((meta.finish()?, beziers.finish()?, points.finish()?))
+}
+
+fn row_spline(
+    meta: &Chunk,
+    beziers: &Chunk,
+    points: &Chunk,
+    row: u32,
+) -> Result<Option<StateSpline>, LayoutChunkError> {
+    if row >= meta.records() {
+        return Err(LayoutChunkError::BadGeometry);
+    }
+    if !meta.bool_at("has", row)? {
+        return Ok(None);
+    }
+    let start = meta.u32_at("bezier_start", row)?;
+    let count = meta.u32_at("bezier_count", row)?;
+    if start as usize + count as usize > beziers.records() as usize {
+        return Err(LayoutChunkError::BadGeometry);
+    }
+    let mut list = Vec::with_capacity(count as usize);
+    for brow in start..start + count {
+        let pstart = beziers.u32_at("point_start", brow)?;
+        let pcount = beziers.u32_at("point_count", brow)?;
+        if pstart as usize + pcount as usize > points.records() as usize {
+            return Err(LayoutChunkError::BadGeometry);
+        }
+        let mut pts = Vec::with_capacity(pcount as usize);
+        for prow in pstart..pstart + pcount {
+            pts.push(StatePoint::new(
+                points.f64_at("x", prow)?,
+                points.f64_at("y", prow)?,
+            ));
+        }
+        list.push(StateBezier {
+            points: pts,
+            sflag: beziers.u32_at("sflag", brow)?,
+            eflag: beziers.u32_at("eflag", brow)?,
+            sp: StatePoint::new(beziers.f64_at("sp_x", brow)?, beziers.f64_at("sp_y", brow)?),
+            ep: StatePoint::new(beziers.f64_at("ep_x", brow)?, beziers.f64_at("ep_y", brow)?),
+        });
+    }
+    Ok(Some(StateSpline {
+        bezier: list,
+        bb: StateBox::new(
+            meta.f64_at("bb_x0", row)?,
+            meta.f64_at("bb_y0", row)?,
+            meta.f64_at("bb_x1", row)?,
+            meta.f64_at("bb_y1", row)?,
+        ),
+    }))
 }
 
 fn decode_splines(
@@ -378,134 +423,62 @@ fn decode_splines(
     beziers: &Chunk,
     points: &Chunk,
 ) -> Result<Vec<Option<StateSpline>>, LayoutChunkError> {
-    let mut out = Vec::with_capacity(meta.records() as usize);
-    for row in 0..meta.records() {
-        if !meta.bool_at("has", row)? {
-            out.push(None);
-            continue;
-        }
-        let start = meta.u32_at("bezier_start", row)?;
-        let count = meta.u32_at("bezier_count", row)?;
-        if start as usize + count as usize > beziers.records() as usize {
-            return Err(LayoutChunkError::BadGeometry);
-        }
-        let mut list = Vec::with_capacity(count as usize);
-        for brow in start..start + count {
-            let pstart = beziers.u32_at("point_start", brow)?;
-            let pcount = beziers.u32_at("point_count", brow)?;
-            if pstart as usize + pcount as usize > points.records() as usize {
-                return Err(LayoutChunkError::BadGeometry);
-            }
-            let mut pts = Vec::with_capacity(pcount as usize);
-            for prow in pstart..pstart + pcount {
-                pts.push(StatePoint::new(
-                    points.f64_at("x", prow)?,
-                    points.f64_at("y", prow)?,
-                ));
-            }
-            list.push(StateBezier {
-                points: pts,
-                sflag: beziers.u32_at("sflag", brow)?,
-                eflag: beziers.u32_at("eflag", brow)?,
-                sp: StatePoint::new(beziers.f64_at("sp_x", brow)?, beziers.f64_at("sp_y", brow)?),
-                ep: StatePoint::new(beziers.f64_at("ep_x", brow)?, beziers.f64_at("ep_y", brow)?),
-            });
-        }
-        out.push(Some(StateSpline {
-            bezier: list,
-            bb: StateBox::new(
-                meta.f64_at("bb_x0", row)?,
-                meta.f64_at("bb_y0", row)?,
-                meta.f64_at("bb_x1", row)?,
-                meta.f64_at("bb_y1", row)?,
-            ),
-        }));
+    (0..meta.records())
+        .map(|row| row_spline(meta, beziers, points, row))
+        .collect()
+}
+
+fn channel_cells(value: Option<StateChannel>) -> [Cell; 5] {
+    match value {
+        Some(channel) => [
+            Cell::Bool(true),
+            Cell::Bool(channel.opacity.is_some()),
+            Cell::F64(channel.opacity.unwrap_or(0.0)),
+            Cell::Bool(channel.visible.is_some()),
+            Cell::Bool(channel.visible.unwrap_or(false)),
+        ],
+        None => [
+            Cell::Bool(false),
+            Cell::Bool(false),
+            Cell::F64(0.0),
+            Cell::Bool(false),
+            Cell::Bool(false),
+        ],
     }
-    Ok(out)
 }
 
 fn encode_channels(values: &[Option<StateChannel>]) -> Result<Chunk, ChunkError> {
     let mut b = ChunkBuilder::new(ChunkKind::Layout, CHANNEL_COLUMNS);
     for value in values {
-        b.begin_row()?;
-        set_channel_columns(&mut b, *value)?;
-        b.end_row()?;
+        b.push_row(&channel_cells(*value))?;
     }
     b.finish()
 }
 
-fn set_channel_columns(
-    b: &mut ChunkBuilder,
-    value: Option<StateChannel>,
-) -> Result<(), ChunkError> {
-    match value {
-        Some(channel) => {
-            b.set_bool("has", true)?;
-            match channel.opacity {
-                Some(v) => {
-                    b.set_bool("has_opacity", true)?;
-                    b.set_f64("opacity", v)?;
-                }
-                None => {
-                    b.set_bool("has_opacity", false)?;
-                    b.set_f64("opacity", 0.0)?;
-                }
-            }
-            match channel.visible {
-                Some(v) => {
-                    b.set_bool("has_visible", true)?;
-                    b.set_bool("visible", v)?;
-                }
-                None => {
-                    b.set_bool("has_visible", false)?;
-                    b.set_bool("visible", false)?;
-                }
-            }
-        }
-        None => {
-            b.set_bool("has", false)?;
-            b.set_bool("has_opacity", false)?;
-            b.set_f64("opacity", 0.0)?;
-            b.set_bool("has_visible", false)?;
-            b.set_bool("visible", false)?;
-        }
+fn row_channel(chunk: &Chunk, row: u32) -> Result<Option<StateChannel>, LayoutChunkError> {
+    if row >= chunk.records() {
+        return Err(LayoutChunkError::BadGeometry);
     }
-    Ok(())
+    if !chunk.bool_at("has", row)? {
+        return Ok(None);
+    }
+    let opacity = if chunk.bool_at("has_opacity", row)? {
+        Some(chunk.f64_at("opacity", row)?)
+    } else {
+        None
+    };
+    let visible = if chunk.bool_at("has_visible", row)? {
+        Some(chunk.bool_at("visible", row)?)
+    } else {
+        None
+    };
+    Ok(Some(StateChannel { opacity, visible }))
 }
 
 fn decode_channels(chunk: &Chunk) -> Result<Vec<Option<StateChannel>>, LayoutChunkError> {
-    let mut out = Vec::with_capacity(chunk.records() as usize);
-    for row in 0..chunk.records() {
-        if !chunk.bool_at("has", row)? {
-            out.push(None);
-            continue;
-        }
-        let opacity = if chunk.bool_at("has_opacity", row)? {
-            Some(chunk.f64_at("opacity", row)?)
-        } else {
-            None
-        };
-        let visible = if chunk.bool_at("has_visible", row)? {
-            Some(chunk.bool_at("visible", row)?)
-        } else {
-            None
-        };
-        out.push(Some(StateChannel { opacity, visible }));
-    }
-    Ok(out)
-}
-
-fn encode_channel(value: Option<StateChannel>) -> (bool, bool, f64, bool, bool) {
-    match value {
-        Some(channel) => (
-            true,
-            channel.opacity.is_some(),
-            channel.opacity.unwrap_or(0.0),
-            channel.visible.is_some(),
-            channel.visible.unwrap_or(false),
-        ),
-        None => (false, false, 0.0, false, false),
-    }
+    (0..chunk.records())
+        .map(|row| row_channel(chunk, row))
+        .collect()
 }
 
 fn decode_channel(
@@ -521,92 +494,62 @@ fn decode_channel(
     })
 }
 
+fn anchor_cells(value: Option<StateAnchor>) -> [Cell; 6] {
+    match value {
+        Some(anchor) => [
+            Cell::Bool(true),
+            Cell::Bool(anchor.percent.is_some()),
+            Cell::F64(anchor.percent.unwrap_or(0.0)),
+            Cell::Bool(anchor.fixed.is_some()),
+            Cell::F64(anchor.fixed.map(|p| p.x).unwrap_or(0.0)),
+            Cell::F64(anchor.fixed.map(|p| p.y).unwrap_or(0.0)),
+        ],
+        None => [
+            Cell::Bool(false),
+            Cell::Bool(false),
+            Cell::F64(0.0),
+            Cell::Bool(false),
+            Cell::F64(0.0),
+            Cell::F64(0.0),
+        ],
+    }
+}
+
 fn encode_anchors(values: &[Option<StateAnchor>]) -> Result<Chunk, ChunkError> {
     let mut b = ChunkBuilder::new(ChunkKind::Layout, ANCHOR_COLUMNS);
     for value in values {
-        b.begin_row()?;
-        set_anchor_columns(&mut b, *value)?;
-        b.end_row()?;
+        b.push_row(&anchor_cells(*value))?;
     }
     b.finish()
 }
 
-fn set_anchor_columns(b: &mut ChunkBuilder, value: Option<StateAnchor>) -> Result<(), ChunkError> {
-    match value {
-        Some(anchor) => {
-            b.set_bool("has", true)?;
-            match anchor.percent {
-                Some(v) => {
-                    b.set_bool("has_percent", true)?;
-                    b.set_f64("percent", v)?;
-                }
-                None => {
-                    b.set_bool("has_percent", false)?;
-                    b.set_f64("percent", 0.0)?;
-                }
-            }
-            match anchor.fixed {
-                Some(p) => {
-                    b.set_bool("has_fixed", true)?;
-                    b.set_f64("fixed_x", p.x)?;
-                    b.set_f64("fixed_y", p.y)?;
-                }
-                None => {
-                    b.set_bool("has_fixed", false)?;
-                    b.set_f64("fixed_x", 0.0)?;
-                    b.set_f64("fixed_y", 0.0)?;
-                }
-            }
-        }
-        None => {
-            b.set_bool("has", false)?;
-            b.set_bool("has_percent", false)?;
-            b.set_f64("percent", 0.0)?;
-            b.set_bool("has_fixed", false)?;
-            b.set_f64("fixed_x", 0.0)?;
-            b.set_f64("fixed_y", 0.0)?;
-        }
+fn row_anchor(chunk: &Chunk, row: u32) -> Result<Option<StateAnchor>, LayoutChunkError> {
+    if row >= chunk.records() {
+        return Err(LayoutChunkError::BadGeometry);
     }
-    Ok(())
+    if !chunk.bool_at("has", row)? {
+        return Ok(None);
+    }
+    let percent = if chunk.bool_at("has_percent", row)? {
+        Some(chunk.f64_at("percent", row)?)
+    } else {
+        None
+    };
+    let fixed = if chunk.bool_at("has_fixed", row)? {
+        Some(StatePoint::new(
+            chunk.f64_at("fixed_x", row)?,
+            chunk.f64_at("fixed_y", row)?,
+        ))
+    } else {
+        None
+    };
+    Ok(Some(StateAnchor { percent, fixed }))
 }
 
 fn decode_anchors(chunk: &Chunk) -> Result<Vec<Option<StateAnchor>>, LayoutChunkError> {
-    let mut out = Vec::with_capacity(chunk.records() as usize);
-    for row in 0..chunk.records() {
-        if !chunk.bool_at("has", row)? {
-            out.push(None);
-            continue;
-        }
-        let percent = if chunk.bool_at("has_percent", row)? {
-            Some(chunk.f64_at("percent", row)?)
-        } else {
-            None
-        };
-        let fixed = if chunk.bool_at("has_fixed", row)? {
-            Some(StatePoint::new(
-                chunk.f64_at("fixed_x", row)?,
-                chunk.f64_at("fixed_y", row)?,
-            ))
-        } else {
-            None
-        };
-        out.push(Some(StateAnchor { percent, fixed }));
-    }
-    Ok(out)
-}
-
-fn encode_anchor(value: Option<StateAnchor>) -> (bool, bool, f64, bool, f64, f64) {
-    match value {
-        Some(anchor) => (
-            true,
-            anchor.percent.is_some(),
-            anchor.percent.unwrap_or(0.0),
-            anchor.fixed.is_some(),
-            anchor.fixed.map(|p| p.x).unwrap_or(0.0),
-            anchor.fixed.map(|p| p.y).unwrap_or(0.0),
-        ),
-        None => (false, false, 0.0, false, 0.0, 0.0),
-    }
+    (0..chunk.records())
+        .map(|row| row_anchor(chunk, row))
+        .collect()
 }
 
 fn decode_anchor(
@@ -636,230 +579,201 @@ impl PartialEq for LayoutStateChunk {
 
 impl Eq for LayoutStateChunk {}
 
+#[inline(never)]
+fn encode_meta(state: &LayoutStateData) -> Result<Chunk, ChunkError> {
+    let mut meta = ChunkBuilder::new(ChunkKind::Layout, META_COLUMNS);
+    let mut cells = Vec::with_capacity(META_COLUMNS.len());
+    let (has_root_pos, root_pos_x, root_pos_y) = match state.root_label_pos {
+        Some(p) => (true, p.x, p.y),
+        None => (false, 0.0, 0.0),
+    };
+    let (has_root_dimen, root_dimen_w, root_dimen_h) = match state.root_label_dimen {
+        Some(p) => (true, p.x, p.y),
+        None => (false, 0.0, 0.0),
+    };
+    cells.extend_from_slice(&[
+        Cell::U32(state.ndim as u32),
+        Cell::U8(state.nop_level),
+        Cell::Bool(state.geometry_published),
+        Cell::U8(state.cluster_label_side),
+        Cell::U8(state.has_labels),
+        Cell::U8(state.charset),
+        Cell::Bool(state.state_gvsplines),
+        Cell::Bool(state.has_clust_edge),
+        Cell::F64(state.bb.x0),
+        Cell::F64(state.bb.y0),
+        Cell::F64(state.bb.x1),
+        Cell::F64(state.bb.y1),
+        Cell::Bool(has_root_pos),
+        Cell::F64(root_pos_x),
+        Cell::F64(root_pos_y),
+        Cell::Bool(has_root_dimen),
+        Cell::F64(root_dimen_w),
+        Cell::F64(root_dimen_h),
+    ]);
+    cells.extend_from_slice(&channel_cells(state.root_label_channel));
+    cells.extend_from_slice(&anchor_cells(state.root_label_anchor));
+    meta.push_row(&cells)?;
+    meta.finish()
+}
+
+#[inline(never)]
+fn encode_pos_attr(state: &LayoutStateData) -> Result<Chunk, ChunkError> {
+    let mut pos_attr = ChunkBuilder::new(ChunkKind::Layout, POS_ATTR_COLUMNS);
+    for value in &state.pos_attr {
+        let (has, x, y) = match value {
+            Some(p) => (true, p[0], p[1]),
+            None => (false, 0.0, 0.0),
+        };
+        pos_attr.push_row(&[Cell::Bool(has), Cell::F64(x), Cell::F64(y)])?;
+    }
+    pos_attr.finish()
+}
+
+#[inline(never)]
+fn encode_clusters(state: &LayoutStateData) -> Result<Chunk, ChunkError> {
+    let mut clusters = ChunkBuilder::new(ChunkKind::Layout, CLUSTER_COLUMNS);
+    for cluster in &state.clusters {
+        let (has_pos, lx, ly) = match cluster.label_pos {
+            Some(p) => (true, p.x, p.y),
+            None => (false, 0.0, 0.0),
+        };
+        let (has_dimen, lw, lh) = match cluster.label_dimen {
+            Some(p) => (true, p.x, p.y),
+            None => (false, 0.0, 0.0),
+        };
+        clusters.push_row(&[
+            Cell::F64(cluster.bb.x0),
+            Cell::F64(cluster.bb.y0),
+            Cell::F64(cluster.bb.x1),
+            Cell::F64(cluster.bb.y1),
+            Cell::Bool(has_pos),
+            Cell::F64(lx),
+            Cell::F64(ly),
+            Cell::Bool(has_dimen),
+            Cell::F64(lw),
+            Cell::F64(lh),
+        ])?;
+    }
+    clusters.finish()
+}
+
+#[inline(never)]
+fn encode_node_geom(state: &LayoutStateData) -> Result<Chunk, ChunkError> {
+    let mut node_geom = ChunkBuilder::new(ChunkKind::Layout, NODE_GEOM_COLUMNS);
+    for geom in &state.node_geom {
+        let (has, x0, y0, x1, y1, ht, lw, rw) = match geom {
+            Some(geom) => (
+                true, geom.bb.x0, geom.bb.y0, geom.bb.x1, geom.bb.y1, geom.ht, geom.lw, geom.rw,
+            ),
+            None => (false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        };
+        node_geom.push_row(&[
+            Cell::Bool(has),
+            Cell::F64(x0),
+            Cell::F64(y0),
+            Cell::F64(x1),
+            Cell::F64(y1),
+            Cell::F64(ht),
+            Cell::F64(lw),
+            Cell::F64(rw),
+        ])?;
+    }
+    node_geom.finish()
+}
+
+#[inline(never)]
+fn encode_record_rects(state: &LayoutStateData) -> Result<(Chunk, Chunk), ChunkError> {
+    let mut meta = ChunkBuilder::new(ChunkKind::Layout, RECORD_RECT_META_COLUMNS);
+    let mut boxes = ChunkBuilder::new(ChunkKind::Layout, BOX_COLUMNS);
+    let mut box_rows = 0u32;
+    for rects in &state.record_rects {
+        match rects {
+            Some(list) => {
+                meta.push_row(&[
+                    Cell::Bool(true),
+                    Cell::U32(box_rows),
+                    Cell::U32(list.len() as u32),
+                ])?;
+                for bb in list {
+                    boxes.push_row(&[
+                        Cell::F64(bb.x0),
+                        Cell::F64(bb.y0),
+                        Cell::F64(bb.x1),
+                        Cell::F64(bb.y1),
+                    ])?;
+                    box_rows += 1;
+                }
+            }
+            None => {
+                meta.push_row(&[Cell::Bool(false), Cell::U32(box_rows), Cell::U32(0)])?;
+            }
+        }
+    }
+    Ok((meta.finish()?, boxes.finish()?))
+}
+
+#[inline(never)]
+fn encode_polygons(state: &LayoutStateData) -> Result<(Chunk, Chunk), ChunkError> {
+    let mut meta = ChunkBuilder::new(ChunkKind::Layout, POLYGON_META_COLUMNS);
+    let mut verts = ChunkBuilder::new(ChunkKind::Layout, STATE_POINT_COLUMNS);
+    let mut vertex_rows = 0u32;
+    for polygon in &state.polygon {
+        match polygon {
+            Some(poly) => {
+                meta.push_row(&[
+                    Cell::Bool(true),
+                    Cell::U32(vertex_rows),
+                    Cell::U32(poly.vertices.len() as u32),
+                    Cell::U32(poly.sides as u32),
+                    Cell::F64(poly.width),
+                    Cell::F64(poly.height),
+                ])?;
+                for p in &poly.vertices {
+                    verts.push_row(&[Cell::F64(p.x), Cell::F64(p.y)])?;
+                    vertex_rows += 1;
+                }
+            }
+            None => {
+                meta.push_row(&[
+                    Cell::Bool(false),
+                    Cell::U32(vertex_rows),
+                    Cell::U32(0),
+                    Cell::U32(0),
+                    Cell::F64(0.0),
+                    Cell::F64(0.0),
+                ])?;
+            }
+        }
+    }
+    Ok((meta.finish()?, verts.finish()?))
+}
+
+#[inline(never)]
+fn encode_cluster_paths(state: &LayoutStateData) -> Result<(Chunk, Chunk), ChunkError> {
+    let mut meta = ChunkBuilder::new(ChunkKind::Layout, CLUSTER_PATH_META_COLUMNS);
+    let mut indices = ChunkBuilder::new(ChunkKind::Layout, INDEX_COLUMNS);
+    let mut index_rows = 0u32;
+    for path in &state.cluster_paths {
+        meta.push_row(&[Cell::U32(index_rows), Cell::U32(path.len() as u32)])?;
+        for value in path {
+            indices.push_row(&[Cell::U32(*value as u32)])?;
+            index_rows += 1;
+        }
+    }
+    Ok((meta.finish()?, indices.finish()?))
+}
+
 impl LayoutStateChunk {
     pub fn encode(state: &LayoutStateData) -> Result<LayoutStateChunk, LayoutChunkError> {
-        let mut meta = ChunkBuilder::new(ChunkKind::Layout, META_COLUMNS);
-        meta.begin_row()?;
-        meta.set_u32("ndim", state.ndim as u32)?;
-        meta.set_u8("nop_level", state.nop_level)?;
-        meta.set_bool("geometry_published", state.geometry_published)?;
-        meta.set_u8("cluster_label_side", state.cluster_label_side)?;
-        meta.set_u8("has_labels", state.has_labels)?;
-        meta.set_u8("charset", state.charset)?;
-        meta.set_bool("state_gvsplines", state.state_gvsplines)?;
-        meta.set_bool("has_clust_edge", state.has_clust_edge)?;
-        meta.set_f64("bb_x0", state.bb.x0)?;
-        meta.set_f64("bb_y0", state.bb.y0)?;
-        meta.set_f64("bb_x1", state.bb.x1)?;
-        meta.set_f64("bb_y1", state.bb.y1)?;
-        match state.root_label_pos {
-            Some(p) => {
-                meta.set_bool("has_root_label_pos", true)?;
-                meta.set_f64("root_label_x", p.x)?;
-                meta.set_f64("root_label_y", p.y)?;
-            }
-            None => {
-                meta.set_bool("has_root_label_pos", false)?;
-                meta.set_f64("root_label_x", 0.0)?;
-                meta.set_f64("root_label_y", 0.0)?;
-            }
-        }
-        match state.root_label_dimen {
-            Some(p) => {
-                meta.set_bool("has_root_label_dimen", true)?;
-                meta.set_f64("root_dimen_w", p.x)?;
-                meta.set_f64("root_dimen_h", p.y)?;
-            }
-            None => {
-                meta.set_bool("has_root_label_dimen", false)?;
-                meta.set_f64("root_dimen_w", 0.0)?;
-                meta.set_f64("root_dimen_h", 0.0)?;
-            }
-        }
-        let (has, has_opacity, opacity, has_visible, visible) =
-            encode_channel(state.root_label_channel);
-        meta.set_bool("has_root_channel", has)?;
-        meta.set_bool("root_channel_has_opacity", has_opacity)?;
-        meta.set_f64("root_channel_opacity", opacity)?;
-        meta.set_bool("root_channel_has_visible", has_visible)?;
-        meta.set_bool("root_channel_visible", visible)?;
-        let (has, has_percent, percent, has_fixed, x, y) = encode_anchor(state.root_label_anchor);
-        meta.set_bool("has_root_anchor", has)?;
-        meta.set_bool("root_anchor_has_percent", has_percent)?;
-        meta.set_f64("root_anchor_percent", percent)?;
-        meta.set_bool("root_anchor_has_fixed", has_fixed)?;
-        meta.set_f64("root_anchor_x", x)?;
-        meta.set_f64("root_anchor_y", y)?;
-        meta.end_row()?;
-
-        let mut pos_attr = ChunkBuilder::new(ChunkKind::Layout, POS_ATTR_COLUMNS);
-        for value in &state.pos_attr {
-            match value {
-                Some(p) => {
-                    pos_attr.begin_row()?;
-                    pos_attr.set_bool("has", true)?;
-                    pos_attr.set_f64("x", p[0])?;
-                    pos_attr.set_f64("y", p[1])?;
-                    pos_attr.end_row()?;
-                }
-                None => {
-                    pos_attr.begin_row()?;
-                    pos_attr.set_bool("has", false)?;
-                    pos_attr.set_f64("x", 0.0)?;
-                    pos_attr.set_f64("y", 0.0)?;
-                    pos_attr.end_row()?;
-                }
-            }
-        }
-
         let (splines_meta, splines_bezier, splines_points) = encode_splines(&state.splines)?;
         let (user_meta, user_bezier, user_points) = encode_splines(&state.user_splines)?;
-
-        let mut clusters = ChunkBuilder::new(ChunkKind::Layout, CLUSTER_COLUMNS);
-        for cluster in &state.clusters {
-            clusters.begin_row()?;
-            clusters.set_f64("x0", cluster.bb.x0)?;
-            clusters.set_f64("y0", cluster.bb.y0)?;
-            clusters.set_f64("x1", cluster.bb.x1)?;
-            clusters.set_f64("y1", cluster.bb.y1)?;
-            match cluster.label_pos {
-                Some(p) => {
-                    clusters.set_bool("has_label_pos", true)?;
-                    clusters.set_f64("label_x", p.x)?;
-                    clusters.set_f64("label_y", p.y)?;
-                }
-                None => {
-                    clusters.set_bool("has_label_pos", false)?;
-                    clusters.set_f64("label_x", 0.0)?;
-                    clusters.set_f64("label_y", 0.0)?;
-                }
-            }
-            match cluster.label_dimen {
-                Some(p) => {
-                    clusters.set_bool("has_label_dimen", true)?;
-                    clusters.set_f64("label_w", p.x)?;
-                    clusters.set_f64("label_h", p.y)?;
-                }
-                None => {
-                    clusters.set_bool("has_label_dimen", false)?;
-                    clusters.set_f64("label_w", 0.0)?;
-                    clusters.set_f64("label_h", 0.0)?;
-                }
-            }
-            clusters.end_row()?;
-        }
-
-        let mut node_geom = ChunkBuilder::new(ChunkKind::Layout, NODE_GEOM_COLUMNS);
-        for geom in &state.node_geom {
-            node_geom.begin_row()?;
-            match geom {
-                Some(geom) => {
-                    node_geom.set_bool("has", true)?;
-                    node_geom.set_f64("x0", geom.bb.x0)?;
-                    node_geom.set_f64("y0", geom.bb.y0)?;
-                    node_geom.set_f64("x1", geom.bb.x1)?;
-                    node_geom.set_f64("y1", geom.bb.y1)?;
-                    node_geom.set_f64("ht", geom.ht)?;
-                    node_geom.set_f64("lw", geom.lw)?;
-                    node_geom.set_f64("rw", geom.rw)?;
-                }
-                None => {
-                    node_geom.set_bool("has", false)?;
-                    node_geom.set_f64("x0", 0.0)?;
-                    node_geom.set_f64("y0", 0.0)?;
-                    node_geom.set_f64("x1", 0.0)?;
-                    node_geom.set_f64("y1", 0.0)?;
-                    node_geom.set_f64("ht", 0.0)?;
-                    node_geom.set_f64("lw", 0.0)?;
-                    node_geom.set_f64("rw", 0.0)?;
-                }
-            }
-            node_geom.end_row()?;
-        }
-
-        let mut rect_meta = ChunkBuilder::new(ChunkKind::Layout, RECORD_RECT_META_COLUMNS);
-        let mut rect_boxes = ChunkBuilder::new(ChunkKind::Layout, BOX_COLUMNS);
-        let mut box_rows = 0u32;
-        for rects in &state.record_rects {
-            rect_meta.begin_row()?;
-            match rects {
-                Some(list) => {
-                    rect_meta.set_bool("has", true)?;
-                    rect_meta.set_u32("box_start", box_rows)?;
-                    rect_meta.set_u32("box_count", list.len() as u32)?;
-                    rect_meta.end_row()?;
-                    for bb in list {
-                        rect_boxes.begin_row()?;
-                        rect_boxes.set_f64("x0", bb.x0)?;
-                        rect_boxes.set_f64("y0", bb.y0)?;
-                        rect_boxes.set_f64("x1", bb.x1)?;
-                        rect_boxes.set_f64("y1", bb.y1)?;
-                        rect_boxes.end_row()?;
-                        box_rows += 1;
-                    }
-                }
-                None => {
-                    rect_meta.set_bool("has", false)?;
-                    rect_meta.set_u32("box_start", box_rows)?;
-                    rect_meta.set_u32("box_count", 0)?;
-                    rect_meta.end_row()?;
-                }
-            }
-        }
-
-        let mut polygon_meta = ChunkBuilder::new(ChunkKind::Layout, POLYGON_META_COLUMNS);
-        let mut polygon_verts = ChunkBuilder::new(ChunkKind::Layout, STATE_POINT_COLUMNS);
-        let mut vertex_rows = 0u32;
-        for polygon in &state.polygon {
-            polygon_meta.begin_row()?;
-            match polygon {
-                Some(poly) => {
-                    polygon_meta.set_bool("has", true)?;
-                    polygon_meta.set_u32("vertex_start", vertex_rows)?;
-                    polygon_meta.set_u32("vertex_count", poly.vertices.len() as u32)?;
-                    polygon_meta.set_u32("sides", poly.sides as u32)?;
-                    polygon_meta.set_f64("width", poly.width)?;
-                    polygon_meta.set_f64("height", poly.height)?;
-                    polygon_meta.end_row()?;
-                    for p in &poly.vertices {
-                        polygon_verts.begin_row()?;
-                        polygon_verts.set_f64("x", p.x)?;
-                        polygon_verts.set_f64("y", p.y)?;
-                        polygon_verts.end_row()?;
-                        vertex_rows += 1;
-                    }
-                }
-                None => {
-                    polygon_meta.set_bool("has", false)?;
-                    polygon_meta.set_u32("vertex_start", vertex_rows)?;
-                    polygon_meta.set_u32("vertex_count", 0)?;
-                    polygon_meta.set_u32("sides", 0)?;
-                    polygon_meta.set_f64("width", 0.0)?;
-                    polygon_meta.set_f64("height", 0.0)?;
-                    polygon_meta.end_row()?;
-                }
-            }
-        }
-
-        let mut path_meta = ChunkBuilder::new(ChunkKind::Layout, CLUSTER_PATH_META_COLUMNS);
-        let mut path_indices = ChunkBuilder::new(ChunkKind::Layout, INDEX_COLUMNS);
-        let mut index_rows = 0u32;
-        for path in &state.cluster_paths {
-            path_meta.begin_row()?;
-            path_meta.set_u32("start", index_rows)?;
-            path_meta.set_u32("count", path.len() as u32)?;
-            path_meta.end_row()?;
-            for value in path {
-                path_indices.begin_row()?;
-                path_indices.set_u32("value", *value as u32)?;
-                path_indices.end_row()?;
-                index_rows += 1;
-            }
-        }
-
+        let (rect_meta, rect_boxes) = encode_record_rects(state)?;
+        let (polygon_meta, polygon_verts) = encode_polygons(state)?;
+        let (path_meta, path_indices) = encode_cluster_paths(state)?;
         let chunks = vec![
-            meta.finish()?,
-            pos_attr.finish()?,
+            encode_meta(state)?,
+            encode_pos_attr(state)?,
             encode_points(&state.pos)?,
             splines_meta,
             splines_bezier,
@@ -875,14 +789,14 @@ impl LayoutStateChunk {
             encode_points(&state.tail_label_pos)?,
             encode_points(&state.node_xlabel_pos)?,
             encode_points(&state.edge_xlabel_pos)?,
-            clusters.finish()?,
-            node_geom.finish()?,
-            rect_meta.finish()?,
-            rect_boxes.finish()?,
-            polygon_meta.finish()?,
-            polygon_verts.finish()?,
-            path_meta.finish()?,
-            path_indices.finish()?,
+            encode_clusters(state)?,
+            encode_node_geom(state)?,
+            rect_meta,
+            rect_boxes,
+            polygon_meta,
+            polygon_verts,
+            path_meta,
+            path_indices,
             encode_bools(&state.clust_node)?,
             encode_bools(&state.clust_compound)?,
             encode_channels(&state.node_channel)?,
@@ -946,6 +860,14 @@ impl LayoutStateChunk {
                 .all(|(a, b)| a.as_bytes() == b.as_bytes())
     }
 
+    /// Borrow a row-oriented view over this validated chunk without decoding
+    /// the whole layout state into owned vectors.
+    pub fn view(&self) -> LayoutStateView<'_> {
+        LayoutStateView {
+            chunks: &self.chunks,
+        }
+    }
+
     pub fn decode(&self) -> Result<LayoutStateData, LayoutChunkError> {
         if self.chunks.len() != CHUNK_COUNT {
             return Err(LayoutChunkError::UnexpectedChunkCount {
@@ -957,70 +879,19 @@ impl LayoutStateChunk {
         if meta.records() != 1 {
             return Err(LayoutChunkError::BadGeometry);
         }
-        let mut pos_attr = Vec::with_capacity(self.chunks[1].records() as usize);
-        for row in 0..self.chunks[1].records() {
-            if self.chunks[1].bool_at("has", row)? {
-                pos_attr.push(Some([
-                    self.chunks[1].f64_at("x", row)?,
-                    self.chunks[1].f64_at("y", row)?,
-                ]));
-            } else {
-                pos_attr.push(None);
-            }
-        }
+        let pos_attr = (0..self.chunks[1].records())
+            .map(|row| row_pos_attr(&self.chunks[1], row))
+            .collect::<Result<Vec<_>, _>>()?;
         let splines = decode_splines(&self.chunks[3], &self.chunks[4], &self.chunks[5])?;
         let user_splines = decode_splines(&self.chunks[6], &self.chunks[7], &self.chunks[8])?;
 
-        let mut clusters = Vec::with_capacity(self.chunks[17].records() as usize);
-        for row in 0..self.chunks[17].records() {
-            let c = &self.chunks[17];
-            let label_pos = if c.bool_at("has_label_pos", row)? {
-                Some(StatePoint::new(
-                    c.f64_at("label_x", row)?,
-                    c.f64_at("label_y", row)?,
-                ))
-            } else {
-                None
-            };
-            let label_dimen = if c.bool_at("has_label_dimen", row)? {
-                Some(StatePoint::new(
-                    c.f64_at("label_w", row)?,
-                    c.f64_at("label_h", row)?,
-                ))
-            } else {
-                None
-            };
-            clusters.push(StateCluster {
-                bb: StateBox::new(
-                    c.f64_at("x0", row)?,
-                    c.f64_at("y0", row)?,
-                    c.f64_at("x1", row)?,
-                    c.f64_at("y1", row)?,
-                ),
-                label_pos,
-                label_dimen,
-            });
-        }
+        let clusters = (0..self.chunks[17].records())
+            .map(|row| row_cluster(&self.chunks[17], row))
+            .collect::<Result<Vec<_>, _>>()?;
 
-        let mut node_geom = Vec::with_capacity(self.chunks[18].records() as usize);
-        for row in 0..self.chunks[18].records() {
-            let c = &self.chunks[18];
-            node_geom.push(if c.bool_at("has", row)? {
-                Some(StateNodeGeom {
-                    bb: StateBox::new(
-                        c.f64_at("x0", row)?,
-                        c.f64_at("y0", row)?,
-                        c.f64_at("x1", row)?,
-                        c.f64_at("y1", row)?,
-                    ),
-                    ht: c.f64_at("ht", row)?,
-                    lw: c.f64_at("lw", row)?,
-                    rw: c.f64_at("rw", row)?,
-                })
-            } else {
-                None
-            });
-        }
+        let node_geom = (0..self.chunks[18].records())
+            .map(|row| row_node_geom(&self.chunks[18], row))
+            .collect::<Result<Vec<_>, _>>()?;
 
         let rect_meta = &self.chunks[19];
         let rect_boxes = &self.chunks[20];
@@ -1077,19 +948,9 @@ impl LayoutStateChunk {
 
         let path_meta = &self.chunks[23];
         let path_indices = &self.chunks[24];
-        let mut cluster_paths = Vec::with_capacity(path_meta.records() as usize);
-        for row in 0..path_meta.records() {
-            let start = path_meta.u32_at("start", row)?;
-            let count = path_meta.u32_at("count", row)?;
-            if start as usize + count as usize > path_indices.records() as usize {
-                return Err(LayoutChunkError::BadGeometry);
-            }
-            let mut path = Vec::with_capacity(count as usize);
-            for irow in start..start + count {
-                path.push(path_indices.u32_at("value", irow)? as usize);
-            }
-            cluster_paths.push(path);
-        }
+        let cluster_paths = (0..path_meta.records())
+            .map(|row| row_cluster_path(path_meta, path_indices, row))
+            .collect::<Result<Vec<_>, _>>()?;
 
         Ok(LayoutStateData {
             pos_attr,
@@ -1169,6 +1030,295 @@ impl LayoutStateChunk {
             ),
             cluster_label_anchors: decode_anchors(&self.chunks[38])?,
         })
+    }
+}
+
+/// Row-at-a-time borrowed view over a validated [`LayoutStateChunk`].
+#[derive(Clone, Copy)]
+pub struct LayoutStateView<'a> {
+    chunks: &'a [Chunk],
+}
+
+fn row_pos_attr(chunk: &Chunk, row: u32) -> Result<Option<[f64; 2]>, LayoutChunkError> {
+    if row >= chunk.records() {
+        return Err(LayoutChunkError::BadGeometry);
+    }
+    if !chunk.bool_at("has", row)? {
+        return Ok(None);
+    }
+    Ok(Some([chunk.f64_at("x", row)?, chunk.f64_at("y", row)?]))
+}
+
+fn row_cluster(chunk: &Chunk, row: u32) -> Result<StateCluster, LayoutChunkError> {
+    if row >= chunk.records() {
+        return Err(LayoutChunkError::BadGeometry);
+    }
+    let label_pos = if chunk.bool_at("has_label_pos", row)? {
+        Some(StatePoint::new(
+            chunk.f64_at("label_x", row)?,
+            chunk.f64_at("label_y", row)?,
+        ))
+    } else {
+        None
+    };
+    let label_dimen = if chunk.bool_at("has_label_dimen", row)? {
+        Some(StatePoint::new(
+            chunk.f64_at("label_w", row)?,
+            chunk.f64_at("label_h", row)?,
+        ))
+    } else {
+        None
+    };
+    Ok(StateCluster {
+        bb: StateBox::new(
+            chunk.f64_at("x0", row)?,
+            chunk.f64_at("y0", row)?,
+            chunk.f64_at("x1", row)?,
+            chunk.f64_at("y1", row)?,
+        ),
+        label_pos,
+        label_dimen,
+    })
+}
+
+fn row_node_geom(chunk: &Chunk, row: u32) -> Result<Option<StateNodeGeom>, LayoutChunkError> {
+    if row >= chunk.records() {
+        return Err(LayoutChunkError::BadGeometry);
+    }
+    if !chunk.bool_at("has", row)? {
+        return Ok(None);
+    }
+    Ok(Some(StateNodeGeom {
+        bb: StateBox::new(
+            chunk.f64_at("x0", row)?,
+            chunk.f64_at("y0", row)?,
+            chunk.f64_at("x1", row)?,
+            chunk.f64_at("y1", row)?,
+        ),
+        ht: chunk.f64_at("ht", row)?,
+        lw: chunk.f64_at("lw", row)?,
+        rw: chunk.f64_at("rw", row)?,
+    }))
+}
+
+fn row_cluster_path(
+    meta: &Chunk,
+    indices: &Chunk,
+    row: u32,
+) -> Result<Vec<usize>, LayoutChunkError> {
+    if row >= meta.records() {
+        return Err(LayoutChunkError::BadGeometry);
+    }
+    let start = meta.u32_at("start", row)?;
+    let count = meta.u32_at("count", row)?;
+    if start as usize + count as usize > indices.records() as usize {
+        return Err(LayoutChunkError::BadGeometry);
+    }
+    let mut path = Vec::with_capacity(count as usize);
+    for irow in start..start + count {
+        path.push(indices.u32_at("value", irow)? as usize);
+    }
+    Ok(path)
+}
+
+#[inline(never)]
+fn view_point(chunk: &Chunk, row: u32) -> Option<StatePoint> {
+    row_point(chunk, row).ok().flatten()
+}
+
+#[inline(never)]
+fn view_bool(chunk: &Chunk, row: u32) -> bool {
+    row_bool(chunk, row).unwrap_or(false)
+}
+
+#[inline(never)]
+fn view_channel(chunk: &Chunk, row: u32) -> Option<StateChannel> {
+    row_channel(chunk, row).ok().flatten()
+}
+
+#[inline(never)]
+fn view_anchor(chunk: &Chunk, row: u32) -> Option<StateAnchor> {
+    row_anchor(chunk, row).ok().flatten()
+}
+
+#[inline(never)]
+fn view_spline(meta: &Chunk, beziers: &Chunk, points: &Chunk, row: u32) -> Option<StateSpline> {
+    row_spline(meta, beziers, points, row).ok().flatten()
+}
+
+impl<'a> LayoutStateView<'a> {
+    #[inline(never)]
+    fn chunk(&self, index: usize) -> &'a Chunk {
+        &self.chunks[index]
+    }
+    #[inline(never)]
+    fn meta(&self) -> &'a Chunk {
+        self.chunk(0)
+    }
+    pub fn nop_level(&self) -> u8 {
+        self.meta().u8_at("nop_level", 0).unwrap_or(0)
+    }
+    pub fn geometry_published(&self) -> bool {
+        self.meta()
+            .bool_at("geometry_published", 0)
+            .unwrap_or(false)
+    }
+    pub fn bb(&self) -> StateBox {
+        StateBox::new(
+            self.meta().f64_at("bb_x0", 0).unwrap_or(0.0),
+            self.meta().f64_at("bb_y0", 0).unwrap_or(0.0),
+            self.meta().f64_at("bb_x1", 0).unwrap_or(0.0),
+            self.meta().f64_at("bb_y1", 0).unwrap_or(0.0),
+        )
+    }
+    pub fn root_label_pos(&self) -> Option<StatePoint> {
+        if !self.meta().bool_at("has_root_label_pos", 0).ok()? {
+            return None;
+        }
+        Some(StatePoint::new(
+            self.meta().f64_at("root_label_x", 0).ok()?,
+            self.meta().f64_at("root_label_y", 0).ok()?,
+        ))
+    }
+    pub fn root_label_dimen(&self) -> Option<StatePoint> {
+        if !self.meta().bool_at("has_root_label_dimen", 0).ok()? {
+            return None;
+        }
+        Some(StatePoint::new(
+            self.meta().f64_at("root_dimen_w", 0).ok()?,
+            self.meta().f64_at("root_dimen_h", 0).ok()?,
+        ))
+    }
+    pub fn root_label_channel(&self) -> Option<StateChannel> {
+        let m = self.meta();
+        if !m.bool_at("has_root_channel", 0).ok()? {
+            return None;
+        }
+        let opacity = if m.bool_at("root_channel_has_opacity", 0).ok()? {
+            Some(m.f64_at("root_channel_opacity", 0).ok()?)
+        } else {
+            None
+        };
+        let visible = if m.bool_at("root_channel_has_visible", 0).ok()? {
+            Some(m.bool_at("root_channel_visible", 0).ok()?)
+        } else {
+            None
+        };
+        Some(StateChannel { opacity, visible })
+    }
+    pub fn root_label_anchor(&self) -> Option<StateAnchor> {
+        let m = self.meta();
+        if !m.bool_at("has_root_anchor", 0).ok()? {
+            return None;
+        }
+        let percent = if m.bool_at("root_anchor_has_percent", 0).ok()? {
+            Some(m.f64_at("root_anchor_percent", 0).ok()?)
+        } else {
+            None
+        };
+        let fixed = if m.bool_at("root_anchor_has_fixed", 0).ok()? {
+            Some(StatePoint::new(
+                m.f64_at("root_anchor_x", 0).ok()?,
+                m.f64_at("root_anchor_y", 0).ok()?,
+            ))
+        } else {
+            None
+        };
+        Some(StateAnchor { percent, fixed })
+    }
+    pub fn pos_attr(&self, row: u32) -> Option<[f64; 2]> {
+        row_pos_attr(self.chunk(1), row).ok().flatten()
+    }
+    pub fn pos(&self, row: u32) -> Option<StatePoint> {
+        view_point(self.chunk(2), row)
+    }
+    pub fn spline_has(&self, row: u32) -> bool {
+        let c = self.chunk(3);
+        row < c.records() && c.bool_at("has", row).unwrap_or(false)
+    }
+    pub fn spline(&self, row: u32) -> Option<StateSpline> {
+        view_spline(self.chunk(3), self.chunk(4), self.chunk(5), row)
+    }
+    pub fn user_splines_len(&self) -> usize {
+        self.chunk(6).records() as usize
+    }
+    pub fn user_spline(&self, row: u32) -> Option<StateSpline> {
+        view_spline(self.chunk(6), self.chunk(7), self.chunk(8), row)
+    }
+    pub fn edge_label_pos(&self, row: u32) -> Option<StatePoint> {
+        view_point(self.chunk(9), row)
+    }
+    pub fn edge_label_set(&self, row: u32) -> bool {
+        view_bool(self.chunk(10), row)
+    }
+    pub fn head_label_set(&self, row: u32) -> bool {
+        view_bool(self.chunk(11), row)
+    }
+    pub fn tail_label_set(&self, row: u32) -> bool {
+        view_bool(self.chunk(12), row)
+    }
+    pub fn head_label_pos(&self, row: u32) -> Option<StatePoint> {
+        view_point(self.chunk(13), row)
+    }
+    pub fn tail_label_pos(&self, row: u32) -> Option<StatePoint> {
+        view_point(self.chunk(14), row)
+    }
+    pub fn node_xlabel_pos(&self, row: u32) -> Option<StatePoint> {
+        view_point(self.chunk(15), row)
+    }
+    pub fn edge_xlabel_pos(&self, row: u32) -> Option<StatePoint> {
+        view_point(self.chunk(16), row)
+    }
+    pub fn clusters_len(&self) -> usize {
+        self.chunk(17).records() as usize
+    }
+    pub fn cluster(&self, row: u32) -> Option<StateCluster> {
+        row_cluster(self.chunk(17), row).ok()
+    }
+    pub fn node_geom(&self, row: u32) -> Option<StateNodeGeom> {
+        row_node_geom(self.chunk(18), row).ok().flatten()
+    }
+    pub fn cluster_paths_len(&self) -> usize {
+        self.chunk(23).records() as usize
+    }
+    pub fn cluster_path(&self, row: u32) -> Vec<usize> {
+        row_cluster_path(self.chunk(23), self.chunk(24), row).unwrap_or_default()
+    }
+    pub fn node_channel(&self, row: u32) -> Option<StateChannel> {
+        view_channel(self.chunk(27), row)
+    }
+    pub fn edge_channel(&self, row: u32) -> Option<StateChannel> {
+        view_channel(self.chunk(28), row)
+    }
+    pub fn node_label_channel(&self, row: u32) -> Option<StateChannel> {
+        view_channel(self.chunk(29), row)
+    }
+    pub fn edge_label_channel(&self, row: u32) -> Option<StateChannel> {
+        view_channel(self.chunk(30), row)
+    }
+    pub fn cluster_label_channels(&self, row: u32) -> Option<StateChannel> {
+        view_channel(self.chunk(31), row)
+    }
+    pub fn node_label_anchor(&self, row: u32) -> Option<StateAnchor> {
+        view_anchor(self.chunk(32), row)
+    }
+    pub fn node_xlabel_anchor(&self, row: u32) -> Option<StateAnchor> {
+        view_anchor(self.chunk(33), row)
+    }
+    pub fn edge_label_anchor(&self, row: u32) -> Option<StateAnchor> {
+        view_anchor(self.chunk(34), row)
+    }
+    pub fn edge_xlabel_anchor(&self, row: u32) -> Option<StateAnchor> {
+        view_anchor(self.chunk(35), row)
+    }
+    pub fn head_label_anchor(&self, row: u32) -> Option<StateAnchor> {
+        view_anchor(self.chunk(36), row)
+    }
+    pub fn tail_label_anchor(&self, row: u32) -> Option<StateAnchor> {
+        view_anchor(self.chunk(37), row)
+    }
+    pub fn cluster_label_anchors(&self, row: u32) -> Option<StateAnchor> {
+        view_anchor(self.chunk(38), row)
     }
 }
 

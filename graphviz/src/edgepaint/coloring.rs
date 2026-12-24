@@ -460,7 +460,7 @@ fn edge_attr<'a>(g: &'a Graph, ei: usize, name: &'a str) -> Option<&'a str> {
     let e = &g.edges[ei];
     e.attrs
         .get(name)
-        .or_else(|| g.attrs.edge.def(name).map(|d| d.defval.as_str()))
+        .or_else(|| g.attrs.edge.def(name).map(|d| d.defval))
 }
 fn color_string(dim: usize, color: &[f64]) -> String {
     let clamp = |v: f64| -> u32 {

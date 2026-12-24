@@ -51,8 +51,8 @@ fn snapshot(attrs: &AttrList) -> Vec<AttrSnapshot> {
     let mut out: Vec<AttrSnapshot> = attrs
         .iter()
         .map(|d| AttrSnapshot {
-            name: d.name.clone(),
-            value: d.defval.clone(),
+            name: d.name.to_string(),
+            value: d.defval.to_string(),
             html: d.html,
         })
         .collect();

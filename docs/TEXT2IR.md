@@ -135,7 +135,7 @@ text 前端（TextFrontend）──► Module（Drawing IR：diagram.* / penrose
 - 统一 facade/fence/wasm：`graphviz/src/text2ir.rs`、`web/src/lib.rs`（80e0480）；wasm 与 native 共用完整 IR pipeline；预算已放宽到 3.5MB，web 转发 6 个 opt-in text feature。
 - opt-in 外部前端（feature 默认关、不在 full）：`text-plantuml` 089ed9e、`text-mermaid` 5141f08、`text-d2` 8eac1d5、`text-paperdraw` 8e60cfd、`text-penrose` d780924、`text-textusm` 6344ef0；统一共享 `drawing_ir::render_svg` 做 SVG smoke，完整布局引擎接入按各模块限制记录。
 - 自动解析器生成：`docs/PARSER-GENERATION.md`、`tools/parser-gen`（vendored dendro-peg-grammar）、`graphviz/src/dot_syntax.rs`（d2c960b）。
-- 默认 DOT 主路径：`render_svg_with_engine`→`render_svg_through_ir`（e9fd6e8；native+wasm CLI/Job/library SVG 均经 verified IR projection/reconstruct，预算放宽 3.5MB）。
+- 默认 DOT 主路径：`render_svg_with_engine` 发布并消费 fixed-column `LayoutStateChunk`（`LayoutView` 行视图），不再经 `render_svg_through_ir` 重建/验证 text/layout module；`AttrList` 经 diagram chunk 借用行读取，native+wasm CLI/Job/library SVG 均保持字节 parity（预算放宽 3.5MB）。
 - 统一 facade 接入：`frontends::render_module_svg`/`text2ir` 按 cfg 注册并路由全部 6 个编译入前端（21fd988、b0414de）；Mermaid header 由 `tools/parser-gen` 生成 parser 驱动（3fe9a03），机会矩阵与 DOT/Mermaid 试点见 `docs/PARSER-GENERATION.md`。
 - 门禁：默认 90 suites/604 passed/0 failed、all-feature 测试、clippy/fmt、ir-schema/feature-matrix/parser-generation/layout-oracle/perf-baseline 全绿；CI 修复见 PLAN G-T2I-11。
 - 方言语义对齐：`docs/DIALECT-IR-ALIGNMENT.md` 汇总 PlantUML/Mermaid/D2/TextUSM/DOT/Penrose/PaperDraw 的具体特性共享矩阵；`crates/drawing-ir/src/semantics.rs` 提供 `class_members`/`entity_fields`/`sequence_model`/`relation_info`/`chart_info`/`table_info`/`label_format` 只读共享语义视图，7 个 drawing-ir 测试 + 6 个真实前端跨方言集成测试。

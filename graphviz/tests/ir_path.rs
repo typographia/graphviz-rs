@@ -2,8 +2,9 @@
 //! single graph store, and that the default path does not build a second graph
 //! copy for rendering.  Parsed graphs carry chunk-backed attribute tables, so
 //! every format and tool observes the diagram chunk façade; the plain renderer
-//! still materializes per-element working rows, and its zero-copy assertion
-//! stays explicitly ignored until those rows become borrowed views.
+//! still materializes per-element geometry working rows (documented blocker in
+//! docs/ARCHITECTURE-IR.md), and its zero-copy assertion stays explicitly
+//! ignored rather than being weakened.
 
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::gvc::{self, Engine, Format, Job};
@@ -71,6 +72,10 @@ fn every_format_observes_a_graph_store_read() {
             snap.format_reads.get(name).copied().unwrap_or(0),
             1,
             "{name}: render entry point did not read the graph store: {snap:?}"
+        );
+        assert!(
+            graph.is_chunk_backed(),
+            "{name}: rendering replaced the chunk-backed graph store"
         );
     }
 }
@@ -149,6 +154,10 @@ fn non_svg_formats_read_ir_storage() {
             1,
             "T-003 blocker: {name} still renders the working Graph directly: {snap:?}"
         );
+        assert!(
+            graph.is_chunk_backed(),
+            "{name}: rendering replaced the chunk-backed graph store"
+        );
     }
 }
 
@@ -195,9 +204,12 @@ fn plain_output_byte_snapshot_is_unchanged() {
 }
 
 #[test]
-#[ignore = "T-110/T-113: the plain renderer still materializes owned NodeGeom \
-            (480 B) / EdgeGeom (544 B) working rows per element; borrowing them \
-            from the graph/chunk columns remains open"]
+#[ignore = "T-110/T-113: the plain renderer still materializes NodeGeom (480 B) /
+            EdgeGeom (544 B) geometry working rows per element (labels, ports,
+            resolved shapes, clipped splines); turning those mutable working
+            rows into borrowed graph/chunk views requires rewriting the plain
+            adjust/port/spline pipeline and is documented as a structural
+            blocker in docs/ARCHITECTURE-IR.md"]
 fn plain_render_does_not_copy_elements() {
     let graph = laid_out();
     ir_path::reset();

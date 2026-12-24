@@ -772,7 +772,6 @@ pub struct ChunkBuilder {
     kind: ChunkKind,
     spec: Vec<ColumnSpec>,
     offsets: Vec<usize>,
-    lookup: HashMap<&'static str, usize>,
     pool: Pool,
     row_start: Option<usize>,
     rows: u32,
@@ -785,18 +784,15 @@ impl ChunkBuilder {
 
     pub fn with_pool(kind: ChunkKind, spec: &[ColumnSpec], pool: Pool) -> ChunkBuilder {
         let mut offsets = Vec::with_capacity(spec.len());
-        let mut lookup = HashMap::with_capacity(spec.len());
         let mut offset = 0usize;
-        for (index, column) in spec.iter().enumerate() {
+        for column in spec {
             offsets.push(offset);
-            lookup.insert(column.name, index);
             offset += column.ty.width();
         }
         ChunkBuilder {
             kind,
             spec: spec.to_vec(),
             offsets,
-            lookup,
             pool,
             row_start: None,
             rows: 0,
@@ -813,9 +809,10 @@ impl ChunkBuilder {
     }
 
     fn write(&mut self, column: &str, cell: Cell) -> Result<(), ChunkError> {
-        let &index = self
-            .lookup
-            .get(column)
+        let index = self
+            .spec
+            .iter()
+            .position(|spec| spec.name == column)
             .ok_or_else(|| ChunkError::ColumnUnknown(column.to_string()))?;
         if !cell.matches(self.spec[index].ty) {
             return Err(ChunkError::ColumnTypeMismatch {
@@ -920,6 +917,36 @@ impl ChunkBuilder {
         for &value in values {
             self.pool.write(&value.to_le_bytes());
         }
+        Ok(())
+    }
+
+    pub fn push_row(&mut self, cells: &[Cell]) -> Result<(), ChunkError> {
+        if self.row_start.is_some() {
+            return Err(ChunkError::BadColumnBlock);
+        }
+        if cells.len() != self.spec.len() {
+            return Err(ChunkError::ColumnCount);
+        }
+        for (cell, column) in cells.iter().zip(&self.spec) {
+            if !cell.matches(column.ty) {
+                return Err(ChunkError::ColumnTypeMismatch {
+                    column: column.name.to_string(),
+                    expected: column.ty,
+                });
+            }
+        }
+        let start = self.pool.write_zeroes(row_len(&self.spec)).start;
+        for ((cell, column), &offset) in cells.iter().zip(&self.spec).zip(&self.offsets) {
+            let width = column.ty.width();
+            let mut bytes = [0u8; 8];
+            cell.write_into(&mut bytes[..width]);
+            self.pool
+                .set(start + offset..start + offset + width, &bytes[..width]);
+        }
+        self.rows = self.rows.checked_add(1).ok_or(ChunkError::LengthMismatch {
+            expected: u32::MAX as usize,
+            actual: self.rows as usize + 1,
+        })?;
         Ok(())
     }
 

@@ -76,24 +76,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-/// Time one IR-only phase when the `ir-stats` feature is enabled; expand to
-/// the expression unchanged otherwise (zero default-path overhead).
-#[cfg(feature = "ir-stats")]
-macro_rules! timed_phase {
-    ($phase:expr, $expr:expr) => {{
-        let __start = std::time::Instant::now();
-        let __value = $expr;
-        crate::ir_stats::add($phase, __start.elapsed().as_nanos() as u64);
-        __value
-    }};
-}
-#[cfg(not(feature = "ir-stats"))]
-macro_rules! timed_phase {
-    ($phase:expr, $expr:expr) => {
-        $expr
-    };
-}
-
 /// Frontend id used by the DOT pipeline driver.
 pub const DOT_FRONTEND: &str = "dot";
 
@@ -575,6 +557,10 @@ pub fn default_svg_ir_projection_count() -> u64 {
     DEFAULT_SVG_IR_PROJECTIONS.with(|count| count.get())
 }
 
+pub(crate) fn note_default_svg_projection() {
+    DEFAULT_SVG_IR_PROJECTIONS.with(|count| count.set(count.get() + 1));
+}
+
 /// Project an already parsed (and optionally laid out) cgraph Graph through
 /// verified Drawing IR -> LayoutIR -> DrawIR/SceneIR artifacts.
 ///
@@ -627,33 +613,6 @@ pub fn project_layered_graph_through_ir(
         diagram_chunk,
         layout_state,
     })
-}
-
-/// Render a laid-out Graph to SVG through verified Drawing IR -> LayoutIR ->
-/// DrawIR artifacts and the byte-compatible rich SVG backend (default DOT SVG
-/// path).  Records a projection in [`default_svg_ir_projection_count`].
-pub fn render_svg_through_ir(
-    graph: &Graph,
-    w: &mut dyn std::io::Write,
-    inline_svg: bool,
-    _engine: &str,
-) -> Result<bool, IrPipelineError> {
-    // The rich backend consumes the laid-out source graph directly until the
-    // T-014 chunk façade becomes authoritative.  Building and verifying a
-    // whole-graph text projection only to discard it was pure overhead
-    // (T-003): publish the completed geometry as a layout chunk (T-013) and
-    // render the source graph without a second graph copy (SC-A11).
-    let _layout_chunk = timed_phase!(
-        crate::ir_stats::Phase::BuildLayout,
-        graph.layout.publish_layout_chunk(graph).map_err(|err| {
-            IrPipelineError::Render {
-                message: format!("layout chunk publish failed: {err}"),
-            }
-        })
-    )?;
-
-    DEFAULT_SVG_IR_PROJECTIONS.with(|count| count.set(count.get() + 1));
-    render_svg_raw(graph, w, inline_svg).map_err(IrPipelineError::from)
 }
 
 /// Reconstruct the cgraph Graph from the chunk-backed diagram and layout

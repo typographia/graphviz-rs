@@ -72,13 +72,13 @@
 
 - [~] **A-00** 所有路径继续经 IR；建立 CPU 时间门禁，并在 IR 内核落地前先去掉无谓的重复工作 — 规模 S
   - 问题：P1；回归对所有现有门禁不可见。D-01 已决策为 A，所以修法是把 IR 做快，不是绕开。
-  - 验收：新增门禁在人为注入 50% 劣化时失败；默认 SVG 路径每个不可变 module 每次渲染只 verify 一次，不构建不被消费的产物；以 T-001 基准度量端到端下降：T-001/T-002/T-122 已交付，cpu-perf 15433.789 → 10251.102 ms（-33.6%）；T-003（zero-conversion 切片）待做，届时 A-00 收口。
+  - 验收：新增门禁在人为注入 50% 劣化时失败；默认 SVG 路径每个不可变 module 每次渲染只 verify 一次，不构建不被消费的产物；以 T-001 基准度量端到端下降：T-001/T-002/T-122 已交付，cpu-perf 15433.789 → 10251.102 ms（-33.6%）；T-003 已交付默认 SVG 经 layout chunk 消费与 `AttrList` 借用读取，`ir-overhead --rounds 2` TOTAL IR 2.5%（≤5%）、分配 1.042x（≤1.1x）、字节 parity 全绿；仅解析器逐项直写 chunk 的结构性项待 T-014 后续。
 
 ## A-01 arena 原生的 IR 存储
 
 - [~] **A-01** IR 本身就是 chunk：IR 由不可变 chunk 组成，每个 chunk 是按线格式存放的同类记录，内存来自 pool/arena；读取零拷贝、纯安全（借用字节、按元素解码，不用 `unsafe`、不涉及所有权）；op 种类、属性键、字符串值驻留为整数 id；引擎在 typed 工作列上计算，阶段边界从 chunk 读入、向 chunk 写出；`Graph`/`Layout` 退化为 chunk 的读取 façade（运行期写入走覆盖层） — 规模 XL
   - 问题：P3、P1、P15、P16。
-  - 验收：进程内不存在 Graph↔IR 的整图转换，也不存在阶段间的逐元素重建——整表数据通过只剩三次：解析写入 chunk、chunk 读入工作列、工作列写出 chunk；默认 `dot -Tsvg` 的 IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；二进制写出 = chunk 直出（wideflat-m 三个 module ≤ 20 ms），解码 = 包装 + 建索引（≤ 10 ms），corpus 全量可往返，体积 ≤ 现有 bitcode 的 1/3；`drawing_ir` 读取路径 `#![forbid(unsafe_code)]`；进展：T-010 chunk 内核、T-011 StorageModule 适配器、T-012 结构哈希、T-016 容器/零拷贝视图（符号表借用 + 紧凑属性记录 + dense 数值数组）、T-017 只追加修订（per-element `ElementPatch` + `Index::latest`）与 T-090 编辑器追加集成已交付并有测试；T-013/T-014 facade 迁移、T-003 收口、T-015 拷贝审计仍待做。
+  - 验收：进程内不存在 Graph↔IR 的整图转换，也不存在阶段间的逐元素重建——整表数据通过只剩三次：解析写入 chunk、chunk 读入工作列、工作列写出 chunk；默认 `dot -Tsvg` 的 IR 相关时间 ≤ 5%、分配 ≤ 现状直连 rich 的 1.1x；二进制写出 = chunk 直出（wideflat-m 三个 module ≤ 20 ms），解码 = 包装 + 建索引（≤ 10 ms），corpus 全量可往返，体积 ≤ 现有 bitcode 的 1/3；`drawing_ir` 读取路径 `#![forbid(unsafe_code)]`；进展：T-010 chunk 内核、T-011 StorageModule 适配器、T-012 结构哈希、T-016 容器/零拷贝视图、T-017 只追加修订与 T-090 编辑器追加集成已交付；T-013/T-014 façade 已完成 chunk-backed `AttrList` 借用行视图/overlay、layout state chunk 行视图与默认 SVG 消费（`render_svg_through_ir` 退役），T-015 已消除整表属性物化并记录结构性剩余，`ir-overhead` 实测 IR 2.5%、分配 1.042x；解析器逐项直写 chunk（需可变 chunk builder）与 bitcode 1/3 体积目标仍待后续。
   - 依赖：A-00。
 
 ## A-02 ODS 代码生成
@@ -152,7 +152,7 @@
 
 - [~] **A-11** 所有渲染后端与 CLI 工具经 IR storage（随 A-01 的 façade 迁移自然成立）；rich 清理重复解析；DrawIR 渲染器与 rich 共用发射层，parity profile 下两后端字节一致 — 规模 L
   - 问题：P7（`rich::NodeRt/EdgeRt` 是第五套表示）、P16、P1。
-  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 加断言并 pin plain 480/544 B；T-110 已缩小 NodeRt/EdgeRt 并去掉重复解析（完整借用仍被 T-003/T-014 façade 阻塞，4 项 ignore 断言）；T-111 共享发射原语与 T-112 直接写缓冲已落地（字节基线不变）。
+  - 验收：每个输出格式与 CLI 工具都有"经 IR storage"的断言测试；Graphviz 各格式字节基线不变；plain 渲染器的逐元素结构不再整表重建；进展：T-113 已为全部格式/CLI 启用断言（非 SVG 另验渲染后 `is_chunk_backed`，SVG 验 projection 且不重建第二份 Graph），plain 仍保留唯一 1 项显式 ignore（`NodeGeom/EdgeGeom` 可变几何工作行，结构性阻塞已文档化）；T-110 已缩小 NodeRt/EdgeRt 并去掉重复解析（完整借用待稳定借用视图）；T-111 共享发射原语与 T-112 直接写缓冲已落地（字节基线不变）。
   - 依赖：A-03。
 
 ## A-12 门禁与预算
