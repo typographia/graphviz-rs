@@ -4,7 +4,7 @@ use super::init::{NodeRow, ShapeKind, Tables};
 use crate::cgraph::model::{AttrCat, Bezier, Graph, GraphKind, Spline};
 use crate::common::selfarc::{SelfArcParams, make_self_edge};
 use crate::common::shape::{self, PolyInfo, text};
-use crate::common::spline::{EndShape, clip_and_install};
+use crate::common::spline::EndShape;
 use crate::layout::neato::adjust::Expand;
 use crate::layout::neato::splines::{RouteEdge, RouterState, make_straight_edges};
 use crate::layout::neato::state::{
@@ -12,8 +12,8 @@ use crate::layout::neato::state::{
 };
 use crate::layout::support::pathplan::{self, PPoly, RouteScratch};
 use crate::layout::support::router::{
-    ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouterDriver, RouterMode, chain_of,
-    edge_arrow_flags, edge_key, make_obstacle as shared_obstacle, route_edge_chain,
+    ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode, chain_of,
+    clip_install_routed, edge_key, make_obstacle as shared_obstacle, route_edge_chain,
 };
 use crate::layout::{DiagLevel, LayoutFailure};
 type Pt = (f64, f64);
@@ -372,17 +372,14 @@ fn spline_edges_(
                 if let Some(ps) = poly {
                     let ei = routes.edge_of[rte];
                     let e = &g.edges[ei];
-                    let (sflag, eflag) =
-                        edge_arrow_flags(g, ei, matches!(g.kind, GraphKind::Digraph));
+                    let style = route_style(g, ei);
                     let tail_data = end_shape_data(g, e.tail, rows);
                     let head_data = end_shape_data(g, e.head, rows);
                     let tail_shape = end_shape(g, e.tail, &tail_data);
                     let head_shape = end_shape(g, e.head, &head_data);
                     let tail_port = rows.edges[ei].tail_port.clone();
                     let head_port = rows.edges[ei].head_port.clone();
-                    let penwidth = edge_penwidth(g, ei);
-                    let arrowsize = edge_arrowsize(g, ei);
-                    let b = clip_and_install(
+                    let b = clip_install_routed(
                         ps,
                         &tail_shape,
                         &head_shape,
@@ -390,12 +387,7 @@ fn spline_edges_(
                         rows.nodes[e.head].coord,
                         &tail_port,
                         &head_port,
-                        sflag,
-                        eflag,
-                        penwidth,
-                        penwidth,
-                        arrowsize,
-                        arrowsize,
+                        style,
                         bb,
                         true,
                     );
@@ -482,15 +474,12 @@ fn draw_pass(
                             pts_v.reverse();
                         }
                         let ei = &g.edges[member];
-                        let (sflag, eflag) =
-                            edge_arrow_flags(g, member, matches!(g.kind, GraphKind::Digraph));
+                        let style = route_style(g, member);
                         let tail_data = end_shape_data(g, ei.tail, rows);
                         let head_data = end_shape_data(g, ei.head, rows);
                         let tail_shape = end_shape(g, ei.tail, &tail_data);
                         let head_shape = end_shape(g, ei.head, &head_data);
-                        let penwidth = edge_penwidth(g, member);
-                        let arrowsize = edge_arrowsize(g, member);
-                        let b = clip_and_install(
+                        let b = clip_install_routed(
                             &pts_v,
                             &tail_shape,
                             &head_shape,
@@ -498,12 +487,7 @@ fn draw_pass(
                             rows.nodes[ei.head].coord,
                             &ports[member].0,
                             &ports[member].1,
-                            sflag,
-                            eflag,
-                            penwidth,
-                            penwidth,
-                            arrowsize,
-                            arrowsize,
+                            style,
                             bb,
                             false,
                         );
@@ -657,9 +641,10 @@ fn self_edge_dispatch(
     let row = &rows.nodes[e.tail];
     let tail_port = rows.edges[leader].tail_port.clone();
     let head_port = rows.edges[leader].head_port.clone();
-    let member_flags: Vec<(u32, u32)> = chain
-        .iter()
-        .map_collect(|&i| edge_arrow_flags(g, i, matches!(g.kind, GraphKind::Digraph)));
+    let member_flags: Vec<(u32, u32)> = chain.iter().map_collect(|&i| {
+        let style = route_style(g, i);
+        (style.sflag, style.eflag)
+    });
     let penwidth = edge_penwidth(g, leader);
     let arrowsize = edge_arrowsize(g, leader);
     let shape_data = end_shape_data(g, e.tail, rows);
@@ -739,6 +724,19 @@ fn edge_penwidth(g: &Graph, i: usize) -> f64 {
             .map(|(x, _)| x)
             .unwrap_or(shape::DEFAULT_NODE_PENWIDTH),
         _ => shape::DEFAULT_NODE_PENWIDTH,
+    }
+}
+fn route_style(g: &Graph, e: usize) -> RouteStyle {
+    let (sflag, eflag) = crate::layout::support::router::edge_arrow_flags(
+        g,
+        e,
+        matches!(g.kind, GraphKind::Digraph),
+    );
+    RouteStyle {
+        sflag,
+        eflag,
+        penwidth: edge_penwidth(g, e),
+        arrowsize: edge_arrowsize(g, e),
     }
 }
 fn edge_arrowsize(g: &Graph, i: usize) -> f64 {
@@ -851,16 +849,14 @@ fn make_straight_edge(
     let mut clip = |slot: usize, seg: &[Pt]| {
         let i = router.edges[slot].idx;
         let ei = &g.edges[i];
-        let (sflag, eflag) = edge_arrow_flags(g, i, matches!(g.kind, GraphKind::Digraph));
+        let style = route_style(g, i);
         let tail_data = end_shape_data(g, ei.tail, rows);
         let head_data = end_shape_data(g, ei.head, rows);
         let tail_shape = end_shape(g, ei.tail, &tail_data);
         let head_shape = end_shape(g, ei.head, &head_data);
         let tail_port = rows.edges[i].tail_port.clone();
         let head_port = rows.edges[i].head_port.clone();
-        let penwidth = edge_penwidth(g, i);
-        let arrowsize = edge_arrowsize(g, i);
-        let b = clip_and_install(
+        let b = clip_install_routed(
             seg,
             &tail_shape,
             &head_shape,
@@ -868,12 +864,7 @@ fn make_straight_edge(
             rows.nodes[ei.head].coord,
             &tail_port,
             &head_port,
-            sflag,
-            eflag,
-            penwidth,
-            penwidth,
-            arrowsize,
-            arrowsize,
+            style,
             bb,
             false,
         );
@@ -912,16 +903,14 @@ fn make_spline(
         return Ok(());
     };
     let ei = &g.edges[e];
-    let (sflag, eflag) = edge_arrow_flags(g, e, matches!(g.kind, GraphKind::Digraph));
+    let style = route_style(g, e);
     let tail_data = end_shape_data(g, ei.tail, rows);
     let head_data = end_shape_data(g, ei.head, rows);
     let tail_shape = end_shape(g, ei.tail, &tail_data);
     let head_shape = end_shape(g, ei.head, &head_data);
     let tail_port = rows.edges[e].tail_port.clone();
     let head_port = rows.edges[e].head_port.clone();
-    let penwidth = edge_penwidth(g, e);
-    let arrowsize = edge_arrowsize(g, e);
-    let b = clip_and_install(
+    let b = clip_install_routed(
         &spline_pts,
         &tail_shape,
         &head_shape,
@@ -929,12 +918,7 @@ fn make_spline(
         rows.nodes[ei.head].coord,
         &tail_port,
         &head_port,
-        sflag,
-        eflag,
-        penwidth,
-        penwidth,
-        arrowsize,
-        arrowsize,
+        style,
         bb,
         false,
     );
@@ -957,16 +941,14 @@ fn make_polyline(
 ) {
     let pts = pathplan::make_polyline(line);
     let ei = &g.edges[e];
-    let (sflag, eflag) = edge_arrow_flags(g, e, matches!(g.kind, GraphKind::Digraph));
+    let style = route_style(g, e);
     let tail_data = end_shape_data(g, ei.tail, rows);
     let head_data = end_shape_data(g, ei.head, rows);
     let tail_shape = end_shape(g, ei.tail, &tail_data);
     let head_shape = end_shape(g, ei.head, &head_data);
     let tail_port = rows.edges[e].tail_port.clone();
     let head_port = rows.edges[e].head_port.clone();
-    let penwidth = edge_penwidth(g, e);
-    let arrowsize = edge_arrowsize(g, e);
-    let b = clip_and_install(
+    let b = clip_install_routed(
         &pts,
         &tail_shape,
         &head_shape,
@@ -974,12 +956,7 @@ fn make_polyline(
         rows.nodes[ei.head].coord,
         &tail_port,
         &head_port,
-        sflag,
-        eflag,
-        penwidth,
-        penwidth,
-        arrowsize,
-        arrowsize,
+        style,
         bb,
         false,
     );

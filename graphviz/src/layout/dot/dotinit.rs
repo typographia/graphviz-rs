@@ -1085,7 +1085,16 @@ fn copy_cluster_info(st: &mut DotState, views: &[crate::layout::support::ccomps:
 /// three spacings onto the dot pipeline, then applies port constraints and
 /// the requested edge routing to the published geometry.
 #[cfg(feature = "layout-layered")]
-pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+pub(crate) struct LayeredPrep {
+    pub mode: crate::layout::dot::layered::PortMode,
+    pub routing: crate::layout::dot::layered::Routing,
+    pub ends: Vec<(String, String)>,
+}
+#[cfg(feature = "layout-layered")]
+pub(crate) fn layered_prepare(
+    g: &mut Graph,
+    _ctx: &mut LayoutCtx,
+) -> Result<LayeredPrep, LayoutFailure> {
     use crate::cgraph::model::AttrCat as AC;
     use crate::layout::dot::layered::{PortMode, Routing};
     let set_if_absent = |g: &mut Graph, name: &str, val: String| {
@@ -1135,9 +1144,6 @@ pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), L
             .unwrap_or(dflt);
         set_if_absent(g, dot_attr, format!("{}", value / pt));
     }
-    // Snapshot tailport/headport for the layered port model and strip them
-    // during the dot pass (dot warns on ports that are not record fields);
-    // layered::apply reattaches endpoints to the resolved anchors.
     let ends: Vec<(String, String)> = g
         .edges
         .iter()
@@ -1152,8 +1158,29 @@ pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), L
         g.set_edge_attr(&[], ei, "tailport", "");
         g.set_edge_attr(&[], ei, "headport", "");
     }
-    dot_layout_entry(g, ctx)?;
-    crate::layout::dot::layered::apply(g, mode, routing, &ends)
+    Ok(LayeredPrep {
+        mode,
+        routing,
+        ends,
+    })
+}
+#[cfg(feature = "layout-layered")]
+pub(crate) fn layered_layout_phase(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    _prep: &mut LayeredPrep,
+) -> Result<(), LayoutFailure> {
+    dot_layout_entry(g, ctx)
+}
+#[cfg(feature = "layout-layered")]
+pub(crate) fn layered_apply_phase(g: &mut Graph, prep: &LayeredPrep) -> Result<(), LayoutFailure> {
+    crate::layout::dot::layered::apply(g, prep.mode, prep.routing, &prep.ends)
+}
+#[cfg(feature = "layout-layered")]
+pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let mut prep = layered_prepare(g, ctx)?;
+    layered_layout_phase(g, ctx, &mut prep)?;
+    layered_apply_phase(g, &prep)
 }
 pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut st = DotState::new();

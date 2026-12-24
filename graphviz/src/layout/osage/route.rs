@@ -8,12 +8,11 @@ use crate::common::spline::{
 use crate::layout::neato::adjust::esep_factor;
 use crate::layout::neato::splines::{AspectCluster, AspectState, neato_set_aspect_factors};
 use crate::layout::osage::out_edge_walk;
-use crate::layout::support::attrs::late_double_edge;
 use crate::layout::support::cycles::{bend, cycle_centroid_from};
 use crate::layout::support::pathplan::{self, PPoly};
 use crate::layout::support::router::{
-    ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouterDriver, RouterMode, edge_arrow_flags,
-    edge_key, make_obstacle as shared_obstacle,
+    ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode,
+    clip_install_routed, edge_key, make_obstacle as shared_obstacle,
 };
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 pub(crate) fn spline_edges0(
@@ -221,21 +220,19 @@ fn install_ortho_spline(
 ) -> Result<(), LayoutFailure> {
     let (tail, head) = (st.edge[i].tail, st.edge[i].head);
     let digraph = g.kind == crate::cgraph::model::GraphKind::Digraph;
-    let (sflag, eflag) = edge_arrow_flags(g, i, digraph);
+    let style = RouteStyle::from_edge(g, i, digraph);
     let tail_row = &st.node[tail];
     let head_row = &st.node[head];
     let tdims = node_dims(g, tail, tail_row);
     let hdims = node_dims(g, head, head_row);
     let tail_shape = end_shape(tail_row, &tdims);
     let head_shape = end_shape(head_row, &hdims);
-    let penwidth = late_double_edge(g, i, "penwidth", 1.0, 0.0);
-    let arrowsize = late_double_edge(g, i, "arrowsize", 1.0, 0.0);
     let tail_port = st.edge[i].tail_port.clone();
     let head_port = st.edge[i].head_port.clone();
     let tail_coord = st.node[tail].coord;
     let head_coord = st.node[head].coord;
     let mut root_bb = st.graphs[0].bb;
-    let bez = spline::clip_and_install(
+    let bez = clip_install_routed(
         ps,
         &tail_shape,
         &head_shape,
@@ -243,12 +240,7 @@ fn install_ortho_spline(
         head_coord,
         &tail_port,
         &head_port,
-        sflag,
-        eflag,
-        penwidth,
-        penwidth,
-        arrowsize,
-        arrowsize,
+        style,
         &mut root_bb,
         true,
     );
@@ -567,21 +559,19 @@ fn install_spline(
 ) -> Result<(), LayoutFailure> {
     let (tail, head) = (st.edge[i].tail, st.edge[i].head);
     let digraph = g.kind == crate::cgraph::model::GraphKind::Digraph;
-    let (sflag, eflag) = edge_arrow_flags(g, i, digraph);
+    let style = RouteStyle::from_edge(g, i, digraph);
     let tail_row = &st.node[tail];
     let head_row = &st.node[head];
     let tdims = node_dims(g, tail, tail_row);
     let hdims = node_dims(g, head, head_row);
     let tail_shape = end_shape(tail_row, &tdims);
     let head_shape = end_shape(head_row, &hdims);
-    let penwidth = late_double_edge(g, i, "penwidth", 1.0, 0.0);
-    let arrowsize = late_double_edge(g, i, "arrowsize", 1.0, 0.0);
     let tail_port = st.edge[i].tail_port.clone();
     let head_port = st.edge[i].head_port.clone();
     let tail_coord = st.node[tail].coord;
     let head_coord = st.node[head].coord;
     let mut root_bb = st.graphs[0].bb;
-    let bez = spline::clip_and_install(
+    let bez = clip_install_routed(
         ps,
         &tail_shape,
         &head_shape,
@@ -589,12 +579,7 @@ fn install_spline(
         head_coord,
         &tail_port,
         &head_port,
-        sflag,
-        eflag,
-        penwidth,
-        penwidth,
-        arrowsize,
-        arrowsize,
+        style,
         &mut root_bb,
         false,
     );

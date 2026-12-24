@@ -126,12 +126,18 @@ fn b2_translate_maps_each_edge_once_per_tail() {
                 width_in: 1.0,
                 height_in: 0.5,
                 xlabel: None,
+                lw: 36.0,
+                rw: 36.0,
+                ht: 36.0,
             },
             NodePost {
                 coord: (25.0, 36.0),
                 width_in: 1.0,
                 height_in: 0.5,
                 xlabel: None,
+                lw: 36.0,
+                rw: 36.0,
+                ht: 36.0,
             },
         ],
         edges: vec![EdgePost {

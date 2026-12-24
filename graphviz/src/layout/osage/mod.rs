@@ -1,5 +1,7 @@
 //! The osage layout engine (M2 W3) — `lib/osage` behind the P25
 mod route;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod schedule;
 use crate::cgraph::model::{AttrCat, Boxf, Graph, NodeId, Pt};
 use crate::common::postproc::{BOTTOM_IX, TOP_IX};
 use crate::common::shape::{self, text};
@@ -60,7 +62,16 @@ pub(crate) struct EdgeRow {
     count: i32,
     to_virt: Option<usize>,
 }
-pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+pub(crate) struct OsagePrep {
+    pub st: Osage,
+    pub root_label: Option<LabelPost>,
+    pub root_label_pos: u8,
+    pub root_has_labels: u8,
+}
+pub(crate) fn osage_prepare(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<OsagePrep, LayoutFailure> {
     let mut st = Osage::new(g);
     let (root_label, mut init_sink) = neato_post::root_graph_label(g);
     let (ratio_kind, ratio) = set_ratio(g);
@@ -74,27 +85,50 @@ pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
             ctx.diagnostics.record(level, text);
         }
     }
-    st.graphs[0].label = root_label.label;
+    st.graphs[0].label = root_label.label.clone();
     st.graphs[0].label_pos = root_label.label_pos;
     st.has_labels |= root_label.has_labels_bit;
     cluster_init_graph(g, &mut st, ctx)?;
     mk_clusters(g, &mut st, ctx)?;
-    layout(g, &mut st, 0, 0, ctx)?;
-    reposition(&mut st, 0, 0);
+    Ok(OsagePrep {
+        st,
+        root_label: root_label.label,
+        root_label_pos: root_label.label_pos,
+        root_has_labels: root_label.has_labels_bit,
+    })
+}
+pub(crate) fn osage_layout_phase(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    prep: &mut OsagePrep,
+) -> Result<(), LayoutFailure> {
+    let st = &mut prep.st;
+    layout(g, st, 0, 0, ctx)?;
+    reposition(st, 0, 0);
     if st.graphs[0].ratio_kind != 0 {
         for id in 0..st.node.len() {
             st.node[id].pos = (st.node[id].coord.0 / 72.0, st.node[id].coord.1 / 72.0);
         }
-        route::spline_edges0(g, &mut st, ctx)?;
+        route::spline_edges0(g, st, ctx)?;
     } else {
         let et = st.graphs[0].edge_type;
         if et != crate::common::spline::EDGETYPE_NONE {
-            route::spline_edges1(g, &mut st, et, ctx)?;
+            route::spline_edges1(g, st, et, ctx)?;
         }
     }
-    let state_gvsplines = st.state_gvsplines;
+    Ok(())
+}
+pub(crate) fn osage_postprocess_phase(
+    g: &Graph,
+    ctx: &mut LayoutCtx,
+    prep: &OsagePrep,
+) -> Result<PostState, LayoutFailure> {
+    let state_gvsplines = prep.st.state_gvsplines;
+    let mut post = build_post_state(g, &prep.st, state_gvsplines);
+    post.graphs[0].label = prep.root_label.clone();
+    post.graphs[0].label_pos = prep.root_label_pos;
+    post.has_labels |= prep.root_has_labels;
     let mut sink: neato_post::DiagSink = Vec::new();
-    let mut post = build_post_state(g, &st, state_gvsplines);
     neato_post::gv_postprocess(&mut sink, &mut post, true);
     for (level, text) in sink {
         if text.is_empty() {
@@ -103,7 +137,20 @@ pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
             ctx.diagnostics.record(level, text);
         }
     }
-    attach_rows(g, &st, &post)?;
+    Ok(post)
+}
+pub(crate) fn osage_publish_phase(
+    g: &mut Graph,
+    prep: &OsagePrep,
+    post: &PostState,
+) -> Result<(), LayoutFailure> {
+    attach_rows(g, &prep.st, post)
+}
+pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let mut prep = osage_prepare(g, ctx)?;
+    osage_layout_phase(g, ctx, &mut prep)?;
+    let post = osage_postprocess_phase(g, ctx, &prep)?;
+    osage_publish_phase(g, &prep, &post)?;
     Ok(())
 }
 fn set_ratio(g: &Graph) -> (i32, Option<f64>) {
@@ -906,6 +953,9 @@ fn build_post_state(g: &Graph, st: &Osage, state_gvsplines: bool) -> PostState {
             }),
             width_in: st.node[id].width_in,
             height_in: st.node[id].height_in,
+            lw: st.node[id].lw,
+            rw: st.node[id].rw,
+            ht: st.node[id].ht,
         }),
         edges: st.edge.iter().map_collect(|row| EdgePost {
             spl: row.spl.as_ref().map(|s| s.list.clone()),

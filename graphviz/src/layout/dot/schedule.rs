@@ -583,3 +583,203 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(feature = "layout-layered", not(target_arch = "wasm32")))]
+#[allow(
+    dead_code,
+    reason = "exercised by the layered schedule equivalence gate"
+)]
+mod layered_schedule {
+    use super::*;
+    use crate::layout::dot::dotinit::{
+        LayeredPrep, layered_apply_phase, layered_layout_phase, layered_prepare,
+    };
+    use drawing_ir::pass::{
+        Anchor, AnchorKind, ExecutionScope, LayoutPass, PassContext, PassError, PassManager,
+        Schedule,
+    };
+
+    pub(super) fn layered_layout_schedule() -> Schedule {
+        drawing_ir::pass::algorithm_layout_schedule("layered")
+            .expect("layered layout schedule is declared in algorithms.td")
+    }
+
+    struct LayeredScope<'a> {
+        graph: &'a mut Graph,
+        ctx: &'a mut LayoutCtx,
+        prep: Option<LayeredPrep>,
+        failure: Option<LayoutFailure>,
+    }
+
+    impl ExecutionScope for LayeredScope<'_> {
+        fn content_hash(&self) -> u64 {
+            let mut hash = ScopeHasher::new(b"layered-layout");
+            hash.u64(self.graph.iter_nodes().count() as u64);
+            hash.u64(self.graph.edges.len() as u64);
+            hash.bool(self.prep.is_some());
+            hash.finish()
+        }
+
+        fn anchor_children(&self, kind: AnchorKind) -> Vec<Anchor> {
+            module_anchor_children(kind)
+        }
+
+        fn with_anchor(
+            &mut self,
+            anchor: &Anchor,
+            f: &mut dyn FnMut(&mut Self) -> Result<(), PassError>,
+        ) -> Result<bool, PassError> {
+            with_module_anchor(self, anchor, f)
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Phase {
+        Prepare,
+        Layout,
+        Apply,
+    }
+
+    struct PhasePass {
+        name: String,
+        phase: Phase,
+    }
+
+    impl LayoutPass<LayeredScope<'_>> for PhasePass {
+        fn name(&self) -> &str {
+            &self.name
+        }
+
+        fn run(
+            &mut self,
+            scope: &mut LayeredScope<'_>,
+            _ctx: &mut PassContext<'_>,
+        ) -> Result<(), PassError> {
+            let pass_name = self.name.clone();
+            let LayeredScope {
+                graph,
+                ctx,
+                prep,
+                failure,
+            } = scope;
+            match self.phase {
+                Phase::Prepare => match layered_prepare(graph, ctx) {
+                    Ok(data) => {
+                        *prep = Some(data);
+                        Ok(())
+                    }
+                    Err(err) => crate::layout::schedule::record_failure(failure, &pass_name, err),
+                },
+                Phase::Layout => {
+                    let Some(data) = prep.as_mut() else {
+                        return Err(PassError::Failed {
+                            pass: pass_name,
+                            message: "layered.prepare did not run".to_string(),
+                        });
+                    };
+                    match layered_layout_phase(graph, ctx, data) {
+                        Ok(()) => Ok(()),
+                        Err(err) => {
+                            crate::layout::schedule::record_failure(failure, &pass_name, err)
+                        }
+                    }
+                }
+                Phase::Apply => {
+                    let Some(data) = prep.as_ref() else {
+                        return Err(PassError::Failed {
+                            pass: pass_name,
+                            message: "layered.prepare did not run".to_string(),
+                        });
+                    };
+                    match layered_apply_phase(graph, data) {
+                        Ok(()) => Ok(()),
+                        Err(err) => {
+                            crate::layout::schedule::record_failure(failure, &pass_name, err)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn layered_layout_via_schedule(
+        g: &mut Graph,
+        ctx: &mut LayoutCtx,
+    ) -> Result<(), LayoutFailure> {
+        let schedule = layered_layout_schedule();
+        let mut manager: PassManager<LayeredScope<'_>> = PassManager::new();
+        for phase in [Phase::Prepare, Phase::Layout, Phase::Apply] {
+            let suffix = match phase {
+                Phase::Prepare => "prepare",
+                Phase::Layout => "layout",
+                Phase::Apply => "apply",
+            };
+            manager.register_layout(PhasePass {
+                name: format!("layered.{suffix}"),
+                phase,
+            });
+        }
+        let mut scope = LayeredScope {
+            graph: g,
+            ctx,
+            prep: None,
+            failure: None,
+        };
+        let result = manager.run(&mut scope, &schedule);
+        if let Some(failure) = scope.failure.take() {
+            return Err(failure);
+        }
+        result.map_err(|error| LayoutFailure::Aborted {
+            message: error.to_string().into(),
+            anchor: "layout/layered/schedule",
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn parse(source: &str) -> Graph {
+            let mut g = crate::cgraph::parser::parse_dot(source).expect("parse dot");
+            g.layout.charset = crate::common::shape::html::find_charset(&g);
+            g
+        }
+
+        #[test]
+        fn layered_schedule_lists_the_phase_passes_in_order() {
+            let schedule = layered_layout_schedule();
+            let names: Vec<String> = schedule
+                .entries
+                .iter()
+                .map(|entry| match entry {
+                    drawing_ir::pass::Entry::Pass(pass) => pass.name.clone(),
+                    drawing_ir::pass::Entry::Nested { .. } => "<nested>".to_string(),
+                })
+                .collect();
+            assert_eq!(
+                names,
+                ["layered.prepare", "layered.layout", "layered.apply"]
+            );
+        }
+
+        #[test]
+        fn layered_schedule_matches_atomic_layout() {
+            for source in [
+                r#"digraph G { a -> b -> c; }"#,
+                r#"digraph G { direction=LR; a -> b; a -> c; b -> d; c -> d; }"#,
+            ] {
+                let mut atomic_g = parse(source);
+                let mut atomic_ctx = LayoutCtx::default();
+                crate::layout::dot::dotinit::layered_layout(&mut atomic_g, &mut atomic_ctx)
+                    .expect("atomic layered");
+                let mut sched_g = parse(source);
+                let mut sched_ctx = LayoutCtx::default();
+                layered_layout_via_schedule(&mut sched_g, &mut sched_ctx)
+                    .expect("scheduled layered");
+                assert_eq!(atomic_g.layout, sched_g.layout);
+            }
+        }
+    }
+}
+#[cfg(all(feature = "layout-layered", not(target_arch = "wasm32")))]
+pub use layered_schedule::layered_layout_via_schedule;

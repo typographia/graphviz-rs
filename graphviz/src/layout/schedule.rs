@@ -1,5 +1,9 @@
 //! Shared layout-schedule scope helpers (T-065).
-use drawing_ir::pass::{Anchor, AnchorKind, PassError};
+use crate::layout::LayoutFailure;
+use drawing_ir::layout_problem::{LayoutProblem, LayoutState};
+use drawing_ir::pass::{
+    Anchor, AnchorKind, ExecutionScope, LayoutPass, PassContext, PassError, PassManager, Schedule,
+};
 
 pub(crate) struct ScopeHasher {
     hash: u64,
@@ -74,5 +78,196 @@ pub(crate) fn record_failure<T: std::fmt::Debug>(
     Err(PassError::Failed {
         pass: pass.to_string(),
         message,
+    })
+}
+
+pub(crate) trait FourPhaseEngine {
+    type Prep;
+    type Post;
+    const NAME: &'static str;
+
+    fn prepare(&mut self) -> Result<Self::Prep, LayoutFailure>;
+    fn layout(&mut self, prep: &mut Self::Prep) -> Result<(), LayoutFailure>;
+    fn postproc(&mut self, prep: &mut Self::Prep) -> Result<Self::Post, LayoutFailure>;
+    fn publish(
+        &mut self,
+        prep: &mut Self::Prep,
+        post: &Self::Post,
+        problem: Option<&LayoutProblem>,
+        state: Option<&mut LayoutState>,
+    ) -> Result<(), LayoutFailure>;
+    fn counts(&self) -> (usize, usize);
+    fn finish(&mut self, _prep: Option<&mut Self::Prep>) {}
+}
+
+#[derive(Clone, Copy)]
+enum SharedPhase {
+    Prepare,
+    Layout,
+    Postproc,
+    Publish,
+}
+
+impl SharedPhase {
+    fn suffix(self) -> &'static str {
+        match self {
+            SharedPhase::Prepare => "prepare",
+            SharedPhase::Layout => "layout",
+            SharedPhase::Postproc => "postproc",
+            SharedPhase::Publish => "publish",
+        }
+    }
+}
+
+struct SharedPhasePass {
+    name: String,
+    phase: SharedPhase,
+}
+
+impl<E: FourPhaseEngine> LayoutPass<SharedPhaseScope<'_, E>> for SharedPhasePass {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn run(
+        &mut self,
+        scope: &mut SharedPhaseScope<'_, E>,
+        _ctx: &mut PassContext<'_>,
+    ) -> Result<(), PassError> {
+        let pass_name = self.name.clone();
+        let SharedPhaseScope {
+            engine,
+            prep,
+            post,
+            layout_state,
+            problem,
+            failure,
+            ..
+        } = scope;
+        match self.phase {
+            SharedPhase::Prepare => match engine.prepare() {
+                Ok(data) => {
+                    *prep = Some(data);
+                    Ok(())
+                }
+                Err(err) => record_failure(failure, &pass_name, err),
+            },
+            SharedPhase::Layout => {
+                let Some(data) = prep.as_mut() else {
+                    return Err(PassError::Failed {
+                        pass: pass_name,
+                        message: format!("{}.prepare did not run", E::NAME),
+                    });
+                };
+                match engine.layout(data) {
+                    Ok(()) => Ok(()),
+                    Err(err) => record_failure(failure, &pass_name, err),
+                }
+            }
+            SharedPhase::Postproc => {
+                let Some(data) = prep.as_mut() else {
+                    return Err(PassError::Failed {
+                        pass: pass_name,
+                        message: format!("{}.prepare did not run", E::NAME),
+                    });
+                };
+                match engine.postproc(data) {
+                    Ok(result) => {
+                        *post = Some(result);
+                        Ok(())
+                    }
+                    Err(err) => record_failure(failure, &pass_name, err),
+                }
+            }
+            SharedPhase::Publish => {
+                let Some(data) = prep.as_mut() else {
+                    return Err(PassError::Failed {
+                        pass: pass_name,
+                        message: format!("{}.prepare did not run", E::NAME),
+                    });
+                };
+                let Some(result) = post.as_ref() else {
+                    return Err(PassError::Failed {
+                        pass: pass_name,
+                        message: format!("{}.postproc did not run", E::NAME),
+                    });
+                };
+                match engine.publish(data, result, *problem, layout_state.as_deref_mut()) {
+                    Ok(()) => Ok(()),
+                    Err(err) => record_failure(failure, &pass_name, err),
+                }
+            }
+        }
+    }
+}
+
+struct SharedPhaseScope<'a, E: FourPhaseEngine> {
+    engine: &'a mut E,
+    prep: Option<E::Prep>,
+    post: Option<E::Post>,
+    problem: Option<&'a LayoutProblem>,
+    layout_state: Option<&'a mut LayoutState>,
+    failure: Option<LayoutFailure>,
+}
+
+impl<E: FourPhaseEngine> ExecutionScope for SharedPhaseScope<'_, E> {
+    fn content_hash(&self) -> u64 {
+        let mut hash = ScopeHasher::new(E::NAME.as_bytes());
+        let (nodes, edges) = self.engine.counts();
+        hash.u64(nodes as u64);
+        hash.u64(edges as u64);
+        hash.bool(self.prep.is_some());
+        hash.bool(self.post.is_some());
+        hash.finish()
+    }
+
+    fn anchor_children(&self, kind: AnchorKind) -> Vec<Anchor> {
+        module_anchor_children(kind)
+    }
+
+    fn with_anchor(
+        &mut self,
+        anchor: &Anchor,
+        f: &mut dyn FnMut(&mut Self) -> Result<(), PassError>,
+    ) -> Result<bool, PassError> {
+        with_module_anchor(self, anchor, f)
+    }
+}
+
+pub(crate) fn run_four_phase<E: FourPhaseEngine>(
+    engine: &mut E,
+    schedule: &Schedule,
+    problem: Option<&LayoutProblem>,
+    layout_state: Option<&mut LayoutState>,
+) -> Result<(), LayoutFailure> {
+    let mut manager: PassManager<SharedPhaseScope<'_, E>> = PassManager::new();
+    for phase in [
+        SharedPhase::Prepare,
+        SharedPhase::Layout,
+        SharedPhase::Postproc,
+        SharedPhase::Publish,
+    ] {
+        manager.register_layout(SharedPhasePass {
+            name: format!("{}.{}", E::NAME, phase.suffix()),
+            phase,
+        });
+    }
+    let mut scope = SharedPhaseScope {
+        engine,
+        prep: None,
+        post: None,
+        problem,
+        layout_state,
+        failure: None,
+    };
+    let result = manager.run(&mut scope, schedule);
+    let failure = scope.failure.take();
+    scope.engine.finish(scope.prep.as_mut());
+    if let Some(failure) = failure {
+        return Err(failure);
+    }
+    result.map_err(|error| LayoutFailure::Aborted {
+        message: error.to_string().into(),
+        anchor: "layout/schedule",
     })
 }

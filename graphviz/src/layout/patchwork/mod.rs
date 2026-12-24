@@ -1,4 +1,6 @@
 //! The patchwork layout engine (M2 W2) — `lib/patchwork` behind the P25
+#[cfg(not(target_arch = "wasm32"))]
+pub mod schedule;
 mod tree;
 mod tree_map;
 use crate::cgraph::model::{AttrCat, Boxf, Graph};
@@ -76,7 +78,26 @@ fn rec_clusters(g: &Graph, path: &[usize], tree: &mut GraphTree, mine: &mut Vec<
         }
     }
 }
-pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+pub(crate) struct PatchworkPrep {
+    pub graphs: GraphTree,
+    pub n_nodes: usize,
+    pub root_label: Option<LabelPost>,
+    pub root_label_pos: u8,
+    pub root_has_labels_bit: u8,
+    pub empty: bool,
+    pub et: u16,
+    pub area_node_declared: bool,
+    pub area_graph_declared: bool,
+    pub inset_declared: bool,
+    pub vertices_declared: bool,
+    pub bbs: Vec<Option<Boxf>>,
+    pub geo: Vec<NodeGeo>,
+    pub inits: Vec<Option<tree::NodeInit>>,
+}
+pub(crate) fn patchwork_prepare(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<PatchworkPrep, LayoutFailure> {
     g.set_attr(&[], AttrCat::Node, "shape", "box");
     let et = crate::layout::neato::state::set_edge_type(g, EDGETYPE_LINE);
     g.layout.ndim = 2;
@@ -93,29 +114,54 @@ pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
             ctx.diagnostics.record(level, text);
         }
     }
-    if n_nodes == 0 && graphs.children[0].is_empty() {
+    let empty = n_nodes == 0 && graphs.children[0].is_empty();
+    if empty {
         g.layout.has_labels |= root_label.has_labels_bit;
         if let Some(l) = &root_label.label {
             g.layout.root_label_pos = Some(l.pos);
             g.layout.root_label_dimen = Some(l.dimen);
         }
-        return Ok(());
     }
     let area_node_declared = g.attr_def(&[], AttrCat::Node, "area").is_some();
     let area_graph_declared = g.attr_def(&[], AttrCat::Graph, "area").is_some();
     let inset_declared = g.attr_def(&[], AttrCat::Graph, "inset").is_some();
     let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
-    let mut arena: Vec<TreeNode> = Vec::new();
-    let mut sparent: Vec<Option<usize>> = vec![None; n_nodes];
-    let root = tree::mk_tree(
-        g,
-        &mut arena,
-        &graphs,
-        0,
-        &mut sparent,
+    Ok(PatchworkPrep {
+        root_label: root_label.label,
+        root_label_pos: root_label.label_pos,
+        root_has_labels_bit: root_label.has_labels_bit,
+        graphs,
+        n_nodes,
+        empty,
+        et,
         area_node_declared,
         area_graph_declared,
         inset_declared,
+        vertices_declared,
+        bbs: Vec::new(),
+        geo: Vec::new(),
+        inits: Vec::new(),
+    })
+}
+pub(crate) fn patchwork_layout_phase(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    prep: &mut PatchworkPrep,
+) -> Result<(), LayoutFailure> {
+    if prep.empty {
+        return Ok(());
+    }
+    let mut arena: Vec<TreeNode> = Vec::new();
+    let mut sparent: Vec<Option<usize>> = vec![None; prep.n_nodes];
+    let root = tree::mk_tree(
+        g,
+        &mut arena,
+        &prep.graphs,
+        0,
+        &mut sparent,
+        prep.area_node_declared,
+        prep.area_graph_declared,
+        prep.inset_declared,
     );
     let total = arena[root].area;
     let side = (total + 0.1).sqrt();
@@ -124,24 +170,37 @@ pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
         size: [side, side],
     };
     tree::layout_tree(&mut arena)?;
-    let mut geo: Vec<NodeGeo> = (0..n_nodes).map_collect(|_| NodeGeo::new());
-    let mut bbs: Vec<Option<Boxf>> = vec![None; graphs.paths.len()];
-    let mut inits: Vec<Option<tree::NodeInit>> = (0..n_nodes).map_collect(|_| None);
+    let mut geo: Vec<NodeGeo> = (0..prep.n_nodes).map_collect(|_| NodeGeo::new());
+    let mut bbs: Vec<Option<Boxf>> = vec![None; prep.graphs.paths.len()];
+    let mut inits: Vec<Option<tree::NodeInit>> = (0..prep.n_nodes).map_collect(|_| None);
     tree::walk_tree(
         g,
         &arena,
         root,
-        &graphs,
+        &prep.graphs,
         &mut bbs,
         &mut geo,
         &mut inits,
         &mut ctx.diagnostics,
-        vertices_declared,
+        prep.vertices_declared,
     )?;
-    let mut st = build_post_state(g, &graphs, &bbs, &geo, &inits, et);
-    st.graphs[0].label = root_label.label;
-    st.graphs[0].label_pos = root_label.label_pos;
-    st.has_labels |= root_label.has_labels_bit;
+    prep.bbs = bbs;
+    prep.geo = geo;
+    prep.inits = inits;
+    Ok(())
+}
+pub(crate) fn patchwork_postprocess_phase(
+    g: &Graph,
+    ctx: &mut LayoutCtx,
+    prep: &PatchworkPrep,
+) -> Result<Option<PostState>, LayoutFailure> {
+    if prep.empty {
+        return Ok(None);
+    }
+    let mut st = build_post_state(g, &prep.graphs, &prep.bbs, &prep.geo, &prep.inits, prep.et);
+    st.graphs[0].label = prep.root_label.clone();
+    st.graphs[0].label_pos = prep.root_label_pos;
+    st.has_labels |= prep.root_has_labels_bit;
     let mut sink: neato_post::DiagSink = Vec::new();
     neato_post::gv_postprocess(&mut sink, &mut st, true);
     for (level, text) in sink {
@@ -151,7 +210,23 @@ pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
             ctx.diagnostics.record(level, text);
         }
     }
-    attach_rows(g, &st, &graphs, &geo, &inits)?;
+    Ok(Some(st))
+}
+pub(crate) fn patchwork_publish_phase(
+    g: &mut Graph,
+    prep: &PatchworkPrep,
+    post: Option<&PostState>,
+) -> Result<(), LayoutFailure> {
+    if let Some(st) = post {
+        attach_rows(g, st, &prep.graphs, &prep.geo, &prep.inits)?;
+    }
+    Ok(())
+}
+pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let mut prep = patchwork_prepare(g, ctx)?;
+    patchwork_layout_phase(g, ctx, &mut prep)?;
+    let post = patchwork_postprocess_phase(g, ctx, &prep)?;
+    patchwork_publish_phase(g, &prep, post.as_ref())?;
     Ok(())
 }
 fn build_post_state(
@@ -189,6 +264,9 @@ fn build_post_state(
                 }),
             width_in: inits[id].as_ref().map(|i| i.poly_w).unwrap_or(0.0),
             height_in: inits[id].as_ref().map(|i| i.poly_h).unwrap_or(0.0),
+            lw: geo[id].lw,
+            rw: geo[id].rw,
+            ht: geo[id].ht,
         }),
         edges: g.edges.iter().map_collect(|e| {
             let (tail, head) = (e.tail, e.head);

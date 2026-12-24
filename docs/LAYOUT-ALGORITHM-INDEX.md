@@ -44,14 +44,17 @@ graphviz-rs 移植所对应的参考版本。
 
 生成器把声明生成为 `schema_gen::AlgorithmScheduleEntry` 表，`drawing_ir::pass::algorithm_layout_schedule(name)`
 返回可执行的 `pass::Schedule`，`expand_layout_entry(pass)` 对声明的 `layout(<engine>{…})` 展开为布局级子调度表，
-未声明的算法原样作为单个原子 pass。当前声明：`dot`（prepare → rank[includes=acyclic] → order → position →
-route → postproc → publish）；`neato`、`sfdp`、`dagre`、`elk.layered`、`tala`、`grid`、`near`、`sequence`、`sequence2`、
-`forceatlas2`、`linlog`、`pivot-mds`、`maxent-stress`、`radial-tree`、`strip-treemap`、`fm3`、`tree`、`d2.ports`、
-`elk.force`、`elk.stress`、`elk.radial`、`elk.mrtree`、`elk.box`、`elk.fixed`、`elk.random`、
-`elk.spore-overlap`、`elk.spore-compaction`、`elk.rectangle-packing`（均声明 prepare → layout → postproc → publish 四阶段）；
-其余算法（`fdp`、`twopi`、`circo`、`osage`、`patchwork`、`nop1`、`nop2`、`layered`）保持原子 pass。
-调度表由 `drawing_ir/tests/schedule_declarations.rs`、`graphviz/tests/dot_schedule_equivalence.rs` 与
-`graphviz/src/layout/neato/schedule.rs` 的原子/调度等价测试覆盖。
+未声明的算法原样作为单个原子 pass。当前 37 个注册算法全部声明了调度表：
+`dot`（prepare → rank[includes=acyclic] → order → position → route → postproc → publish）；
+`layered`（prepare → layout → apply）；`nop1`/`nop2`（prepare → layout → publish）；
+其余算法（`neato`、`fdp`、`sfdp`、`twopi`、`circo`、`osage`、`patchwork`、`dagre`、`elk.layered`、`tala`、`grid`、`near`、
+`sequence`、`sequence2`、`forceatlas2`、`linlog`、`pivot-mds`、`maxent-stress`、`radial-tree`、`strip-treemap`、`fm3`、
+`tree`、`d2.ports`、`elk.force`、`elk.stress`、`elk.radial`、`elk.mrtree`、`elk.box`、`elk.fixed`、`elk.random`、
+`elk.spore-overlap`、`elk.spore-compaction`、`elk.rectangle-packing`）声明 prepare → layout → postproc → publish 四阶段。
+每个声明都有原子 vs 调度 Layout 行等价测试；`fdp`/`sfdp`/`twopi`/`circo`/`osage`/`patchwork` 的状态发布另有
+`post_state_to_layout_state` 直接写 `LayoutState` 的等价 gate（与 `GraphvizAlgorithm` 逐列比对）。
+调度表由 `drawing_ir/tests/schedule_declarations.rs`、`graphviz/tests/dot_schedule_equivalence.rs` 以及各引擎
+`schedule` 模块的等价测试覆盖。
 
 | 注册名 | 类别 | 实现（`provider`） | 选项校验 |
 |---|---|---|---|

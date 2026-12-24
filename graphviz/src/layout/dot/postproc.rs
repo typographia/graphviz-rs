@@ -2,11 +2,9 @@
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::postproc;
 use crate::common::shape::POINTS_PER_INCH;
-use crate::common::xlabel::{Obj, XLabel};
 use crate::layout::dot::state::{
     self, DOT_ROOT, DotState, EDGETYPE_NONE, EdgeIx, GraphIx, IGNORED,
 };
-use crate::layout::support::attrs::late_double_edge;
 use crate::layout::{DiagLevel, LayoutCtx};
 type Pt = (f64, f64);
 const BOTTOM_IX: usize = 0;
@@ -103,9 +101,6 @@ fn place_root_label(st: &mut DotState, d: Pt) {
     let label = st.graph_mut(DOT_ROOT).label.as_mut().expect("label set");
     label.pos = p;
     label.set = true;
-}
-fn update_bb(bb: &mut (Pt, Pt), lp: &state::Label, flip: bool) {
-    *bb = add_label_bb(*bb, lp, flip);
 }
 pub fn add_label_bb(bb: (Pt, Pt), lp: &state::Label, flipxy: bool) -> (Pt, Pt) {
     postproc::add_label_bb(bb, lp.pos, lp.dimen, flipxy)
@@ -224,248 +219,171 @@ fn edge_headpoint(st: &DotState, e: EdgeIx) -> Pt {
 fn getsplinepoints(st: &DotState, e: EdgeIx) -> bool {
     st.edge[e].spl.is_some()
 }
+struct DotXLabelHost<'a> {
+    ctx: &'a mut LayoutCtx,
+    g: &'a Graph,
+    st: &'a mut DotState,
+    et: u16,
+    flip: bool,
+}
+
+fn label_view(lp: &state::Label) -> crate::layout::support::xlabel::LabelView {
+    crate::layout::support::xlabel::LabelView {
+        pos: lp.pos,
+        dimen: lp.dimen,
+        set: lp.set,
+        text: lp.text.clone(),
+    }
+}
+
+impl crate::layout::support::xlabel::XLabelHost for DotXLabelHost<'_> {
+    fn node_count(&self) -> usize {
+        self.st.n_real_nodes
+    }
+
+    fn node_size_pts(&self, node: usize) -> Pt {
+        let (w, h) = node_dims(self.st, node, self.flip);
+        (w * POINTS_PER_INCH, h * POINTS_PER_INCH)
+    }
+
+    fn node_coord(&self, node: usize) -> Pt {
+        self.st.node[node].coord
+    }
+
+    fn node_xlabel(&self, node: usize) -> Option<crate::layout::support::xlabel::LabelView> {
+        self.st.node[node].xlabel.as_deref().map(label_view)
+    }
+
+    fn out_edges(&self, node: usize) -> Vec<usize> {
+        state::root_out_edges(self.st, self.g, node)
+    }
+
+    fn have_edge(&self, edge: usize) -> bool {
+        have_edge(self.st, self.et, edge)
+    }
+
+    fn edge_midpoint(&self, edge: usize) -> Pt {
+        edge_midpoint(self.st, self.et, edge)
+    }
+
+    fn edge_tailpoint(&self, edge: usize) -> Pt {
+        edge_tailpoint(self.st, edge)
+    }
+
+    fn edge_headpoint(&self, edge: usize) -> Pt {
+        edge_headpoint(self.st, edge)
+    }
+
+    fn edge_label(
+        &self,
+        edge: usize,
+        kind: u8,
+    ) -> Option<crate::layout::support::xlabel::LabelView> {
+        let lp = match kind {
+            0 => &self.st.edge[edge].label,
+            1 => &self.st.edge[edge].tail_label,
+            2 => &self.st.edge[edge].head_label,
+            3 => &self.st.edge[edge].xlabel,
+            _ => return None,
+        };
+        lp.as_deref().map(label_view)
+    }
+
+    fn label_bits(&self) -> u8 {
+        self.st.root_has_labels
+    }
+
+    fn edge_labels_done(&self) -> bool {
+        self.st.edge_labels_done
+    }
+
+    fn cluster_label_count(&self) -> usize {
+        count_cluster_labels(self.st, DOT_ROOT)
+    }
+
+    fn cluster_objects(&self) -> Vec<crate::layout::support::xlabel::LabelView> {
+        let mut out = Vec::new();
+        collect_cluster_objects(self.st, DOT_ROOT, &mut out);
+        out
+    }
+
+    fn flip(&self) -> bool {
+        self.flip
+    }
+
+    fn force_labels(&self) -> bool {
+        if self
+            .g
+            .attr_def(&[], AttrCat::Graph, "forcelabels")
+            .is_none()
+        {
+            true
+        } else {
+            let value = self
+                .g
+                .attr(&[], AttrCat::Graph, "forcelabels")
+                .unwrap_or_default();
+            crate::layout::dot::dotinit::mapbool(&value)
+        }
+    }
+
+    fn warn(&mut self, text: String) {
+        self.ctx.diagnostics.record(DiagLevel::Warn, text);
+    }
+
+    fn place_label(&mut self, kind: u8, idx: usize, center: Pt, _xl_sz: Pt) {
+        let lp = match kind {
+            0 => self.st.edge[idx].label.as_mut(),
+            1 => self.st.edge[idx].tail_label.as_mut(),
+            2 => self.st.edge[idx].head_label.as_mut(),
+            3 => self.st.edge[idx].xlabel.as_mut(),
+            _ => self.st.node[idx].xlabel.as_mut(),
+        }
+        .expect("the record the slot came from");
+        lp.pos = center;
+        lp.set = true;
+        let dimen = lp.dimen;
+        let bb = &mut self.st.graph_mut(DOT_ROOT).bb;
+        *bb = crate::common::postproc::add_label_bb(*bb, center, dimen, self.flip);
+    }
+}
+
 fn add_x_labels(
     ctx: &mut LayoutCtx,
     g: &mut Graph,
     st: &mut DotState,
 ) -> Result<(), LayoutFailureAlias> {
-    let has = st.root_has_labels;
     let et = st.graph(DOT_ROOT).flags & (7 << 1);
-    let mut n_nlbls = 0usize;
-    let mut n_elbls = 0usize;
-    let mut n_set_lbls = 0usize;
-    let mut n_clbls = 0usize;
-    if has & crate::cgraph::model::has_labels::NODE_XLABEL == 0
-        && has & crate::cgraph::model::has_labels::EDGE_XLABEL == 0
-        && has & crate::cgraph::model::has_labels::TAIL_LABEL == 0
-        && has & crate::cgraph::model::has_labels::HEAD_LABEL == 0
-        && (has & crate::cgraph::model::has_labels::EDGE_LABEL == 0 || st.edge_labels_done)
-    {
-        return Ok(());
-    }
-    for id in 0..st.n_real_nodes {
-        if let Some(l) = &st.node[id].xlabel {
-            if l.set {
-                n_set_lbls += 1;
-            } else {
-                n_nlbls += 1;
-            }
-        }
-        for e in state::root_out_edges(st, g, id) {
-            if let Some(l) = &st.edge[e].xlabel {
-                if l.set {
-                    n_set_lbls += 1;
-                } else if have_edge(st, et, e) {
-                    n_elbls += 1;
-                }
-            }
-            if let Some(l) = &st.edge[e].head_label {
-                if l.set {
-                    n_set_lbls += 1;
-                } else if have_edge(st, et, e) {
-                    n_elbls += 1;
-                }
-            }
-            if let Some(l) = &st.edge[e].tail_label {
-                if l.set {
-                    n_set_lbls += 1;
-                } else if have_edge(st, et, e) {
-                    n_elbls += 1;
-                }
-            }
-            if let Some(l) = &st.edge[e].label {
-                if l.set {
-                    n_set_lbls += 1;
-                } else if have_edge(st, et, e) {
-                    n_elbls += 1;
-                }
-            }
-        }
-    }
-    if has & crate::cgraph::model::has_labels::GRAPH_LABEL != 0 {
-        n_clbls = count_cluster_labels(st, DOT_ROOT);
-    }
-    let n_lbls = n_nlbls + n_elbls;
-    if n_lbls == 0 {
-        return Ok(());
-    }
     let flip = st.graph(DOT_ROOT).flip();
-    let n_objs = st.n_real_nodes + n_set_lbls + n_clbls + n_elbls;
-    let mut objs: Vec<Obj> = Vec::with_capacity(n_objs);
-    let mut lbls: Vec<XLabel> = Vec::with_capacity(n_lbls);
-    let mut placer_bb: (Pt, Pt) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-    let mut slot_owner: Vec<(u8, usize)> = Vec::new();
-    for id in 0..st.n_real_nodes {
-        let (w_in, h_in) = node_dims(st, id, flip);
-        let sz = (w_in * POINTS_PER_INCH, h_in * POINTS_PER_INCH);
-        let pos = (
-            st.node[id].coord.0 - sz.0 / 2.0,
-            st.node[id].coord.1 - sz.1 / 2.0,
-        );
-        objs.push(Obj { pos, sz, lbl: None });
-        adjust_bb(&mut placer_bb, objs.last().expect("pushed"));
-        if let Some(l) = st.node[id].xlabel.as_ref() {
-            if l.set {
-                objs.push(Obj {
-                    pos: (0.0, 0.0),
-                    sz: (0.0, 0.0),
-                    lbl: None,
-                });
-                let o = objs.last_mut().expect("pushed");
-                let bbp = add_label_obj(l, o, placer_bb, flip);
-                placer_bb = bbp;
-            } else {
-                add_x_label(l, &mut objs, &mut lbls, false, (0.0, 0.0), flip);
-                slot_owner.push((4, id));
-            }
-        }
-        for e in state::root_out_edges(st, g, id) {
-            if let Some(l) = st.edge[e].label.clone() {
-                if l.set {
-                    objs.push(Obj {
-                        pos: (0.0, 0.0),
-                        sz: (0.0, 0.0),
-                        lbl: None,
-                    });
-                    let o = objs.last_mut().expect("pushed");
-                    placer_bb = add_label_obj(&l, o, placer_bb, flip);
-                } else if have_edge(st, et, e) {
-                    let seed = edge_midpoint(st, et, e);
-                    add_x_label(&l, &mut objs, &mut lbls, true, seed, flip);
-                    slot_owner.push((0, e));
-                } else {
-                    ctx.diagnostics.record(
-                        DiagLevel::Warn,
-                        format!("no position for edge with label {}\n", l.text),
-                    );
-                    continue;
-                }
-            }
-            if let Some(l) = st.edge[e].tail_label.clone() {
-                if l.set {
-                    objs.push(Obj {
-                        pos: (0.0, 0.0),
-                        sz: (0.0, 0.0),
-                        lbl: None,
-                    });
-                    let o = objs.last_mut().expect("pushed");
-                    placer_bb = add_label_obj(&l, o, placer_bb, flip);
-                } else if have_edge(st, et, e) && getsplinepoints(st, e) {
-                    let seed = edge_tailpoint(st, e);
-                    add_x_label(&l, &mut objs, &mut lbls, true, seed, flip);
-                    slot_owner.push((1, e));
-                } else {
-                    ctx.diagnostics.record(
-                        DiagLevel::Warn,
-                        format!("no position for edge with tail label {}\n", l.text),
-                    );
-                    continue;
-                }
-            }
-            if let Some(l) = st.edge[e].head_label.clone() {
-                if l.set {
-                    objs.push(Obj {
-                        pos: (0.0, 0.0),
-                        sz: (0.0, 0.0),
-                        lbl: None,
-                    });
-                    let o = objs.last_mut().expect("pushed");
-                    placer_bb = add_label_obj(&l, o, placer_bb, flip);
-                } else if have_edge(st, et, e) && getsplinepoints(st, e) {
-                    let seed = edge_headpoint(st, e);
-                    add_x_label(&l, &mut objs, &mut lbls, true, seed, flip);
-                    slot_owner.push((2, e));
-                } else {
-                    ctx.diagnostics.record(
-                        DiagLevel::Warn,
-                        format!("no position for edge with head label {}\n", l.text),
-                    );
-                    continue;
-                }
-            }
-            if let Some(l) = st.edge[e].xlabel.clone() {
-                if l.set {
-                    objs.push(Obj {
-                        pos: (0.0, 0.0),
-                        sz: (0.0, 0.0),
-                        lbl: None,
-                    });
-                    let o = objs.last_mut().expect("pushed");
-                    placer_bb = add_label_obj(&l, o, placer_bb, flip);
-                } else if have_edge(st, et, e) {
-                    let seed = edge_midpoint(st, et, e);
-                    add_x_label(&l, &mut objs, &mut lbls, true, seed, flip);
-                    slot_owner.push((3, e));
-                } else {
-                    ctx.diagnostics.record(
-                        DiagLevel::Warn,
-                        format!("no position for edge with xlabel {}\n", l.text),
-                    );
-                    continue;
-                }
-            }
-        }
-    }
-    if n_clbls != 0 {
-        placer_bb = add_cluster_obj(st, DOT_ROOT, placer_bb, &mut objs);
-    }
-    let force = {
-        if g.attr_def(&[], crate::cgraph::model::AttrCat::Graph, "forcelabels")
-            .is_none()
-        {
-            true
-        } else {
-            let value = g
-                .attr(&[], crate::cgraph::model::AttrCat::Graph, "forcelabels")
-                .unwrap_or_default();
-            crate::layout::dot::dotinit::mapbool(&value)
-        }
+    let mut host = DotXLabelHost {
+        ctx,
+        g,
+        st,
+        et,
+        flip,
     };
-    postproc::place_xlabels(&mut objs, &mut lbls, placer_bb, force).map_err(|e| {
+    crate::layout::support::xlabel::place_all_xlabels(&mut host).map_err(|e| {
         crate::layout::LayoutFailure::Aborted {
             message: std::borrow::Cow::Owned(e),
             anchor: "postproc.c:573 placeLabels",
         }
-    })?;
-    let mut slot_at = 0usize;
-    let mut cnt = 0usize;
-    for (kind, idx) in &slot_owner {
-        let xl = &lbls[slot_at];
-        slot_at += 1;
-        if !xl.set {
-            continue;
-        }
-        cnt += 1;
-        let pos = (xl.pos.0 + xl.sz.0 / 2.0, xl.pos.1 + xl.sz.1 / 2.0);
-        let dimen = {
-            let lp = match *kind {
-                0 => st.edge[*idx].label.as_mut(),
-                1 => st.edge[*idx].tail_label.as_mut(),
-                2 => st.edge[*idx].head_label.as_mut(),
-                3 => st.edge[*idx].xlabel.as_mut(),
-                _ => st.node[*idx].xlabel.as_mut(),
+    })
+}
+fn collect_cluster_objects(
+    st: &DotState,
+    gi: GraphIx,
+    out: &mut Vec<crate::layout::support::xlabel::LabelView>,
+) {
+    for c in st.graph(gi).children.clone() {
+        collect_cluster_objects(st, c, out);
+    }
+    if gi != DOT_ROOT {
+        if let Some(l) = st.graph(gi).label.as_ref() {
+            if l.set {
+                out.push(label_view(l));
             }
-            .expect("the record the slot came from");
-            lp.pos = pos;
-            lp.set = true;
-            lp.dimen
-        };
-        let lref = state::Label {
-            pos,
-            dimen,
-            set: true,
-            ..Default::default()
-        };
-        let bb = &mut st.graph_mut(DOT_ROOT).bb;
-        update_bb(bb, &lref, flip);
+        }
     }
-    if cnt != n_lbls {
-        ctx.diagnostics.record(
-            DiagLevel::Warn,
-            format!("{cnt} out of {n_lbls} exterior labels positioned.\n"),
-        );
-    }
-    Ok(())
 }
 fn count_cluster_labels(st: &DotState, gi: GraphIx) -> usize {
     let mut i = 0usize;
@@ -476,41 +394,6 @@ fn count_cluster_labels(st: &DotState, gi: GraphIx) -> usize {
         i += count_cluster_labels(st, c);
     }
     i
-}
-fn add_cluster_obj(st: &DotState, gi: GraphIx, mut bb: (Pt, Pt), objs: &mut Vec<Obj>) -> (Pt, Pt) {
-    for c in st.graph(gi).children.clone() {
-        bb = add_cluster_obj(st, c, bb, objs);
-    }
-    if gi != DOT_ROOT {
-        if let Some(l) = st.graph(gi).label.as_ref() {
-            if l.set {
-                let mut o = Obj {
-                    pos: (0.0, 0.0),
-                    sz: (0.0, 0.0),
-                    lbl: None,
-                };
-                bb = add_label_obj(l, &mut o, bb, false);
-                objs.push(o);
-            }
-        }
-    }
-    bb
-}
-fn adjust_bb(bb: &mut (Pt, Pt), objp: &Obj) {
-    postproc::adjust_bb(bb, objp)
-}
-fn add_x_label(
-    lp: &state::Label,
-    objs: &mut Vec<Obj>,
-    lbls: &mut Vec<XLabel>,
-    init_obj: bool,
-    pos: Pt,
-    flip: bool,
-) {
-    postproc::add_x_label(lp.dimen, objs, lbls, init_obj, pos, flip)
-}
-fn add_label_obj(lp: &state::Label, objp: &mut Obj, bb: (Pt, Pt), flip: bool) -> (Pt, Pt) {
-    postproc::add_label_obj(lp.pos, lp.dimen, objp, bb, flip)
 }
 fn node_dims(st: &DotState, id: usize, flip: bool) -> (f64, f64) {
     let (w, h) = (st.node[id].width_in, st.node[id].height_in);
@@ -556,43 +439,23 @@ pub fn place_portlabel(
         return false;
     }
     let spl = st.edge[e].spl.as_ref().expect("checked");
-    let (pe, pf);
-    if !head_p {
-        let bez = &spl.list[0];
-        if bez.sflag != 0 {
-            pe = bez.sp;
-            pf = bez.list[0];
-        } else {
-            pe = bez.list[0];
-            let c = [bez.list[0], bez.list[1], bez.list[2], bez.list[3]];
-            pf = crate::common::shape::bezier::bezier(&c, 0.1).1[0];
-        }
-    } else {
-        let bez = spl.list.last().expect("non-empty");
-        let n = bez.list.len();
-        if bez.eflag != 0 {
-            pe = bez.ep;
-            pf = bez.list[n - 1];
-        } else {
-            pe = bez.list[n - 1];
-            let c = [
-                bez.list[n - 4],
-                bez.list[n - 3],
-                bez.list[n - 2],
-                bez.list[n - 1],
-            ];
-            pf = crate::common::shape::bezier::bezier(&c, 0.9).1[0];
-        }
+    if spl.list.is_empty() {
+        return false;
     }
-    let angle_f64 = late_double_edge(g, e, "labelangle", -25.0, -180.0);
-    let angle = (pf.1 - pe.1).atan2(pf.0 - pe.0) + angle_f64.to_radians();
-    let dist = 10.0 * late_double_edge(g, e, "labeldistance", 1.0, 0.0);
+    let bez = if head_p {
+        spl.list.last().expect("non-empty")
+    } else {
+        &spl.list[0]
+    };
+    let Some(pos) = crate::layout::support::router::port_label_position(g, e, bez, head_p) else {
+        return false;
+    };
     let l = if head_p {
         st.edge[e].head_label.as_mut().expect("ED_head_label")
     } else {
         st.edge[e].tail_label.as_mut().expect("ED_tail_label")
     };
-    l.pos = (pe.0 + dist * angle.cos(), pe.1 + dist * angle.sin());
+    l.pos = pos;
     l.set = true;
     let _ = ctx;
     true

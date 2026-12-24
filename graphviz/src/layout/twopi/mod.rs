@@ -2,6 +2,8 @@
 pub(crate) mod circle;
 pub(crate) mod init;
 mod pack;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod schedule;
 pub(crate) mod splines;
 use crate::cgraph::model::{AttrCat, Boxf, Graph, NodeId, Spline};
 use crate::common::shape::text;
@@ -11,7 +13,27 @@ use crate::layout::support::ccomps::{self, MarkStore};
 use crate::layout::{LayoutCtx, LayoutFailure};
 use circle::{Comp, Radial};
 use init::Tables;
-pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+pub(crate) struct TwopiPrep {
+    pub root_label: crate::layout::neato::postproc::RootGraphLabel,
+    pub empty: bool,
+    pub concentrate: bool,
+    pub edge_type: u16,
+    pub rows: init::Tables,
+    pub diag: crate::layout::Diagnostics,
+    pub diag_sink: Vec<(crate::layout::DiagLevel, String)>,
+    pub rad: Vec<Radial>,
+    pub comps: Vec<ccomps::Component>,
+    pub comp_nodes: Vec<Vec<NodeId>>,
+    pub ctr: Option<NodeId>,
+    pub set_root: bool,
+    pub set_local_root: bool,
+    pub rootattr_declared: bool,
+    pub splines: Option<SplineOut>,
+}
+pub(crate) fn twopi_prepare(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<TwopiPrep, LayoutFailure> {
     ctx.concentrate =
         crate::common::map_bool(g.attr(&[], AttrCat::Graph, "concentrate").unwrap_or(""));
     let (root_label, mut label_sink) = root_graph_label(g);
@@ -28,13 +50,33 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
             g.layout.root_label_pos = Some(l.pos);
             g.layout.root_label_dimen = Some(l.dimen);
         }
-        return Ok(());
+        return Ok(TwopiPrep {
+            root_label,
+            empty: true,
+            concentrate: ctx.concentrate,
+            edge_type: 0,
+            rows: init::Tables {
+                nodes: Vec::new(),
+                edges: Vec::new(),
+                has_labels: 0,
+            },
+            diag: crate::layout::Diagnostics::default(),
+            diag_sink: Vec::new(),
+            rad: Vec::new(),
+            comps: Vec::new(),
+            comp_nodes: Vec::new(),
+            ctr: None,
+            set_root: false,
+            set_local_root: false,
+            rootattr_declared: false,
+            splines: None,
+        });
     }
     let edge_type =
         crate::layout::neato::state::set_edge_type(g, crate::common::spline::EDGETYPE_LINE);
     g.layout.ndim = 2;
     let mut diag = std::mem::take(&mut ctx.diagnostics);
-    let (mut rows, port_warnings) = init::twopi_init_node_edge(g, &mut diag)?;
+    let (rows, port_warnings) = init::twopi_init_node_edge(g, &mut diag)?;
     for text in port_warnings {
         crate::common::warn_stderr(&format!("{text}\n"));
     }
@@ -59,14 +101,34 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     let rootattr_declared = g.attr_def(&[], AttrCat::Node, "root").is_some();
     let set_local_root = rootattr_declared;
     let node_len = g.iter_nodes().count();
-    let mut rad: Vec<Radial> = (0..node_len).map_collect(|_| Radial::default());
+    let rad: Vec<Radial> = (0..node_len).map_collect(|_| Radial::default());
     let mut marks = MarkStore::new();
-    let mut diag_sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
     let comps = ccomps::ccomps(g, &[], None, &mut marks);
-    let ncc = comps.len();
-    let mut comp_nodes: Vec<Vec<NodeId>> = Vec::with_capacity(ncc);
-    if ncc > 1 {}
-    for cc in &comps {
+    Ok(TwopiPrep {
+        root_label,
+        empty: false,
+        concentrate: ctx.concentrate,
+        edge_type,
+        rows,
+        diag,
+        diag_sink: Vec::new(),
+        rad,
+        comps,
+        comp_nodes: Vec::new(),
+        ctr,
+        set_root,
+        set_local_root,
+        rootattr_declared,
+        splines: None,
+    })
+}
+pub(crate) fn twopi_layout_phase(g: &mut Graph, prep: &mut TwopiPrep) -> Result<(), LayoutFailure> {
+    if prep.empty {
+        return Ok(());
+    }
+    let ncc = prep.comps.len();
+    let node_len = g.iter_nodes().count();
+    for cc in &prep.comps {
         let mut members = cc.members.clone();
         crate::common::sort::sort(&mut members);
         if ncc > 1 {
@@ -95,10 +157,10 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
                 .map_collect(|(i, e)| (i, e.tail, e.head))
         };
         let comp = Comp::new(&members, &induced);
-        let lctr: Option<NodeId> = match ctr {
+        let lctr: Option<NodeId> = match prep.ctr {
             Some(c) if ncc == 1 || comp.idx_opt(c).is_some() => Some(c),
             _ => {
-                if !rootattr_declared {
+                if !prep.rootattr_declared {
                     None
                 } else {
                     find_root_node(g, &comp)
@@ -106,19 +168,19 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
             }
         };
         let lctr_pos = lctr.map(|c| comp.idx(c));
-        let c = circle::circle_layout(g, &comp, &mut rad, lctr_pos, &mut diag_sink)?;
+        let c = circle::circle_layout(g, &comp, &mut prep.rad, lctr_pos, &mut prep.diag_sink)?;
         let c_id = c.map(|cp| comp.nodes[cp]);
-        if set_root && ctr.is_none() {
-            ctr = c_id;
+        if prep.set_root && prep.ctr.is_none() {
+            prep.ctr = c_id;
         }
         let mark = if ncc == 1 {
-            set_local_root && lctr.is_none()
+            prep.set_local_root && lctr.is_none()
         } else {
-            set_local_root && (lctr.is_none() || lctr == ctr)
+            prep.set_local_root && (lctr.is_none() || lctr == prep.ctr)
         };
         if mark {
             let Some(cn) = c_id else {
-                for d in diag.iter() {
+                for d in prep.diag.iter() {
                     if d.text.is_empty() {
                         continue;
                     }
@@ -135,8 +197,7 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
                 };
                 return Err(LayoutFailure::Aborted {
                     message: std::borrow::Cow::Owned(format!(
-                        "twopi: cannot mark a root in a single-node component because circleLayout returned NULL ({} agxset(c, rootattr, \"1\") on NULL; reference would crash)
-",
+                        "twopi: cannot mark a root in a single-node component because circleLayout returned NULL ({} agxset(c, rootattr, \"1\") on NULL; reference would crash)\n",
                         anchor
                     )),
                     anchor,
@@ -144,28 +205,34 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
             };
             let _ = g.set_node_attr(cn, "root", "1");
         }
-        adjust_component(g, &rows, &comp, &mut rad, &mut diag)?;
-        comp_nodes.push(members);
+        adjust_component(g, &prep.rows, &comp, &mut prep.rad, &mut prep.diag)?;
+        prep.comp_nodes.push(members);
     }
-    for (level, text) in diag_sink.drain(..) {
+    for (level, text) in prep.diag_sink.drain(..) {
         if text.is_empty() {
-            diag.record_count_only(level);
+            prep.diag.record_count_only(level);
         } else {
-            diag.record(level, text);
+            prep.diag.record(level, text);
         }
     }
     if ncc > 1 {
-        pack_components(g, &rows, &comp_nodes, &comps, &mut rad)?;
+        pack_components(g, &prep.rows, &prep.comp_nodes, &prep.comps, &mut prep.rad)?;
     }
-    let splines = splines::spline_edges(g, &mut rows, &mut rad, edge_type, &mut diag_sink)?;
-    let mut cc_ixs: Vec<usize> = comps.iter().map_collect(|c| c.path[0]);
+    let splines = splines::spline_edges(
+        g,
+        &mut prep.rows,
+        &mut prep.rad,
+        prep.edge_type,
+        &mut prep.diag_sink,
+    )?;
+    let mut cc_ixs: Vec<usize> = prep.comps.iter().map_collect(|c| c.path[0]);
     crate::common::sort::sort(&mut cc_ixs);
     for i in cc_ixs.into_iter().rev() {
         g.subgraphs.remove(i);
     }
-    if set_root {
-        let Some(c) = ctr else {
-            for d in diag.iter() {
+    if prep.set_root {
+        let Some(c) = prep.ctr else {
+            for d in prep.diag.iter() {
                 if d.text.is_empty() {
                     continue;
                 }
@@ -177,8 +244,7 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
             }
             return Err(LayoutFailure::Aborted {
                 message: std::borrow::Cow::Borrowed(
-                    "twopi: root node could not be resolved and the layout center is NULL (twopiinit.c:151 + id.c:145; reference would crash)
-",
+                    "twopi: root node could not be resolved and the layout center is NULL (twopiinit.c:151 + id.c:145; reference would crash)\n",
                 ),
                 anchor: "twopiinit.c:151 + id.c:145",
             });
@@ -186,21 +252,57 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
         let name = g.node(c).name.clone();
         g.set_attr(&[], AttrCat::Graph, "root", &name);
     }
-    let mut st = build_post_state(g, &rows, &splines, edge_type, ctx.concentrate)?;
-    st.graphs[0].label = root_label.label;
-    st.graphs[0].label_pos = root_label.label_pos;
-    st.has_labels |= root_label.has_labels_bit;
+    prep.splines = Some(splines);
+    Ok(())
+}
+pub(crate) fn twopi_postprocess_phase(
+    g: &mut Graph,
+    prep: &mut TwopiPrep,
+) -> Result<PostState, LayoutFailure> {
+    if prep.empty {
+        return Ok(PostState::default());
+    }
+    let splines = prep
+        .splines
+        .take()
+        .expect("twopi layout ran before postproc");
+    let mut st = build_post_state(g, &prep.rows, &splines, prep.edge_type, prep.concentrate)?;
+    st.graphs[0].label = prep.root_label.label.clone();
+    st.graphs[0].label_pos = prep.root_label.label_pos;
+    st.has_labels |= prep.root_label.has_labels_bit;
     let mut sink: neato_post::DiagSink = Vec::new();
     neato_post::gv_postprocess(&mut sink, &mut st, true);
     for (level, text) in sink {
         if text.is_empty() {
-            diag.record_count_only(level);
+            prep.diag.record_count_only(level);
         } else {
-            diag.record(level, text);
+            prep.diag.record(level, text);
         }
     }
-    ctx.diagnostics = diag;
-    attach_rows(g, &st, &rows, &splines);
+    prep.splines = Some(splines);
+    Ok(st)
+}
+pub(crate) fn twopi_publish_phase(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    prep: &mut TwopiPrep,
+    post: &PostState,
+) {
+    if prep.empty {
+        return;
+    }
+    ctx.diagnostics = std::mem::take(&mut prep.diag);
+    let splines = prep
+        .splines
+        .take()
+        .expect("twopi layout ran before publish");
+    attach_rows(g, post, &prep.rows, &splines);
+}
+pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let mut prep = twopi_prepare(g, ctx)?;
+    twopi_layout_phase(g, &mut prep)?;
+    let post = twopi_postprocess_phase(g, &mut prep)?;
+    twopi_publish_phase(g, ctx, &mut prep, &post);
     Ok(())
 }
 pub(crate) fn per_tail_edge_walk(g: &Graph) -> Vec<usize> {
@@ -391,6 +493,9 @@ pub(crate) fn build_post_state(
             }),
             width_in: r.width_in,
             height_in: r.height_in,
+            lw: r.lw,
+            rw: r.rw,
+            ht: r.ht,
         });
     }
     let edges: Vec<EdgePost> = (0..n_edges).map_collect(|i| {

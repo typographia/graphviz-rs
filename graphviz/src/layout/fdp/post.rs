@@ -3,11 +3,11 @@ use super::{Fdp, GraphRef};
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::layout::{LayoutCtx, LayoutFailure};
 type Pt = (f64, f64);
-pub(crate) fn gv_postprocess_fdp(
+pub(crate) fn gv_postprocess_phase(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
     st: &mut Fdp,
-) -> Result<(), LayoutFailure> {
+) -> Result<crate::layout::neato::postproc::PostState, LayoutFailure> {
     use crate::layout::neato::postproc as np;
     st.has_labels |= g.layout.has_labels;
     let mut paths: Vec<Vec<usize>> = Vec::new();
@@ -56,6 +56,9 @@ pub(crate) fn gv_postprocess_fdp(
         }),
         width_in: st.width[i],
         height_in: st.height[i],
+        lw: st.lw[i],
+        rw: st.rw[i],
+        ht: st.ht[i],
     });
     let edges: Vec<np::EdgePost> = (0..g.edges.len()).map_collect(|i| {
         let e = &g.edges[i];
@@ -131,8 +134,14 @@ pub(crate) fn gv_postprocess_fdp(
             ctx.diagnostics.record(level, text);
         }
     }
-    attach(g, st, &post);
-    Ok(())
+    Ok(post)
+}
+pub(crate) fn fdp_attach(
+    g: &mut Graph,
+    st: &Fdp,
+    post: &crate::layout::neato::postproc::PostState,
+) {
+    attach(g, st, post);
 }
 fn preorder_clusters(
     st: &Fdp,

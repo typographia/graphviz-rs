@@ -775,6 +775,9 @@ fn build_post_state(
             }),
         width_in: tables.nodes[id].dims.width,
         height_in: tables.nodes[id].dims.height,
+        lw: tables.nodes[id].lw,
+        rw: tables.nodes[id].rw,
+        ht: tables.nodes[id].ht,
     });
     let edges: Vec<EdgePost> = (0..n_edges).map_collect(|i| {
         let e = &g.edges[i];

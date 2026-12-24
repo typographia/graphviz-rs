@@ -3,9 +3,11 @@ pub(crate) mod blockpath;
 pub(crate) mod blocktree;
 pub(crate) mod circpos;
 pub(crate) mod pack;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod schedule;
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
 use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode};
-use crate::layout::neato::postproc::{self as neato_post};
+use crate::layout::neato::postproc::{self as neato_post, PostState};
 use crate::layout::twopi::init::{self as neato_init, Tables};
 use crate::layout::twopi::{attach_rows, build_post_state, root_graph_label};
 use crate::layout::{LayoutCtx, LayoutFailure};
@@ -129,7 +131,20 @@ impl CompView {
             .collect_vec()
     }
 }
-pub fn circo_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+pub(crate) struct CircoPrep {
+    pub root_label: crate::layout::neato::postproc::RootGraphLabel,
+    pub empty: bool,
+    pub concentrate: bool,
+    pub edge_type: u16,
+    pub rows: Tables,
+    pub diag: crate::layout::Diagnostics,
+    pub pos: Vec<(f64, f64)>,
+    pub splines: Option<crate::layout::twopi::SplineOut>,
+}
+pub(crate) fn circo_prepare(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<CircoPrep, LayoutFailure> {
     ctx.concentrate =
         crate::common::map_bool(g.attr(&[], AttrCat::Graph, "concentrate").unwrap_or(""));
     let (root_label, mut label_sink) = root_graph_label(g);
@@ -146,49 +161,113 @@ pub fn circo_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
             g.layout.root_label_pos = Some(l.pos);
             g.layout.root_label_dimen = Some(l.dimen);
         }
-        return Ok(());
+        return Ok(CircoPrep {
+            root_label,
+            empty: true,
+            concentrate: ctx.concentrate,
+            edge_type: 0,
+            rows: Tables {
+                has_labels: 0,
+                nodes: Vec::new(),
+                edges: Vec::new(),
+            },
+            diag: crate::layout::Diagnostics::default(),
+            pos: Vec::new(),
+            splines: None,
+        });
     }
     let edge_type =
         crate::layout::neato::state::set_edge_type(g, crate::common::spline::EDGETYPE_LINE);
     g.layout.ndim = 2;
     let mut diag = std::mem::take(&mut ctx.diagnostics);
-    let (mut rows, port_warnings) = neato_init::twopi_init_node_edge(g, &mut diag)?;
+    let (rows, port_warnings) = neato_init::twopi_init_node_edge(g, &mut diag)?;
     for text in port_warnings {
         crate::common::warn_stderr(&format!("{text}\n"));
     }
     let n_nodes = g.iter_nodes().count();
-    let mut pos: Vec<(f64, f64)> = vec![(0.0, 0.0); n_nodes];
-    circo_layout_components(g, &rows, &mut pos, &mut diag)?;
+    let pos: Vec<(f64, f64)> = vec![(0.0, 0.0); n_nodes];
+    Ok(CircoPrep {
+        root_label,
+        empty: false,
+        concentrate: ctx.concentrate,
+        edge_type,
+        rows,
+        diag,
+        pos,
+        splines: None,
+    })
+}
+pub(crate) fn circo_layout_phase(g: &mut Graph, prep: &mut CircoPrep) -> Result<(), LayoutFailure> {
+    if prep.empty {
+        return Ok(());
+    }
+    circo_layout_components(g, &prep.rows, &mut prep.pos, &mut prep.diag)?;
     let mut diag_sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
     let splines = crate::layout::twopi::splines::spline_edges_pos(
         g,
-        &mut rows,
-        &mut pos,
-        edge_type,
+        &mut prep.rows,
+        &mut prep.pos,
+        prep.edge_type,
         &mut diag_sink,
     )?;
     for (level, text) in diag_sink.drain(..) {
         if text.is_empty() {
-            diag.record_count_only(level);
+            prep.diag.record_count_only(level);
         } else {
-            diag.record(level, text);
+            prep.diag.record(level, text);
         }
     }
-    let mut st = build_post_state(g, &rows, &splines, edge_type, ctx.concentrate)?;
-    st.graphs[0].label = root_label.label;
-    st.graphs[0].label_pos = root_label.label_pos;
-    st.has_labels |= root_label.has_labels_bit;
+    prep.splines = Some(splines);
+    Ok(())
+}
+pub(crate) fn circo_postprocess_phase(
+    g: &mut Graph,
+    prep: &mut CircoPrep,
+) -> Result<PostState, LayoutFailure> {
+    if prep.empty {
+        return Ok(PostState::default());
+    }
+    let splines = prep
+        .splines
+        .take()
+        .expect("circo layout ran before postproc");
+    let mut st = build_post_state(g, &prep.rows, &splines, prep.edge_type, prep.concentrate)?;
+    st.graphs[0].label = prep.root_label.label.clone();
+    st.graphs[0].label_pos = prep.root_label.label_pos;
+    st.has_labels |= prep.root_label.has_labels_bit;
     let mut sink: neato_post::DiagSink = Vec::new();
     neato_post::gv_postprocess(&mut sink, &mut st, true);
     for (level, text) in sink {
         if text.is_empty() {
-            diag.record_count_only(level);
+            prep.diag.record_count_only(level);
         } else {
-            diag.record(level, text);
+            prep.diag.record(level, text);
         }
     }
-    ctx.diagnostics = diag;
-    attach_rows(g, &st, &rows, &splines);
+    prep.splines = Some(splines);
+    Ok(st)
+}
+pub(crate) fn circo_publish_phase(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    prep: &mut CircoPrep,
+    post: &PostState,
+) {
+    if prep.empty {
+        return;
+    }
+    ctx.diagnostics = std::mem::take(&mut prep.diag);
+    let splines = prep
+        .splines
+        .take()
+        .expect("circo layout ran before publish");
+    attach_rows(g, post, &prep.rows, &splines);
+}
+pub fn circo_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let mut prep = circo_prepare(g, ctx)?;
+    circo_layout_phase(g, &mut prep)?;
+    let post = circo_postprocess_phase(g, &mut prep)?;
+    circo_publish_phase(g, ctx, &mut prep, &post);
     Ok(())
 }
 fn circo_layout_components(

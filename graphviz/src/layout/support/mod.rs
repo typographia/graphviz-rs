@@ -9,3 +9,4 @@ pub mod pathplan;
 pub(crate) mod router;
 pub mod routespl;
 pub mod spline_memo;
+pub(crate) mod xlabel;

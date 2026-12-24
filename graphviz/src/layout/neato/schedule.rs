@@ -16,11 +16,12 @@
 //! near) reuse the same four passes through [`run_schedule_with`].
 
 use crate::cgraph::model::{AttrCat, Graph};
+#[allow(unused_imports, reason = "used by opt-in layout engine schedule gates")]
+use crate::layout::neato::state;
 use crate::layout::neato::engine::{
     NeatoLayoutData, NeatoPostState, ProcessStreams, neato_layout_core, neato_postprocess_phase,
     neato_prepare, neato_publish,
 };
-use crate::layout::neato::state;
 use crate::layout::schedule::{ScopeHasher, module_anchor_children, with_module_anchor};
 use crate::layout::{LayoutCtx, LayoutFailure};
 use drawing_ir::layout_bridge::LayoutEngineOptions;

@@ -109,23 +109,42 @@ fn undeclared_algorithms_stay_atomic_and_layout_entry_expands() {
             "{engine} schedule phase names"
         );
     }
-    for engine in [
-        "patchwork",
-        "twopi",
-        "circo",
-        "osage",
-        "fdp",
-        "layered",
-        "nop1",
-        "nop2",
+    for (engine, prefix) in [
+        ("fdp", "fdp"),
+        ("twopi", "twopi"),
+        ("circo", "circo"),
+        ("osage", "osage"),
+        ("patchwork", "patchwork"),
     ] {
-        assert!(
-            algorithm_layout_schedule(engine).is_none(),
-            "{engine} stays an atomic pass"
+        assert_eq!(
+            pass_names(
+                &algorithm_layout_schedule(engine)
+                    .unwrap_or_else(|| panic!("{engine} has a declared schedule"))
+            ),
+            [
+                format!("{prefix}.prepare"),
+                format!("{prefix}.layout"),
+                format!("{prefix}.postproc"),
+                format!("{prefix}.publish"),
+            ],
+            "{engine} schedule phase names"
+        );
+    }
+    assert_eq!(
+        pass_names(&algorithm_layout_schedule("layered").expect("layered declared")),
+        ["layered.prepare", "layered.layout", "layered.apply"]
+    );
+    for engine in ["nop1", "nop2"] {
+        assert_eq!(
+            pass_names(
+                &algorithm_layout_schedule(engine)
+                    .unwrap_or_else(|| panic!("{engine} has a declared schedule"))
+            ),
+            ["nop.prepare", "nop.layout", "nop.publish"]
         );
     }
     let atomic = Pass::new("layout")
-        .with_option("engine", "patchwork")
+        .with_option("engine", "custom-atomic")
         .with_option("rankdir", "LR");
     let schedule = expand_layout_entry(&atomic);
     assert_eq!(schedule.entries.len(), 1);
@@ -133,13 +152,15 @@ fn undeclared_algorithms_stay_atomic_and_layout_entry_expands() {
         panic!("undeclared algorithm stays atomic");
     };
     assert_eq!(expanded.name, "layout");
-    assert_eq!(expanded.options.get("engine"), Some("patchwork"));
+    assert_eq!(expanded.options.get("engine"), Some("custom-atomic"));
     assert_eq!(expanded.options.get("rankdir"), Some("LR"));
 
     let dot = expand_layout_entry(&Pass::new("layout").with_option("engine", "dot"));
     assert_eq!(dot.entries.len(), 7);
     let neato = expand_layout_entry(&Pass::new("layout").with_option("engine", "neato"));
     assert_eq!(neato.entries.len(), 4);
+    let patchwork = expand_layout_entry(&Pass::new("layout").with_option("engine", "patchwork"));
+    assert_eq!(patchwork.entries.len(), 4);
 }
 
 #[test]
