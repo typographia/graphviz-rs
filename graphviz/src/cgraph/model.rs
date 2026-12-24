@@ -95,10 +95,7 @@ impl ChunkedAttrs {
             ChunkSource::Pending(cell) => cell.get(),
         }
     }
-    fn base_at(
-        &self,
-        index: u32,
-    ) -> Option<drawing_ir::diagram_chunk::AttrValue<'_>> {
+    fn base_at(&self, index: u32) -> Option<drawing_ir::diagram_chunk::AttrValue<'_>> {
         let chunk = self.base_chunk()?;
         chunk
             .attr_at_range(self.base_start, self.base_len, index)

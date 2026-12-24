@@ -340,11 +340,19 @@ pub(crate) fn route_edge_chain(
     let boundary_port = ports[ei].0.side != 0 || ports[ei].1.side != 0;
     if path.len() == 2 && !boundary_port {
         crate::layout::neato::multispline::route_straight_chain(
-            chain, g, ports, nodesep, coords, edge_type, concentrate, finish,
+            chain,
+            g,
+            ports,
+            nodesep,
+            coords,
+            edge_type,
+            concentrate,
+            finish,
         );
         true
     } else {
-        let rtr = router.get_or_insert_with(|| crate::layout::neato::multispline::mk_router(obstacles));
+        let rtr =
+            router.get_or_insert_with(|| crate::layout::neato::multispline::mk_router(obstacles));
         crate::layout::neato::multispline::make_multi_spline(
             g,
             ports,

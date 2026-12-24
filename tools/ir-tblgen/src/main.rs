@@ -1869,7 +1869,6 @@ fn storage_kind(kind: &str) -> &'static str {
     }
 }
 
-
 fn joined_keys(keys: &[(String, String, bool)]) -> String {
     keys.iter()
         .map(|(name, _, _)| name.as_str())
@@ -1879,7 +1878,10 @@ fn joined_keys(keys: &[(String, String, bool)]) -> String {
 
 fn emit_enum_accepts(out: &mut String, attr: &AttrType) {
     let id = ident(&attr.name);
-    let _ = writeln!(out, "#[rustfmt::skip]\n#[allow(non_snake_case)]\nfn enum_accepts_{id}(s: &str) -> bool {{");
+    let _ = writeln!(
+        out,
+        "#[rustfmt::skip]\n#[allow(non_snake_case)]\nfn enum_accepts_{id}(s: &str) -> bool {{"
+    );
     if attr.open {
         out.push_str("    let _ = s;\n    true\n}\n");
     } else if attr.values.is_empty() {
@@ -2333,7 +2335,9 @@ fn render_verifier_schema(
     for (index, op) in schema.ops.iter().enumerate() {
         emit_op_verifier(out, schema, attr_index, index, op);
     }
-    out.push_str("\n#[rustfmt::skip]\nfn op_schema_index(name: &str) -> Option<usize> {\n    match name {\n");
+    out.push_str(
+        "\n#[rustfmt::skip]\nfn op_schema_index(name: &str) -> Option<usize> {\n    match name {\n",
+    );
     for (index, op) in schema.ops.iter().enumerate() {
         let _ = writeln!(out, "        {} => Some({index}),", rstr(&op.name));
     }

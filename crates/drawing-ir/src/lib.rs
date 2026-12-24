@@ -63,8 +63,8 @@ pub use delta::{ElementDelta, ElementGeometry, ElementKind, LayoutDelta};
 pub use delta_chunk::LayoutDeltaChunk;
 pub use dense::{DenseBytes, DenseF64, DenseI64, DenseU32};
 pub use diagram_chunk::{
-    AttrRow, AttrTableRange, AttrValue, DiagramChunk, DiagramChunkBuilder, DiagramChunkError, DiagramEdge,
-    DiagramEvent, DiagramGraph, DiagramHeader, DiagramNode, GraphRecord,
+    AttrRow, AttrTableRange, AttrValue, DiagramChunk, DiagramChunkBuilder, DiagramChunkError,
+    DiagramEdge, DiagramEvent, DiagramGraph, DiagramHeader, DiagramNode, GraphRecord,
 };
 pub use diff::{
     ChunkDiff, OpLocation, PathStep, StructuralChange, StructuralDiff, chunk_content_hash,

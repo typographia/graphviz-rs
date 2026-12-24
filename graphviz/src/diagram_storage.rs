@@ -145,8 +145,7 @@ fn encode_parsed_nodes(
 ) -> Result<Vec<AttrList>, DiagramChunkError> {
     let mut staged = Vec::with_capacity(graph.n_nodes());
     for (id, node) in graph.iter_nodes() {
-        let range = builder
-            .add_attr_table_ranged_with(|writer| fill_attrs(&node.attrs, writer))?;
+        let range = builder.add_attr_table_ranged_with(|writer| fill_attrs(&node.attrs, writer))?;
         let index = builder.push_node_with_table(&node.name, node.html, range.table)?;
         if index as usize != id {
             return Err(DiagramChunkError::CountMismatch {
@@ -155,7 +154,11 @@ fn encode_parsed_nodes(
                 actual: index,
             });
         }
-        staged.push(AttrList::from_pending(cell.clone(), range.start, range.count));
+        staged.push(AttrList::from_pending(
+            cell.clone(),
+            range.start,
+            range.count,
+        ));
     }
     Ok(staged)
 }
@@ -196,15 +199,18 @@ fn encode_parsed_graph_node(
     let edge_start = builder.edge_rows();
     let mut staged_edges = Vec::with_capacity(graph.edges.len());
     for edge in &graph.edges {
-        let range = builder
-            .add_attr_table_ranged_with(|writer| fill_attrs(&edge.attrs, writer))?;
+        let range = builder.add_attr_table_ranged_with(|writer| fill_attrs(&edge.attrs, writer))?;
         builder.push_edge_with_table(
             u32::try_from(edge.tail).map_err(|_| DiagramChunkError::InvalidAttrOrder)?,
             u32::try_from(edge.head).map_err(|_| DiagramChunkError::InvalidAttrOrder)?,
             &edge.key,
             range.table,
         )?;
-        staged_edges.push(AttrList::from_pending(cell.clone(), range.start, range.count));
+        staged_edges.push(AttrList::from_pending(
+            cell.clone(),
+            range.start,
+            range.count,
+        ));
     }
     let edge_count = builder.edge_rows() - edge_start;
 

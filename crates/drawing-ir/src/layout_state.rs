@@ -764,7 +764,6 @@ fn encode_cluster_paths(state: &LayoutStateData) -> Result<(Chunk, Chunk), Chunk
     Ok((meta.finish()?, indices.finish()?))
 }
 
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LayoutStateMeta {
     pub ndim: usize,
@@ -823,19 +822,9 @@ pub struct LayoutBoxSink<'a> {
 }
 
 impl LayoutBoxSink<'_> {
-    pub fn rect(
-        &mut self,
-        x0: f64,
-        y0: f64,
-        x1: f64,
-        y1: f64,
-    ) -> Result<(), LayoutChunkError> {
-        self.boxes.push_row(&[
-            Cell::F64(x0),
-            Cell::F64(y0),
-            Cell::F64(x1),
-            Cell::F64(y1),
-        ])?;
+    pub fn rect(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) -> Result<(), LayoutChunkError> {
+        self.boxes
+            .push_row(&[Cell::F64(x0), Cell::F64(y0), Cell::F64(x1), Cell::F64(y1)])?;
         *self.rows += 1;
         Ok(())
     }
@@ -848,8 +837,7 @@ pub struct LayoutPolygonSink<'a> {
 
 impl LayoutPolygonSink<'_> {
     pub fn vertex(&mut self, x: f64, y: f64) -> Result<(), LayoutChunkError> {
-        self.vertices
-            .push_row(&[Cell::F64(x), Cell::F64(y)])?;
+        self.vertices.push_row(&[Cell::F64(x), Cell::F64(y)])?;
         *self.rows += 1;
         Ok(())
     }
@@ -1104,7 +1092,10 @@ impl LayoutStateBuilder {
         Ok(())
     }
 
-    pub fn push_edge_label_pos(&mut self, value: Option<StatePoint>) -> Result<(), LayoutChunkError> {
+    pub fn push_edge_label_pos(
+        &mut self,
+        value: Option<StatePoint>,
+    ) -> Result<(), LayoutChunkError> {
         push_optional_state_point(&mut self.edge_label_pos, value)
     }
     pub fn push_edge_label_set(&mut self, value: bool) -> Result<(), LayoutChunkError> {
@@ -1119,16 +1110,28 @@ impl LayoutStateBuilder {
         self.tail_label_set.push_row(&[Cell::Bool(value)])?;
         Ok(())
     }
-    pub fn push_head_label_pos(&mut self, value: Option<StatePoint>) -> Result<(), LayoutChunkError> {
+    pub fn push_head_label_pos(
+        &mut self,
+        value: Option<StatePoint>,
+    ) -> Result<(), LayoutChunkError> {
         push_optional_state_point(&mut self.head_label_pos, value)
     }
-    pub fn push_tail_label_pos(&mut self, value: Option<StatePoint>) -> Result<(), LayoutChunkError> {
+    pub fn push_tail_label_pos(
+        &mut self,
+        value: Option<StatePoint>,
+    ) -> Result<(), LayoutChunkError> {
         push_optional_state_point(&mut self.tail_label_pos, value)
     }
-    pub fn push_node_xlabel_pos(&mut self, value: Option<StatePoint>) -> Result<(), LayoutChunkError> {
+    pub fn push_node_xlabel_pos(
+        &mut self,
+        value: Option<StatePoint>,
+    ) -> Result<(), LayoutChunkError> {
         push_optional_state_point(&mut self.node_xlabel_pos, value)
     }
-    pub fn push_edge_xlabel_pos(&mut self, value: Option<StatePoint>) -> Result<(), LayoutChunkError> {
+    pub fn push_edge_xlabel_pos(
+        &mut self,
+        value: Option<StatePoint>,
+    ) -> Result<(), LayoutChunkError> {
         push_optional_state_point(&mut self.edge_xlabel_pos, value)
     }
 
@@ -1176,11 +1179,7 @@ impl LayoutStateBuilder {
         Ok(())
     }
 
-    pub fn push_record_rects<F>(
-        &mut self,
-        present: bool,
-        fill: F,
-    ) -> Result<(), LayoutChunkError>
+    pub fn push_record_rects<F>(&mut self, present: bool, fill: F) -> Result<(), LayoutChunkError>
     where
         F: FnOnce(&mut LayoutBoxSink<'_>) -> Result<(), LayoutChunkError>,
     {
@@ -1250,10 +1249,8 @@ impl LayoutStateBuilder {
                 .push_row(&[Cell::U32(*value as u32)])?;
             self.index_rows += 1;
         }
-        self.cluster_path_meta.push_row(&[
-            Cell::U32(start),
-            Cell::U32(path.len() as u32),
-        ])?;
+        self.cluster_path_meta
+            .push_row(&[Cell::U32(start), Cell::U32(path.len() as u32)])?;
         Ok(())
     }
 
@@ -1266,11 +1263,17 @@ impl LayoutStateBuilder {
         Ok(())
     }
 
-    pub fn push_node_channel(&mut self, value: Option<StateChannel>) -> Result<(), LayoutChunkError> {
+    pub fn push_node_channel(
+        &mut self,
+        value: Option<StateChannel>,
+    ) -> Result<(), LayoutChunkError> {
         self.node_channel.push_row(&channel_cells(value))?;
         Ok(())
     }
-    pub fn push_edge_channel(&mut self, value: Option<StateChannel>) -> Result<(), LayoutChunkError> {
+    pub fn push_edge_channel(
+        &mut self,
+        value: Option<StateChannel>,
+    ) -> Result<(), LayoutChunkError> {
         self.edge_channel.push_row(&channel_cells(value))?;
         Ok(())
     }
@@ -1278,16 +1281,14 @@ impl LayoutStateBuilder {
         &mut self,
         value: Option<StateChannel>,
     ) -> Result<(), LayoutChunkError> {
-        self.node_label_channel
-            .push_row(&channel_cells(value))?;
+        self.node_label_channel.push_row(&channel_cells(value))?;
         Ok(())
     }
     pub fn push_edge_label_channel(
         &mut self,
         value: Option<StateChannel>,
     ) -> Result<(), LayoutChunkError> {
-        self.edge_label_channel
-            .push_row(&channel_cells(value))?;
+        self.edge_label_channel.push_row(&channel_cells(value))?;
         Ok(())
     }
     pub fn push_cluster_label_channel(
@@ -1420,7 +1421,6 @@ fn push_optional_state_point(
     builder.push_row(&[Cell::Bool(has), Cell::F64(x), Cell::F64(y)])?;
     Ok(())
 }
-
 
 enum EncodedChunks {
     One(Chunk),

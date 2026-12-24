@@ -747,13 +747,13 @@ fn marker_definition(
         body.push_str(&format!(" stroke=\"{}\"", escape_attr(stroke)));
     }
     if let Some(sw) = marker_number(op, id, spec, "stroke_width")? {
-        body.push_str(&format!(" stroke-width=\"{}\"", format_finite_unchecked(sw)));
+        body.push_str(&format!(
+            " stroke-width=\"{}\"",
+            format_finite_unchecked(sw)
+        ));
     }
     if let Some(Attr::Str(dash)) = spec.get("stroke_dasharray") {
-        body.push_str(&format!(
-            " stroke-dasharray=\"{}\"",
-            escape_attr(dash)
-        ));
+        body.push_str(&format!(" stroke-dasharray=\"{}\"", escape_attr(dash)));
     }
     body.push_str(" />");
     Ok(format!(
@@ -820,9 +820,16 @@ fn mask_definition(
             let (rx, ry, rw, rh) = match item {
                 Attr::Array(vals) if vals.len() >= 4 => {
                     let num = |idx: usize| -> Result<f64, SvgRenderError> {
-                        attr_number(&vals[idx]).filter(|n| n.is_finite()).ok_or_else(|| {
-                            err_attr(op, id, "mask.rects", "rect entries must be finite numbers")
-                        })
+                        attr_number(&vals[idx])
+                            .filter(|n| n.is_finite())
+                            .ok_or_else(|| {
+                                err_attr(
+                                    op,
+                                    id,
+                                    "mask.rects",
+                                    "rect entries must be finite numbers",
+                                )
+                            })
                     };
                     (num(0)?, num(1)?, num(2)?, num(3)?)
                 }

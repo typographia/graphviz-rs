@@ -342,11 +342,7 @@ pub(crate) fn publish_state(
     state
 }
 
-fn graph_size_from_bb(
-    bb: ((f64, f64), (f64, f64)),
-    state: &LayoutState,
-    has_nodes: bool,
-) -> Point {
+fn graph_size_from_bb(bb: ((f64, f64), (f64, f64)), state: &LayoutState, has_nodes: bool) -> Point {
     let mut graph_size = Point::new((bb.1.0 - bb.0.0).abs(), (bb.1.1 - bb.0.1).abs());
     if !(graph_size.x.is_finite() && graph_size.y.is_finite()) {
         graph_size = Point::new(0.0, 0.0);
@@ -659,10 +655,7 @@ pub(crate) fn neato_post_to_layout_state(
         );
         let width = (x1 - x0).abs();
         let height = (y1 - y0).abs();
-        let (x, y, w, h) = if width.is_finite()
-            && height.is_finite()
-            && width > 0.0
-            && height > 0.0
+        let (x, y, w, h) = if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0
         {
             ((x0 + x1) / 2.0, (y0 + y1) / 2.0, width, height)
         } else {
@@ -745,11 +738,7 @@ pub(crate) fn neato_post_to_layout_state(
             path.push(sub);
         }
         path_by_id.insert(ci.to_string(), path.clone());
-        let Some(slot_idx) = post
-            .effective_cluster_paths
-            .iter()
-            .position(|p| p == &path)
-        else {
+        let Some(slot_idx) = post.effective_cluster_paths.iter().position(|p| p == &path) else {
             continue;
         };
         let slot = post.cluster_slots[slot_idx].0;

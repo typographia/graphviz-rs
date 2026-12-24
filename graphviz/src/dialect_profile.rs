@@ -487,7 +487,11 @@ fn d2_font_table(family: &str, bold: bool, italic: bool) -> D2FontTable {
 fn d2_scale_funit(funit: i32, scale_26_6: i32, upem: i32) -> i32 {
     let prod = scale_26_6 as i64 * funit as i64;
     let fupe = upem as i64;
-    let y = if prod >= 0 { prod + fupe / 2 } else { prod - fupe / 2 };
+    let y = if prod >= 0 {
+        prod + fupe / 2
+    } else {
+        prod - fupe / 2
+    };
     (y / fupe) as i32
 }
 

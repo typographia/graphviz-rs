@@ -11,8 +11,8 @@ const ALL_SIDES: u8 = shape::SIDE_BOTTOM | shape::SIDE_RIGHT | shape::SIDE_TOP |
 use crate::layout::support::attrs::{late_double_edge, late_double_graph};
 use crate::layout::support::router::{
     ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouterDriver, RouterMode, chain_of,
-    edge_arrow_flags as member_arrow_flags, edge_key, make_obstacle as shared_obstacle, path_between,
-    route_edge_chain,
+    edge_arrow_flags as member_arrow_flags, edge_key, make_obstacle as shared_obstacle,
+    path_between, route_edge_chain,
 };
 #[derive(Clone)]
 pub struct NodeShapeInfo {
@@ -999,8 +999,7 @@ fn spline_edges_obstacle(
                         });
                     };
                     let path = paths[ei].as_ref().expect("vconfig ran");
-                    let mut warn =
-                        |text: String| diag.record(crate::layout::DiagLevel::Warn, text);
+                    let mut warn = |text: String| diag.record(crate::layout::DiagLevel::Warn, text);
                     route_edge_chain(
                         g,
                         &tables.ports,

@@ -6,7 +6,7 @@ use crate::cgraph::model::{
     Spline,
 };
 use drawing_ir::layout_state::{
-    LayoutStateBuilder, LayoutStateData, LayoutStateMeta, LayoutStateView, LayoutSplineSink,
+    LayoutSplineSink, LayoutStateBuilder, LayoutStateData, LayoutStateMeta, LayoutStateView,
     StateAnchor, StateBezier, StateBox, StateChannel, StateCluster, StateNodeGeom, StatePoint,
     StatePolygon, StateSpline,
 };
@@ -760,11 +760,9 @@ impl<'a> LayoutView<'a> {
                 .get(index)
                 .and_then(|rects| rects.as_ref())
                 .map(|list| list.iter().map(|&bb| state_box_to_boxf(boxf(bb))).collect()),
-            LayoutView::Chunk(c) => c.record_rects(index as u32).map(|list| {
-                list.into_iter()
-                    .map(state_box_to_boxf)
-                    .collect()
-            }),
+            LayoutView::Chunk(c) => c
+                .record_rects(index as u32)
+                .map(|list| list.into_iter().map(state_box_to_boxf).collect()),
         }
     }
     pub fn polygon(&self, index: usize) -> Option<PolyEmit> {
@@ -814,7 +812,13 @@ fn push_spline_column(
         list: &[Bezier],
     ) -> Result<(), drawing_ir::layout_chunk::LayoutChunkError> {
         for bezier in list {
-            sink.bezier(&bezier.list, bezier.sflag, bezier.eflag, bezier.sp, bezier.ep)?;
+            sink.bezier(
+                &bezier.list,
+                bezier.sflag,
+                bezier.eflag,
+                bezier.sp,
+                bezier.ep,
+            )?;
         }
         Ok(())
     }
@@ -922,18 +926,14 @@ fn encode_layout_state_chunk(
     }
     for polygon in layout.polygon.iter() {
         match polygon {
-            Some(poly) => builder.push_polygon(
-                true,
-                poly.sides as u32,
-                poly.width,
-                poly.height,
-                |sink| {
+            Some(poly) => {
+                builder.push_polygon(true, poly.sides as u32, poly.width, poly.height, |sink| {
                     for &(x, y) in &poly.vertices {
                         sink.vertex(x, y)?;
                     }
                     Ok(())
-                },
-            )?,
+                })?
+            }
             None => builder.push_polygon(false, 0, 0.0, 0.0, |_| Ok(()))?,
         }
     }

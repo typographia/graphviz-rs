@@ -102,13 +102,10 @@ fn spline_edges_(
     let driver = RouterDriver::new(RouterMode::Osage);
     if edgetype >= EDGETYPE_PLINE {
         let is_ortho = edgetype == EDGETYPE_ORTHO;
-        let plan = driver.plan_obstacles(
-            st.node.len(),
-            0..st.node.len(),
-            is_ortho,
-            st.margin,
-            |id| make_obstacle(g, st, id, is_ortho),
-        );
+        let plan =
+            driver.plan_obstacles(st.node.len(), 0..st.node.len(), is_ortho, st.margin, |id| {
+                make_obstacle(g, st, id, is_ortho)
+            });
         if !plan.obs.is_empty()
             && let Some(warning) = plan.warning
         {

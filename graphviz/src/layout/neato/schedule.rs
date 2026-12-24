@@ -334,7 +334,10 @@ pub fn neato_layout_via_schedule(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
 }
 
 #[cfg(feature = "layout-neato")]
-#[allow(dead_code, reason = "exercised by the LayoutProblem/LayoutState phase equivalence gate")]
+#[allow(
+    dead_code,
+    reason = "exercised by the LayoutProblem/LayoutState phase equivalence gate"
+)]
 pub(crate) fn neato_layout_state_via_schedule(
     problem: &LayoutProblem,
     options: &LayoutEngineOptions,
@@ -664,8 +667,7 @@ pub(crate) fn strip_treemap_layout_via_schedule(
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let nlist: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
-    let (cells, _w, _h) =
-        crate::layout::neato::strip_treemap::compute_cells(g, &nlist)?;
+    let (cells, _w, _h) = crate::layout::neato::strip_treemap::compute_cells(g, &nlist)?;
     for name in ["width", "height", "fixedsize"] {
         g.declare_attr(&[], AttrCat::Node, name);
     }
@@ -1388,5 +1390,4 @@ mod tests {
         crate::layout::neato::engine::d2_ports_layout,
         d2_ports_layout_via_schedule
     );
-
 }

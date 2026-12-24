@@ -204,12 +204,7 @@ impl VerifyScratch {
         });
     }
 
-    fn check_identities(
-        &mut self,
-        mark: usize,
-        arena_mark: usize,
-        errors: &mut Vec<VerifyError>,
-    ) {
+    fn check_identities(&mut self, mark: usize, arena_mark: usize, errors: &mut Vec<VerifyError>) {
         let arena = &self.identity_arena;
         let slice = &mut self.identities[mark..];
         slice.sort_unstable_by_key(|record| record.hash);
@@ -224,10 +219,9 @@ impl VerifyScratch {
                 group.sort_unstable_by(|left, right| compare_identity(arena, left, right));
                 for pair in group.windows(2) {
                     if same_identity(arena, &pair[0], &pair[1]) {
-                        let op_name = std::str::from_utf8(identity_op(arena, &pair[0]))
-                            .unwrap_or("");
-                        let id =
-                            std::str::from_utf8(identity_id(arena, &pair[0])).unwrap_or("");
+                        let op_name =
+                            std::str::from_utf8(identity_op(arena, &pair[0])).unwrap_or("");
+                        let id = std::str::from_utf8(identity_id(arena, &pair[0])).unwrap_or("");
                         errors.push(VerifyError {
                             op: op_name.to_string(),
                             message: format!("duplicate identity id '{id}' in the same scope"),
@@ -305,11 +299,7 @@ impl Scope<'_> {
     }
 }
 
-fn verify_block(
-    ops: &[Operation],
-    scratch: &mut VerifyScratch,
-    errors: &mut Vec<VerifyError>,
-) {
+fn verify_block(ops: &[Operation], scratch: &mut VerifyScratch, errors: &mut Vec<VerifyError>) {
     let introduced_mark = scratch.introduced.len();
     let identity_mark = scratch.identities.len();
     let identity_arena_mark = scratch.identity_arena.len();
@@ -426,12 +416,7 @@ pub(crate) fn verify_op_structure(
 }
 
 #[inline]
-pub(crate) fn attr_kind_error(
-    key: &str,
-    kind: &str,
-    value: &Attr,
-    errors: &mut Vec<VerifyError>,
-) {
+pub(crate) fn attr_kind_error(key: &str, kind: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
     errors.push(err(&format!(
         "attribute '{key}' expects {kind}, got {value:?}"
     )));
@@ -561,12 +546,7 @@ pub(crate) fn unknown_attribute(key: &str, errors: &mut Vec<VerifyError>) {
 }
 
 #[inline]
-pub(crate) fn self_reference_error(
-    op: &str,
-    attr: &str,
-    own: &str,
-    errors: &mut Vec<VerifyError>,
-) {
+pub(crate) fn self_reference_error(op: &str, attr: &str, own: &str, errors: &mut Vec<VerifyError>) {
     errors.push(VerifyError {
         op: op.to_string(),
         message: format!("attribute '{attr}' references the op's own id '{own}'"),
@@ -601,12 +581,7 @@ pub(crate) fn check_opaque_other(
     check_finite(key, value, errors);
 }
 
-pub(crate) fn check_key_list(
-    attr: &str,
-    key: &str,
-    value: &Attr,
-    errors: &mut Vec<VerifyError>,
-) {
+pub(crate) fn check_key_list(attr: &str, key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
     if !matches!(value, Attr::Array(_)) {
         key_kind_error(attr, key, "list", value, errors);
     } else if contains_non_finite(value) {
@@ -614,12 +589,7 @@ pub(crate) fn check_key_list(
     }
 }
 
-pub(crate) fn check_key_dict(
-    attr: &str,
-    key: &str,
-    value: &Attr,
-    errors: &mut Vec<VerifyError>,
-) {
+pub(crate) fn check_key_dict(attr: &str, key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
     if !matches!(value, Attr::Dict(_)) {
         key_kind_error(attr, key, "dict", value, errors);
     } else if contains_non_finite(value) {
@@ -627,12 +597,7 @@ pub(crate) fn check_key_dict(
     }
 }
 
-pub(crate) fn check_key_any(
-    attr: &str,
-    key: &str,
-    value: &Attr,
-    errors: &mut Vec<VerifyError>,
-) {
+pub(crate) fn check_key_any(attr: &str, key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
     if contains_non_finite(value) {
         report_non_finite(&format!("{attr}.{key}"), value, errors);
     }
@@ -786,21 +751,13 @@ pub(crate) fn check_unknown_id_reference(
 }
 
 #[allow(dead_code)]
-pub(crate) fn check_open_extra(
-    attr: &str,
-    key: &str,
-    value: &Attr,
-    errors: &mut Vec<VerifyError>,
-) {
+pub(crate) fn check_open_extra(attr: &str, key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
     if contains_non_finite(value) {
         report_non_finite(&format!("{attr}.{attr}.{key}"), value, errors);
     }
 }
 
-pub(crate) fn check_metadata_blobs(
-    meta: &BTreeMap<String, Attr>,
-    errors: &mut Vec<VerifyError>,
-) {
+pub(crate) fn check_metadata_blobs(meta: &BTreeMap<String, Attr>, errors: &mut Vec<VerifyError>) {
     for key in meta.keys() {
         if is_engine_private_blob(key) {
             errors.push(err(&format!(
@@ -984,9 +941,7 @@ fn array_contains_non_finite(items: &[Attr]) -> bool {
             if !v.is_finite() {
                 return true;
             }
-        } else if matches!(item, Attr::Array(_) | Attr::Dict(_))
-            && contains_non_finite(item)
-        {
+        } else if matches!(item, Attr::Array(_) | Attr::Dict(_)) && contains_non_finite(item) {
             return true;
         }
     }

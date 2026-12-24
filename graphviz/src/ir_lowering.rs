@@ -175,9 +175,7 @@ fn ensure_dict_entry(op: &mut Operation, attr: &str, key: &str, value: Attr) -> 
 
 fn d2_font_from_style(op: &Operation) -> (&'static str, i32, bool, bool) {
     let family = match edge_style_raw(op, "font-family").or_else(|| edge_style_raw(op, "font")) {
-        Some(font)
-            if font.eq_ignore_ascii_case("mono") || font.contains("Source Code Pro") =>
-        {
+        Some(font) if font.eq_ignore_ascii_case("mono") || font.contains("Source Code Pro") => {
             "Source Code Pro"
         }
         _ => "Source Sans Pro",
@@ -186,8 +184,7 @@ fn d2_font_from_style(op: &Operation) -> (&'static str, i32, bool, bool) {
         .filter(|v| *v > 0.0)
         .map(|v| v as i32)
         .unwrap_or(16);
-    let bold = edge_style_bool(op, "bold", false)
-        || edge_style_bool(op, "font-weight", false);
+    let bold = edge_style_bool(op, "bold", false) || edge_style_bool(op, "font-weight", false);
     let italic = edge_style_bool(op, "italic", false);
     (family, size, bold, italic)
 }
@@ -282,8 +279,7 @@ fn d2_fit_shape(shape: &str, content_w: f64, content_h: f64) -> (f64, f64) {
         }
         "person" | "c4_person" => {
             let total_width_base = w + px;
-            let shoulder_width =
-                total_width_base * (20.2 / 68.3) / (1.0 - 2.0 * (20.2 / 68.3));
+            let shoulder_width = total_width_base * (20.2 / 68.3) / (1.0 - 2.0 * (20.2 / 68.3));
             let total_width = total_width_base + 2.0 * shoulder_width;
             let total_height = h + py;
             let (tw, th) = d2_limit_ar(total_width, total_height, 1.5);
@@ -322,7 +318,10 @@ fn d2_node_size(op: &Operation) -> Option<(f64, f64)> {
         })
         .unwrap_or("rect");
     let shape = raw_shape.trim().to_ascii_lowercase();
-    if matches!(shape.as_str(), "class" | "sql_table" | "sql-table" | "table") {
+    if matches!(
+        shape.as_str(),
+        "class" | "sql_table" | "sql-table" | "table"
+    ) {
         return None;
     }
     if shape == "image" {
@@ -605,10 +604,7 @@ fn style_str<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
     }
 }
 
-fn edge_style_raw<'a>(
-    op: &'a Operation,
-    key: &str,
-) -> Option<std::borrow::Cow<'a, str>> {
+fn edge_style_raw<'a>(op: &'a Operation, key: &str) -> Option<std::borrow::Cow<'a, str>> {
     if let Some(value) = style_color_cow(op, key) {
         return Some(value);
     }
@@ -620,9 +616,7 @@ fn edge_style_raw<'a>(
             continue;
         };
         if k.trim() == key {
-            return Some(std::borrow::Cow::Borrowed(
-                v.trim().trim_matches('"'),
-            ));
+            return Some(std::borrow::Cow::Borrowed(v.trim().trim_matches('"')));
         }
     }
     None
@@ -1249,7 +1243,11 @@ fn emit_explicit_shape(
     builder.shape_geometry_styled(id, geometry, fill, stroke, stroke_width, stroke_extra);
 }
 
-fn theme_stroke_extra(theme: &DialectTheme, cap: bool, join: bool) -> Vec<(&'static str, &'static str)> {
+fn theme_stroke_extra(
+    theme: &DialectTheme,
+    cap: bool,
+    join: bool,
+) -> Vec<(&'static str, &'static str)> {
     let mut extra = Vec::new();
     if cap && let Some(value) = theme.edge_linecap {
         extra.push(("cap", value));
@@ -1286,11 +1284,7 @@ fn d2_segment_intersection(u0: Point, u1: Point, v0: Point, v1: Point) -> Option
     ))
 }
 
-fn d2_box_intersections(
-    bbox: (f64, f64, f64, f64),
-    start: Point,
-    end: Point,
-) -> Vec<Point> {
+fn d2_box_intersections(bbox: (f64, f64, f64, f64), start: Point, end: Point) -> Vec<Point> {
     let (x, y, w, h) = bbox;
     let tl = Point::new(x, y);
     let tr = Point::new(x + w, y);
@@ -1388,7 +1382,10 @@ fn d2_curve_route(points: &[Point]) -> (Vec<Point>, bool) {
     let mut path = vec![points[0]];
     if vectors.len() > 1 {
         let v0 = vectors[0];
-        path.push(Point::new(points[0].x + v0.0 * 0.8, points[0].y + v0.1 * 0.8));
+        path.push(Point::new(
+            points[0].x + v0.0 * 0.8,
+            points[0].y + v0.1 * 0.8,
+        ));
         if vectors.len() >= 3 {
             for i in 1..vectors.len() - 2 {
                 let p = points[i];
@@ -1484,13 +1481,7 @@ fn d2_edge_segments(
     let (mut curve, is_curve) = d2_curve_route(route);
     d2_truncate_route(&mut curve);
     let route = curve.as_slice();
-    let src_adj = d2_arrow_adjustment(
-        route[1],
-        route[0],
-        src_arrow,
-        edge_stroke,
-        src_shape_stroke,
-    );
+    let src_adj = d2_arrow_adjustment(route[1], route[0], src_arrow, edge_stroke, src_shape_stroke);
     let n = route.len();
     let dst_adj = d2_arrow_adjustment(
         route[n - 2],
@@ -1515,7 +1506,14 @@ fn d2_edge_segments(
             };
             segments.push(PathSegment::new(
                 'C',
-                vec![curve[i].x, curve[i].y, curve[i + 1].x, curve[i + 1].y, cx, cy],
+                vec![
+                    curve[i].x,
+                    curve[i].y,
+                    curve[i + 1].x,
+                    curve[i + 1].y,
+                    cx,
+                    cy,
+                ],
             ));
             i += 3;
         }
@@ -1641,12 +1639,7 @@ fn d2_sw_attr(width: f64) -> String {
     }
 }
 
-fn d2_marker_attr(
-    is_target: bool,
-    arrowhead: D2Arrowhead,
-    color: &str,
-    edge_stroke: f64,
-) -> Attr {
+fn d2_marker_attr(is_target: bool, arrowhead: D2Arrowhead, color: &str, edge_stroke: f64) -> Attr {
     let stroke_width = edge_stroke;
     let (width, height) = arrowhead.dimensions(stroke_width);
     let bg = "#FFFFFF";
@@ -2197,9 +2190,8 @@ pub fn materialize_diagram_draw_with_profile(
     let flip = flip_height > 0.0;
     let flip_y = |y: f64| if flip { flip_height - y } else { y };
 
-    let has_graph = !layout.nodes.is_empty()
-        || !layout.clusters.is_empty()
-        || !layout.edges.is_empty();
+    let has_graph =
+        !layout.nodes.is_empty() || !layout.clusters.is_empty() || !layout.edges.is_empty();
     let has_non_graph = ops.iter().any(|op| {
         matches!(
             op.name.as_str(),
@@ -2502,7 +2494,8 @@ pub fn materialize_diagram_draw_with_profile(
                 shape,
                 &stroke_extra,
             );
-        } else if radius > 0.0 && matches!(shape, "rect" | "roundrect" | "rounded" | "roundedrect") {
+        } else if radius > 0.0 && matches!(shape, "rect" | "roundrect" | "rounded" | "roundedrect")
+        {
             let mut geometry = BTreeMap::new();
             geometry.insert("shape".to_string(), Attr::str("rect"));
             geometry.insert("x".to_string(), Attr::float(x));
@@ -2601,8 +2594,8 @@ pub fn materialize_diagram_draw_with_profile(
             let arrowhead_from = |key: &str, filled_key: &str| -> Option<D2Arrowhead> {
                 let props = edge_props?;
                 let shape = attr_str_opt_from(props, key)?;
-                let filled = attr_str_opt_from(props, filled_key)
-                    .map(|v| v.eq_ignore_ascii_case("true"));
+                let filled =
+                    attr_str_opt_from(props, filled_key).map(|v| v.eq_ignore_ascii_case("true"));
                 Some(D2Arrowhead::from_shape(shape, filled))
             };
             let src_arrow = arrow.starts_with('<') || arrow.starts_with('*');
@@ -2643,9 +2636,7 @@ pub fn materialize_diagram_draw_with_profile(
                     &points,
                     src_box,
                     dst_box,
-                    endpoints
-                        .as_ref()
-                        .is_some_and(|(from, to)| from == to),
+                    endpoints.as_ref().is_some_and(|(from, to)| from == to),
                 ),
                 _ => d2_simplify_route(&points),
             };
@@ -2734,8 +2725,7 @@ pub fn materialize_diagram_draw_with_profile(
                     Point::new((first.x + last.x) / 2.0, (first.y + last.y) / 2.0)
                 })
             } else {
-                edge
-                    .label_pos
+                edge.label_pos
                     .map(|p| Point::new(p.x + ox, flip_y(p.y) + graph_dy + oy))
                     .unwrap_or_else(|| {
                         let first = points[0];
@@ -2752,16 +2742,15 @@ pub fn materialize_diagram_draw_with_profile(
                 max_x = max_x.max(tl_x + label_w - ox);
                 max_y = max_y.max(tl_y + label_h - oy);
                 if let Some(path_index) = last_d2_path_index
-                    && let Some((_, rects)) = d2_mask_cutouts.iter_mut().find(|(idx, _)| *idx == path_index)
+                    && let Some((_, rects)) = d2_mask_cutouts
+                        .iter_mut()
+                        .find(|(idx, _)| *idx == path_index)
                 {
                     rects.push((tl_x - 2.0, tl_y, label_w + 4.0, label_h));
                 }
                 (tl_x + label_w / 2.0, tl_y + label_size as f64)
             } else {
-                (
-                    midpoint.x,
-                    midpoint.y - extent.height / 2.0 + extent.ascent,
-                )
+                (midpoint.x, midpoint.y - extent.height / 2.0 + extent.ascent)
             };
             let _ = builder.text_styled_italic(
                 format!("edge-label:{}", edge.id),

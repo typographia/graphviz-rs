@@ -1,6 +1,6 @@
 use drawing_ir::{
-    Attr, Module, Operation, Type, verify_at_boundary, verify_module, verify_with_scratch,
-    verify::VerifyScratch,
+    Attr, Module, Operation, Type, verify::VerifyScratch, verify_at_boundary, verify_module,
+    verify_with_scratch,
 };
 
 fn errors(module: &Module) -> Vec<String> {
@@ -23,10 +23,7 @@ fn text_with_lines(lines: Attr) -> Module {
     Module::new(vec![
         Operation::new("draw.text")
             .with_attr("id", Attr::str("t"))
-            .with_attr(
-                "text_layout",
-                Attr::dict([("lines", lines)]),
-            )
+            .with_attr("text_layout", Attr::dict([("lines", lines)]))
             .with_result(0, Type::new("draw.text")),
     ])
 }
@@ -143,7 +140,10 @@ fn scratch_reuse_covers_sparse_value_ids_and_errors() {
     let second = verify_with_scratch(&bad, &mut scratch).expect_err("deterministic error");
     assert_eq!(
         first.iter().map(|error| &error.message).collect::<Vec<_>>(),
-        second.iter().map(|error| &error.message).collect::<Vec<_>>()
+        second
+            .iter()
+            .map(|error| &error.message)
+            .collect::<Vec<_>>()
     );
     verify_at_boundary(&valid).expect("scratch state does not leak across calls");
 }

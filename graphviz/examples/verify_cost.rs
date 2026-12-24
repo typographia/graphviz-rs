@@ -85,5 +85,8 @@ fn main() {
             stats.realloc_count
         );
     }
-    println!("layout bare attr walk floor: cpu={:.2}ms", best_walk as f64 / 1e6);
+    println!(
+        "layout bare attr walk floor: cpu={:.2}ms",
+        best_walk as f64 / 1e6
+    );
 }

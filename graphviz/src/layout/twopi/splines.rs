@@ -372,7 +372,8 @@ fn spline_edges_(
                 if let Some(ps) = poly {
                     let ei = routes.edge_of[rte];
                     let e = &g.edges[ei];
-                    let (sflag, eflag) = edge_arrow_flags(g, ei, matches!(g.kind, GraphKind::Digraph));
+                    let (sflag, eflag) =
+                        edge_arrow_flags(g, ei, matches!(g.kind, GraphKind::Digraph));
                     let tail_data = end_shape_data(g, e.tail, rows);
                     let head_data = end_shape_data(g, e.head, rows);
                     let tail_shape = end_shape(g, e.tail, &tail_data);
@@ -481,7 +482,8 @@ fn draw_pass(
                             pts_v.reverse();
                         }
                         let ei = &g.edges[member];
-                        let (sflag, eflag) = edge_arrow_flags(g, member, matches!(g.kind, GraphKind::Digraph));
+                        let (sflag, eflag) =
+                            edge_arrow_flags(g, member, matches!(g.kind, GraphKind::Digraph));
                         let tail_data = end_shape_data(g, ei.tail, rows);
                         let head_data = end_shape_data(g, ei.head, rows);
                         let tail_shape = end_shape(g, ei.tail, &tail_data);
@@ -655,7 +657,9 @@ fn self_edge_dispatch(
     let row = &rows.nodes[e.tail];
     let tail_port = rows.edges[leader].tail_port.clone();
     let head_port = rows.edges[leader].head_port.clone();
-    let member_flags: Vec<(u32, u32)> = chain.iter().map_collect(|&i| edge_arrow_flags(g, i, matches!(g.kind, GraphKind::Digraph)));
+    let member_flags: Vec<(u32, u32)> = chain
+        .iter()
+        .map_collect(|&i| edge_arrow_flags(g, i, matches!(g.kind, GraphKind::Digraph)));
     let penwidth = edge_penwidth(g, leader);
     let arrowsize = edge_arrowsize(g, leader);
     let shape_data = end_shape_data(g, e.tail, rows);

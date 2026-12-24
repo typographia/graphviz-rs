@@ -155,7 +155,7 @@ fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostSt
     use crate::layout::neato::postproc as np;
     let n_nodes = post.nodes.len();
     let n_edges = post.edges.len();
-    np::reset_post_layout_rows(g, n_nodes, n_edges);
+    np::reset_post_layout_rows_keep_splines(g, n_nodes, n_edges);
     if g.layout.splines.len() < n_edges {
         g.layout.splines.resize(n_edges, None);
     }

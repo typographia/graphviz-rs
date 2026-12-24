@@ -949,7 +949,8 @@ impl DiagramChunkBuilder {
     where
         F: FnOnce(&mut AttrTableWriter<'_>) -> Result<(), DiagramChunkError>,
     {
-        self.add_attr_table_ranged_with(fill).map(|range| range.table)
+        self.add_attr_table_ranged_with(fill)
+            .map(|range| range.table)
     }
 
     pub fn add_attr_table_ranged_with<F>(

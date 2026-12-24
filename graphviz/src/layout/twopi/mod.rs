@@ -485,5 +485,5 @@ pub(crate) fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &Sp
     }
     neato_post::publish_post_edge_labels(g, st);
 }
-pub(crate) use crate::layout::neato::postproc::root_graph_label;
 use crate::common::iter::IteratorExt as _;
+pub(crate) use crate::layout::neato::postproc::root_graph_label;

@@ -94,7 +94,9 @@ pub fn root_graph_label(g: &Graph) -> (RootGraphLabel, DiagSink) {
 
 /// The `forcelabels` graph attribute default used by every postproc driver.
 pub fn force_labels(g: &Graph) -> bool {
-    if g.attr_def(&[], crate::cgraph::model::AttrCat::Graph, "forcelabels").is_none() {
+    if g.attr_def(&[], crate::cgraph::model::AttrCat::Graph, "forcelabels")
+        .is_none()
+    {
         true
     } else {
         crate::common::map_bool(
@@ -106,12 +108,29 @@ pub fn force_labels(g: &Graph) -> bool {
 
 /// Reset the completed-layout columns before an engine publishes its rows.
 pub fn reset_post_layout_rows(g: &mut Graph, n_nodes: usize, n_edges: usize) {
+    reset_post_layout_rows_with_splines(g, n_nodes, n_edges, true);
+}
+
+/// Reset post-layout rows while preserving splines already routed by the
+/// engine before postprocessing (fdp routes splines before `gv_postprocess`).
+pub fn reset_post_layout_rows_keep_splines(g: &mut Graph, n_nodes: usize, n_edges: usize) {
+    reset_post_layout_rows_with_splines(g, n_nodes, n_edges, false);
+}
+
+fn reset_post_layout_rows_with_splines(
+    g: &mut Graph,
+    n_nodes: usize,
+    n_edges: usize,
+    reset_splines: bool,
+) {
     g.layout.pos.assign_filled(n_nodes, None);
     g.layout.node_geom.assign_filled(n_nodes, None);
     g.layout.polygon.assign_filled(n_nodes, None);
     g.layout.record_rects.assign_filled(n_nodes, None);
     g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
-    g.layout.splines.assign_filled(n_edges, None);
+    if reset_splines {
+        g.layout.splines.assign_filled(n_edges, None);
+    }
     g.layout.edge_label_pos.assign_filled(n_edges, None);
     g.layout.head_label_pos.assign_filled(n_edges, None);
     g.layout.tail_label_pos.assign_filled(n_edges, None);
