@@ -1546,7 +1546,6 @@ impl Layout {
         g: &Graph,
     ) -> Result<drawing_ir::layout_chunk::LayoutChunk, drawing_ir::layout_chunk::LayoutChunkError>
     {
-        let result = self.to_layout_result(g);
-        drawing_ir::layout_chunk::LayoutChunk::encode(&result)
+        self.to_layout_result(g).to_layout_chunk()
     }
 }

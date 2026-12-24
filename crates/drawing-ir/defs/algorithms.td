@@ -170,7 +170,10 @@ def ElkLayeredAlgorithm : Algorithm<"elk.layered", "layered", ["elk-layered"],
      (opt "elk.layered.layering.coffmanGraham.layerBound", "i64", "0")],
     ["clusters", "ports", "edge_labels", "rank_constraints"],
     ["layered", "ortho_routing", "port_anchors", "polyline_routing", "spline_routing", "edge_labels", "hierarchy"],
-    "layout-elk-layered", 1> {
+    "layout-elk-layered", 1, 0, [(schedPass "elk_layered.prepare"),
+                                  (schedPass "elk_layered.layout"),
+                                  (schedPass "elk_layered.postproc"),
+                                  (schedPass "elk_layered.publish")]> {
   let summary = "ELK Layered 0.12 engine: cycle breaking, layering, crossing minimization, BK/linear/simple node placement, ports, orthogonal/polyline/spline routing and nested clusters";
 }
 
@@ -361,7 +364,10 @@ def DagreAlgorithm : Algorithm<"dagre", "layered", ["sugiyama"],
      (opt "rankalign", "dagre_rankalign", "center")],
     ["clusters", "edge_labels"],
     ["layered"],
-    "layout-dagre", 1> {
+    "layout-dagre", 1, 0, [(schedPass "dagre.prepare"),
+                           (schedPass "dagre.layout"),
+                           (schedPass "dagre.postproc"),
+                           (schedPass "dagre.publish")]> {
   let summary = "dagre 3.1.1 hierarchical layout: greedy/DFS cycle removal, network-simplex/tight-tree/longest-path ranking, barycenter crossing minimization, Brandes-Koepf positioning with align/rankalign, edge labels/self-loops/multigraph/compound clusters, rankdir TB/BT/LR/RL and point spacing/margins";
 }
 
@@ -389,7 +395,10 @@ def TalaAlgorithm : Algorithm<"tala", "layered", [],
      (opt "tala-tween-easing", "tween_easing", "ease-in-out")],
     ["clusters", "ports", "edge_labels"],
     ["layered", "ortho_routing", "label_placement"],
-    "layout-tala", 1> {
+    "layout-tala", 1, 0, [(schedPass "tala.prepare"),
+                          (schedPass "tala.layout"),
+                          (schedPass "tala.postproc"),
+                          (schedPass "tala.publish")]> {
   let summary = "TALA (terrastruct/TALA): D2 layered layout engine with deterministic multi-seed placement, visibility-grid orthogonal routing, simple labeling, seed scoring, nested cluster hints, stateless board continuity, deterministic layout tweening and optional talapaint visibility postprocessing";
   // T-093/T-097: TALA has board continuity; the shared driver can reuse a
   // previous layout chunk for surviving elements.
@@ -522,7 +531,10 @@ def GridAlgorithm : Algorithm<"grid", "grid", [],
      (opt "gap", "f64", "20.0")],
     ["clusters"],
     ["grid", "ortho_routing"],
-    "layout-structured", 0> {
+    "layout-structured", 0, 0, [(schedPass "grid.prepare"),
+                                (schedPass "grid.layout"),
+                                (schedPass "grid.postproc"),
+                                (schedPass "grid.publish")]> {
   let summary = "2D grid placement of cells (d2 grid layout): bar routes, blocked-route avoidance, captions, cell labels, clearance, gridspacing face spacing, nested panel grids and hints";
 }
 
@@ -530,7 +542,10 @@ def NearAlgorithm : Algorithm<"near", "near", [],
     [(opt "profile", "profile", "d2")],
     ["clusters"],
     ["near", "placement"],
-    "layout-near", 1> {
+    "layout-near", 1, 0, [(schedPass "near.prepare"),
+                          (schedPass "near.layout"),
+                          (schedPass "near.postproc"),
+                          (schedPass "near.publish")]> {
   let summary = "constant near placement: nodes tagged near=top-left/top-center/top-right/center-left/center-right/bottom-left/bottom-center/bottom-right are placed around the main graph bounds with 20pt padding (d2 d2near)";
 }
 
@@ -540,7 +555,10 @@ def SequenceAlgorithm : Algorithm<"sequence", "sequence", [],
      (opt "message_gap", "f64", "20.0")],
     ["ports", "edge_labels"],
     ["sequence"],
-    "layout-structured", 0> {
+    "layout-structured", 0, 0, [(schedPass "sequence.prepare"),
+                                (schedPass "sequence.layout"),
+                                (schedPass "sequence.postproc"),
+                                (schedPass "sequence.publish")]> {
   let summary = "sequence diagram layout: lifelines left to right, messages down (d2 sequence layout)";
 }
 
@@ -552,7 +570,10 @@ def Sequence2Algorithm : Algorithm<"sequence2", "sequence", [],
      (opt "max_width", "f64", "0.0")],
     ["ports", "edge_labels"],
     ["sequence", "ortho_routing"],
-    "layout-sequence2", 1> {
+    "layout-sequence2", 1, 0, [(schedPass "sequence2.prepare"),
+                               (schedPass "sequence2.layout"),
+                               (schedPass "sequence2.postproc"),
+                               (schedPass "sequence2.publish")]> {
   let summary = "extended sequence diagram layout (d2 d2sequence2): concurrent/in-flight messages, intervals, inward lanes, lifetimes, overtaking, captions, slanted edges, shared rows and width fitting";
 }
 def D2PortsAlgorithm : Algorithm<"d2.ports", "ports", [],

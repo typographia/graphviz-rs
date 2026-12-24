@@ -328,6 +328,12 @@ pub(crate) fn dagre_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Lay
         let _ = ctx.take_pending_edge_labels();
         return Err(err);
     }
+    dagre_post_fixups(g, ctx);
+    Ok(())
+}
+
+#[cfg(feature = "layout-dagre")]
+pub(crate) fn dagre_post_fixups(g: &mut Graph, ctx: &mut LayoutCtx) {
     if let Some(pending) = ctx.take_pending_edge_labels() {
         for (ei, pos) in pending.into_iter().enumerate() {
             let Some(pos) = pos else { continue };
@@ -357,7 +363,6 @@ pub(crate) fn dagre_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Lay
             spline.bb = (lo, hi);
         }
     }
-    Ok(())
 }
 /// d2 port-aware layout/routing engine (d2ports + talapaint helpers):
 /// computes complete geometry and supplies splines/labels itself.

@@ -31,10 +31,14 @@
 //! list.  The fallback keeps the entry point total without changing output.
 
 use crate::cgraph::model::Graph;
+use crate::gvc;
 use crate::layout::dot::dotinit;
 use crate::layout::dot::phase::{self, DotPhaseOptions, DotPhaseProblem};
 use crate::layout::dot::state::{self, DotState};
+use crate::layout::schedule::{ScopeHasher, module_anchor_children, with_module_anchor};
 use crate::layout::{LayoutCtx, LayoutFailure};
+use drawing_ir::layout_bridge::LayoutEngineOptions;
+use drawing_ir::layout_problem::{LayoutProblem, LayoutState};
 use drawing_ir::pass::{
     Anchor, AnchorKind, ExecutionScope, LayoutPass, PassContext, PassError, PassManager, Schedule,
 };
@@ -97,6 +101,17 @@ fn run_dot_layout_schedule(
     ctx: &mut LayoutCtx,
     path: &[usize],
 ) -> Result<(), LayoutFailure> {
+    run_dot_layout_schedule_with(g, ctx, path, None, None, &[])
+}
+
+fn run_dot_layout_schedule_with(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    path: &[usize],
+    problem: Option<&LayoutProblem>,
+    layout_state: Option<&mut LayoutState>,
+    edge_slots: &[Option<usize>],
+) -> Result<(), LayoutFailure> {
     let maxphase = state::late_int_graph_at(g, path, "phase", -1, 1) as i32;
     let mut st = DotState::new();
     let mut manager: PassManager<DotScheduleScope<'_>> = PassManager::new();
@@ -115,6 +130,9 @@ fn run_dot_layout_schedule(
         path,
         maxphase,
         failure: None,
+        problem,
+        layout_state,
+        edge_slots,
     };
     let result = manager.run(&mut scope, &dot_layout_schedule());
     if let Some(failure) = scope.failure.take() {
@@ -124,6 +142,50 @@ fn run_dot_layout_schedule(
         message: error.to_string().into(),
         anchor: "layout/dot/schedule",
     })
+}
+
+#[cfg(feature = "layout-dot")]
+#[allow(dead_code, reason = "exercised by the LayoutProblem/LayoutState phase equivalence gate")]
+pub(crate) fn dot_layout_state_via_schedule(
+    problem: &LayoutProblem,
+    options: &LayoutEngineOptions,
+    previous: Option<&LayoutState>,
+) -> Result<LayoutState, LayoutFailure> {
+    let (mut graph, edge_slots) =
+        crate::layout::adapter::prepare_cgraph(gvc::Engine::Dot, problem, options, previous);
+    graph.layout.charset = crate::common::shape::html::find_charset(&graph);
+    let mut ctx = LayoutCtx::default();
+    ctx.concentrate = crate::common::map_bool(
+        graph
+            .attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
+            .unwrap_or_default(),
+    );
+    if crate::layout::profile::effective_engine(&graph, gvc::Engine::Dot)? != gvc::Engine::Dot {
+        gvc::layout(&mut graph, gvc::Engine::Dot)?;
+        return Ok(crate::layout::adapter::publish_state(
+            &graph,
+            problem,
+            &edge_slots,
+        ));
+    }
+    if !schedule_applicable(&graph) {
+        dotinit::dot_layout_entry(&mut graph, &mut ctx)?;
+        return Ok(crate::layout::adapter::publish_state(
+            &graph,
+            problem,
+            &edge_slots,
+        ));
+    }
+    let mut state = LayoutState::for_problem(problem);
+    run_dot_layout_schedule_with(
+        &mut graph,
+        &mut ctx,
+        &[],
+        Some(problem),
+        Some(&mut state),
+        &edge_slots,
+    )?;
+    Ok(state)
 }
 
 /// The layout working set one phase operates on: the complete graph, layout
@@ -136,6 +198,9 @@ struct DotScheduleScope<'a> {
     path: &'a [usize],
     maxphase: i32,
     failure: Option<LayoutFailure>,
+    problem: Option<&'a LayoutProblem>,
+    layout_state: Option<&'a mut LayoutState>,
+    edge_slots: &'a [Option<usize>],
 }
 
 impl ExecutionScope for DotScheduleScope<'_> {
@@ -144,10 +209,7 @@ impl ExecutionScope for DotScheduleScope<'_> {
     }
 
     fn anchor_children(&self, kind: AnchorKind) -> Vec<Anchor> {
-        match kind {
-            AnchorKind::Module => vec![Anchor::Module],
-            _ => Vec::new(),
-        }
+        module_anchor_children(kind)
     }
 
     fn with_anchor(
@@ -155,13 +217,7 @@ impl ExecutionScope for DotScheduleScope<'_> {
         anchor: &Anchor,
         f: &mut dyn FnMut(&mut Self) -> Result<(), PassError>,
     ) -> Result<bool, PassError> {
-        match anchor {
-            Anchor::Module => {
-                f(self)?;
-                Ok(true)
-            }
-            _ => Ok(false),
-        }
+        with_module_anchor(self, anchor, f)
     }
 }
 
@@ -170,12 +226,7 @@ fn record_failure(
     pass: &str,
     failure: LayoutFailure,
 ) -> Result<(), PassError> {
-    let message = format!("{failure:?}");
-    scope.failure = Some(failure);
-    Err(PassError::Failed {
-        pass: pass.to_string(),
-        message,
-    })
+    crate::layout::schedule::record_failure(&mut scope.failure, pass, failure)
 }
 
 fn run_phase(
@@ -319,6 +370,25 @@ impl LayoutPass<DotScheduleScope<'_>> for PublishPass {
         scope: &mut DotScheduleScope<'_>,
         ctx: &mut PassContext<'_>,
     ) -> Result<(), PassError> {
+        if scope.problem.is_some() && scope.layout_state.is_some() {
+            let result = {
+                let DotScheduleScope {
+                    graph,
+                    state,
+                    problem,
+                    layout_state,
+                    edge_slots,
+                    ..
+                } = scope;
+                let problem = problem.expect("checked");
+                let layout_state = layout_state.as_deref_mut().expect("checked");
+                phase::phase_publish_layout_state(problem, layout_state, graph, state, edge_slots)
+            };
+            return match result {
+                Ok(()) => Ok(()),
+                Err(failure) => record_failure(scope, "dot.publish", failure),
+            };
+        }
         run_phase(scope, "dot.publish", ctx, phase::phase_publish)
     }
 }
@@ -328,50 +398,41 @@ impl LayoutPass<DotScheduleScope<'_>> for PublishPass {
 /// It exists for analysis invalidation and provenance only; it never feeds the
 /// rendered output.
 pub(crate) fn layout_state_hash(st: &DotState) -> u64 {
-    const OFFSET: u64 = 0xcbf29ce484222325;
-    let mut hash = OFFSET;
-    fn write(hash: &mut u64, bytes: &[u8]) {
-        const PRIME: u64 = 0x100000001b3;
-        for &byte in bytes {
-            *hash ^= u64::from(byte);
-            *hash = hash.wrapping_mul(PRIME);
-        }
-    }
-    write(&mut hash, b"dot-layout");
-    write(&mut hash, &(st.n_real_nodes as u64).to_le_bytes());
-    write(&mut hash, &(st.n_real_edges as u64).to_le_bytes());
-    write(&mut hash, &(st.graphs.len() as u64).to_le_bytes());
+    let mut hash = ScopeHasher::new(b"dot-layout");
+    hash.u64(st.n_real_nodes as u64);
+    hash.u64(st.n_real_edges as u64);
+    hash.u64(st.graphs.len() as u64);
     for node in &st.node {
-        write(&mut hash, &node.rank.to_le_bytes());
-        write(&mut hash, &node.order.to_le_bytes());
-        write(&mut hash, &node.coord.0.to_bits().to_le_bytes());
-        write(&mut hash, &node.coord.1.to_bits().to_le_bytes());
+        hash.i32(node.rank);
+        hash.i32(node.order);
+        hash.u64(node.coord.0.to_bits());
+        hash.u64(node.coord.1.to_bits());
     }
     for edge in &st.edge {
-        write(&mut hash, &(edge.tail as u64).to_le_bytes());
-        write(&mut hash, &(edge.head as u64).to_le_bytes());
-        write(&mut hash, &edge.weight.to_le_bytes());
-        write(&mut hash, &edge.minlen.to_le_bytes());
+        hash.u64(edge.tail as u64);
+        hash.u64(edge.head as u64);
+        hash.i32(edge.weight);
+        hash.i32(edge.minlen);
         if let Some(splines) = &edge.spl {
-            write(&mut hash, &(splines.list.len() as u64).to_le_bytes());
+            hash.u64(splines.list.len() as u64);
             for bezier in &splines.list {
-                write(&mut hash, &(bezier.list.len() as u64).to_le_bytes());
+                hash.u64(bezier.list.len() as u64);
                 for point in &bezier.list {
-                    write(&mut hash, &point.0.to_bits().to_le_bytes());
-                    write(&mut hash, &point.1.to_bits().to_le_bytes());
+                    hash.u64(point.0.to_bits());
+                    hash.u64(point.1.to_bits());
                 }
             }
         }
     }
     for graph in &st.graphs {
-        write(&mut hash, &(graph.minrank as u64).to_le_bytes());
-        write(&mut hash, &(graph.maxrank as u64).to_le_bytes());
-        write(&mut hash, &graph.bb.0.0.to_bits().to_le_bytes());
-        write(&mut hash, &graph.bb.0.1.to_bits().to_le_bytes());
-        write(&mut hash, &graph.bb.1.0.to_bits().to_le_bytes());
-        write(&mut hash, &graph.bb.1.1.to_bits().to_le_bytes());
+        hash.u64(graph.minrank as u64);
+        hash.u64(graph.maxrank as u64);
+        hash.u64(graph.bb.0.0.to_bits());
+        hash.u64(graph.bb.0.1.to_bits());
+        hash.u64(graph.bb.1.0.to_bits());
+        hash.u64(graph.bb.1.1.to_bits());
     }
-    hash
+    hash.finish()
 }
 
 #[cfg(test)]
@@ -401,6 +462,117 @@ mod tests {
         match &schedule.entries[1] {
             drawing_ir::pass::Entry::Pass(pass) => assert_eq!(pass.name, "dot.pack"),
             other => panic!("unexpected entry: {other:?}"),
+        }
+    }
+
+    #[cfg(feature = "layout-dot")]
+    #[test]
+    fn direct_state_publish_matches_graphviz_algorithm_state() {
+        use crate::gvc::Engine;
+        use crate::layout_algorithm::GraphvizAlgorithm;
+        use drawing_ir::layout_engine::LayoutAlgorithm;
+        use drawing_ir::layout_problem::{
+            LayoutEndpoint, LayoutLabel, LayoutPort, ProblemCluster, ProblemEdge, ProblemNode,
+        };
+        use drawing_ir::CsrRange;
+
+        fn node(id: &str, width: f64, height: f64) -> ProblemNode {
+            ProblemNode {
+                id: id.into(),
+                width,
+                height,
+                label: Some(LayoutLabel {
+                    text: id.into(),
+                    width: 20.0,
+                    height: 12.0,
+                }),
+                ..ProblemNode::default()
+            }
+        }
+        fn edge(id: &str, source: u32, target: u32) -> ProblemEdge {
+            ProblemEdge {
+                id: id.into(),
+                source: LayoutEndpoint::Node(source),
+                target: LayoutEndpoint::Node(target),
+                ..ProblemEdge::default()
+            }
+        }
+
+        let mut problems = Vec::new();
+        problems.push(LayoutProblem {
+            nodes: vec![node("a", 72.0, 36.0), node("b", 90.0, 40.0), node("c", 60.0, 30.0)],
+            edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
+            ..LayoutProblem::default()
+        });
+        let mut labelled = LayoutProblem {
+            nodes: vec![node("a", 72.0, 36.0), node("b", 72.0, 36.0)],
+            edges: vec![ProblemEdge {
+                id: "ab".into(),
+                source: LayoutEndpoint::Node(0),
+                target: LayoutEndpoint::Node(1),
+                label: Some(LayoutLabel {
+                    text: "edge".into(),
+                    width: 18.0,
+                    height: 12.0,
+                }),
+                source_port: Some("p".into()),
+                target_port: Some("q".into()),
+                routing_kind: None,
+                name: None,
+            }],
+            ports: vec![
+                LayoutPort {
+                    name: "p".into(),
+                    compass: None,
+                },
+                LayoutPort {
+                    name: "q".into(),
+                    compass: None,
+                },
+            ],
+            ..LayoutProblem::default()
+        };
+        labelled.nodes[0].ports = CsrRange::new(0, 1);
+        labelled.nodes[1].ports = CsrRange::new(1, 1);
+        problems.push(labelled);
+        let mut cyclic = LayoutProblem {
+            nodes: vec![node("a", 72.0, 36.0), node("b", 72.0, 36.0)],
+            edges: vec![
+                edge("ab", 0, 1),
+                edge("ba", 1, 0),
+                edge("self", 0, 0),
+                edge("ab2", 0, 1),
+            ],
+            clusters: vec![ProblemCluster {
+                id: "c0".into(),
+                parent: None,
+                label: Some(LayoutLabel {
+                    text: "cluster".into(),
+                    width: 30.0,
+                    height: 14.0,
+                }),
+            }],
+            ..LayoutProblem::default()
+        };
+        cyclic.nodes[0].parent = Some(0);
+        cyclic.rebuild_indexes();
+        problems.push(cyclic);
+
+        for (i, problem) in problems.iter().enumerate() {
+            let mut options = LayoutEngineOptions::default();
+            options.rankdir = if i == 2 {
+                drawing_ir::layout_bridge::RankDir::Lr
+            } else {
+                drawing_ir::layout_bridge::RankDir::Tb
+            };
+            let algorithm = GraphvizAlgorithm::new(Engine::Dot);
+            let mut expected = LayoutState::for_problem(problem);
+            algorithm
+                .layout(problem, &options, &mut expected, None)
+                .unwrap_or_else(|e| panic!("problem {i}: algorithm failed: {e:?}"));
+            let direct = dot_layout_state_via_schedule(problem, &options, None)
+                .unwrap_or_else(|e| panic!("problem {i}: direct state failed: {e:?}"));
+            assert_eq!(expected, direct, "problem {i}: LayoutState mismatch");
         }
     }
 }

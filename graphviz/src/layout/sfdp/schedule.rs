@@ -10,6 +10,7 @@ use crate::layout::neato::postproc::PostState;
 use crate::layout::sfdp::{
     SfdpPrep, sfdp_layout_core, sfdp_postprocess_phase, sfdp_prepare, sfdp_publish_phase,
 };
+use crate::layout::schedule::{ScopeHasher, module_anchor_children, with_module_anchor};
 use crate::layout::{LayoutCtx, LayoutFailure};
 use drawing_ir::pass::{
     Anchor, AnchorKind, ExecutionScope, LayoutPass, PassContext, PassError, PassManager, Schedule,
@@ -30,23 +31,12 @@ struct SfdpScheduleScope<'a> {
 }
 
 fn scope_hash(scope: &SfdpScheduleScope<'_>) -> u64 {
-    const OFFSET: u64 = 0xcbf29ce484222325;
-    const PRIME: u64 = 0x100000001b3;
-    let mut hash = OFFSET;
-    let mut write = |bytes: &[u8]| {
-        for &byte in bytes {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(PRIME);
-        }
-    };
-    write(b"sfdp-layout");
-    write(&(scope.graph.iter_nodes().count() as u64).to_le_bytes());
-    write(&(scope.graph.edges.len() as u64).to_le_bytes());
-    write(&[
-        u8::from(scope.data.is_some()),
-        u8::from(scope.post.is_some()),
-    ]);
-    hash
+    let mut hash = ScopeHasher::new(b"sfdp-layout");
+    hash.u64(scope.graph.iter_nodes().count() as u64);
+    hash.u64(scope.graph.edges.len() as u64);
+    hash.bool(scope.data.is_some());
+    hash.bool(scope.post.is_some());
+    hash.finish()
 }
 
 impl ExecutionScope for SfdpScheduleScope<'_> {
@@ -55,10 +45,7 @@ impl ExecutionScope for SfdpScheduleScope<'_> {
     }
 
     fn anchor_children(&self, kind: AnchorKind) -> Vec<Anchor> {
-        match kind {
-            AnchorKind::Module => vec![Anchor::Module],
-            _ => Vec::new(),
-        }
+        module_anchor_children(kind)
     }
 
     fn with_anchor(
@@ -66,13 +53,7 @@ impl ExecutionScope for SfdpScheduleScope<'_> {
         anchor: &Anchor,
         f: &mut dyn FnMut(&mut Self) -> Result<(), PassError>,
     ) -> Result<bool, PassError> {
-        match anchor {
-            Anchor::Module => {
-                f(self)?;
-                Ok(true)
-            }
-            _ => Ok(false),
-        }
+        with_module_anchor(self, anchor, f)
     }
 }
 
@@ -81,12 +62,7 @@ fn record_failure(
     pass: &str,
     failure: LayoutFailure,
 ) -> Result<(), PassError> {
-    let message = format!("{failure:?}");
-    scope.failure = Some(failure);
-    Err(PassError::Failed {
-        pass: pass.to_string(),
-        message,
-    })
+    crate::layout::schedule::record_failure(&mut scope.failure, pass, failure)
 }
 
 struct PreparePass;
