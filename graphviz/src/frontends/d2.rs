@@ -1508,15 +1508,15 @@ impl<'a> Lowerer<'a> {
         let mut class_names = Vec::new();
         if let Some(raw_class) = explicit.get("class") {
             let trimmed = raw_class.trim();
-            if trimmed.starts_with('[') && trimmed.ends_with(']') {
-                for part in trimmed[1..trimmed.len() - 1].split([';', ',']) {
-                    let name = part.trim().trim_matches('"').trim();
-                    if !name.is_empty() {
-                        class_names.push(name.to_string());
-                    }
+            let inner = trimmed
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(trimmed);
+            for part in inner.split([';', ',']) {
+                let name = part.trim().trim_matches('"').trim();
+                if !name.is_empty() {
+                    class_names.push(name.to_string());
                 }
-            } else if !trimmed.is_empty() {
-                class_names.push(trimmed.to_string());
             }
         }
         let mut merged = BTreeMap::new();
@@ -1731,7 +1731,12 @@ impl<'a> Lowerer<'a> {
                     if is_property_entry(entry) {
                         continue;
                     }
-                    if self.try_apply_property_reference(entry, scope) {
+                    if self.try_apply_property_reference(
+                        entry,
+                        scope,
+                        parent_cluster.clone(),
+                        seq_group,
+                    ) {
                         continue;
                     }
                     self.handle_object_entry(entry, scope, parent_cluster.clone(), seq_group)?;
@@ -1777,6 +1782,7 @@ impl<'a> Lowerer<'a> {
         if let Some(block) = &group.block {
             flatten_into(block, &prefix, &mut props, &|s| self.substitute(s));
         }
+        let (props, _) = self.merge_classes(&props);
         self.pending_edge_groups.push(PendingEdgeGroup {
             segments: group.segments.clone(),
             edge_index: group.edge_index.clone(),
@@ -1785,7 +1791,13 @@ impl<'a> Lowerer<'a> {
         });
     }
 
-    fn try_apply_property_reference(&mut self, entry: &AstEntry, scope: &[String]) -> bool {
+    fn try_apply_property_reference(
+        &mut self,
+        entry: &AstEntry,
+        scope: &[String],
+        parent_cluster: Option<String>,
+        seq_group: Option<usize>,
+    ) -> bool {
         if entry.key.quoted || entry.key.segments.len() < 2 {
             return false;
         }
@@ -1813,8 +1825,35 @@ impl<'a> Lowerer<'a> {
                 break;
             }
         }
-        let Some(binding) = found else {
-            return false;
+        let binding = match found {
+            Some(binding) => binding,
+            None => {
+                let prefix = &segs[..prop_idx];
+                if prefix.len() != 1 {
+                    return false;
+                }
+                let mut node_path = scope.to_vec();
+                node_path.push(prefix[0].clone());
+                if self.objects.contains_key(&node_path) {
+                    return false;
+                }
+                let label = prefix[0].clone();
+                let idx = self.create_node(
+                    node_path.clone(),
+                    label,
+                    parent_cluster,
+                    BTreeMap::new(),
+                    None,
+                    seq_group,
+                    entry.line,
+                    entry.col,
+                );
+                let _ = idx;
+                match self.objects.get(&node_path).cloned() {
+                    Some(binding) => binding,
+                    None => return false,
+                }
+            }
         };
         let prop_key = segs[prop_idx..].join(".");
         let mut new_props = BTreeMap::new();
@@ -1898,18 +1937,21 @@ impl<'a> Lowerer<'a> {
         let explicit_label = entry
             .label
             .as_ref()
-            .map(|v| self.substitute(&v.text))
-            .filter(|s| !s.is_empty());
+            .map(|v| self.substitute(&v.text));
         let default_label = segments
             .last()
             .cloned()
             .unwrap_or_else(|| "unnamed".to_string());
-        let label = explicit_label.clone().unwrap_or(default_label);
         let buffer_props = entry
             .block
             .as_ref()
             .map(|b| self.extract_props(b))
             .unwrap_or_default();
+        let (merged_props, _) = self.merge_classes(&buffer_props);
+        let label = explicit_label
+            .clone()
+            .or_else(|| merged_props.get("label").cloned())
+            .unwrap_or(default_label);
 
         if let Some(existing) = self.objects.get(&full_path).cloned() {
             match existing {
@@ -1974,7 +2016,7 @@ impl<'a> Lowerer<'a> {
             return Ok(());
         }
 
-        let shape = buffer_props.get("shape").map(|s| canonical_shape(s));
+        let shape = merged_props.get("shape").map(|s| canonical_shape(s));
         let has_structural = entry
             .block
             .as_ref()
@@ -2073,7 +2115,7 @@ impl<'a> Lowerer<'a> {
         if has_structural || container_shape {
             let is_sequence = matches!(shape.as_deref(), Some("sequence_diagram" | "sequence"));
             let cluster_kind = if is_sequence { "group" } else { "container" };
-            let cluster_props = buffer_props;
+            let cluster_props = merged_props;
             let cluster_idx = self.create_cluster(
                 full_path.clone(),
                 label,
@@ -2136,16 +2178,18 @@ impl<'a> Lowerer<'a> {
     }
 
     fn handle_edge(&mut self, edge: &AstEdge, scope: &[String], seq_group: Option<usize>) {
-        let label = edge
-            .label
-            .as_ref()
-            .map(|v| self.substitute(&v.text))
-            .filter(|s| !s.is_empty());
         let props = edge
             .block
             .as_ref()
             .map(|b| self.row_props(b))
             .unwrap_or_default();
+        let (props, _) = self.merge_classes(&props);
+        let label = edge
+            .label
+            .as_ref()
+            .map(|v| self.substitute(&v.text))
+            .or_else(|| props.get("label").cloned())
+            .filter(|s| !s.is_empty());
         for segment in &edge.segments {
             self.pending_edges.push(PendingEdge {
                 from_ref: segment.from.clone(),

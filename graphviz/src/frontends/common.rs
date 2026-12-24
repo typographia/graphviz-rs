@@ -271,6 +271,28 @@ impl DrawBuilder {
         bold: bool,
         italic: bool,
     ) -> Option<ValueId> {
+        self.text_styled_full(
+            id, x, y, lines, anchor, size, color, family, bold, italic, false, None, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn text_styled_full(
+        &mut self,
+        id: String,
+        x: f64,
+        y: f64,
+        lines: &[String],
+        anchor: &str,
+        size: f64,
+        color: &str,
+        family: Option<&str>,
+        bold: bool,
+        italic: bool,
+        underline: bool,
+        hyperlink: Option<&str>,
+        opacity: Option<f64>,
+    ) -> Option<ValueId> {
         if lines.is_empty() {
             return None;
         }
@@ -299,9 +321,21 @@ impl DrawBuilder {
         if italic {
             layout.push(("font-style".to_string(), Attr::str("italic")));
         }
-        let op = Operation::new("draw.text")
+        if underline {
+            layout.push(("decoration".to_string(), Attr::str("underline")));
+        }
+        if let Some(opacity) = opacity {
+            layout.push(("opacity".to_string(), Attr::float(opacity)));
+        }
+        let mut op = Operation::new("draw.text")
             .with_attr("id", Attr::str(id))
             .with_attr("text_layout", Attr::Dict(layout.into_iter().collect()));
+        if let Some(target) = hyperlink.filter(|t| !t.is_empty()) {
+            op = op.with_attr(
+                "hyperlink",
+                Attr::dict([("target", Attr::str(target))]),
+            );
+        }
         Some(self.push(op, "draw.text"))
     }
 }

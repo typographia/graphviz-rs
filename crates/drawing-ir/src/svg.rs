@@ -2437,6 +2437,30 @@ impl Renderer {
         }
         let stroke = self.stroke_attrs(op, &raw_id, op.attrs.get("stroke"), false)?;
         attrs.extend(stroke);
+        if let Some(Attr::Dict(eff)) = op.attrs.get("effect")
+            && let Some(Attr::Str(shadow)) = eff.get("shadow")
+            && matches!(
+                shadow.trim().to_ascii_lowercase().as_str(),
+                "true" | "1" | "yes" | "on"
+            )
+        {
+            if !self
+                .defs
+                .iter()
+                .any(|d| d.contains("id=\"shadow-filter\""))
+            {
+                self.defs.push(concat!(
+                    "<filter id=\"shadow-filter\" width=\"200%\" height=\"200%\" x=\"-50%\" y=\"-50%\">",
+                    "<feGaussianBlur stdDeviation=\"1.7 \" in=\"SourceGraphic\"></feGaussianBlur>",
+                    "<feFlood flood-color=\"#3d4574\" flood-opacity=\"0.4\" result=\"ShadowFeFlood\" in=\"SourceGraphic\"></feFlood>",
+                    "<feComposite in=\"ShadowFeFlood\" in2=\"SourceAlpha\" operator=\"in\" result=\"ShadowFeComposite\"></feComposite>",
+                    "<feOffset dx=\"3\" dy=\"5\" result=\"ShadowFeOffset\" in=\"ShadowFeComposite\"></feOffset>",
+                    "<feBlend in=\"SourceGraphic\" in2=\"ShadowFeOffset\" mode=\"normal\" result=\"ShadowFeBlend\"></feBlend>",
+                    "</filter>"
+                ).to_string());
+            }
+            push_attr(&mut attrs, "filter", "url(#shadow-filter)");
+        }
         if let Some(t) = transform_string(op, &raw_id)? {
             push_attr(&mut attrs, "transform", t);
         }

@@ -187,7 +187,7 @@ impl DialectProfile {
             },
             DialectProfile::D2 => match token.as_str() {
                 "rectangle" | "square" => Some("rect"),
-                "oval" => Some("ellipse"),
+                "oval" | "circle" => Some("ellipse"),
                 "cylinder" | "queue" | "database" => Some("rect"),
                 "stored_data" | "sql-table" | "sql_table" => Some("rect"),
                 "class" | "code" | "text" => Some("rect"),
@@ -507,6 +507,162 @@ fn d2_union(bounds: &mut Option<(f64, f64, f64, f64)>, rect: (f64, f64, f64, f64
     }
 }
 
+fn d2_char_metric(table: &D2FontTable, ch: char) -> (i32, i32, i32) {
+    let cp = ch as u32;
+    if (LATIN_BASE..LATIN_BASE + LATIN_LEN as u32).contains(&cp) {
+        let i = (cp - LATIN_BASE) as usize;
+        (
+            table.advances[i] as i32,
+            table.xmin[i] as i32,
+            table.xmax[i] as i32,
+        )
+    } else {
+        (
+            table.fallback_advance as i32,
+            table.fallback_bbox.0 as i32,
+            table.fallback_bbox.1 as i32,
+        )
+    }
+}
+
+fn d2_char_advance(table: &D2FontTable, upem: i32, scale_26_6: i32, ch: char) -> f64 {
+    let (adv_units, _, _) = d2_char_metric(table, ch);
+    d2_scale_funit(adv_units, scale_26_6, upem) as f64 / 64.0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn d2_char_rect(
+    table: &D2FontTable,
+    upem: i32,
+    scale_26_6: i32,
+    pen_x: f64,
+    pen_y: f64,
+    ascent: f64,
+    descent: f64,
+    ch: char,
+) -> (f64, f64, f64, f64) {
+    let (_, bx_min_units, bx_max_units) = d2_char_metric(table, ch);
+    let bx_min = d2_scale_funit(bx_min_units, scale_26_6, upem);
+    let bx_max = d2_scale_funit(bx_max_units, scale_26_6, upem);
+    let x0 = pen_x + (bx_min >> 6) as f64;
+    let x1 = pen_x + ((bx_max + 63) >> 6) as f64;
+    (x0, x1, pen_y - descent, pen_y + ascent)
+}
+
+fn d2_unicode_cells(ch: char) -> usize {
+    let cp = ch as u32;
+    if cp == 0 {
+        return 0;
+    }
+    if (0x0300..=0x036F).contains(&cp)
+        || (0x1AB0..=0x1AFF).contains(&cp)
+        || (0x1DC0..=0x1DFF).contains(&cp)
+        || (0x20D0..=0x20FF).contains(&cp)
+        || (0xFE20..=0xFE2F).contains(&cp)
+    {
+        return 0;
+    }
+    if (0x1100..=0x115F).contains(&cp)
+        || (0x2E80..=0xA4CF).contains(&cp)
+        || (0xAC00..=0xD7A3).contains(&cp)
+        || (0xF900..=0xFAFF).contains(&cp)
+        || (0xFE10..=0xFE19).contains(&cp)
+        || (0xFE30..=0xFE6F).contains(&cp)
+        || (0xFF00..=0xFF60).contains(&cp)
+        || (0xFFE0..=0xFFE6).contains(&cp)
+        || (0x1F300..=0x1FAFF).contains(&cp)
+        || (0x20000..=0x3FFFD).contains(&cp)
+    {
+        2
+    } else {
+        1
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn d2_scale_unicode_width(
+    width: f64,
+    text: &str,
+    table: &D2FontTable,
+    upem: i32,
+    scale_26_6: i32,
+    bold: bool,
+    italic: bool,
+    ascent: f64,
+    descent: f64,
+    tab_width: f64,
+) -> f64 {
+    let mono = d2_font_table("Source Code Pro", bold, italic);
+    let mono_upem = mono.upem as i32;
+    let mono_space = d2_scale_funit(mono.advances[0] as i32, scale_26_6, mono_upem) as f64 / 64.0;
+    let mut result = width;
+    for line in text.split('\n') {
+        let mut pen_x = 0.0f64;
+        let mut bounds: Option<(f64, f64, f64, f64)> = None;
+        for ch in line.chars() {
+            if ch == '\r' {
+                pen_x = 0.0;
+                continue;
+            }
+            if ch == '\t' {
+                if tab_width > 0.0 {
+                    let mut rem = pen_x % tab_width;
+                    rem %= rem + tab_width;
+                    if rem == 0.0 {
+                        rem = tab_width;
+                    }
+                    pen_x += rem;
+                }
+                continue;
+            }
+            let (x0, x1, y0, y1) =
+                d2_char_rect(table, upem, scale_26_6, pen_x, 0.0, ascent, descent, ch);
+            if (x1 - x0) != 0.0 {
+                d2_union(&mut bounds, (x0, y0, x1, y1));
+            }
+            pen_x += d2_char_advance(table, upem, scale_26_6, ch);
+        }
+        let line_width = bounds.map(|(x0, _, x1, _)| x1 - x0).unwrap_or(0.0);
+        let mut adjusted = line_width;
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0usize;
+        while i < chars.len() {
+            let ch = chars[i];
+            if ch == '\r' || ch == '\t' {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            let mut cells = 0usize;
+            i += 1;
+            while i < chars.len() && d2_unicode_cells(chars[i]) == 0 {
+                i += 1;
+            }
+            let mut pen = 0.0f64;
+            let mut cluster: Option<(f64, f64)> = None;
+            for &cluster_ch in &chars[start..i] {
+                cells += d2_unicode_cells(cluster_ch);
+                let (x0, x1, _, _) =
+                    d2_char_rect(table, upem, scale_26_6, pen, 0.0, ascent, descent, cluster_ch);
+                cluster = Some(match cluster {
+                    Some((cur0, cur1)) => (cur0.min(x0), cur1.max(x1)),
+                    None => (x0, x1),
+                });
+                pen += d2_char_advance(table, upem, scale_26_6, cluster_ch);
+            }
+            if cells == 1 {
+                continue;
+            }
+            if let Some((x0, x1)) = cluster {
+                adjusted -= x1.max(0.0) - x0.min(0.0);
+            }
+            adjusted += mono_space * cells as f64;
+        }
+        result = result.max(adjusted);
+    }
+    result
+}
+
 impl DialectTextMetrics {
     /// D2 Go-emulation text measurement: Int26_6 glyph frame bounds with
     /// integer ceil, matching the D2 profile layout sizing semantics.
@@ -534,7 +690,7 @@ impl DialectTextMetrics {
 
         let mut pen_x = 0.0f64;
         let mut pen_y = 0.0f64;
-        let mut bounds: Option<(f64, f64, f64, f64)> = None;
+        let mut bounds = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
         for ch in text.chars() {
             match ch {
                 '\n' => {
@@ -559,40 +715,45 @@ impl DialectTextMetrics {
                 }
                 _ => {}
             }
-            let cp = ch as u32;
-            let (adv_units, bx_min_units, bx_max_units) =
-                if (LATIN_BASE..LATIN_BASE + LATIN_LEN as u32).contains(&cp) {
-                    let i = (cp - LATIN_BASE) as usize;
-                    (
-                        table.advances[i] as i32,
-                        table.xmin[i] as i32,
-                        table.xmax[i] as i32,
-                    )
-                } else {
-                    (
-                        table.fallback_advance as i32,
-                        table.fallback_bbox.0 as i32,
-                        table.fallback_bbox.1 as i32,
-                    )
-                };
-            let advance = d2_scale_funit(adv_units, scale_26_6, upem) as f64 / 64.0;
-            let bx_min = d2_scale_funit(bx_min_units, scale_26_6, upem);
-            let bx_max = d2_scale_funit(bx_max_units, scale_26_6, upem);
-            let x0 = pen_x + (bx_min >> 6) as f64;
-            let x1 = pen_x + ((bx_max + 63) >> 6) as f64;
-            let y0 = pen_y - descent;
-            let y1 = pen_y + ascent;
-            if (x1 - x0) * (y1 - y0) != 0.0 {
-                d2_union(&mut bounds, (x0, y0, x1, y1));
+            let (x0, x1, y0, y1) =
+                d2_char_rect(&table, upem, scale_26_6, pen_x, pen_y, ascent, descent, ch);
+            let rect = if (x1 - x0) * (y1 - y0) != 0.0 {
+                (x0, y0, x1, y1)
             } else {
-                d2_union(&mut bounds, (0.0, 0.0, 0.0, 0.0));
+                (x0, pen_y, x1, pen_y)
+            };
+            if (bounds.2 - bounds.0) * (bounds.3 - bounds.1) == 0.0 {
+                bounds = rect;
+            } else {
+                bounds = (
+                    bounds.0.min(rect.0),
+                    bounds.1.min(rect.1),
+                    bounds.2.max(rect.2),
+                    bounds.3.max(rect.3),
+                );
             }
-            pen_x += advance;
+            pen_x += d2_char_advance(&table, upem, scale_26_6, ch);
         }
-        let Some((x0, y0, x1, y1)) = bounds else {
+        let (x0, y0, x1, y1) = bounds;
+        if (x1 - x0) * (y1 - y0) == 0.0 && bounds == (0.0, 0.0, 0.0, 0.0) {
             return (0, 0);
-        };
-        (((x1 - x0).ceil()) as i32, ((y1 - y0).ceil()) as i32)
+        }
+        let mut width = x1 - x0;
+        if text.len() != text.chars().count() {
+            width = d2_scale_unicode_width(
+                width,
+                text,
+                &table,
+                upem,
+                scale_26_6,
+                bold,
+                italic,
+                ascent,
+                descent,
+                tab_width,
+            );
+        }
+        (width.ceil() as i32, (y1 - y0).ceil() as i32)
     }
 
     pub fn measure_with_family(
@@ -720,7 +881,7 @@ mod tests {
             DialectProfile::for_frontend("plantuml"),
             DialectProfile::PlantUml
         );
-        assert_eq!(DialectProfile::D2.node_shape("circle"), "circle");
+        assert_eq!(DialectProfile::D2.node_shape("circle"), "ellipse");
         assert_eq!(DialectProfile::Mermaid.node_shape("stadium"), "roundrect");
         assert_eq!(DialectProfile::PlantUml.theme().stroke_width, 0.5);
         assert_eq!(DialectProfile::D2.theme().font_family, "Source Sans Pro");
