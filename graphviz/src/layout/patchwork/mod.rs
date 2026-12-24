@@ -5,7 +5,6 @@ use crate::cgraph::model::{AttrCat, Boxf, Graph};
 use crate::common::spline::EDGETYPE_LINE;
 use crate::layout::neato::postproc::{
     self as neato_post, EdgePost, GraphPost, LabelPost, NodePost, PostState,
-    do_graph_label as neato_do_graph_label,
 };
 use crate::layout::{LayoutCtx, LayoutFailure};
 use tree::TreeNode;
@@ -86,7 +85,7 @@ pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
     for id in 0..n_nodes {
         g.set_node_attr(id, "shape", "box");
     }
-    let (root_label, mut label_sink) = root_graph_label(g);
+    let (root_label, mut label_sink) = neato_post::root_graph_label(g);
     for (level, text) in label_sink.drain(..) {
         if text.is_empty() {
             ctx.diagnostics.record_count_only(level);
@@ -155,27 +154,6 @@ pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
     attach_rows(g, &st, &graphs, &geo, &inits)?;
     Ok(())
 }
-fn root_graph_label(g: &Graph) -> (RootLabel, neato_post::DiagSink) {
-    let mut st = PostState {
-        graphs: vec![neato_post::GraphPost::default()],
-        ..PostState::default()
-    };
-    let mut sink: neato_post::DiagSink = Vec::new();
-    neato_do_graph_label(g, &mut st, &mut sink);
-    (
-        RootLabel {
-            label: st.graphs[0].label.clone(),
-            label_pos: st.graphs[0].label_pos,
-            has_labels_bit: st.has_labels,
-        },
-        sink,
-    )
-}
-struct RootLabel {
-    label: Option<LabelPost>,
-    label_pos: u8,
-    has_labels_bit: u8,
-}
 fn build_post_state(
     g: &Graph,
     graphs: &GraphTree,
@@ -229,16 +207,7 @@ fn build_post_state(
         et,
         has_labels: g.layout.has_labels,
         edge_labels_done: false,
-        force: {
-            if g.attr_def(&[], AttrCat::Graph, "forcelabels").is_none() {
-                true
-            } else {
-                crate::common::map_bool(
-                    g.attr(&[], AttrCat::Graph, "forcelabels")
-                        .unwrap_or_default(),
-                )
-            }
-        },
+        force: neato_post::force_labels(g),
     };
     st
 }
@@ -251,18 +220,7 @@ fn attach_rows(
 ) -> Result<(), LayoutFailure> {
     let n_nodes = st.nodes.len();
     let n_edges = st.edges.len();
-    g.layout.pos.assign_filled(n_nodes, None);
-    g.layout.node_geom.assign_filled(n_nodes, None);
-    g.layout.polygon.assign_filled(n_nodes, None);
-    g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
-    g.layout.splines.assign_filled(n_edges, None);
-    g.layout.edge_label_pos.assign_filled(n_edges, None);
-    g.layout.head_label_pos.assign_filled(n_edges, None);
-    g.layout.tail_label_pos.assign_filled(n_edges, None);
-    g.layout.edge_label_set.assign_filled(n_edges, false);
-    g.layout.head_label_set.assign_filled(n_edges, false);
-    g.layout.tail_label_set.assign_filled(n_edges, false);
-    g.layout.edge_xlabel_pos.assign_filled(n_edges, None);
+    neato_post::reset_post_layout_rows(g, n_nodes, n_edges);
     g.layout.bb = st.graphs[0].bb;
     g.layout.has_labels = st.has_labels;
     g.layout

@@ -431,11 +431,7 @@ fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), Lay
     // attribute the rest of the scaffold reads.
     // `prevent_overlap` defaults to true, which is graphviz's `overlap=false`
     // (run overlap removal); an explicit `overlap` graph attribute wins.
-    let prevent_overlap = match g.attr(&[], AttrCat::Graph, "prevent_overlap") {
-        Some(v) => crate::common::map_bool(v),
-        None => true,
-    };
-    let overlap_default = if prevent_overlap { "false" } else { "true" };
+    let overlap_default = prevent_overlap_default(g);
     let mut streams = ProcessStreams::take();
     let r = neato_layout_inner(
         g,
@@ -452,8 +448,12 @@ fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), Lay
 /// option `prevent_overlap` defaults to true, which corresponds to running
 /// the overlap adjustment (graphviz `overlap=false`); an explicit graph
 /// `overlap` attribute still wins.
-#[cfg(any(feature = "layout-stress-extra", feature = "layout-fm3"))]
-fn prevent_overlap_default(g: &Graph) -> &'static str {
+#[cfg(any(
+    feature = "layout-force",
+    feature = "layout-stress-extra",
+    feature = "layout-fm3"
+))]
+pub(crate) fn prevent_overlap_default(g: &Graph) -> &'static str {
     let prevent_overlap = match g.attr(&[], AttrCat::Graph, "prevent_overlap") {
         Some(v) => crate::common::map_bool(v),
         None => true,
@@ -2913,15 +2913,7 @@ fn postprocess_state(
         et: edge_type,
         has_labels: st_has_labels,
         edge_labels_done: false,
-        force: g
-            .attr_def(&[], AttrCat::Graph, "forcelabels")
-            .map(|_| {
-                crate::common::map_bool(
-                    g.attr(&[], AttrCat::Graph, "forcelabels")
-                        .unwrap_or_default(),
-                )
-            })
-            .unwrap_or(true),
+        force: crate::layout::neato::postproc::force_labels(g),
         live: g.node_live(),
     };
     let mut st = st;

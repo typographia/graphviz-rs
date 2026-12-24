@@ -120,16 +120,7 @@ pub(crate) fn gv_postprocess_fdp(
         et: st.edge_type,
         has_labels: st.has_labels,
         edge_labels_done: false,
-        force: {
-            if g.attr_def(&[], AttrCat::Graph, "forcelabels").is_none() {
-                true
-            } else {
-                crate::common::map_bool(
-                    g.attr(&[], AttrCat::Graph, "forcelabels")
-                        .unwrap_or_default(),
-                )
-            }
-        },
+        force: np::force_labels(g),
     };
     let mut sink: np::DiagSink = Vec::new();
     np::gv_postprocess(&mut sink, &mut post, false);
@@ -161,20 +152,10 @@ fn preorder_clusters(
     }
 }
 fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostState) {
+    use crate::layout::neato::postproc as np;
     let n_nodes = post.nodes.len();
     let n_edges = post.edges.len();
-    g.layout.pos.assign_filled(n_nodes, None);
-    g.layout.node_geom.assign_filled(n_nodes, None);
-    g.layout.polygon.assign_filled(n_nodes, None);
-    g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
-    g.layout.record_rects.assign_filled(n_nodes, None);
-    g.layout.edge_label_pos.assign_filled(n_edges, None);
-    g.layout.head_label_pos.assign_filled(n_edges, None);
-    g.layout.tail_label_pos.assign_filled(n_edges, None);
-    g.layout.edge_label_set.assign_filled(n_edges, false);
-    g.layout.head_label_set.assign_filled(n_edges, false);
-    g.layout.tail_label_set.assign_filled(n_edges, false);
-    g.layout.edge_xlabel_pos.assign_filled(n_edges, None);
+    np::reset_post_layout_rows(g, n_nodes, n_edges);
     if g.layout.splines.len() < n_edges {
         g.layout.splines.resize(n_edges, None);
     }
@@ -200,27 +181,7 @@ fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostSt
                 label_dimen: gr.label.as_ref().map(|l| l.dimen),
             }
         }));
-    for i in 0..n_edges {
-        g.layout.edge_label_pos[i] = post.edges[i].label.as_ref().map(|l| l.pos);
-        g.layout.head_label_pos[i] = post.edges[i].head_label.as_ref().map(|l| l.pos);
-        g.layout.tail_label_pos[i] = post.edges[i].tail_label.as_ref().map(|l| l.pos);
-        g.layout.edge_label_set[i] = post.edges[i].label.as_ref().map(|l| l.set).unwrap_or(false);
-        g.layout.head_label_set[i] = post.edges[i]
-            .head_label
-            .as_ref()
-            .map(|l| l.set)
-            .unwrap_or(false);
-        g.layout.tail_label_set[i] = post.edges[i]
-            .tail_label
-            .as_ref()
-            .map(|l| l.set)
-            .unwrap_or(false);
-        g.layout.edge_xlabel_pos[i] = post.edges[i]
-            .xlabel
-            .as_ref()
-            .filter(|l| l.set)
-            .map(|l| l.pos);
-    }
+    np::publish_post_edge_labels(g, post);
     for id in 0..n_nodes {
         if let Some(f) = &st.record[id] {
             let mut leaves: Vec<((f64, f64), (f64, f64))> = Vec::new();

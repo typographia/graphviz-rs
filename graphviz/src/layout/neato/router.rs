@@ -10,8 +10,9 @@ type Pt = (f64, f64);
 const ALL_SIDES: u8 = shape::SIDE_BOTTOM | shape::SIDE_RIGHT | shape::SIDE_TOP | shape::SIDE_LEFT;
 use crate::layout::support::attrs::{late_double_edge, late_double_graph};
 use crate::layout::support::router::{
-    ObstacleShape, RouterDriver, RouterMode, chain_of, edge_key, make_obstacle as shared_obstacle,
-    path_between,
+    ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouterDriver, RouterMode, chain_of,
+    edge_arrow_flags as member_arrow_flags, edge_key, make_obstacle as shared_obstacle, path_between,
+    route_edge_chain,
 };
 #[derive(Clone)]
 pub struct NodeShapeInfo {
@@ -821,7 +822,8 @@ fn spline_edges_obstacle(
     let is_ortho = edge_type == spline::EDGETYPE_ORTHO;
     resolve_ports(g, scope, tables, coords);
     let nodes = scope.nodes(g);
-    let plan = RouterDriver::new(RouterMode::Neato).plan_obstacles(
+    let driver = RouterDriver::new(RouterMode::Neato);
+    let plan = driver.plan_obstacles(
         g.iter_nodes().count(),
         nodes.iter().copied(),
         is_ortho,
@@ -835,6 +837,10 @@ fn spline_edges_obstacle(
     if let Some(warning) = plan.warning {
         diag.record(crate::layout::DiagLevel::Warn, warning);
     }
+    let mut walk: Vec<usize> = Vec::new();
+    for &n in &nodes {
+        walk.extend(scope.out_edges(g, n));
+    }
     let mut use_edges = false;
     if vconfig.is_none() && legal && is_ortho {
         let local: crate::common::ordered::OrderedMap<usize, usize> =
@@ -843,40 +849,24 @@ fn spline_edges_obstacle(
         let sizes: Vec<(f64, f64)> = nodes
             .iter()
             .map_collect(|&n| (tables.nodes[n].lw + tables.nodes[n].rw, tables.nodes[n].ht));
-        let tails: Vec<usize> = g
-            .edges
-            .iter()
-            .map_collect(|e| local.get(&e.tail).copied().unwrap_or(0));
-        let heads: Vec<usize> = g
-            .edges
-            .iter()
-            .map_collect(|e| local.get(&e.head).copied().unwrap_or(0));
-        let tail_pt: Vec<Pt> = g.edges.iter().enumerate().map_collect(|(i, e)| {
-            (
-                coords[e.tail].0 + tables.ports[i].0.p.0,
-                coords[e.tail].1 + tables.ports[i].0.p.1,
-            )
+        let routes = driver.ortho_routes(&oc, &sizes, g.edges.len(), &walk, |ei| {
+            let e = &g.edges[ei];
+            let tail = local.get(&e.tail).copied().unwrap_or(0);
+            let head = local.get(&e.head).copied().unwrap_or(0);
+            OrthoEdgeSpec {
+                tail,
+                head,
+                tail_point: (
+                    coords[e.tail].0 + tables.ports[ei].0.p.0,
+                    coords[e.tail].1 + tables.ports[ei].0.p.1,
+                ),
+                head_point: (
+                    coords[e.head].0 + tables.ports[ei].1.p.0,
+                    coords[e.head].1 + tables.ports[ei].1.p.1,
+                ),
+            }
         });
-        let head_pt: Vec<Pt> = g.edges.iter().enumerate().map_collect(|(i, e)| {
-            (
-                coords[e.head].0 + tables.ports[i].1.p.0,
-                coords[e.head].1 + tables.ports[i].1.p.1,
-            )
-        });
-        let mut walk: Vec<usize> = Vec::new();
-        for &n in &nodes {
-            walk.extend(scope.out_edges(g, n));
-        }
-        let input = crate::layout::support::ortho::OrthoInput {
-            coords: &oc,
-            sizes: &sizes,
-            tails: &tails,
-            heads: &heads,
-            tail_pt: &tail_pt,
-            head_pt: &head_pt,
-            edges: &walk,
-        };
-        if let Some(routes) = crate::layout::support::ortho::ortho_routes(&input) {
+        if let Some(routes) = routes {
             for (rte, poly) in routes.poly.iter().enumerate() {
                 if let Some(ps) = poly {
                     let ei = routes.edge_of[rte];
@@ -932,12 +922,18 @@ fn spline_edges_obstacle(
     let labelangle_decl = g.attr_def(&[], AttrCat::Edge, "labelangle").is_some();
     #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
     let labeldistance_decl = g.attr_def(&[], AttrCat::Edge, "labeldistance").is_some();
-    let mut paths: Vec<Option<Vec<Pt>>> = (0..n_edges).map_collect(|_| None);
-    for &n in &nodes {
-        for ei in scope.out_edges(g, n) {
-            paths[ei] = Some(get_path(g, tables, coords, ei, &lim, vc));
+    let paths = driver.plan_paths(vc, n_edges, walk.iter().copied(), |ei| {
+        let e = &g.edges[ei];
+        let (tp, hp) = &tables.ports[ei];
+        PathEndpoints {
+            tail_coord: coords[e.tail],
+            tail_port: tp.p,
+            tail_lim: lim[e.tail],
+            head_coord: coords[e.head],
+            head_port: hp.p,
+            head_lim: lim[e.head],
         }
-    }
+    });
     let (count, to_virt, _leader_of) = equiv_edges(g, scope, tables);
     let mut multi_router: Option<crate::layout::neato::multispline::Router> = None;
     for &n in &nodes {
@@ -1003,40 +999,24 @@ fn spline_edges_obstacle(
                         });
                     };
                     let path = paths[ei].as_ref().expect("vconfig ran");
-                    if path.len() == 2 && !boundary_port {
-                        crate::layout::neato::multispline::route_straight_chain(
-                            &chain,
-                            g,
-                            &tables.ports,
-                            tables.nodesep,
-                            coords,
-                            edge_type,
-                            concentrate,
-                            &mut finish,
-                        );
-                        true
-                    } else {
-                        let rtr = multi_router.get_or_insert_with(|| {
-                            crate::layout::neato::multispline::mk_router(&obs)
-                        });
-                        let mut warn =
-                            |text: String| diag.record(crate::layout::DiagLevel::Warn, text);
-                        crate::layout::neato::multispline::make_multi_spline(
-                            g,
-                            &tables.ports,
-                            tables.nodesep,
-                            coords,
-                            ei,
-                            &chain,
-                            path,
-                            &lim,
-                            rtr,
-                            edge_type == spline::EDGETYPE_PLINE,
-                            concentrate,
-                            &mut warn,
-                            &mut finish,
-                        )
-                    }
+                    let mut warn =
+                        |text: String| diag.record(crate::layout::DiagLevel::Warn, text);
+                    route_edge_chain(
+                        g,
+                        &tables.ports,
+                        tables.nodesep,
+                        coords,
+                        ei,
+                        &chain,
+                        path,
+                        &lim,
+                        &mut multi_router,
+                        &obs,
+                        edge_type,
+                        concentrate,
+                        &mut warn,
+                        &mut finish,
+                    )
                 };
                 if handled {
                     continue;
@@ -1350,19 +1330,6 @@ pub(crate) fn self_arcs(
             }
         }
     }
-}
-fn member_arrow_flags(g: &Graph, ei: usize, directed: bool) -> (u32, u32) {
-    let e = &g.edges[ei];
-    let (flags, warn) = crate::common::spline::arrow_flags_warned(
-        directed,
-        e.attrs.get("dir").filter(|v| !v.is_empty()),
-        e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
-        e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
-    );
-    if let Some(w) = warn.as_deref() {
-        crate::common::warn_stderr(w);
-    }
-    flags
 }
 fn clip_member(
     g: &Graph,

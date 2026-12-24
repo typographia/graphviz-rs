@@ -432,35 +432,14 @@ pub(crate) fn build_post_state(
         et: edge_type_used,
         has_labels: rows.has_labels | g.layout.has_labels,
         edge_labels_done: false,
-        force: {
-            if g.attr_def(&[], AttrCat::Graph, "forcelabels").is_none() {
-                true
-            } else {
-                crate::common::map_bool(
-                    g.attr(&[], AttrCat::Graph, "forcelabels")
-                        .unwrap_or_default(),
-                )
-            }
-        },
+        force: neato_post::force_labels(g),
     };
     Ok(st)
 }
 pub(crate) fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &SplineOut) {
     let n_nodes = rows.nodes.len();
     let n_edges = rows.edges.len();
-    g.layout.pos.assign_filled(n_nodes, None);
-    g.layout.node_geom.assign_filled(n_nodes, None);
-    g.layout.polygon.assign_filled(n_nodes, None);
-    g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
-    g.layout.splines.assign_filled(n_edges, None);
-    g.layout.edge_label_pos.assign_filled(n_edges, None);
-    g.layout.head_label_pos.assign_filled(n_edges, None);
-    g.layout.tail_label_pos.assign_filled(n_edges, None);
-    g.layout.edge_label_set.assign_filled(n_edges, false);
-    g.layout.head_label_set.assign_filled(n_edges, false);
-    g.layout.tail_label_set.assign_filled(n_edges, false);
-    g.layout.edge_xlabel_pos.assign_filled(n_edges, None);
-    g.layout.record_rects.assign_filled(n_nodes, None);
+    neato_post::reset_post_layout_rows(g, n_nodes, n_edges);
     g.layout.bb = st.graphs[0].bb;
     g.layout.has_labels = st.has_labels;
     if let Some(l) = &st.graphs[0].label {
@@ -503,34 +482,8 @@ pub(crate) fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &Sp
             list: list.clone(),
             bb: spl.bb,
         });
-        g.layout.edge_label_pos[i] = st.edges[i].label.as_ref().map(|l| l.pos);
-        g.layout.head_label_pos[i] = st.edges[i].head_label.as_ref().map(|l| l.pos);
-        g.layout.tail_label_pos[i] = st.edges[i].tail_label.as_ref().map(|l| l.pos);
-        g.layout.edge_label_set[i] = st.edges[i].label.as_ref().is_some_and(|l| l.set);
-        g.layout.head_label_set[i] = st.edges[i].head_label.as_ref().is_some_and(|l| l.set);
-        g.layout.tail_label_set[i] = st.edges[i].tail_label.as_ref().is_some_and(|l| l.set);
-        g.layout.edge_xlabel_pos[i] = st.edges[i].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos);
     }
+    neato_post::publish_post_edge_labels(g, st);
 }
-pub(crate) fn root_graph_label(g: &Graph) -> (RootLabel, neato_post::DiagSink) {
-    let mut st = PostState {
-        graphs: vec![neato_post::GraphPost::default()],
-        ..PostState::default()
-    };
-    let mut sink: neato_post::DiagSink = Vec::new();
-    neato_post::do_graph_label(g, &mut st, &mut sink);
-    (
-        RootLabel {
-            label: st.graphs[0].label.clone(),
-            label_pos: st.graphs[0].label_pos,
-            has_labels_bit: st.has_labels,
-        },
-        sink,
-    )
-}
-pub(crate) struct RootLabel {
-    pub(crate) label: Option<neato_post::LabelPost>,
-    pub(crate) label_pos: u8,
-    pub(crate) has_labels_bit: u8,
-}
+pub(crate) use crate::layout::neato::postproc::root_graph_label;
 use crate::common::iter::IteratorExt as _;

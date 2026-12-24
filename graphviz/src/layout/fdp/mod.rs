@@ -272,19 +272,8 @@ pub(crate) fn root_graph_label(
     u8,
     Vec<(DiagLevel, String)>,
 ) {
-    let mut post_st = crate::layout::neato::postproc::PostState {
-        graphs: vec![crate::layout::neato::postproc::GraphPost::default()],
-        ..crate::layout::neato::postproc::PostState::default()
-    };
-    let mut sink: Vec<(DiagLevel, String)> = Vec::new();
-    crate::layout::neato::postproc::do_graph_label(g, &mut post_st, &mut sink);
-    let gr = post_st.graphs.first();
-    (
-        gr.and_then(|g| g.label.clone()),
-        gr.map(|g| g.label_pos).unwrap_or(0),
-        post_st.has_labels,
-        sink,
-    )
+    let (root, sink) = crate::layout::neato::postproc::root_graph_label(g);
+    (root.label, root.label_pos, root.has_labels_bit, sink)
 }
 pub(crate) fn drain(sink: Vec<(DiagLevel, String)>, ctx: &mut LayoutCtx) {
     for (level, text) in sink {

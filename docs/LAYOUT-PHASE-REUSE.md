@@ -39,7 +39,15 @@ Shared implementation slices landed:
   the three equivalence-grouping and chain copies, and `osage/route.rs` uses
   `neato::legal::plegal_arrangement` instead of its local 300-line copy.  The
   engine-specific spline/self-arc/label installation loops remain adapters
-  over the shared driver.
+  over the shared driver.  `RouterDriver::plan_paths`/`ortho_routes` now own
+  obstacle path planning and ortho route input construction, `edge_arrow_flags`
+  owns arrow warning logic, and `route_edge_chain` owns straight/multi-spline
+  chain dispatch; neato/osage/twopi call these shared helpers.
+- T-063: shared postproc helpers in `neato::postproc` (`root_graph_label`,
+  `force_labels`, `reset_post_layout_rows`, `publish_post_edge_labels`) are
+  used by twopi/circo/osage/patchwork/fdp/sfdp; the local root-label copies
+  and attach-row reset/label glue were removed.  Dot/neato exterior-label
+  collection/writeback drivers remain separate.
 - T-063: one shared `support::attrs` late-value helper (`late_double_edge`,
   `late_double_graph*`) replaces the local copies across dot/neato/fdp/twopi/
   osage/patchwork/circo/rich and thin wrappers in dot-state/patchwork-tree;
@@ -58,12 +66,16 @@ Shared implementation slices landed:
   sequence2 with atomic-vs-schedule Layout row equality tests.  The shared
   `layout/adapter.rs` owns `prepare_cgraph`/`publish_state` for Graphviz
   engines, `LayoutState::to_layout_chunk`/`LayoutResult::to_layout_chunk` own
-  chunk publication, and the dot `publish` phase can write `LayoutState`
-  directly from `DotState` (equivalence gate against `GraphvizAlgorithm`).
+  chunk publication, and the dot/neato `publish` phases can write
+  `LayoutState` directly from `DotState`/`NeatoPostState` (equivalence gates
+  against `GraphvizAlgorithm`).  The 19 neato-scaffold extension algorithms
+  now declare four-phase schedules with atomic-vs-schedule Layout-row
+  equality tests.
   Shared `drawing_ir::tween` primitives are used by TALA tweening and layout
   chunks have a shared tween pass; `tala::tween_chunks` drives the shared
   chunk tween.
 
-Next concrete sharing candidates: the full mode-parameterised router
-driver, pack glue adapters, then the Brandes–Köpf position core. Every shared
+Next concrete sharing candidates: the remaining router spline/self-arc/label
+installation adapters, dot/neato exterior-label drivers, fdp/twopi/circo/
+osage/patchwork schedules, then the Brandes–Köpf position core. Every shared
 phase still needs each using engine's gate to stay green before merge.

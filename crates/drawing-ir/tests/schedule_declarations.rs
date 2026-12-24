@@ -75,6 +75,25 @@ fn undeclared_algorithms_stay_atomic_and_layout_entry_expands() {
         ("near", "near"),
         ("sequence", "sequence"),
         ("sequence2", "sequence2"),
+        ("forceatlas2", "forceatlas2"),
+        ("linlog", "linlog"),
+        ("pivot-mds", "pivot_mds"),
+        ("maxent-stress", "maxent_stress"),
+        ("radial-tree", "radial_tree"),
+        ("strip-treemap", "strip_treemap"),
+        ("fm3", "fm3"),
+        ("tree", "tree"),
+        ("d2.ports", "d2_ports"),
+        ("elk.force", "elk_force"),
+        ("elk.stress", "elk_stress"),
+        ("elk.radial", "elk_radial"),
+        ("elk.mrtree", "elk_mrtree"),
+        ("elk.box", "elk_box"),
+        ("elk.fixed", "elk_fixed"),
+        ("elk.random", "elk_random"),
+        ("elk.spore-overlap", "elk_spore_overlap"),
+        ("elk.spore-compaction", "elk_spore_compaction"),
+        ("elk.rectangle-packing", "elk_rectangle_packing"),
     ] {
         assert_eq!(
             pass_names(
@@ -90,7 +109,21 @@ fn undeclared_algorithms_stay_atomic_and_layout_entry_expands() {
             "{engine} schedule phase names"
         );
     }
-    assert!(algorithm_layout_schedule("patchwork").is_none());
+    for engine in [
+        "patchwork",
+        "twopi",
+        "circo",
+        "osage",
+        "fdp",
+        "layered",
+        "nop1",
+        "nop2",
+    ] {
+        assert!(
+            algorithm_layout_schedule(engine).is_none(),
+            "{engine} stays an atomic pass"
+        );
+    }
     let atomic = Pass::new("layout")
         .with_option("engine", "patchwork")
         .with_option("rankdir", "LR");

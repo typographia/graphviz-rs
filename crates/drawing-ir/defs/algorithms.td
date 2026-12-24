@@ -195,7 +195,10 @@ def ElkForceAlgorithm : Algorithm<"elk.force", "force", [],
      (opt "elk.edgeLabels.inline", "bool", "false"),
      (opt "elk.padding", "str", "[top=50,left=50,bottom=50,right=50]"),
      (opt "elk.direction", "elk_direction", "UNDEFINED")], [], ["force"],
-    "layout-elk-graph", 1> {
+    "layout-elk-graph", 1, 0, [(schedPass "elk_force.prepare"),
+                        (schedPass "elk_force.layout"),
+                        (schedPass "elk_force.postproc"),
+                        (schedPass "elk_force.publish")]> {
   let summary = "ELK 0.12.0 force layout: FR/Eades models, iterations, repulsion, temperature, priority, fixed seed, connected-component splitting and packing";
 }
 
@@ -213,7 +216,10 @@ def ElkStressAlgorithm : Algorithm<"elk.stress", "stress", [],
      (opt "elk.interactive", "bool", "false"),
      (opt "elk.padding", "str", "[top=50,left=50,bottom=50,right=50]"),
      (opt "elk.direction", "elk_direction", "UNDEFINED")], [], ["stress"],
-    "layout-elk-graph", 1> {
+    "layout-elk-graph", 1, 0, [(schedPass "elk_stress.prepare"),
+                        (schedPass "elk_stress.layout"),
+                        (schedPass "elk_stress.postproc"),
+                        (schedPass "elk_stress.publish")]> {
   let summary = "ELK 0.12.0 stress layout: force initial layout + localized stress majorization with dimension, desired edge length, epsilon, iteration limit and fixed nodes";
 }
 
@@ -235,7 +241,10 @@ def ElkRadialAlgorithm : Algorithm<"elk.radial", "radial", [],
      (opt "elk.radial.rotation.computeAdditionalWedgeSpace", "bool", "false"),
      (opt "elk.radial.rotation.outgoingEdgeAngles", "bool", "false"),
      (opt "elk.direction", "elk_direction", "UNDEFINED")], [], ["radial"],
-    "layout-elk-graph", 1> {
+    "layout-elk-graph", 1, 0, [(schedPass "elk_radial.prepare"),
+                        (schedPass "elk_radial.layout"),
+                        (schedPass "elk_radial.postproc"),
+                        (schedPass "elk_radial.publish")]> {
   let summary = "ELK 0.12.0 radial layout: wedge allocation, sibling sorting, overlap removal, radial/wedge compaction, rotation optimization and straight clipped edge routing";
 }
 
@@ -257,7 +266,10 @@ def ElkMrTreeAlgorithm : Algorithm<"elk.mrtree", "tree", [],
      (opt "elk.mrtree.treeLevel", "i64", "0"),
      (opt "elk.mrtree.compaction", "bool", "false"),
      (opt "elk.mrtree.edgeEndTextureLength", "f64", "7.0")], [], ["tree"],
-    "layout-elk-graph", 1> {
+    "layout-elk-graph", 1, 0, [(schedPass "elk_mrtree.prepare"),
+                        (schedPass "elk_mrtree.layout"),
+                        (schedPass "elk_mrtree.postproc"),
+                        (schedPass "elk_mrtree.publish")]> {
   let summary = "ELK 0.12.0 multi-rooted tree layout: treeification DFS/BFS, FAN/DESCENDANTS/CONSTRAINT ordering, contour placement, compaction, component packing and edge routing";
 }
 
@@ -270,7 +282,10 @@ def ElkBoxAlgorithm : Algorithm<"elk.box", "packing", [],
      (opt "elk.expandNodes", "bool", "false"),
      (opt "elk.interactive", "bool", "false"),
      (opt "elk.box.packingMode", "elk_box_packing_mode", "SIMPLE")],
-    [], ["packing"], "layout-elk-pack", 1> {
+    [], ["packing"], "layout-elk-pack", 1, 0, [(schedPass "elk_box.prepare"),
+                        (schedPass "elk_box.layout"),
+                        (schedPass "elk_box.postproc"),
+                        (schedPass "elk_box.publish")]> {
   let summary = "ELK 0.12.0 box packing: priority/area shelf rows with aspect target, grouping modes and optional expansion";
 }
 
@@ -278,7 +293,10 @@ def ElkFixedAlgorithm : Algorithm<"elk.fixed", "packing", [],
     [(opt "profile", "profile", "d2"),
      (opt "elk.padding", "str", "[top=15,left=15,bottom=15,right=15]"),
      (opt "elk.edgeRouting", "elk_edge_routing", "UNDEFINED")],
-    [], ["packing"], "layout-elk-pack", 1> {
+    [], ["packing"], "layout-elk-pack", 1, 0, [(schedPass "elk_fixed.prepare"),
+                        (schedPass "elk_fixed.layout"),
+                        (schedPass "elk_fixed.postproc"),
+                        (schedPass "elk_fixed.publish")]> {
   let summary = "ELK fixed layout: keeps each node's ELK point position from the pos attribute (origin when missing)";
 }
 
@@ -288,7 +306,10 @@ def ElkRandomAlgorithm : Algorithm<"elk.random", "packing", [],
      (opt "elk.spacing.nodeNode", "f64", "15.0"),
      (opt "elk.aspectRatio", "f64", "1.6"),
      (opt "elk.padding", "str", "[top=15,left=15,bottom=15,right=15]")],
-    [], ["packing"], "layout-elk-pack", 1> {
+    [], ["packing"], "layout-elk-pack", 1, 0, [(schedPass "elk_random.prepare"),
+                        (schedPass "elk_random.layout"),
+                        (schedPass "elk_random.postproc"),
+                        (schedPass "elk_random.publish")]> {
   let summary = "ELK 0.12.0 random placement: seeded java.util.Random scatter in an aspect-sized drawing";
 }
 
@@ -302,7 +323,10 @@ def ElkSporeOverlapAlgorithm : Algorithm<"elk.spore-overlap", "packing", [],
      (opt "elk.overlapRemoval.maxIterations", "i64", "64"),
      (opt "elk.overlapRemoval.runScanline", "bool", "true"),
      (opt "elk.debugMode", "bool", "false")],
-    [], ["packing"], "layout-elk-pack", 1> {
+    [], ["packing"], "layout-elk-pack", 1, 0, [(schedPass "elk_spore_overlap.prepare"),
+                        (schedPass "elk_spore_overlap.layout"),
+                        (schedPass "elk_spore_overlap.postproc"),
+                        (schedPass "elk_spore_overlap.publish")]> {
   let summary = "ELK 0.12.0 SPOrE overlap removal: scanline detection, Delaunay triangulation and spanning-tree growth";
 }
 
@@ -320,7 +344,10 @@ def ElkSporeCompactionAlgorithm : Algorithm<"elk.spore-compaction", "packing", [
      (opt "elk.compaction.compactionStrategy", "elk_spore_compaction", "DEPTH_FIRST"),
      (opt "elk.compaction.orthogonal", "bool", "false"),
      (opt "elk.debugMode", "bool", "false")],
-    [], ["packing"], "layout-elk-pack", 1> {
+    [], ["packing"], "layout-elk-pack", 1, 0, [(schedPass "elk_spore_compaction.prepare"),
+                        (schedPass "elk_spore_compaction.layout"),
+                        (schedPass "elk_spore_compaction.postproc"),
+                        (schedPass "elk_spore_compaction.publish")]> {
   let summary = "ELK 0.12.0 SPOrE compaction: spanning-tree selection and depth-first non-overlap compaction with deterministic coincident fallback";
 }
 
@@ -344,7 +371,10 @@ def ElkRectanglePackingAlgorithm : Algorithm<"elk.rectangle-packing", "packing",
      (opt "elk.rectpacking.currentPosition", "i64", "-1"),
      (opt "elk.rectpacking.desiredPosition", "i64", "-1"),
      (opt "elk.rectpacking.inNewRow", "bool", "false")],
-    [], ["packing"], "layout-elk-pack", 1> {
+    [], ["packing"], "layout-elk-pack", 1, 0, [(schedPass "elk_rectangle_packing.prepare"),
+                        (schedPass "elk_rectangle_packing.layout"),
+                        (schedPass "elk_rectangle_packing.postproc"),
+                        (schedPass "elk_rectangle_packing.publish")]> {
   let summary = "ELK 0.12.0 rectangle packing: greedy aspect width approximation, row compaction/compaction iterations, simple/none strategies, whitespace elimination and target width";
 }
 
@@ -418,7 +448,10 @@ def ForceAtlas2Algorithm : Algorithm<"forceatlas2", "force", ["fa2"],
      (opt "theta", "f64", "0.5")],
     [],
     ["force"],
-    "layout-force", 0> {
+    "layout-force", 0, 0, [(schedPass "forceatlas2.prepare"),
+                        (schedPass "forceatlas2.layout"),
+                        (schedPass "forceatlas2.postproc"),
+                        (schedPass "forceatlas2.publish")]> {
   let summary = "ForceAtlas2 force-directed layout (gravity + scaling ratio + overlap removal; exact pairwise or Barnes-Hut repulsion via approx/theta)";
 }
 
@@ -431,7 +464,10 @@ def LinLogAlgorithm : Algorithm<"linlog", "force", [],
      (opt "theta", "f64", "0.5")],
     [],
     ["force"],
-    "layout-force", 0> {
+    "layout-force", 0, 0, [(schedPass "linlog.prepare"),
+                        (schedPass "linlog.layout"),
+                        (schedPass "linlog.postproc"),
+                        (schedPass "linlog.publish")]> {
   let summary = "LinLog layout: linear attraction, logarithmic repulsion; exact pairwise or Barnes-Hut repulsion via approx/theta";
 }
 
@@ -446,7 +482,10 @@ def PivotMdsAlgorithm : Algorithm<"pivot-mds", "stress", [],
      (opt "prevent_overlap", "bool", "true")],
     [],
     ["stress", "mds"],
-    "layout-stress-extra", 0> {
+    "layout-stress-extra", 0, 0, [(schedPass "pivot_mds.prepare"),
+                        (schedPass "pivot_mds.layout"),
+                        (schedPass "pivot_mds.postproc"),
+                        (schedPass "pivot_mds.publish")]> {
   let summary = "PivotMDS stress-MDS layout: landmark distance matrix C/(r*c), deterministic Jacobi eigenvectors and least-squares landmark embedding";
 }
 
@@ -458,7 +497,10 @@ def MaxentStressAlgorithm : Algorithm<"maxent-stress", "stress", [],
      (opt "prevent_overlap", "bool", "true")],
     [],
     ["stress"],
-    "layout-stress-extra", 0> {
+    "layout-stress-extra", 0, 0, [(schedPass "maxent_stress.prepare"),
+                        (schedPass "maxent_stress.layout"),
+                        (schedPass "maxent_stress.postproc"),
+                        (schedPass "maxent_stress.publish")]> {
   let summary = "Maxent-stress layout: stress majorization with an entropy/repulsion term, deterministic iterations";
 }
 
@@ -470,7 +512,10 @@ def RadialTreeAlgorithm : Algorithm<"radial-tree", "tree", [],
      (opt "start_angle", "f64", "0.0")],
     ["tree_input"],
     ["tree", "radial"],
-    "layout-tree-extra", 0> {
+    "layout-tree-extra", 0, 0, [(schedPass "radial_tree.prepare"),
+                        (schedPass "radial_tree.layout"),
+                        (schedPass "radial_tree.postproc"),
+                        (schedPass "radial_tree.publish")]> {
   let summary = "polar tidy tree layout: depth rings with non-overlapping angular wedges proportional to subtree leaf extent; input must be a tree per component";
 }
 
@@ -482,7 +527,10 @@ def StripTreemapAlgorithm : Algorithm<"strip-treemap", "treemap", [],
      (opt "area", "f64", "0.0")],
     [],
     ["treemap"],
-    "layout-treemap-extra", 0> {
+    "layout-treemap-extra", 0, 0, [(schedPass "strip_treemap.prepare"),
+                        (schedPass "strip_treemap.layout"),
+                        (schedPass "strip_treemap.postproc"),
+                        (schedPass "strip_treemap.publish")]> {
   let summary = "strip treemap layout: nodes weighted by area/size attr packed into non-overlapping strip rectangles filling the target area";
 }
 
@@ -494,7 +542,10 @@ def Fm3Algorithm : Algorithm<"fm3", "force", [],
      (opt "prevent_overlap", "bool", "true")],
     [],
     ["force", "multiscale"],
-    "layout-fm3", 0> {
+    "layout-fm3", 0, 0, [(schedPass "fm3.prepare"),
+                        (schedPass "fm3.layout"),
+                        (schedPass "fm3.postproc"),
+                        (schedPass "fm3.publish")]> {
   let summary = "FM3 multilevel force-directed layout: heavy-edge coarsening, initial placement, per-level force iterations and refinement";
 }
 
@@ -506,7 +557,10 @@ def TreeAlgorithm : Algorithm<"tree", "tree", [],
      (opt "subtree_gap", "f64", "20.0")],
     ["tree_input"],
     ["tree"],
-    "layout-tree", 0> {
+    "layout-tree", 0, 0, [(schedPass "tree.prepare"),
+                        (schedPass "tree.layout"),
+                        (schedPass "tree.postproc"),
+                        (schedPass "tree.publish")]> {
   let summary = "tidy tree layout (subtree contours, variable node sizes); input must be a tree per component";
 }
 
@@ -585,6 +639,9 @@ def D2PortsAlgorithm : Algorithm<"d2.ports", "ports", [],
      (opt "branch_gap", "f64", "28.0")],
     ["ports", "clusters", "edge_labels"],
     ["ports", "ortho_routing", "visibility_routing", "label_placement"],
-    "layout-d2-ports", 1> {
+    "layout-d2-ports", 1, 0, [(schedPass "d2_ports.prepare"),
+                        (schedPass "d2_ports.layout"),
+                        (schedPass "d2_ports.postproc"),
+                        (schedPass "d2_ports.publish")]> {
   let summary = "d2 port-aware layout/routing engine: named ports on node sides (PAVA placement), branch alignment, cycle rings, visibility-grid orthogonal routing, port-adjacent labels, optional talapaint visibility";
 }

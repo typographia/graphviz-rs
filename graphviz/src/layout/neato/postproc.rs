@@ -66,6 +66,78 @@ pub fn dotneato_postprocess(diag: &mut DiagSink, st: &mut PostState) {
     gv_postprocess(diag, st, true);
 }
 pub type DiagSink = Vec<(DiagLevel, String)>;
+
+/// Root graph label bootstrap shared by the neato-family postproc drivers.
+pub struct RootGraphLabel {
+    pub label: Option<LabelPost>,
+    pub label_pos: u8,
+    pub has_labels_bit: u8,
+}
+
+pub fn root_graph_label(g: &Graph) -> (RootGraphLabel, DiagSink) {
+    let mut st = PostState {
+        graphs: vec![GraphPost::default()],
+        ..PostState::default()
+    };
+    let mut sink = Vec::new();
+    do_graph_label(g, &mut st, &mut sink);
+    let graph = st.graphs.first();
+    (
+        RootGraphLabel {
+            label: graph.and_then(|g| g.label.clone()),
+            label_pos: graph.map(|g| g.label_pos).unwrap_or(0),
+            has_labels_bit: st.has_labels,
+        },
+        sink,
+    )
+}
+
+/// The `forcelabels` graph attribute default used by every postproc driver.
+pub fn force_labels(g: &Graph) -> bool {
+    if g.attr_def(&[], crate::cgraph::model::AttrCat::Graph, "forcelabels").is_none() {
+        true
+    } else {
+        crate::common::map_bool(
+            g.attr(&[], crate::cgraph::model::AttrCat::Graph, "forcelabels")
+                .unwrap_or_default(),
+        )
+    }
+}
+
+/// Reset the completed-layout columns before an engine publishes its rows.
+pub fn reset_post_layout_rows(g: &mut Graph, n_nodes: usize, n_edges: usize) {
+    g.layout.pos.assign_filled(n_nodes, None);
+    g.layout.node_geom.assign_filled(n_nodes, None);
+    g.layout.polygon.assign_filled(n_nodes, None);
+    g.layout.record_rects.assign_filled(n_nodes, None);
+    g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
+    g.layout.splines.assign_filled(n_edges, None);
+    g.layout.edge_label_pos.assign_filled(n_edges, None);
+    g.layout.head_label_pos.assign_filled(n_edges, None);
+    g.layout.tail_label_pos.assign_filled(n_edges, None);
+    g.layout.edge_label_set.assign_filled(n_edges, false);
+    g.layout.head_label_set.assign_filled(n_edges, false);
+    g.layout.tail_label_set.assign_filled(n_edges, false);
+    g.layout.edge_xlabel_pos.assign_filled(n_edges, None);
+}
+
+/// Publish the placed edge/label columns; engines handle splines and node rows.
+pub fn publish_post_edge_labels(g: &mut Graph, post: &PostState) {
+    let n_edges = post.edges.len();
+    for i in 0..n_edges {
+        g.layout.edge_label_pos[i] = post.edges[i].label.as_ref().map(|l| l.pos);
+        g.layout.head_label_pos[i] = post.edges[i].head_label.as_ref().map(|l| l.pos);
+        g.layout.tail_label_pos[i] = post.edges[i].tail_label.as_ref().map(|l| l.pos);
+        g.layout.edge_label_set[i] = post.edges[i].label.as_ref().is_some_and(|l| l.set);
+        g.layout.head_label_set[i] = post.edges[i].head_label.as_ref().is_some_and(|l| l.set);
+        g.layout.tail_label_set[i] = post.edges[i].tail_label.as_ref().is_some_and(|l| l.set);
+        g.layout.edge_xlabel_pos[i] = post.edges[i]
+            .xlabel
+            .as_ref()
+            .filter(|l| l.set)
+            .map(|l| l.pos);
+    }
+}
 pub fn gv_postprocess(diag: &mut DiagSink, st: &mut PostState, allow_translation: bool) {
     let rankdir = st.rankdir_i32();
     let flip = st.flip();

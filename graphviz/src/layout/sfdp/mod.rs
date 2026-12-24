@@ -851,16 +851,7 @@ fn build_post_state(
         et: edge_type,
         has_labels: st_has_labels,
         edge_labels_done: false,
-        force: {
-            if g.attr_def(&[], AttrCat::Graph, "forcelabels").is_none() {
-                true
-            } else {
-                crate::common::map_bool(
-                    g.attr(&[], AttrCat::Graph, "forcelabels")
-                        .unwrap_or_default(),
-                )
-            }
-        },
+        force: crate::layout::neato::postproc::force_labels(g),
     };
     let mut sink: neato_post::DiagSink = Vec::new();
     neato_post::gv_postprocess(&mut sink, &mut st, true);
@@ -877,19 +868,7 @@ fn build_post_state(
 fn publish_sfdp_state(g: &mut Graph, tables: &RouterTables, st: &PostState) {
     let n_nodes = st.nodes.len();
     let n_edges = st.edges.len();
-    g.layout.pos.assign_filled(n_nodes, None);
-    g.layout.node_geom.assign_filled(n_nodes, None);
-    g.layout.polygon.assign_filled(n_nodes, None);
-    g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
-    g.layout.record_rects.assign_filled(n_nodes, None);
-    g.layout.splines.assign_filled(n_edges, None);
-    g.layout.edge_label_pos.assign_filled(n_edges, None);
-    g.layout.head_label_pos.assign_filled(n_edges, None);
-    g.layout.tail_label_pos.assign_filled(n_edges, None);
-    g.layout.edge_label_set.assign_filled(n_edges, false);
-    g.layout.head_label_set.assign_filled(n_edges, false);
-    g.layout.tail_label_set.assign_filled(n_edges, false);
-    g.layout.edge_xlabel_pos.assign_filled(n_edges, None);
+    neato_post::reset_post_layout_rows(g, n_nodes, n_edges);
     g.layout.bb = st.graphs[0].bb;
     g.layout.has_labels = st.has_labels;
     if let Some(l) = &st.graphs[0].label {
@@ -904,14 +883,8 @@ fn publish_sfdp_state(g: &mut Graph, tables: &RouterTables, st: &PostState) {
                 list: list.clone(),
                 bb: st.graphs[0].bb,
             });
-        g.layout.edge_label_pos[i] = st.edges[i].label.as_ref().map(|l| l.pos);
-        g.layout.head_label_pos[i] = st.edges[i].head_label.as_ref().map(|l| l.pos);
-        g.layout.tail_label_pos[i] = st.edges[i].tail_label.as_ref().map(|l| l.pos);
-        g.layout.edge_label_set[i] = st.edges[i].label.as_ref().is_some_and(|l| l.set);
-        g.layout.head_label_set[i] = st.edges[i].head_label.as_ref().is_some_and(|l| l.set);
-        g.layout.tail_label_set[i] = st.edges[i].tail_label.as_ref().is_some_and(|l| l.set);
-        g.layout.edge_xlabel_pos[i] = st.edges[i].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos);
     }
+    neato_post::publish_post_edge_labels(g, st);
     for id in 0..n_nodes {
         let coord = st.nodes[id].coord;
         g.layout.pos[id] = Some(coord);
