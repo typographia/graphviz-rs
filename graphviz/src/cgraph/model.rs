@@ -52,33 +52,9 @@ pub struct AttrDefRef<'a> {
     pub print: bool,
     pub html: bool,
 }
-pub(crate) struct DiagramChunkCell {
-    chunk: std::sync::OnceLock<Arc<drawing_ir::diagram_chunk::DiagramChunk>>,
-}
-
-impl DiagramChunkCell {
-    pub(crate) fn new() -> DiagramChunkCell {
-        DiagramChunkCell {
-            chunk: std::sync::OnceLock::new(),
-        }
-    }
-    pub(crate) fn publish(&self, chunk: Arc<drawing_ir::diagram_chunk::DiagramChunk>) {
-        let _ = self.chunk.set(chunk);
-    }
-    fn get(&self) -> Option<&Arc<drawing_ir::diagram_chunk::DiagramChunk>> {
-        self.chunk.get()
-    }
-}
-
-#[derive(Clone)]
-enum ChunkSource {
-    Ready(Arc<drawing_ir::diagram_chunk::DiagramChunk>),
-    Pending(Arc<DiagramChunkCell>),
-}
-
 #[derive(Clone)]
 struct ChunkedAttrs {
-    source: ChunkSource,
+    chunk: Arc<drawing_ir::diagram_chunk::DiagramChunk>,
     base_start: u32,
     base_len: u32,
     overlay: Vec<AttrDef>,
@@ -89,23 +65,27 @@ impl ChunkedAttrs {
     fn overlay_pos(&self, name: &str) -> Result<usize, usize> {
         self.overlay.binary_search_by(|d| d.name.as_str().cmp(name))
     }
-    fn base_chunk(&self) -> Option<&Arc<drawing_ir::diagram_chunk::DiagramChunk>> {
-        match &self.source {
-            ChunkSource::Ready(chunk) => Some(chunk),
-            ChunkSource::Pending(cell) => cell.get(),
-        }
-    }
     fn base_at(&self, index: u32) -> Option<drawing_ir::diagram_chunk::AttrValue<'_>> {
-        let chunk = self.base_chunk()?;
-        chunk
+        let value = self
+            .chunk
             .attr_at_range(self.base_start, self.base_len, index)
-            .ok()
+            .ok()?;
+        crate::ir_path::note_chunk_attr_read();
+        Some(value)
     }
-    fn base_get(&self, name: &str) -> Option<AttrDef> {
-        let chunk = self.base_chunk()?;
-        let value = chunk
+    fn base_value(&self, name: &str) -> Option<drawing_ir::diagram_chunk::AttrValue<'_>> {
+        let value = self
+            .chunk
             .attr_get_range(self.base_start, self.base_len, name)
             .ok()??;
+        crate::ir_path::note_chunk_attr_read();
+        Some(value)
+    }
+    fn base_print(&self, name: &str) -> Option<bool> {
+        self.base_value(name).map(|value| value.print)
+    }
+    fn base_def(&self, name: &str) -> Option<AttrDef> {
+        let value = self.base_value(name)?;
         Some(AttrDef {
             name: value.key.to_string(),
             defval: value.value.to_string(),
@@ -236,7 +216,7 @@ impl AttrList {
         let (base_start, base_len) = chunk.attr_table_range(table)?;
         Ok(AttrList {
             backing: Arc::new(AttrBacking::Chunked(ChunkedAttrs {
-                source: ChunkSource::Ready(chunk),
+                chunk,
                 base_start,
                 base_len,
                 overlay: Vec::new(),
@@ -244,26 +224,46 @@ impl AttrList {
             })),
         })
     }
-    pub(crate) fn from_pending(
-        cell: Arc<DiagramChunkCell>,
+    pub(crate) fn replace_with_chunk(
+        &mut self,
+        chunk: Arc<drawing_ir::diagram_chunk::DiagramChunk>,
         base_start: u32,
         base_len: u32,
-    ) -> Self {
-        AttrList {
-            backing: Arc::new(AttrBacking::Chunked(ChunkedAttrs {
-                source: ChunkSource::Pending(cell),
+    ) {
+        if let Some(slot) = Arc::get_mut(&mut self.backing) {
+            let mut overlay = match slot {
+                AttrBacking::Owned(defs) => std::mem::take(defs),
+                AttrBacking::Chunked(attrs) => std::mem::take(&mut attrs.overlay),
+            };
+            overlay.clear();
+            *slot = AttrBacking::Chunked(ChunkedAttrs {
+                chunk,
                 base_start,
                 base_len,
-                overlay: Vec::new(),
+                overlay,
                 added: 0,
-            })),
+            });
+            return;
         }
+        self.backing = Arc::new(AttrBacking::Chunked(ChunkedAttrs {
+            chunk,
+            base_start,
+            base_len,
+            overlay: Vec::new(),
+            added: 0,
+        }));
     }
     pub(crate) fn chunk(&self) -> Option<&Arc<drawing_ir::diagram_chunk::DiagramChunk>> {
         match self.backing.as_ref() {
             AttrBacking::Owned(_) => None,
-            AttrBacking::Chunked(c) => c.base_chunk(),
+            AttrBacking::Chunked(c) => Some(&c.chunk),
         }
+    }
+    pub fn is_chunk_backed(&self) -> bool {
+        self.chunk().is_some()
+    }
+    pub fn is_owned_backed(&self) -> bool {
+        matches!(self.backing.as_ref(), AttrBacking::Owned(_))
     }
     pub fn get(&self, name: &str) -> Option<&str> {
         match self.backing.as_ref() {
@@ -275,11 +275,7 @@ impl AttrList {
                 if let Ok(i) = c.overlay_pos(name) {
                     return Some(c.overlay[i].defval.as_str());
                 }
-                c.base_chunk()?
-                    .attr_get_range(c.base_start, c.base_len, name)
-                    .ok()
-                    .flatten()
-                    .map(|value| value.value)
+                c.base_value(name).map(|value| value.value)
             }
         }
     }
@@ -288,18 +284,7 @@ impl AttrList {
             AttrBacking::Owned(defs) => {
                 defs.binary_search_by(|d| d.name.as_str().cmp(name)).is_ok()
             }
-            AttrBacking::Chunked(c) => {
-                if c.overlay_pos(name).is_ok() {
-                    return true;
-                }
-                c.base_chunk().is_some_and(|chunk| {
-                    chunk
-                        .attr_get_range(c.base_start, c.base_len, name)
-                        .ok()
-                        .flatten()
-                        .is_some()
-                })
-            }
+            AttrBacking::Chunked(c) => c.overlay_pos(name).is_ok() || c.base_value(name).is_some(),
         }
     }
     pub fn def(&self, name: &str) -> Option<AttrDefRef<'_>> {
@@ -324,10 +309,7 @@ impl AttrList {
                         html: d.html,
                     });
                 }
-                let value = c
-                    .base_chunk()?
-                    .attr_get_range(c.base_start, c.base_len, name)
-                    .ok()??;
+                let value = c.base_value(name)?;
                 Some(AttrDefRef {
                     name: value.key,
                     defval: value.value,
@@ -352,7 +334,7 @@ impl AttrList {
             AttrBacking::Chunked(c) => match c.overlay_pos(name) {
                 Ok(i) => Some(&mut c.overlay[i]),
                 Err(i) => {
-                    let base = c.base_get(name)?;
+                    let base = c.base_def(name)?;
                     c.overlay.insert(i, base);
                     Some(&mut c.overlay[i])
                 }
@@ -384,7 +366,7 @@ impl AttrList {
                     c.overlay[i].html = html;
                 }
                 Err(i) => {
-                    let base_print = c.base_get(name).map(|d| d.print);
+                    let base_print = c.base_print(name);
                     c.overlay.insert(
                         i,
                         AttrDef {
@@ -414,7 +396,7 @@ impl AttrList {
             AttrBacking::Chunked(c) => match c.overlay_pos(name) {
                 Ok(i) => c.overlay[i].print = print,
                 Err(i) => {
-                    if let Some(mut def) = c.base_get(name) {
+                    if let Some(mut def) = c.base_def(name) {
                         def.print = print;
                         c.overlay.insert(i, def);
                     }
@@ -751,18 +733,21 @@ impl Clone for Graph {
 }
 
 impl Graph {
+    pub fn diagram_chunk(&self) -> Option<&Arc<drawing_ir::diagram_chunk::DiagramChunk>> {
+        self.attrs.graph.chunk()
+    }
     pub fn has_diagram_chunk(&self) -> bool {
-        self.attrs.graph.chunk().is_some()
+        self.diagram_chunk().is_some()
     }
     /// True when every attribute table (graph defaults, node/edge tables,
     /// nodes, edges and nested subgraphs) reads through a diagram chunk.
     pub fn is_chunk_backed(&self) -> bool {
-        self.attrs.graph.chunk().is_some()
-            && self.attrs.node.chunk().is_some()
-            && self.attrs.edge.chunk().is_some()
-            && self.attrs.own.chunk().is_some()
-            && self.node_table.iter().all(|n| n.attrs.chunk().is_some())
-            && self.edges.iter().all(|e| e.attrs.chunk().is_some())
+        self.attrs.graph.is_chunk_backed()
+            && self.attrs.node.is_chunk_backed()
+            && self.attrs.edge.is_chunk_backed()
+            && self.attrs.own.is_chunk_backed()
+            && self.node_table.iter().all(|n| n.attrs.is_chunk_backed())
+            && self.edges.iter().all(|e| e.attrs.is_chunk_backed())
             && self.subgraphs.iter().all(Graph::is_chunk_backed)
     }
     pub fn new(kind: GraphKind, name: &str, strict: bool) -> Self {

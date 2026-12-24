@@ -40,6 +40,7 @@ pub(crate) fn render_svg_with_engine(
     let started = std::time::Instant::now();
     let layout_chunk = crate::layout_storage::publish_layout_state_chunk(&g.layout)
         .map_err(|err| io::Error::other(format!("layout chunk publish failed: {err}")))?;
+    crate::ir_path::note_layout_chunk_publish();
     #[cfg(feature = "ir-stats")]
     crate::ir_stats::add(
         crate::ir_stats::Phase::BuildLayout,

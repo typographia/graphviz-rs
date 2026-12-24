@@ -37,6 +37,16 @@ pub struct IrPathSnapshot {
     pub graph_to_module_calls: u64,
     /// Explicit Drawing IR module -> graph reconstructions.
     pub module_to_graph_calls: u64,
+    /// Attribute reads served by a diagram chunk base table.
+    pub chunk_attr_reads: u64,
+    /// Explicit diagram chunk record rows read by a tool.
+    pub diagram_chunk_reads: u64,
+    /// Layout chunks published by the default SVG path.
+    pub layout_chunk_publishes: u64,
+    /// Layout chunk views constructed for rendering.
+    pub layout_chunk_reads: u64,
+    /// Whole-table `LayoutStateData` conversions (`layout_to_state`/`layout_from_state`).
+    pub layout_state_full_copies: u64,
     /// CLI tool entry points observed (see [`note_tool_invocation`]).
     pub tool_invocations: BTreeMap<String, u64>,
 }
@@ -49,6 +59,12 @@ thread_local! {
     static DIAGRAM_CHUNK_RECONSTRUCTIONS: Cell<u64> = const { Cell::new(0) };
     static GRAPH_TO_MODULE_CALLS: Cell<u64> = const { Cell::new(0) };
     static MODULE_TO_GRAPH_CALLS: Cell<u64> = const { Cell::new(0) };
+    static CHUNK_ATTR_READS: Cell<u64> = const { Cell::new(0) };
+    static DIAGRAM_CHUNK_READS: Cell<u64> = const { Cell::new(0) };
+    static LAYOUT_CHUNK_PUBLISHES: Cell<u64> = const { Cell::new(0) };
+    static LAYOUT_CHUNK_READS: Cell<u64> = const { Cell::new(0) };
+    static LAYOUT_STATE_FULL_COPIES: Cell<u64> = const { Cell::new(0) };
+    static TRACE_CHUNK_READ: Cell<bool> = const { Cell::new(false) };
 }
 
 fn with_state<R>(f: impl FnOnce(&mut IrPathSnapshot) -> R) -> R {
@@ -68,6 +84,12 @@ pub fn reset() {
     DIAGRAM_CHUNK_RECONSTRUCTIONS.with(|count| count.set(0));
     GRAPH_TO_MODULE_CALLS.with(|count| count.set(0));
     MODULE_TO_GRAPH_CALLS.with(|count| count.set(0));
+    CHUNK_ATTR_READS.with(|count| count.set(0));
+    DIAGRAM_CHUNK_READS.with(|count| count.set(0));
+    LAYOUT_CHUNK_PUBLISHES.with(|count| count.set(0));
+    LAYOUT_CHUNK_READS.with(|count| count.set(0));
+    LAYOUT_STATE_FULL_COPIES.with(|count| count.set(0));
+    TRACE_CHUNK_READ.with(|flag| flag.set(false));
 }
 
 /// Snapshot the counters observed on the current thread.
@@ -79,6 +101,11 @@ pub fn snapshot() -> IrPathSnapshot {
     snap.diagram_chunk_reconstructions = DIAGRAM_CHUNK_RECONSTRUCTIONS.with(Cell::get);
     snap.graph_to_module_calls = GRAPH_TO_MODULE_CALLS.with(Cell::get);
     snap.module_to_graph_calls = MODULE_TO_GRAPH_CALLS.with(Cell::get);
+    snap.chunk_attr_reads = CHUNK_ATTR_READS.with(Cell::get);
+    snap.diagram_chunk_reads = DIAGRAM_CHUNK_READS.with(Cell::get);
+    snap.layout_chunk_publishes = LAYOUT_CHUNK_PUBLISHES.with(Cell::get);
+    snap.layout_chunk_reads = LAYOUT_CHUNK_READS.with(Cell::get);
+    snap.layout_state_full_copies = LAYOUT_STATE_FULL_COPIES.with(Cell::get);
     snap
 }
 
@@ -92,6 +119,42 @@ pub fn note_format_read(format: &str) {
 pub fn note_format_ir_projection(format: &str) {
     with_state(|state| bump(&mut state.format_ir_reads, format));
     trace(&format!("ir-projection:{format}"));
+}
+
+/// Record a read served by a chunk-backed attribute table.
+pub fn note_chunk_attr_read() {
+    CHUNK_ATTR_READS.with(|count| count.set(count.get() + 1));
+    trace_first_chunk_read();
+}
+
+/// Record an explicit diagram-chunk record read by a tool.
+pub fn note_diagram_chunk_read() {
+    DIAGRAM_CHUNK_READS.with(|count| count.set(count.get() + 1));
+    trace_first_chunk_read();
+}
+
+fn trace_first_chunk_read() {
+    TRACE_CHUNK_READ.with(|traced| {
+        if !traced.get() {
+            traced.set(true);
+            trace("read-chunk");
+        }
+    });
+}
+
+/// Record a layout-state chunk publish on the default SVG path.
+pub fn note_layout_chunk_publish() {
+    LAYOUT_CHUNK_PUBLISHES.with(|count| count.set(count.get() + 1));
+}
+
+/// Record a layout-state chunk view constructed for rendering.
+pub fn note_layout_chunk_read() {
+    LAYOUT_CHUNK_READS.with(|count| count.set(count.get() + 1));
+}
+
+/// Record a full `LayoutStateData` table copy on the legacy conversion path.
+pub fn note_layout_state_full_copy() {
+    LAYOUT_STATE_FULL_COPIES.with(|count| count.set(count.get() + 1));
 }
 
 /// Record that an operation read an IR-backed diagram chunk (used by the

@@ -349,6 +349,7 @@ impl<W: Write> Emitter<W> {
             })
             .map_err(map_err)?;
         let chunk = builder.finish().map_err(map_err)?;
+        graphviz::ir_path::note_diagram_chunk_read();
         let graph = chunk.graph(0).map_err(map_err)?;
         for index in 0..graph.edge_count {
             let edge = chunk.edge(graph.edge_start + index).map_err(map_err)?;

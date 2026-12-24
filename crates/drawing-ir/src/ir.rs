@@ -261,6 +261,10 @@ impl Pool {
         Pool { bytes: Vec::new() }
     }
 
+    pub fn from_vec(bytes: Vec<u8>) -> Pool {
+        Pool { bytes }
+    }
+
     pub fn with_capacity(capacity: usize) -> Pool {
         Pool {
             bytes: Vec::with_capacity(capacity),
@@ -1153,6 +1157,27 @@ impl ChunkBuilder {
         }
         let range = 0..self.pool.len();
         self.pool.freeze(range, self.kind, &self.spec, self.rows)
+    }
+
+    pub fn from_u8_column(
+        kind: ChunkKind,
+        column: &'static str,
+        bytes: Vec<u8>,
+    ) -> Result<Chunk, ChunkError> {
+        let rows = u32::try_from(bytes.len()).map_err(|_| ChunkError::LengthMismatch {
+            expected: u32::MAX as usize,
+            actual: bytes.len(),
+        })?;
+        let spec = [ColumnSpec::new(column, ColumnType::U8)];
+        ChunkBuilder {
+            kind,
+            spec: spec.to_vec(),
+            offsets: vec![0],
+            pool: Pool::from_vec(bytes),
+            row_start: None,
+            rows,
+        }
+        .finish()
     }
 }
 
