@@ -45,6 +45,7 @@ pub(crate) fn order(graph: &mut DagGraph, state: &mut RunState) {
         build_layer_graphs(graph, &down_ranks, Relationship::InEdges, state);
     let mut up_layer_graphs = build_layer_graphs(graph, &up_ranks, Relationship::OutEdges, state);
 
+    let tie_keep_first = graph.graph.tie_keep_first;
     let mut layering = init_order(graph);
     assign_order(graph, &layering);
     let mut best_cc = f64::INFINITY;
@@ -53,10 +54,23 @@ pub(crate) fn order(graph: &mut DagGraph, state: &mut RunState) {
     let mut i: i64 = 0;
     let mut cg = DagGraph::new(true, false, false);
     while last_best < 4 {
+        let switch_bias = i % 4 >= 2;
         if i % 2 == 1 {
-            sweep_layer_graphs(&mut down_layer_graphs, i % 4 >= 2, graph, &mut cg);
+            sweep_layer_graphs(
+                &mut down_layer_graphs,
+                switch_bias,
+                tie_keep_first,
+                graph,
+                &mut cg,
+            );
         } else {
-            sweep_layer_graphs(&mut up_layer_graphs, i % 4 >= 2, graph, &mut cg);
+            sweep_layer_graphs(
+                &mut up_layer_graphs,
+                switch_bias,
+                tie_keep_first,
+                graph,
+                &mut cg,
+            );
         }
         layering = build_layer_matrix(graph);
         let cc = cross_count(graph, &layering);
@@ -64,7 +78,7 @@ pub(crate) fn order(graph: &mut DagGraph, state: &mut RunState) {
             last_best = 0;
             best = layering.clone();
             best_cc = cc;
-        } else if cc == best_cc {
+        } else if cc == best_cc && !tie_keep_first {
             best = layering.clone();
         }
         i += 1;
@@ -76,10 +90,11 @@ pub(crate) fn order(graph: &mut DagGraph, state: &mut RunState) {
 fn sweep_layer_graphs(
     layer_graphs: &mut [DagGraph],
     switch_bias: bool,
+    tie_keep_first: bool,
     main: &mut DagGraph,
     cg: &mut DagGraph,
 ) {
-    let mut bias_right = true;
+    let mut bias_right = if tie_keep_first { switch_bias } else { true };
     for lg in layer_graphs.iter_mut() {
         // Shared-label semantics: layer graph node orders mirror the main graph.
         for v in lg.nodes() {
@@ -93,8 +108,8 @@ fn sweep_layer_graphs(
             }
         }
         let root = lg.graph.layer_root.clone().unwrap_or_default();
-        let res = sort_subgraph(lg, &root, cg, bias_right);
-        if switch_bias && res.used_bias {
+        let res = sort_subgraph(lg, &root, cg, bias_right, tie_keep_first);
+        if !tie_keep_first && switch_bias && res.used_bias {
             bias_right = !bias_right;
         }
         for (idx, v) in res.vs.iter().enumerate() {
@@ -388,6 +403,7 @@ fn sort_subgraph(
     v: &str,
     constraint_graph: &DagGraph,
     bias_right: bool,
+    tie_keep_first: bool,
 ) -> SubResult {
     let mut movable = graph.children(v);
     let node = graph.node_opt(v);
@@ -400,7 +416,13 @@ fn sort_subgraph(
     let mut barycenters = barycenter(graph, &movable);
     for entry in barycenters.iter_mut() {
         if !graph.children(&entry.v).is_empty() {
-            let sub = sort_subgraph(graph, &entry.v, constraint_graph, bias_right);
+            let sub = sort_subgraph(
+                graph,
+                &entry.v,
+                constraint_graph,
+                bias_right,
+                tie_keep_first,
+            );
             if sub.barycenter.is_some() {
                 merge_barycenters(entry, &sub);
             }
@@ -412,7 +434,7 @@ fn sort_subgraph(
     let mut reversed_pairs: Vec<(String, ResolvedEntry)> = Vec::new();
     let mut used_bias = false;
     let mut i: isize = 0;
-    while i >= 0 && (i as usize) < entries.len() {
+    while !tie_keep_first && i >= 0 && (i as usize) < entries.len() {
         let mut j: isize = i + 1;
         while j >= 0 && (j as usize) < entries.len() {
             let iu = i as usize;

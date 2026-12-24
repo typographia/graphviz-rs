@@ -113,9 +113,9 @@
 
 ## A-13 像素 parity profile 落地
 
-- [~] T-130 D2 profile：布局走共享 phase 库，主题/形状/字体度量/SVG 发射进入共享 lowering；306 对参考 SVG。进展：`DialectProfile::D2` + 内置 Source Sans/Code Pro 度量表 + D2 主题/形状映射已接入共享 lowering 与引擎选择；cgraph 桥接迁到 `DiagramGraphView`/`GraphFacade` 并保留 profile=d2；conformance parse 363/363、pixel 0/306（仍为 size_diff：缺完整 dagre/theme/sketch/SVG 语义）。
-- [~] T-131 Mermaid profile：dagre 几何 + 标签度量 + 主题；78 对官方参考 + 全量渲染有效性。进展：`DialectProfile::Mermaid`（DejaVu 度量/默认主题/形状映射/引擎偏好）已接入共享 lowering；parse 1637/1637、pixel 0/78（size_diff）；剩余 dagre 几何、主题 CSS 与官方 SVG 发射。
-- [~] T-132 PlantUML profile：等价布局 + Creole + 字体度量；274 对参考 SVG。进展：`DialectProfile::PlantUml` + 内置 DejaVu 度量表、Creole/math/latex/def/title/dot 抑制 profile 布局进入共享 lowering；parse 286/286、pixel 5/274（latex/math/def/creole/dot 逐像素相等）；剩余各类图布局/Creole sprite/SVG 发射。
+- [~] T-130 D2 profile：布局走共享 phase 库，主题/形状/字体度量/SVG 发射进入共享 lowering；306 对参考 SVG。进展：`DialectProfile::D2` + 内置 Source Sans/Code Pro 度量表 + D2 主题/形状映射已接入共享 lowering 与引擎选择；cgraph 桥接迁到 `DiagramGraphView`/`GraphFacade` 并保留 profile=d2；本轮补齐 D2 Go 字体度量（Int26_6 墨迹框）、dagre 点单位间距/`tie_keep_first`、D2 边标签测量与居中、根背景 fill/stroke/dash/radius/double-border、曲线路径与箭头调节、`<marker>`/`<mask>` 发射及全部箭头形状（triangle/circle/box/cross/cf-* 等）、节点 border-radius/stroke-dash、D2 标签遮罩；conformance parse 363/363、pixel 19/306（0→19；含 root fill/stroke/dash/radius/double-border、crow-foot、circle/box 箭头、connection label 等逐像素相等；剩余仍以尺寸/复杂 shape/theme/sketch 差异为主）。
+- [~] T-131 Mermaid profile：dagre 几何 + 标签度量 + 主题；78 对官方参考 + 全量渲染有效性。进展：`DialectProfile::Mermaid`（DejaVu 度量/默认主题/形状映射/引擎偏好）已接入共享 lowering；parse 1637/1637、pixel 0/78（size_diff，本轮共享层改动后复测无回退）；剩余 dagre 几何、主题 CSS 与官方 SVG 发射。
+- [~] T-132 PlantUML profile：等价布局 + Creole + 字体度量；274 对参考 SVG。进展：`DialectProfile::PlantUml` + 内置 DejaVu 度量表、Creole/math/latex/def/title/dot 抑制 profile 布局进入共享 lowering；parse 286/286、pixel 5/274（latex/math/def/creole/dot 逐像素相等，本轮共享层改动后复测无回退）；剩余各类图布局/Creole sprite/SVG 发射。
 - [x] T-133 conformance 像素一致率 ratchet 进 CI 门禁。落地 `tools/conformance/run.py` 增加 `pixel_ok/pixel_total` 计数、`conformance-baseline.json`（parse 286/1637/363 全过，pixel_ok 初始 0）与 `judge/gates/conformance-ratchet.sh`（parse corpus/parse_ok/pixel_ok 只升不降；`--pixel` 可全量、`--update-baseline` 仅向上更新），接入 CI test job。另修复 T-111 共享 escaping 引入的非 ASCII Latin-1 UTF-8 截断回归（conformance 恢复 plantuml 286/286、mermaid 1637/1637、d2 363/363）。
 
 ## A-14 数据并行

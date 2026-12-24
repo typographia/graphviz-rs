@@ -106,7 +106,7 @@ full = [
 svgz = ["dep:flate2"]
 # Opt-in Mermaid text2ir frontend (G-T2I-04): zero extra dependencies,
 # never in default/full; enables `graphviz::frontends::mermaid`.
-text-mermaid = []
+text-mermaid = ["layout-dagre"]
 # Opt-in allocation accounting for the `dot` binary (counting global
 # allocator from the shared toolbox; see src/bin/dot.rs).  Profiling-only:
 # never in default features, so shipped lib/wasm artifacts are untouched.
@@ -125,7 +125,7 @@ text-plantuml = []
 # DrawIR/SVG smoke materializer + cgraph/profile=d2 layout bridge in
 # `crate::frontends::d2`.  Never in default/full; default builds/wasm remain
 # byte-identical.
-text-d2 = []
+text-d2 = ["layout-dagre"]
 # Opt-in PaperDraw text2ir frontend (G-T2I-08): PaperDraw manifest/markdown
 # plan -> verified paperdraw.* Drawing IR + DiagramIR/DrawIR/SVG bridge in
 # `crate::frontends::paperdraw`.  Never in default/full.
