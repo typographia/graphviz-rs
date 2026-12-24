@@ -1,9 +1,25 @@
 {
   "description": "Conformance ratchet (T-133): parse counts must never decrease; pixel_ok must never decrease once measured. Update only upward.",
   "dialects": {
-    "plantuml": { "parse_total": 286, "parse_ok": 286, "pixel_ok": 0 },
-    "mermaid": { "parse_total": 1637, "parse_ok": 1637, "pixel_ok": 0 },
-    "d2": { "parse_total": 363, "parse_ok": 363, "pixel_ok": 0 },
-    "textusm": { "parse_total": 0, "parse_ok": 0, "pixel_ok": 0 }
+    "plantuml": {
+      "parse_total": 286,
+      "parse_ok": 286,
+      "pixel_ok": 5
+    },
+    "mermaid": {
+      "parse_total": 1637,
+      "parse_ok": 1637,
+      "pixel_ok": 0
+    },
+    "d2": {
+      "parse_total": 363,
+      "parse_ok": 363,
+      "pixel_ok": 0
+    },
+    "textusm": {
+      "parse_total": 0,
+      "parse_ok": 0,
+      "pixel_ok": 0
+    }
   }
 }

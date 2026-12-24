@@ -276,3 +276,59 @@ impl TextMetrics for DialectTextMetrics {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dejavu_advance_tables_match_profile_fonts() {
+        let sans = DialectProfile::PlantUml
+            .metrics()
+            .measure_with_family("foo1", "SansSerif", 12.0, false, false);
+        assert_eq!(sans.width, 26.54296875);
+        let bold_w = DialectProfile::PlantUml
+            .metrics()
+            .measure_with_family("W", "SansSerif", 12.0, true, false);
+        let plain_w = DialectProfile::PlantUml
+            .metrics()
+            .measure_with_family("W", "SansSerif", 12.0, false, false);
+        assert_ne!(bold_w.width, plain_w.width);
+        let mono = DialectProfile::PlantUml
+            .metrics()
+            .measure_with_family("E\u{a0}=\u{a0}mc^2", "Monospaced", 14.0, false, false);
+        assert_eq!(mono.width, 67.4296875);
+        assert_eq!(mono.height, 16.296875);
+        assert_eq!(mono.ascent, 12.9951171875);
+    }
+
+    #[test]
+    fn d2_source_sans_metrics_are_finite_and_distinct() {
+        let metrics = DialectProfile::D2.metrics();
+        let regular = metrics.measure_with_family("Hello", "Source Sans Pro", 16.0, false, false);
+        let bold = metrics.measure_with_family("Hello", "Source Sans Pro", 16.0, true, false);
+        assert!(regular.width > 0.0 && regular.height > 0.0);
+        assert_ne!(regular.width, bold.width);
+        assert!(metrics
+            .measure_with_family("x = 1", "Source Code Pro", 14.0, false, false)
+            .width
+            .is_finite());
+    }
+
+    #[test]
+    fn profiles_map_shapes_themes_and_frontends() {
+        assert_eq!(DialectProfile::for_frontend("D2Lang"), DialectProfile::D2);
+        assert_eq!(
+            DialectProfile::for_frontend("mermaid"),
+            DialectProfile::Mermaid
+        );
+        assert_eq!(
+            DialectProfile::for_frontend("plantuml"),
+            DialectProfile::PlantUml
+        );
+        assert_eq!(DialectProfile::D2.node_shape("circle"), "circle");
+        assert_eq!(DialectProfile::Mermaid.node_shape("stadium"), "roundrect");
+        assert_eq!(DialectProfile::PlantUml.theme().stroke_width, 0.5);
+        assert_eq!(DialectProfile::D2.theme().font_family, "Source Sans Pro");
+    }
+}

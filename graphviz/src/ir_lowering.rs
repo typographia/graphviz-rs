@@ -228,25 +228,6 @@ fn attr_str_opt<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
     }
 }
 
-fn draw_shape_name(raw: Option<&str>) -> &'static str {
-    let Some(raw) = raw else {
-        return "rect";
-    };
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "roundrect" | "roundrectangle" | "rounded" | "roundedrect" => "roundrect",
-        "ellipse" | "oval" => "ellipse",
-        "circle" => "circle",
-        "diamond" | "rhombus" => "diamond",
-        "hexagon" => "hexagon",
-        "triangle" => "triangle",
-        "octagon" => "octagon",
-        "box" | "rectangle" | "rect" | "square" | "frame" | "plaintext" | "note" => "rect",
-        "cylinder" | "database" | "stored_data" | "queue" => "rect",
-        "parallelogram" | "trapezoid" | "asymmetric" => "rect",
-        _ => "rect",
-    }
-}
-
 fn op_style<'a>(op: &'a Operation, key: &str) -> Option<&'a Attr> {
     let Attr::Dict(style) = op.attrs.get("style")? else {
         return None;
@@ -673,6 +654,78 @@ fn plantuml_text_profile(
     }
 }
 
+fn plantuml_title_profile(
+    ops: &[&Operation],
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    if profile != DialectProfile::PlantUml {
+        return None;
+    }
+    if ops.iter().any(|op| {
+        matches!(
+            op.name.as_str(),
+            "diagram.node"
+                | "diagram.cluster"
+                | "diagram.edge"
+                | "diagram.text"
+                | "diagram.table"
+                | "diagram.chart"
+        )
+    }) {
+        return None;
+    }
+    if let Some(extension) = ops.iter().find(|op| op.name == "plantuml.extension") {
+        let map = attr_dict(extension, "extension")?;
+        if attr_str_opt_from(map, "diagram_kind") == Some("dot") {
+            return Some((100.0, 100.0));
+        }
+    }
+    let metadata = ops
+        .iter()
+        .find(|op| op.name == "plantuml.metadata")
+        .and_then(|op| attr_dict(op, "metadata"))?;
+    let title = attr_str_opt_from(metadata, "title")?;
+    let lines: Vec<String> = title.split('\n').map(str::to_string).collect();
+    let metrics = profile.metrics();
+    let mut max_w = 0.0f64;
+    let mut line_h = 0.0f64;
+    for line in &lines {
+        let m = metrics.measure_with_family(line, "SansSerif", 14.0, true, false);
+        max_w = max_w.max(m.width);
+        line_h = m.height;
+    }
+    let text_h = line_h * lines.len().max(1) as f64;
+    let bordered_w = max_w + 2.0 * 5.0 + 1.0;
+    let bordered_h = text_h + 2.0 * 5.0 + 1.0;
+    let title_w = bordered_w + 2.0 * 5.0;
+    let title_h = bordered_h + 2.0 * 5.0;
+    let canvas_w = ((title_w + 1.0 + 5.0) as i32 as f64 + 1.0).max(10.0);
+    let canvas_h = ((title_h + 1.0 + 5.0) as i32 as f64 + 1.0).max(10.0);
+    let ascent = metrics
+        .measure_with_family("", "SansSerif", 14.0, true, false)
+        .ascent;
+    let _ = builder.text_styled(
+        "plantuml-title".to_string(),
+        10.0,
+        5.0 + 5.0 + ascent,
+        &lines,
+        "start",
+        14.0,
+        "#000000",
+        Some("sans-serif"),
+        true,
+    );
+    Some((canvas_w, canvas_h))
+}
+
+fn attr_str_opt_from<'a>(map: &'a BTreeMap<String, Attr>, key: &str) -> Option<&'a str> {
+    match map.get(key) {
+        Some(Attr::Str(value)) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
 fn materialize_non_graph(
     ops: &[&Operation],
     metrics: &MemoizedMetrics<DialectTextMetrics>,
@@ -682,6 +735,13 @@ fn materialize_non_graph(
     profile: DialectProfile,
 ) -> Option<ContentLayout> {
     let theme = profile.theme();
+    if let Some((w, h)) = plantuml_title_profile(ops, profile, builder) {
+        return Some(ContentLayout {
+            width: w,
+            height: h,
+            exact_canvas: Some((w, h)),
+        });
+    }
     let mut cursor_y = start_y;
     let mut max_right = 1.0f64;
     let mut index = 0usize;

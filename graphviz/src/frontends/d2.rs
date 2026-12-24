@@ -74,7 +74,7 @@
     reason = "structured D2 IR frontend errors carry spans/context and only occur on the cold error path"
 )]
 
-use crate::cgraph::model::{AttrCat, AttrList, Edge, Graph, GraphKind};
+use crate::cgraph::model::{AttrList, Edge, Graph, GraphKind};
 use crate::gvc::{self, Engine};
 use crate::render::svg::render_svg as render_cgraph_svg;
 use drawing_ir::pass::{IrModulePass, IrPassManager, Pass, PassContext, PassError, Schedule};

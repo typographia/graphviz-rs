@@ -173,19 +173,6 @@ impl DrawBuilder {
         self.push(op, "draw.path")
     }
 
-    pub(crate) fn text(
-        &mut self,
-        id: String,
-        x: f64,
-        y: f64,
-        lines: &[String],
-        anchor: &str,
-        size: f64,
-        color: &str,
-    ) -> Option<ValueId> {
-        self.text_styled(id, x, y, lines, anchor, size, color, None, false)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn text_styled(
         &mut self,
@@ -230,21 +217,5 @@ impl DrawBuilder {
         Some(self.push(op, "draw.text"))
     }
 
-    pub(crate) fn connector(&mut self, id: String, x1: f64, y1: f64, x2: f64, y2: f64) -> ValueId {
-        let op = Operation::new("draw.connector")
-            .with_attr("id", Attr::str(id))
-            .with_attr(
-                "source_anchor",
-                Attr::dict([("x", Attr::float(x1)), ("y", Attr::float(y1))]),
-            )
-            .with_attr(
-                "target_anchor",
-                Attr::dict([("x", Attr::float(x2)), ("y", Attr::float(y2))]),
-            )
-            .with_attr(
-                "stroke",
-                Attr::dict([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
-            );
-        self.push(op, "draw.connector")
-    }
+
 }
