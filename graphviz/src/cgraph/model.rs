@@ -1,7 +1,7 @@
 //! The cgraph object model: graphs, subgraphs, nodes, edges and attributes.
 use crate::cdt::Dict;
 use std::cell::RefCell;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 pub const LOCAL_NAME_PREFIX: char = '%';
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphKind {
@@ -41,6 +41,17 @@ pub struct AttrDef {
     pub print: bool,
     pub html: bool,
 }
+/// Borrowed view of one attribute definition row.
+///
+/// Reads decode a single row from the chunk (or borrow the overlay) without
+/// materializing the whole attribute table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttrDefRef<'a> {
+    pub name: &'a str,
+    pub defval: &'a str,
+    pub print: bool,
+    pub html: bool,
+}
 #[derive(Clone)]
 struct ChunkedAttrs {
     chunk: Arc<drawing_ir::diagram_chunk::DiagramChunk>,
@@ -48,7 +59,6 @@ struct ChunkedAttrs {
     base_len: u32,
     overlay: Vec<AttrDef>,
     added: usize,
-    cache: OnceLock<Vec<AttrDef>>,
 }
 
 impl ChunkedAttrs {
@@ -65,60 +75,6 @@ impl ChunkedAttrs {
             defval: value.value.to_string(),
             print: value.print,
             html: value.html,
-        })
-    }
-    fn materialize(&self) -> &[AttrDef] {
-        self.cache.get_or_init(|| {
-            let mut out = Vec::new();
-            let base_len = self.base_len;
-            let mut base = 0u32;
-            let mut over = 0usize;
-            while base < base_len || over < self.overlay.len() {
-                let base_value = if base < base_len {
-                    self.chunk
-                        .attr_at_range(self.base_start, self.base_len, base)
-                        .ok()
-                } else {
-                    None
-                };
-                match (base_value, self.overlay.get(over)) {
-                    (Some(b), Some(o)) => match b.key.cmp(o.name.as_str()) {
-                        std::cmp::Ordering::Less => {
-                            out.push(AttrDef {
-                                name: b.key.to_string(),
-                                defval: b.value.to_string(),
-                                print: b.print,
-                                html: b.html,
-                            });
-                            base += 1;
-                        }
-                        std::cmp::Ordering::Equal => {
-                            out.push(o.clone());
-                            base += 1;
-                            over += 1;
-                        }
-                        std::cmp::Ordering::Greater => {
-                            out.push(o.clone());
-                            over += 1;
-                        }
-                    },
-                    (Some(b), None) => {
-                        out.push(AttrDef {
-                            name: b.key.to_string(),
-                            defval: b.value.to_string(),
-                            print: b.print,
-                            html: b.html,
-                        });
-                        base += 1;
-                    }
-                    (None, Some(o)) => {
-                        out.push(o.clone());
-                        over += 1;
-                    }
-                    (None, None) => break,
-                }
-            }
-            out
         })
     }
 }
@@ -138,6 +94,100 @@ impl Default for AttrList {
     fn default() -> Self {
         AttrList {
             backing: Arc::new(AttrBacking::Owned(Vec::new())),
+        }
+    }
+}
+
+pub struct AttrIter<'a> {
+    inner: AttrIterInner<'a>,
+}
+
+enum AttrIterInner<'a> {
+    Owned(std::slice::Iter<'a, AttrDef>),
+    Chunked {
+        attrs: &'a ChunkedAttrs,
+        base: u32,
+        over: usize,
+    },
+}
+
+impl<'a> Iterator for AttrIter<'a> {
+    type Item = AttrDefRef<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.inner {
+            AttrIterInner::Owned(iter) => iter.next().map(|d| AttrDefRef {
+                name: &d.name,
+                defval: &d.defval,
+                print: d.print,
+                html: d.html,
+            }),
+            AttrIterInner::Chunked {
+                attrs,
+                base,
+                over,
+            } => {
+                let attrs: &'a ChunkedAttrs = attrs;
+                let base_value = if *base < attrs.base_len {
+                    attrs
+                        .chunk
+                        .attr_at_range(attrs.base_start, attrs.base_len, *base)
+                        .ok()
+                } else {
+                    None
+                };
+                match (base_value, attrs.overlay.get(*over)) {
+                    (Some(b), Some(o)) => match b.key.cmp(o.name.as_str()) {
+                        std::cmp::Ordering::Less => {
+                            *base += 1;
+                            Some(AttrDefRef {
+                                name: b.key,
+                                defval: b.value,
+                                print: b.print,
+                                html: b.html,
+                            })
+                        }
+                        std::cmp::Ordering::Equal => {
+                            *base += 1;
+                            *over += 1;
+                            Some(AttrDefRef {
+                                name: &o.name,
+                                defval: &o.defval,
+                                print: o.print,
+                                html: o.html,
+                            })
+                        }
+                        std::cmp::Ordering::Greater => {
+                            *over += 1;
+                            Some(AttrDefRef {
+                                name: &o.name,
+                                defval: &o.defval,
+                                print: o.print,
+                                html: o.html,
+                            })
+                        }
+                    },
+                    (Some(b), None) => {
+                        *base += 1;
+                        Some(AttrDefRef {
+                            name: b.key,
+                            defval: b.value,
+                            print: b.print,
+                            html: b.html,
+                        })
+                    }
+                    (None, Some(o)) => {
+                        *over += 1;
+                        Some(AttrDefRef {
+                            name: &o.name,
+                            defval: &o.defval,
+                            print: o.print,
+                            html: o.html,
+                        })
+                    }
+                    (None, None) => None,
+                }
+            }
         }
     }
 }
@@ -162,7 +212,6 @@ impl AttrList {
                 base_len,
                 overlay: Vec::new(),
                 added: 0,
-                cache: OnceLock::new(),
             })),
         })
     }
@@ -171,17 +220,6 @@ impl AttrList {
             AttrBacking::Owned(_) => None,
             AttrBacking::Chunked(c) => Some(&c.chunk),
         }
-    }
-    fn defs_slice(&self) -> &[AttrDef] {
-        match self.backing.as_ref() {
-            AttrBacking::Owned(defs) => defs,
-            AttrBacking::Chunked(c) => c.materialize(),
-        }
-    }
-    fn position(&self, name: &str) -> Option<usize> {
-        self.defs_slice()
-            .binary_search_by(|d| d.name.as_str().cmp(name))
-            .ok()
     }
     pub fn get(&self, name: &str) -> Option<&str> {
         match self.backing.as_ref() {
@@ -201,9 +239,57 @@ impl AttrList {
             }
         }
     }
-    pub fn def(&self, name: &str) -> Option<&AttrDef> {
-        let i = self.position(name)?;
-        Some(&self.defs_slice()[i])
+    pub fn contains(&self, name: &str) -> bool {
+        match self.backing.as_ref() {
+            AttrBacking::Owned(defs) => defs
+                .binary_search_by(|d| d.name.as_str().cmp(name))
+                .is_ok(),
+            AttrBacking::Chunked(c) => {
+                if c.overlay_pos(name).is_ok() {
+                    return true;
+                }
+                c.chunk
+                    .attr_get_range(c.base_start, c.base_len, name)
+                    .ok()
+                    .flatten()
+                    .is_some()
+            }
+        }
+    }
+    pub fn def(&self, name: &str) -> Option<AttrDefRef<'_>> {
+        match self.backing.as_ref() {
+            AttrBacking::Owned(defs) => {
+                let i = defs.binary_search_by(|d| d.name.as_str().cmp(name)).ok()?;
+                let d = &defs[i];
+                Some(AttrDefRef {
+                    name: &d.name,
+                    defval: &d.defval,
+                    print: d.print,
+                    html: d.html,
+                })
+            }
+            AttrBacking::Chunked(c) => {
+                if let Ok(i) = c.overlay_pos(name) {
+                    let d = &c.overlay[i];
+                    return Some(AttrDefRef {
+                        name: &d.name,
+                        defval: &d.defval,
+                        print: d.print,
+                        html: d.html,
+                    });
+                }
+                let value = c
+                    .chunk
+                    .attr_get_range(c.base_start, c.base_len, name)
+                    .ok()??;
+                Some(AttrDefRef {
+                    name: value.key,
+                    defval: value.value,
+                    print: value.print,
+                    html: value.html,
+                })
+            }
+        }
     }
     pub fn set(&mut self, name: &str, val: &str) {
         self.set_with_html(name, val, false);
@@ -217,17 +303,14 @@ impl AttrList {
                 let i = defs.binary_search_by(|d| d.name.as_str().cmp(name)).ok()?;
                 Some(&mut defs[i])
             }
-            AttrBacking::Chunked(c) => {
-                c.cache.take();
-                match c.overlay_pos(name) {
-                    Ok(i) => Some(&mut c.overlay[i]),
-                    Err(i) => {
-                        let base = c.base_get(name)?;
-                        c.overlay.insert(i, base);
-                        Some(&mut c.overlay[i])
-                    }
+            AttrBacking::Chunked(c) => match c.overlay_pos(name) {
+                Ok(i) => Some(&mut c.overlay[i]),
+                Err(i) => {
+                    let base = c.base_get(name)?;
+                    c.overlay.insert(i, base);
+                    Some(&mut c.overlay[i])
                 }
-            }
+            },
         }
     }
     fn set_with_html(&mut self, name: &str, val: &str, html: bool) {
@@ -249,49 +332,31 @@ impl AttrList {
                     ),
                 }
             }
-            AttrBacking::Chunked(c) => {
-                c.cache.take();
-                match c.overlay_pos(name) {
-                    Ok(i) => {
-                        c.overlay[i].defval = val.to_string();
-                        c.overlay[i].html = html;
-                    }
-                    Err(i) => {
-                        let base_print = c.base_get(name).map(|d| d.print);
-                        c.overlay.insert(
-                            i,
-                            AttrDef {
-                                name: name.to_string(),
-                                defval: val.to_string(),
-                                print: base_print.unwrap_or(false),
-                                html,
-                            },
-                        );
-                        if base_print.is_none() {
-                            c.added += 1;
-                        }
+            AttrBacking::Chunked(c) => match c.overlay_pos(name) {
+                Ok(i) => {
+                    c.overlay[i].defval = val.to_string();
+                    c.overlay[i].html = html;
+                }
+                Err(i) => {
+                    let base_print = c.base_get(name).map(|d| d.print);
+                    c.overlay.insert(
+                        i,
+                        AttrDef {
+                            name: name.to_string(),
+                            defval: val.to_string(),
+                            print: base_print.unwrap_or(false),
+                            html,
+                        },
+                    );
+                    if base_print.is_none() {
+                        c.added += 1;
                     }
                 }
-            }
+            },
         }
     }
     pub fn is_html(&self, name: &str) -> bool {
-        match self.backing.as_ref() {
-            AttrBacking::Owned(defs) => defs
-                .binary_search_by(|d| d.name.as_str().cmp(name))
-                .map(|i| defs[i].html)
-                .unwrap_or(false),
-            AttrBacking::Chunked(c) => {
-                if let Ok(i) = c.overlay_pos(name) {
-                    return c.overlay[i].html;
-                }
-                c.chunk
-                    .attr_get_range(c.base_start, c.base_len, name)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|value| value.html)
-            }
-        }
+        self.def(name).is_some_and(|d| d.html)
     }
     fn mark_print(&mut self, name: &str, print: bool) {
         match Arc::make_mut(&mut self.backing) {
@@ -300,18 +365,15 @@ impl AttrList {
                     defs[i].print = print;
                 }
             }
-            AttrBacking::Chunked(c) => {
-                c.cache.take();
-                match c.overlay_pos(name) {
-                    Ok(i) => c.overlay[i].print = print,
-                    Err(i) => {
-                        if let Some(mut def) = c.base_get(name) {
-                            def.print = print;
-                            c.overlay.insert(i, def);
-                        }
+            AttrBacking::Chunked(c) => match c.overlay_pos(name) {
+                Ok(i) => c.overlay[i].print = print,
+                Err(i) => {
+                    if let Some(mut def) = c.base_get(name) {
+                        def.print = print;
+                        c.overlay.insert(i, def);
                     }
                 }
-            }
+            },
         }
     }
     pub fn len(&self) -> usize {
@@ -323,60 +385,26 @@ impl AttrList {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    pub fn iter(&self) -> impl Iterator<Item = &AttrDef> {
-        self.defs_slice().iter()
+    pub fn iter(&self) -> AttrIter<'_> {
+        AttrIter {
+            inner: match self.backing.as_ref() {
+                AttrBacking::Owned(defs) => AttrIterInner::Owned(defs.iter()),
+                AttrBacking::Chunked(c) => AttrIterInner::Chunked {
+                    attrs: c,
+                    base: 0,
+                    over: 0,
+                },
+            },
+        }
     }
     pub fn try_for_each<E>(
         &self,
         mut f: impl FnMut(&str, &str, bool, bool) -> Result<(), E>,
     ) -> Result<(), E> {
-        match self.backing.as_ref() {
-            AttrBacking::Owned(defs) => {
-                for d in defs {
-                    f(&d.name, &d.defval, d.print, d.html)?;
-                }
-                Ok(())
-            }
-            AttrBacking::Chunked(c) => {
-                let base_len = c.base_len;
-                let mut base = 0u32;
-                let mut over = 0usize;
-                loop {
-                    let base_value = if base < base_len {
-                        c.chunk.attr_at_range(c.base_start, c.base_len, base).ok()
-                    } else {
-                        None
-                    };
-                    match (base_value, c.overlay.get(over)) {
-                        (Some(b), Some(o)) => match b.key.cmp(o.name.as_str()) {
-                            std::cmp::Ordering::Less => {
-                                f(b.key, b.value, b.print, b.html)?;
-                                base += 1;
-                            }
-                            std::cmp::Ordering::Equal => {
-                                f(&o.name, &o.defval, o.print, o.html)?;
-                                base += 1;
-                                over += 1;
-                            }
-                            std::cmp::Ordering::Greater => {
-                                f(&o.name, &o.defval, o.print, o.html)?;
-                                over += 1;
-                            }
-                        },
-                        (Some(b), None) => {
-                            f(b.key, b.value, b.print, b.html)?;
-                            base += 1;
-                        }
-                        (None, Some(o)) => {
-                            f(&o.name, &o.defval, o.print, o.html)?;
-                            over += 1;
-                        }
-                        (None, None) => break,
-                    }
-                }
-                Ok(())
-            }
+        for d in self.iter() {
+            f(d.name, d.defval, d.print, d.html)?;
         }
+        Ok(())
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -716,6 +744,17 @@ impl Graph {
     }
     pub fn has_diagram_chunk(&self) -> bool {
         self.attrs.graph.chunk().is_some()
+    }
+    /// True when every attribute table (graph defaults, node/edge tables,
+    /// nodes, edges and nested subgraphs) reads through a diagram chunk.
+    pub fn is_chunk_backed(&self) -> bool {
+        self.attrs.graph.chunk().is_some()
+            && self.attrs.node.chunk().is_some()
+            && self.attrs.edge.chunk().is_some()
+            && self.attrs.own.chunk().is_some()
+            && self.node_table.iter().all(|n| n.attrs.chunk().is_some())
+            && self.edges.iter().all(|e| e.attrs.chunk().is_some())
+            && self.subgraphs.iter().all(Graph::is_chunk_backed)
     }
     pub fn new(kind: GraphKind, name: &str, strict: bool) -> Self {
         Graph::new_with_html(kind, name, false, strict)
@@ -1180,7 +1219,7 @@ impl Graph {
         }
         update_local
     }
-    pub fn attr_def(&self, path: &[usize], cat: AttrCat, name: &str) -> Option<&AttrDef> {
+    pub fn attr_def(&self, path: &[usize], cat: AttrCat, name: &str) -> Option<AttrDefRef<'_>> {
         for depth in (0..=path.len()).rev() {
             if let Some(d) = self.subgraph(&path[..depth]).attrs.table(cat).def(name) {
                 return Some(d);
@@ -1197,12 +1236,12 @@ impl Graph {
         let mut merged: Vec<(&str, &str, bool)> = Vec::new();
         for depth in 0..=path.len() {
             for d in self.subgraph(&path[..depth]).attrs.table(cat).iter() {
-                match merged.iter_mut().find(|(n, _, _)| *n == d.name.as_str()) {
+                match merged.iter_mut().find(|(n, _, _)| *n == d.name) {
                     Some(slot) => {
-                        slot.1 = d.defval.as_str();
+                        slot.1 = d.defval;
                         slot.2 = d.html;
                     }
-                    None => merged.push((d.name.as_str(), d.defval.as_str(), d.html)),
+                    None => merged.push((d.name, d.defval, d.html)),
                 }
             }
         }
@@ -1215,10 +1254,10 @@ impl Graph {
                 if let Some(v) = self.subgraph(path).attrs.own.get(name) {
                     return Some(v);
                 }
-                self.attr_def(path, cat, name).map(|d| d.defval.as_str())
+                self.attr_def(path, cat, name).map(|d| d.defval)
             }
             AttrCat::Node | AttrCat::Edge => {
-                self.attr_def(path, cat, name).map(|d| d.defval.as_str())
+                self.attr_def(path, cat, name).map(|d| d.defval)
             }
         }
     }
@@ -1228,7 +1267,7 @@ impl Graph {
             .attrs
             .own
             .iter()
-            .map_collect(|d| (d.name.clone(), d.defval.clone(), d.html));
+            .map_collect(|d| (d.name.to_string(), d.defval.to_string(), d.html));
         let target = self.subgraph_mut(to);
         for (name, val, html) in defs {
             if html {

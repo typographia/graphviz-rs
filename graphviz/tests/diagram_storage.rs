@@ -32,6 +32,7 @@ fn canonical(graph: &graphviz::cgraph::model::Graph) -> String {
 fn parsed_graph_reads_chunk_and_preserves_canonical_bytes() {
     let graph = parse_dot(SRC).expect("parse");
     assert!(graph.has_diagram_chunk());
+    assert!(graph.is_chunk_backed());
     assert_eq!(
         graph.node_attr(0, "label"),
         Some("A"),
@@ -45,6 +46,7 @@ fn parsed_graph_reads_chunk_and_preserves_canonical_bytes() {
         graph_from_diagram_chunk(&Arc::new(graph_to_diagram_chunk(&graph).expect("encode")))
             .expect("decode");
     assert!(roundtrip.has_diagram_chunk());
+    assert!(roundtrip.is_chunk_backed());
     assert_eq!(canonical(&graph), canonical(&roundtrip));
     assert_eq!(
         graph.nodes.iter().map(|(k, v)| (k, *v)).collect::<Vec<_>>(),
@@ -89,6 +91,7 @@ fn graph_read_facade_uses_overlay_and_republishes_it() {
     let mut target = parse_dot(SRC).expect("parse target");
     attach_diagram_chunk(&mut target, chunk).expect("reattach");
     assert!(target.has_diagram_chunk());
+    assert!(target.is_chunk_backed());
 }
 
 #[test]
@@ -126,7 +129,7 @@ fn overlay_preserves_flags_and_attribute_order_across_republish() {
         .attrs
         .graph
         .iter()
-        .map(|d| (d.name.clone(), d.defval.clone(), d.print, d.html))
+        .map(|d| (d.name.to_string(), d.defval.to_string(), d.print, d.html))
         .collect();
     let chunk = Arc::new(graph_to_diagram_chunk(&graph).expect("republish"));
     let rebuilt = graph_from_diagram_chunk(&chunk).expect("decode");
@@ -134,7 +137,7 @@ fn overlay_preserves_flags_and_attribute_order_across_republish() {
         .attrs
         .graph
         .iter()
-        .map(|d| (d.name.clone(), d.defval.clone(), d.print, d.html))
+        .map(|d| (d.name.to_string(), d.defval.to_string(), d.print, d.html))
         .collect();
     assert_eq!(decoded, encoded);
     assert_eq!(canonical(&graph), canonical(&rebuilt));
@@ -190,4 +193,52 @@ fn diagram_chunk_roundtrips_anonymous_subgraphs_events_and_headers() {
         assert_eq!(graph.edges.len(), decoded.edges.len());
         assert_eq!(graph.subgraphs.len(), decoded.subgraphs.len());
     }
+}
+
+#[test]
+fn chunk_facade_streams_rows_and_isolates_overlay_writes() {
+    let graph = parse_dot(SRC).expect("parse");
+    assert!(graph.is_chunk_backed());
+    let before: Vec<(String, String, bool, bool)> = graph
+        .attrs
+        .graph
+        .iter()
+        .map(|d| (d.name.to_string(), d.defval.to_string(), d.print, d.html))
+        .collect();
+    let def = graph
+        .attrs
+        .graph
+        .def("bgcolor")
+        .expect("bgcolor comes from the chunk table");
+    assert_eq!(def.defval, "white");
+    assert!(def.print);
+    assert!(!def.html);
+    assert!(graph.attrs.graph.contains("bgcolor"));
+    assert!(!graph.attrs.graph.contains("missing"));
+
+    let mut clone = graph.clone();
+    assert!(clone.is_chunk_backed());
+    assert!(clone.set_node_attr(0, "label", "clone-only"));
+    assert_eq!(graph.node_attr(0, "label"), Some("A"));
+    assert_eq!(clone.node_attr(0, "label"), Some("clone-only"));
+    clone.set_attr(&[], graphviz::cgraph::model::AttrCat::Graph, "extra", "v");
+    assert_eq!(
+        graph.attr(&[], graphviz::cgraph::model::AttrCat::Graph, "extra"),
+        None
+    );
+    assert_eq!(
+        clone.attr(&[], graphviz::cgraph::model::AttrCat::Graph, "extra"),
+        Some("v")
+    );
+    assert_eq!(graph.attrs.graph.len(), before.len());
+    assert_eq!(clone.attrs.graph.len(), before.len() + 1);
+    let after: Vec<(String, String, bool, bool)> = clone
+        .attrs
+        .graph
+        .iter()
+        .map(|d| (d.name.to_string(), d.defval.to_string(), d.print, d.html))
+        .collect();
+    assert_eq!(after.len(), before.len() + 1);
+    assert!(after.windows(2).all(|w| w[0].0 < w[1].0));
+    assert!(after.iter().any(|(name, val, _, _)| name == "extra" && val == "v"));
 }

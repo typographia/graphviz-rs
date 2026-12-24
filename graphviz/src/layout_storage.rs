@@ -6,8 +6,8 @@ use crate::cgraph::model::{
     Spline,
 };
 use drawing_ir::layout_state::{
-    LayoutStateData, StateAnchor, StateBezier, StateBox, StateChannel, StateCluster, StateNodeGeom,
-    StatePoint, StatePolygon, StateSpline,
+    LayoutStateData, LayoutStateView, StateAnchor, StateBezier, StateBox, StateChannel,
+    StateCluster, StateNodeGeom, StatePoint, StatePolygon, StateSpline,
 };
 
 fn point(p: Pt) -> StatePoint {
@@ -353,4 +353,339 @@ pub fn layout_from_state(state: &LayoutStateData) -> Result<Layout, String> {
             .into_iter()
             .collect(),
     })
+}
+
+/// Borrowed layout geometry for renderers: either the live working columns
+/// or a validated layout-state chunk view.
+#[derive(Clone, Copy)]
+pub enum LayoutView<'a> {
+    Columns(&'a Layout),
+    Chunk(LayoutStateView<'a>),
+}
+
+/// A spline that is either borrowed from the working columns or decoded from
+/// a layout-state chunk row.
+pub enum SplineBorrow<'a> {
+    Borrowed(&'a Spline),
+    Owned(Spline),
+}
+
+impl SplineBorrow<'_> {
+    pub fn as_spline(&self) -> &Spline {
+        match self {
+            SplineBorrow::Borrowed(s) => s,
+            SplineBorrow::Owned(s) => s,
+        }
+    }
+}
+
+fn state_point_to_pt(p: StatePoint) -> Pt {
+    (p.x, p.y)
+}
+
+fn state_box_to_boxf(bb: StateBox) -> Boxf {
+    ((bb.x0, bb.y0), (bb.x1, bb.y1))
+}
+
+fn state_spline_to_spline(spline: &StateSpline) -> Spline {
+    Spline {
+        list: spline
+            .bezier
+            .iter()
+            .map(|bezier| Bezier {
+                list: bezier.points.iter().map(|&p| (p.x, p.y)).collect(),
+                sflag: bezier.sflag,
+                eflag: bezier.eflag,
+                sp: (bezier.sp.x, bezier.sp.y),
+                ep: (bezier.ep.x, bezier.ep.y),
+            })
+            .collect(),
+        bb: state_box_to_boxf(spline.bb),
+    }
+}
+
+fn state_channel_to_channel(channel: StateChannel) -> RenderChannel {
+    RenderChannel {
+        opacity: channel.opacity,
+        visible: channel.visible,
+    }
+}
+
+fn state_anchor_to_anchor(anchor: StateAnchor) -> LabelAnchor {
+    LabelAnchor {
+        percent: anchor.percent,
+        fixed: anchor.fixed.map(|p| (p.x, p.y)),
+    }
+}
+
+fn state_cluster_to_geom(cluster: StateCluster) -> ClusterGeom {
+    ClusterGeom {
+        bb: state_box_to_boxf(cluster.bb),
+        label_pos: cluster.label_pos.map(state_point_to_pt),
+        label_dimen: cluster.label_dimen.map(state_point_to_pt),
+    }
+}
+
+impl<'a> LayoutView<'a> {
+    pub fn from_columns(layout: &'a Layout) -> LayoutView<'a> {
+        LayoutView::Columns(layout)
+    }
+    pub fn from_chunk(view: LayoutStateView<'a>) -> LayoutView<'a> {
+        LayoutView::Chunk(view)
+    }
+    pub fn nop_level(&self) -> u8 {
+        match self {
+            LayoutView::Columns(l) => l.nop_level,
+            LayoutView::Chunk(c) => c.nop_level(),
+        }
+    }
+    pub fn geometry_published(&self) -> bool {
+        match self {
+            LayoutView::Columns(l) => l.geometry_published,
+            LayoutView::Chunk(c) => c.geometry_published(),
+        }
+    }
+    pub fn bb(&self) -> Boxf {
+        match self {
+            LayoutView::Columns(l) => l.bb,
+            LayoutView::Chunk(c) => state_box_to_boxf(c.bb()),
+        }
+    }
+    pub fn pos_attr(&self, index: usize) -> Option<[f64; 2]> {
+        match self {
+            LayoutView::Columns(l) => l.pos_attr.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.pos_attr(index as u32),
+        }
+    }
+    pub fn pos(&self, index: usize) -> Option<Pt> {
+        match self {
+            LayoutView::Columns(l) => l.pos.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.pos(index as u32).map(state_point_to_pt),
+        }
+    }
+    pub fn spline_has(&self, index: usize) -> bool {
+        match self {
+            LayoutView::Columns(l) => l.splines.get(index).is_some_and(|s| s.is_some()),
+            LayoutView::Chunk(c) => c.spline_has(index as u32),
+        }
+    }
+    pub fn spline(&self, index: usize) -> Option<SplineBorrow<'_>> {
+        match self {
+            LayoutView::Columns(l) => l
+                .splines
+                .get(index)
+                .and_then(|s| s.as_ref())
+                .map(SplineBorrow::Borrowed),
+            LayoutView::Chunk(c) => c
+                .spline(index as u32)
+                .map(|s| SplineBorrow::Owned(state_spline_to_spline(&s))),
+        }
+    }
+    pub fn user_splines_len(&self) -> usize {
+        match self {
+            LayoutView::Columns(l) => l.user_splines.len(),
+            LayoutView::Chunk(c) => c.user_splines_len(),
+        }
+    }
+    pub fn user_spline(&self, index: usize) -> Option<SplineBorrow<'_>> {
+        match self {
+            LayoutView::Columns(l) => l
+                .user_splines
+                .get(index)
+                .and_then(|s| s.as_ref())
+                .map(SplineBorrow::Borrowed),
+            LayoutView::Chunk(c) => c
+                .user_spline(index as u32)
+                .map(|s| SplineBorrow::Owned(state_spline_to_spline(&s))),
+        }
+    }
+    pub fn edge_label_pos(&self, index: usize) -> Option<Pt> {
+        match self {
+            LayoutView::Columns(l) => l.edge_label_pos.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.edge_label_pos(index as u32).map(state_point_to_pt),
+        }
+    }
+    pub fn edge_label_set(&self, index: usize) -> bool {
+        match self {
+            LayoutView::Columns(l) => l.edge_label_set.get(index).copied().unwrap_or(false),
+            LayoutView::Chunk(c) => c.edge_label_set(index as u32),
+        }
+    }
+    pub fn head_label_set(&self, index: usize) -> bool {
+        match self {
+            LayoutView::Columns(l) => l.head_label_set.get(index).copied().unwrap_or(false),
+            LayoutView::Chunk(c) => c.head_label_set(index as u32),
+        }
+    }
+    pub fn tail_label_set(&self, index: usize) -> bool {
+        match self {
+            LayoutView::Columns(l) => l.tail_label_set.get(index).copied().unwrap_or(false),
+            LayoutView::Chunk(c) => c.tail_label_set(index as u32),
+        }
+    }
+    pub fn head_label_pos(&self, index: usize) -> Option<Pt> {
+        match self {
+            LayoutView::Columns(l) => l.head_label_pos.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.head_label_pos(index as u32).map(state_point_to_pt),
+        }
+    }
+    pub fn tail_label_pos(&self, index: usize) -> Option<Pt> {
+        match self {
+            LayoutView::Columns(l) => l.tail_label_pos.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.tail_label_pos(index as u32).map(state_point_to_pt),
+        }
+    }
+    pub fn node_xlabel_pos(&self, index: usize) -> Option<Pt> {
+        match self {
+            LayoutView::Columns(l) => l.node_xlabel_pos.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.node_xlabel_pos(index as u32).map(state_point_to_pt),
+        }
+    }
+    pub fn edge_xlabel_pos(&self, index: usize) -> Option<Pt> {
+        match self {
+            LayoutView::Columns(l) => l.edge_xlabel_pos.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.edge_xlabel_pos(index as u32).map(state_point_to_pt),
+        }
+    }
+    pub fn clusters_len(&self) -> usize {
+        match self {
+            LayoutView::Columns(l) => l.clusters.len(),
+            LayoutView::Chunk(c) => c.clusters_len(),
+        }
+    }
+    pub fn cluster(&self, index: usize) -> Option<ClusterGeom> {
+        match self {
+            LayoutView::Columns(l) => l.clusters.get(index).cloned(),
+            LayoutView::Chunk(c) => c.cluster(index as u32).map(state_cluster_to_geom),
+        }
+    }
+    pub fn node_geom(&self, index: usize) -> Option<NodeGeom> {
+        match self {
+            LayoutView::Columns(l) => l.node_geom.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.node_geom(index as u32).map(|geom| NodeGeom {
+                bb: state_box_to_boxf(geom.bb),
+                ht: geom.ht,
+                lw: geom.lw,
+                rw: geom.rw,
+            }),
+        }
+    }
+    pub fn root_label_pos(&self) -> Option<Pt> {
+        match self {
+            LayoutView::Columns(l) => l.root_label_pos,
+            LayoutView::Chunk(c) => c.root_label_pos().map(state_point_to_pt),
+        }
+    }
+    pub fn root_label_dimen(&self) -> Option<Pt> {
+        match self {
+            LayoutView::Columns(l) => l.root_label_dimen,
+            LayoutView::Chunk(c) => c.root_label_dimen().map(state_point_to_pt),
+        }
+    }
+    pub fn root_label_channel(&self) -> Option<RenderChannel> {
+        match self {
+            LayoutView::Columns(l) => l.root_label_channel,
+            LayoutView::Chunk(c) => c.root_label_channel().map(state_channel_to_channel),
+        }
+    }
+    pub fn root_label_anchor(&self) -> Option<LabelAnchor> {
+        match self {
+            LayoutView::Columns(l) => l.root_label_anchor,
+            LayoutView::Chunk(c) => c.root_label_anchor().map(state_anchor_to_anchor),
+        }
+    }
+    pub fn cluster_paths(&self) -> Vec<Vec<usize>> {
+        match self {
+            LayoutView::Columns(l) => l.cluster_paths.iter().cloned().collect(),
+            LayoutView::Chunk(c) => (0..c.cluster_paths_len() as u32)
+                .map(|row| c.cluster_path(row))
+                .collect(),
+        }
+    }
+    pub fn node_channel(&self, index: usize) -> Option<RenderChannel> {
+        match self {
+            LayoutView::Columns(l) => l.node_channel.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.node_channel(index as u32).map(state_channel_to_channel),
+        }
+    }
+    pub fn edge_channel(&self, index: usize) -> Option<RenderChannel> {
+        match self {
+            LayoutView::Columns(l) => l.edge_channel.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.edge_channel(index as u32).map(state_channel_to_channel),
+        }
+    }
+    pub fn node_label_channel(&self, index: usize) -> Option<RenderChannel> {
+        match self {
+            LayoutView::Columns(l) => l.node_label_channel.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.node_label_channel(index as u32).map(state_channel_to_channel),
+        }
+    }
+    pub fn edge_label_channel(&self, index: usize) -> Option<RenderChannel> {
+        match self {
+            LayoutView::Columns(l) => l.edge_label_channel.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.edge_label_channel(index as u32).map(state_channel_to_channel),
+        }
+    }
+    pub fn cluster_label_channels(&self, index: usize) -> Option<RenderChannel> {
+        match self {
+            LayoutView::Columns(l) => l.cluster_label_channels.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c
+                .cluster_label_channels(index as u32)
+                .map(state_channel_to_channel),
+        }
+    }
+    pub fn node_label_anchor(&self, index: usize) -> Option<LabelAnchor> {
+        match self {
+            LayoutView::Columns(l) => l.node_label_anchor.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.node_label_anchor(index as u32).map(state_anchor_to_anchor),
+        }
+    }
+    pub fn node_xlabel_anchor(&self, index: usize) -> Option<LabelAnchor> {
+        match self {
+            LayoutView::Columns(l) => l.node_xlabel_anchor.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.node_xlabel_anchor(index as u32).map(state_anchor_to_anchor),
+        }
+    }
+    pub fn edge_label_anchor(&self, index: usize) -> Option<LabelAnchor> {
+        match self {
+            LayoutView::Columns(l) => l.edge_label_anchor.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.edge_label_anchor(index as u32).map(state_anchor_to_anchor),
+        }
+    }
+    pub fn edge_xlabel_anchor(&self, index: usize) -> Option<LabelAnchor> {
+        match self {
+            LayoutView::Columns(l) => l.edge_xlabel_anchor.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.edge_xlabel_anchor(index as u32).map(state_anchor_to_anchor),
+        }
+    }
+    pub fn head_label_anchor(&self, index: usize) -> Option<LabelAnchor> {
+        match self {
+            LayoutView::Columns(l) => l.head_label_anchor.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.head_label_anchor(index as u32).map(state_anchor_to_anchor),
+        }
+    }
+    pub fn tail_label_anchor(&self, index: usize) -> Option<LabelAnchor> {
+        match self {
+            LayoutView::Columns(l) => l.tail_label_anchor.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c.tail_label_anchor(index as u32).map(state_anchor_to_anchor),
+        }
+    }
+    pub fn cluster_label_anchors(&self, index: usize) -> Option<LabelAnchor> {
+        match self {
+            LayoutView::Columns(l) => l.cluster_label_anchors.get(index).copied().flatten(),
+            LayoutView::Chunk(c) => c
+                .cluster_label_anchors(index as u32)
+                .map(state_anchor_to_anchor),
+        }
+    }
+}
+
+/// Publish the full layout working state as the fixed-column layout chunk
+/// consumed by the default render path (T-003/T-013).
+pub fn publish_layout_state_chunk(
+    layout: &Layout,
+) -> Result<drawing_ir::layout_state::LayoutStateChunk, drawing_ir::layout_chunk::LayoutChunkError>
+{
+    let state = layout_to_state(layout);
+    drawing_ir::layout_state::LayoutStateChunk::encode(&state)
 }

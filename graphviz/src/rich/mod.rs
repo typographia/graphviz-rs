@@ -8,6 +8,7 @@ use crate::common::shape::{self, Pt, html, text};
 use crate::common::textspan::Font;
 use crate::common::warn_stderr;
 use crate::common::xlabel;
+use crate::layout_storage::LayoutView;
 use crate::render::fmt::{fmt_f_into, fmt_g};
 use std::io;
 pub const DEFAULT_COLOR: &str = "black";
@@ -2010,15 +2011,13 @@ fn edge_continuation(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
         graph.node(e.head).name
     )
 }
-fn nop_layout_ok(graph: &Graph) -> bool {
+fn nop_layout_ok(graph: &Graph, layout: &LayoutView<'_>) -> bool {
     graph.iter_nodes().all(|(id, node)| {
-        graph.layout.pos_attr.get(id).copied().flatten().is_some()
-            || node.name.as_bytes().starts_with(b"cluster")
+        layout.pos_attr(id).is_some() || node.name.as_bytes().starts_with(b"cluster")
     })
 }
-fn edge_has_splines(graph: &Graph, ei: usize) -> bool {
-    (graph.layout.nop_level > 0 && nop_layout_ok(graph))
-        || graph.layout.splines.get(ei).is_some_and(|s| s.is_some())
+fn edge_has_splines(graph: &Graph, layout: &LayoutView<'_>, ei: usize) -> bool {
+    (layout.nop_level() > 0 && nop_layout_ok(graph, layout)) || layout.spline_has(ei)
 }
 fn setup_edge(
     graph: &Graph,
@@ -2395,6 +2394,7 @@ fn nop_translate(
 }
 fn nop_aspect(
     graph: &Graph,
+    layout: &LayoutView<'_>,
     pos: &mut [(f64, f64)],
     edges: &mut [EdgeRt],
     bb: &mut ((f64, f64), (f64, f64)),
@@ -2452,7 +2452,7 @@ fn nop_aspect(
             }
         }
     };
-    if graph.layout.nop_level > 1 {
+    if layout.nop_level() > 1 {
         for e in edges.iter_mut() {
             if e.spl.is_empty() {
                 continue;
@@ -2513,6 +2513,7 @@ fn nop_aspect(
 }
 fn adjust_nop_positions(
     graph: &Graph,
+    layout: &LayoutView<'_>,
     nodes: &[NodeRt],
     pos: &mut [(f64, f64)],
     edges: &[EdgeRt],
@@ -2520,7 +2521,7 @@ fn adjust_nop_positions(
 ) -> Result<bool, String> {
     use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode};
     use crate::layout::neato::poly::NodeShape;
-    if graph.layout.nop_level != 1 || nodes.len() < 2 {
+    if layout.nop_level() != 1 || nodes.len() < 2 {
         return Ok(false);
     }
     let mut rows: Vec<AdjustNode> = Vec::with_capacity(nodes.len());
@@ -2960,6 +2961,7 @@ fn make_cluster_label(graph: &Graph, path: &[usize]) -> Option<GraphLabel> {
 }
 fn setup_objects(
     graph: &Graph,
+    layout: &LayoutView<'_>,
     page_fill: &Paint,
     warned: &mut Vec<String>,
     boundary: &mut Option<String>,
@@ -2993,7 +2995,7 @@ fn setup_objects(
                     graph,
                     &graph.edges[ei],
                     false,
-                    edge_has_splines(graph, ei),
+                    edge_has_splines(graph, layout, ei),
                     error_seen,
                 ));
             }
@@ -3009,13 +3011,22 @@ fn setup_objects(
     )
 }
 pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool) -> RichResult {
+    let layout = LayoutView::from_columns(&graph.layout);
+    from_graph_post_nop_with_layout(graph, &layout, target, adjust_loud)
+}
+pub(crate) fn from_graph_post_nop_with_layout(
+    graph: &Graph,
+    layout: &LayoutView<'_>,
+    target: ImageTarget,
+    adjust_loud: bool,
+) -> RichResult {
     reset_loadimage_engine();
     let layers = layers::Layers::parse(graph);
     warn_pagedir_ignored(graph);
     let plan = layers::plan(&layers, device_layers(), &output_langname());
     let bg = background_paint(graph);
     graph_label_font_diag(graph);
-    let layout_ok = nop_layout_ok(graph);
+    let layout_ok = nop_layout_ok(graph, layout);
     let mut clusters: Vec<(Vec<usize>, ((f64, f64), (f64, f64)))> = if layout_ok {
         crate::common::cluster::registered(graph)
     } else {
@@ -3032,12 +3043,13 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     };
     let (mut nodes, mut edges) = setup_objects(
         graph,
+        layout,
         &page_fill,
         &mut warned,
         &mut boundary,
         &mut error_seen,
     );
-    apply_layout_node_anchors(graph, &mut nodes);
+    apply_layout_node_anchors(layout, &mut nodes);
     for (i, e) in graph.edges.iter().enumerate() {
         let tailport = e.attrs.get("tailport").unwrap_or("");
         let headport = e.attrs.get("headport").unwrap_or("");
@@ -3046,13 +3058,14 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     }
     const P_SIN: f64 = 72.0;
     let mut pos: Vec<(f64, f64)> =
-        (0..nodes.len()).map_collect(|i| match graph.layout.pos_attr.get(i).copied().flatten() {
+        (0..nodes.len()).map_collect(|i| match layout.pos_attr(i) {
             Some([x, y]) => (x / P_SIN, y / P_SIN),
             None => (0.0, 0.0),
         });
-    let user_spl: Vec<Option<Vec<spline::Bezier>>> =
-        graph.layout.user_splines.iter().map_collect(|s| {
-            s.as_ref().map(|spl| {
+    let user_spl: Vec<Option<Vec<spline::Bezier>>> = (0..layout.user_splines_len())
+        .map(|i| {
+            layout.user_spline(i).map(|spl| {
+                let spl = spl.as_spline();
                 spl.list
                     .iter()
                     .map(|b| spline::Bezier {
@@ -3064,7 +3077,8 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
                     })
                     .collect_vec()
             })
-        });
+        })
+        .collect();
     fn set_label(ge: &crate::cgraph::model::Edge, name: &str, l: Option<&mut TextLabel>) {
         let Some(l) = l else { return };
         if let Some(v) = ge.attrs.get(name)
@@ -3093,7 +3107,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
             e.spl = spls;
         }
     }
-    apply_layout_edge_anchors(graph, &mut edges);
+    apply_layout_edge_anchors(graph, layout, &mut edges);
     let mut cluster_labels: Vec<Option<GraphLabel>> = clusters
         .iter()
         .map_collect(|(path, _)| make_cluster_label(graph, path));
@@ -3133,7 +3147,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     }
     let mut did_adjust = false;
     if boundary.is_none() && layout_ok {
-        match adjust_nop_positions(graph, &nodes, &mut pos, &edges, adjust_loud) {
+        match adjust_nop_positions(graph, layout, &nodes, &mut pos, &edges, adjust_loud) {
             Ok(moved) => did_adjust = moved,
             Err(text) => {
                 if boundary.is_none() {
@@ -3176,6 +3190,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     let did_shift = layout_ok
         && nop_aspect(
             graph,
+            layout,
             &mut pos,
             &mut edges,
             &mut bb,
@@ -3242,7 +3257,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
                 &mut nodes,
                 &mut edges,
                 &mut bb,
-                !graph.layout.geometry_published,
+                !layout.geometry_published(),
             );
             if !pos_edges_all {
                 for (ei, e) in edges.iter_mut().enumerate() {
@@ -3312,7 +3327,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     );
     let mut base_prefix: Vec<Prim> = Vec::new();
     let root_glabel = glabel.map(|(mut pos, dimen)| {
-        if let Some(anchor) = graph.layout.root_label_anchor
+        if let Some(anchor) = layout.root_label_anchor()
             && let Some(p) = anchor.fixed.filter(|p| p.0.is_finite() && p.1.is_finite())
         {
             pos = p;
@@ -3324,7 +3339,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
         let text = graph_label_prims(graph, pos, dimen, &mut label_prims);
         base_prefix.extend(wrap_render_channel(
             label_prims,
-            graph.layout.root_label_channel,
+            layout.root_label_channel(),
         ));
         text
     } else {
@@ -3346,6 +3361,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
         });
     let layer_pages = emit_layer_pages(
         graph,
+        layout,
         &nodes,
         &edges,
         &page,
@@ -3423,6 +3439,14 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     }
 }
 pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
+    let layout = LayoutView::from_columns(&graph.layout);
+    from_graph_post_dot_with_layout(graph, &layout, target)
+}
+pub(crate) fn from_graph_post_dot_with_layout(
+    graph: &Graph,
+    layout: &LayoutView<'_>,
+    target: ImageTarget,
+) -> RichResult {
     reset_loadimage_engine();
     let layers = layers::Layers::parse(graph);
     warn_pagedir_ignored(graph);
@@ -3430,7 +3454,8 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
     let bg = background_paint(graph);
     graph_label_font_diag(graph);
     let mut error_seen = false;
-    let cluster_draws = cluster_draw_pass(graph, &graph.layout.cluster_paths, &mut error_seen);
+    let cluster_paths = layout.cluster_paths();
+    let cluster_draws = cluster_draw_pass(graph, &cluster_paths, &mut error_seen);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
     let page_fill = match &bg {
@@ -3439,66 +3464,36 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
     };
     let (mut nodes, mut edges) = setup_objects(
         graph,
+        layout,
         &page_fill,
         &mut warned,
         &mut boundary,
         &mut error_seen,
     );
     for (id, n) in nodes.iter_mut().enumerate() {
-        n.coord = graph
-            .layout
-            .pos
-            .get(id)
-            .copied()
-            .flatten()
-            .unwrap_or((0.0, 0.0));
-        if let Some(geom) = graph.layout.node_geom.get(id).copied().flatten() {
+        n.coord = layout.pos(id).unwrap_or((0.0, 0.0));
+        if let Some(geom) = layout.node_geom(id) {
             n.lw = geom.lw;
             n.rw = geom.rw;
             n.ht = geom.ht;
         }
-        if let Some(pos) = graph.layout.node_xlabel_pos.get(id).copied().flatten()
+        if let Some(pos) = layout.node_xlabel_pos(id)
             && let Some(xl) = n.xlabel.as_mut()
         {
             xl.pos = pos;
             xl.set = true;
         }
     }
-    apply_layout_node_anchors(graph, &mut nodes);
+    apply_layout_node_anchors(layout, &mut nodes);
     for (ei, e) in edges.iter_mut().enumerate() {
-        if graph
-            .layout
-            .edge_label_pos
-            .get(ei)
-            .copied()
-            .flatten()
-            .is_none()
-            && graph
-                .layout
-                .edge_label_anchor
-                .get(ei)
-                .and_then(|a| a.as_ref())
-                .is_none()
-        {
+        if layout.edge_label_pos(ei).is_none() && layout.edge_label_anchor(ei).is_none() {
             e.label = None;
         }
-        if graph
-            .layout
-            .edge_xlabel_pos
-            .get(ei)
-            .copied()
-            .flatten()
-            .is_none()
-            && graph
-                .layout
-                .edge_xlabel_anchor
-                .get(ei)
-                .and_then(|a| a.as_ref())
-                .is_none()
-        {
+        if layout.edge_xlabel_pos(ei).is_none() && layout.edge_xlabel_anchor(ei).is_none() {
             e.xlabel = None;
         }
-        if let Some(spl) = graph.layout.splines.get(ei).and_then(|s| s.as_ref()) {
+        if let Some(spl) = layout.spline(ei) {
+            let spl = spl.as_spline();
             e.spl = spl.list.iter().map_collect(|b| spline::Bezier {
                 list: b.list.clone(),
                 sflag: b.sflag,
@@ -3507,18 +3502,13 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
                 ep: b.ep,
             });
         }
-        if let Some(pos) = graph.layout.edge_label_pos.get(ei).copied().flatten()
+        if let Some(pos) = layout.edge_label_pos(ei)
             && let Some(l) = e.label.as_mut()
         {
             l.pos = pos;
-            l.set = graph
-                .layout
-                .edge_label_set
-                .get(ei)
-                .copied()
-                .unwrap_or(false);
+            l.set = layout.edge_label_set(ei);
         }
-        if let Some(pos) = graph.layout.edge_xlabel_pos.get(ei).copied().flatten()
+        if let Some(pos) = layout.edge_xlabel_pos(ei)
             && let Some(l) = e.xlabel.as_mut()
         {
             l.pos = pos;
@@ -3526,35 +3516,25 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
         }
     }
     for ei in 0..edges.len() {
-        if let Some(pos) = graph.layout.head_label_pos.get(ei).copied().flatten()
+        if let Some(pos) = layout.head_label_pos(ei)
             && let Some(l) = edges[ei].head_label.as_mut()
         {
             l.pos = pos;
-            l.set = graph
-                .layout
-                .head_label_set
-                .get(ei)
-                .copied()
-                .unwrap_or(false);
+            l.set = layout.head_label_set(ei);
         }
-        if let Some(pos) = graph.layout.tail_label_pos.get(ei).copied().flatten()
+        if let Some(pos) = layout.tail_label_pos(ei)
             && let Some(l) = edges[ei].tail_label.as_mut()
         {
             l.pos = pos;
-            l.set = graph
-                .layout
-                .tail_label_set
-                .get(ei)
-                .copied()
-                .unwrap_or(false);
+            l.set = layout.tail_label_set(ei);
         }
     }
-    apply_layout_edge_anchors(graph, &mut edges);
-    let bb = graph.layout.bb;
+    apply_layout_edge_anchors(graph, layout, &mut edges);
+    let bb = layout.bb();
     let mut base_prefix: Vec<Prim> = Vec::new();
-    let dot_root = match (graph.layout.root_label_pos, graph.layout.root_label_dimen) {
+    let dot_root = match (layout.root_label_pos(), layout.root_label_dimen()) {
         (Some(mut pos), Some(dimen)) => {
-            if let Some(anchor) = graph.layout.root_label_anchor
+            if let Some(anchor) = layout.root_label_anchor()
                 && let Some(p) = anchor.fixed.filter(|p| p.0.is_finite() && p.1.is_finite())
             {
                 pos = p;
@@ -3568,7 +3548,7 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
         let text = graph_label_prims(graph, pos, dimen, &mut label_prims);
         base_prefix.extend(wrap_render_channel(
             label_prims,
-            graph.layout.root_label_channel,
+            layout.root_label_channel(),
         ));
         text
     } else {
@@ -3633,16 +3613,20 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
             None
         }
     };
+    let layout_clusters: Vec<crate::cgraph::model::ClusterGeom> = (0..layout.clusters_len())
+        .filter_map(|i| layout.cluster(i))
+        .collect();
     let layer_pages = emit_layer_pages(
         graph,
+        layout,
         &nodes,
         &edges,
         &page,
         bg.as_ref(),
         &base_prefix,
-        &graph.layout.cluster_paths,
+        &cluster_paths,
         &cluster_draws,
-        &graph.layout.clusters,
+        &layout_clusters,
         target,
         &mut boundary,
         &layers,
@@ -3752,7 +3736,7 @@ fn cluster_draw(graph: &Graph, path: &[usize], error_seen: &mut bool) -> Cluster
             .or_else(|| {
                 graph
                     .attr_def(path, AttrCat::Graph, name)
-                    .map(|d| d.defval.as_str())
+                    .map(|d| d.defval)
                     .filter(|v| !v.is_empty())
             })
     };
@@ -3888,6 +3872,7 @@ fn striped_segs(clrs: &str, scheme: &color::ColorScheme) -> (Vec<(f64, Paint, bo
 }
 fn emit_clusters_prims(
     graph: &Graph,
+    layout: &LayoutView<'_>,
     paths: &[Vec<usize>],
     draws: &[ClusterDraw],
     geoms: &[crate::cgraph::model::ClusterGeom],
@@ -3935,7 +3920,7 @@ fn emit_clusters_prims(
                 .or_else(|| {
                     graph
                         .attr_def(path, AttrCat::Graph, name)
-                        .map(|d| d.defval.as_str())
+                        .map(|d| d.defval)
                         .filter(|v| !v.is_empty())
                 })
         };
@@ -4000,7 +3985,7 @@ fn emit_clusters_prims(
             });
         }
         let clabel = if let Some(label) = &d.label {
-            let anchor = graph.layout.cluster_label_anchors.get(i).copied().flatten();
+            let anchor = layout.cluster_label_anchors(i);
             let resolved = anchor.and_then(|a| crate::layout::resolve_label_anchor(&a, None));
             let placement = match (geom.label_pos, geom.label_dimen) {
                 (Some(pos), Some(dimen)) => Some((resolved.unwrap_or(pos), dimen)),
@@ -4044,12 +4029,7 @@ fn emit_clusters_prims(
             if !invisible {
                 let mut label_prims = Vec::new();
                 emit_plain_label(&mut label_prims, &label, scheme, Some(&ctx));
-                let channel = graph
-                    .layout
-                    .cluster_label_channels
-                    .get(i)
-                    .copied()
-                    .flatten();
+                let channel = layout.cluster_label_channels(i);
                 children.extend(wrap_render_channel(label_prims, channel));
             }
             children.push(Prim::Role(Role::CDraw));
@@ -4077,6 +4057,7 @@ fn emit_clusters_prims(
         });
         emit_clusters_prims(
             graph,
+            layout,
             paths,
             draws,
             geoms,
@@ -4091,6 +4072,7 @@ fn emit_clusters_prims(
 }
 fn emit_cluster_prefix(
     graph: &Graph,
+    layout: &LayoutView<'_>,
     paths: &[Vec<usize>],
     draws: &[ClusterDraw],
     geoms: &[crate::cgraph::model::ClusterGeom],
@@ -4111,6 +4093,7 @@ fn emit_cluster_prefix(
     rank(&children, &children[0], &mut ranks, &mut next);
     emit_clusters_prims(
         graph,
+        layout,
         paths,
         draws,
         geoms,
@@ -8320,6 +8303,7 @@ fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) -> 
 }
 fn emit_prefixed(
     graph: &Graph,
+    layout: &LayoutView<'_>,
     nodes: &[NodeRt],
     edges: &[EdgeRt],
     clip: (Pt, Pt),
@@ -8357,7 +8341,7 @@ fn emit_prefixed(
         if live[id] && !drawn[id] && node_in_box(&nodes[id]) {
             drawn[id] = true;
             if node_on_layer(id) {
-                emit_node(&mut out, graph, nodes, id, id + 1, target, &pfx);
+                emit_node(&mut out, graph, layout, nodes, id, id + 1, target, &pfx);
             }
         }
         for &ei in &out_edges[id] {
@@ -8366,7 +8350,7 @@ fn emit_prefixed(
             if live[head] && !drawn[head] && node_in_box(&nodes[head]) {
                 drawn[head] = true;
                 if node_on_layer(head) {
-                    emit_node(&mut out, graph, nodes, head, head + 1, target, &pfx);
+                    emit_node(&mut out, graph, layout, nodes, head, head + 1, target, &pfx);
                 }
             }
             if !edge_in_box(&edges[ei], clip) || !edge_on_layer(ei) {
@@ -8374,13 +8358,14 @@ fn emit_prefixed(
             }
             let title = edge_title(graph, ge);
             let comment = edge_comment(graph, ge);
-            emit_edge(&mut out, graph, edges, ei, ei + 1, title, comment, &pfx);
+            emit_edge(&mut out, graph, layout, edges, ei, ei + 1, title, comment, &pfx);
         }
     }
     out
 }
 fn emit_layer_pages(
     graph: &Graph,
+    layout: &LayoutView<'_>,
     nodes: &[NodeRt],
     edges: &[EdgeRt],
     page: &PageInfo,
@@ -8405,6 +8390,7 @@ fn emit_layer_pages(
         let mut prefix = base_prefix.to_vec();
         emit_cluster_prefix(
             graph,
+            layout,
             cluster_paths,
             cluster_draws,
             cluster_geoms,
@@ -8414,6 +8400,7 @@ fn emit_layer_pages(
         );
         let prims = emit_prefixed(
             graph,
+            layout,
             nodes,
             edges,
             page.clip,
@@ -8472,16 +8459,13 @@ fn wrap_node_label_channel(prims: Vec<Prim>, channel: Option<RenderChannel>) -> 
     out
 }
 
-fn apply_layout_node_anchors(graph: &Graph, nodes: &mut [NodeRt]) {
+fn apply_layout_node_anchors(layout: &LayoutView<'_>, nodes: &mut [NodeRt]) {
     for (id, n) in nodes.iter_mut().enumerate() {
-        if let Some(anchor) = graph.layout.node_label_anchor.get(id).copied().flatten() {
+        if let Some(anchor) = layout.node_label_anchor(id) {
             n.label_anchor = Some(anchor);
         }
-        if let Some(pos) = graph
-            .layout
-            .node_xlabel_anchor
-            .get(id)
-            .and_then(|a| a.as_ref())
+        if let Some(pos) = layout
+            .node_xlabel_anchor(id)
             .and_then(|a| a.fixed)
             .filter(|p| p.0.is_finite() && p.1.is_finite())
             && let Some(xl) = n.xlabel.as_mut()
@@ -8492,7 +8476,8 @@ fn apply_layout_node_anchors(graph: &Graph, nodes: &mut [NodeRt]) {
     }
 }
 
-fn apply_layout_edge_anchors(graph: &Graph, edges: &mut [EdgeRt]) {
+fn apply_layout_edge_anchors(graph: &Graph, layout: &LayoutView<'_>, edges: &mut [EdgeRt]) {
+    let _ = graph;
     for (ei, e) in edges.iter_mut().enumerate() {
         // Prefer the layout-published spline, but fall back to the scaffold's
         // routed geometry so percent anchors also resolve on dot/nop paths.
@@ -8500,34 +8485,33 @@ fn apply_layout_edge_anchors(graph: &Graph, edges: &mut [EdgeRt]) {
             list: e.spl.clone(),
             bb: Default::default(),
         });
-        let spline = graph
-            .layout
-            .splines
-            .get(ei)
-            .and_then(|s| s.as_ref())
+        let published = layout.spline(ei);
+        let spline = published
+            .as_ref()
+            .map(|s| s.as_spline())
             .or(fallback.as_ref());
-        if let Some(anchor) = graph.layout.edge_label_anchor.get(ei).copied().flatten()
+        if let Some(anchor) = layout.edge_label_anchor(ei)
             && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
             && let Some(l) = e.label.as_mut()
         {
             l.pos = pos;
             l.set = true;
         }
-        if let Some(anchor) = graph.layout.edge_xlabel_anchor.get(ei).copied().flatten()
+        if let Some(anchor) = layout.edge_xlabel_anchor(ei)
             && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
             && let Some(l) = e.xlabel.as_mut()
         {
             l.pos = pos;
             l.set = true;
         }
-        if let Some(anchor) = graph.layout.head_label_anchor.get(ei).copied().flatten()
+        if let Some(anchor) = layout.head_label_anchor(ei)
             && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
             && let Some(l) = e.head_label.as_mut()
         {
             l.pos = pos;
             l.set = true;
         }
-        if let Some(anchor) = graph.layout.tail_label_anchor.get(ei).copied().flatten()
+        if let Some(anchor) = layout.tail_label_anchor(ei)
             && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
             && let Some(l) = e.tail_label.as_mut()
         {
@@ -8540,6 +8524,7 @@ fn apply_layout_edge_anchors(graph: &Graph, edges: &mut [EdgeRt]) {
 fn emit_node(
     out: &mut Vec<Prim>,
     graph: &Graph,
+    layout: &LayoutView<'_>,
     nodes: &[NodeRt],
     id: NodeId,
     seq: usize,
@@ -8595,7 +8580,7 @@ fn emit_node(
         }];
     }
     emit_node_xlabel(&mut children, n, &ctx);
-    let label_channel = graph.layout.node_label_channel.get(id).copied().flatten();
+    let label_channel = layout.node_label_channel(id);
     let children = wrap_node_label_channel(children, label_channel);
     let group = Prim::Group {
         id: obj_id,
@@ -8604,7 +8589,7 @@ fn emit_node(
         xdot: XdotTarget::Node(id),
         children,
     };
-    let channel = graph.layout.node_channel.get(id).copied().flatten();
+    let channel = layout.node_channel(id);
     out.extend(wrap_render_channel(vec![group], channel));
 }
 fn edge_title(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
@@ -8626,6 +8611,7 @@ fn edge_comment(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
 fn emit_edge(
     out: &mut Vec<Prim>,
     graph: &Graph,
+    layout: &LayoutView<'_>,
     edges: &[EdgeRt],
     index: usize,
     _seq: usize,
@@ -8665,12 +8651,7 @@ fn emit_edge(
         subst: &subst,
     };
     let (spline_prims, label_prims) = emit_edge_prims(e, &ctx, &st);
-    let label_channel = graph
-        .layout
-        .edge_label_channel
-        .get(index)
-        .copied()
-        .flatten();
+    let label_channel = layout.edge_label_channel(index);
     let label_prims = wrap_render_channel(label_prims, label_channel);
     let mut children = spline_prims;
     if st.obj_url.is_some() || st.explicit_tooltip {
@@ -8691,7 +8672,7 @@ fn emit_edge(
         xdot: XdotTarget::Edge(index),
         children,
     };
-    let channel = graph.layout.edge_channel.get(index).copied().flatten();
+    let channel = layout.edge_channel(index);
     out.extend(wrap_render_channel(vec![group], channel));
 }
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! The canonical graph writer — a structural port of Graphviz 16.1.0
 use crate::cgraph::model::{
-    AttrCat, AttrDef, AttrList, Graph, GraphKind, LOCAL_NAME_PREFIX, NodeId,
+    AttrCat, AttrDefRef, AttrList, Graph, GraphKind, LOCAL_NAME_PREFIX, NodeId,
 };
 use std::io;
 const MAX_OUTPUTLINE: usize = 128;
@@ -351,7 +351,7 @@ impl<'a> Writer<'a> {
     fn write_dict(&mut self, g: usize, name: &str, cat: AttrCat, top: bool) -> io::Result<()> {
         let root: &'a Graph = self.root;
         let path = self.tree.graphs[g].path.clone();
-        let defs: Vec<&AttrDef> = Self::table(&root.subgraph(&path).attrs, cat)
+        let defs: Vec<AttrDefRef<'_>> = Self::table(&root.subgraph(&path).attrs, cat)
             .iter()
             .collect_vec();
         let mut cnt = 0usize;
@@ -612,10 +612,10 @@ impl<'a> Writer<'a> {
         }
         Ok(())
     }
-    fn merged_defs(&self, g: usize, cat: AttrCat) -> Vec<&'a AttrDef> {
+    fn merged_defs(&self, g: usize, cat: AttrCat) -> Vec<AttrDefRef<'a>> {
         let root: &'a Graph = self.root;
         let path = &self.tree.graphs[g].path;
-        let mut merged: Vec<&'a AttrDef> = Vec::new();
+        let mut merged: Vec<AttrDefRef<'a>> = Vec::new();
         for depth in 0..=path.len() {
             for d in Self::table(&root.subgraph(&path[..depth]).attrs, cat).iter() {
                 match merged.iter_mut().find(|m| m.name == d.name) {

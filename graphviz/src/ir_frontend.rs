@@ -196,8 +196,8 @@ fn attrlist_to_attr(list: &AttrList) -> Attr {
         list.iter()
             .map(|def| {
                 attr_dict(vec![
-                    ("name", Attr::str(def.name.clone())),
-                    ("value", Attr::str(def.defval.clone())),
+                    ("name", Attr::str(def.name)),
+                    ("value", Attr::str(def.defval)),
                     ("print", Attr::bool(def.print)),
                     ("html", Attr::bool(def.html)),
                 ])

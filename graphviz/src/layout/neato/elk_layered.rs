@@ -691,7 +691,7 @@ fn parse_node_ports(
             Option<f64>,
         )> = Vec::new();
         for d in g.node(gid).attrs.iter() {
-            let key = d.name.as_str();
+            let key = d.name;
             let Some(rest) = key.strip_prefix("port.") else {
                 continue;
             };
@@ -701,7 +701,7 @@ fn parse_node_ports(
             if pname.is_empty() {
                 continue;
             }
-            let raw = d.defval.as_str();
+            let raw = d.defval;
             if raw.trim().is_empty() {
                 continue;
             }

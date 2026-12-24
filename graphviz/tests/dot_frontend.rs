@@ -150,7 +150,7 @@ fn cluster_by_id<'a>(module: &'a Module, id: &str) -> &'a Operation {
 
 fn attrlist_defs(list: &AttrList) -> Vec<(String, String, bool, bool)> {
     list.iter()
-        .map(|d| (d.name.clone(), d.defval.clone(), d.print, d.html))
+        .map(|d| (d.name.to_string(), d.defval.to_string(), d.print, d.html))
         .collect()
 }
 

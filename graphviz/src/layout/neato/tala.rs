@@ -2518,7 +2518,7 @@ fn numbered_row_attrs(g: &Graph, id: usize) -> Vec<String> {
         if let Some(rest) = rest {
             if let Ok(ix) = rest.parse::<usize>() {
                 if !def.defval.is_empty() {
-                    rows.push((ix, def.defval.clone()));
+                    rows.push((ix, def.defval.to_string()));
                 }
             }
         }
