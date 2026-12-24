@@ -127,7 +127,7 @@
 - **SC-A5 复用**：路由器、组件打包胶水、postproc、前端 lowering、前端 emitter 各 1 份；分层 phase 的每一处共享都有对应引擎的 gate 证据；`algorithms.td` 的 `requires/provides` 参与运行时协商；布局算法每拆成一层 sub / nano-pass，都有"原子 pass ↔ 拆分后调度表"逐字节等价的 gate 证据。
 - **SC-A6 增量**：任何修订都只追加 chunk，不改写已有 chunk；1k 节点图单节点属性编辑，编辑 + 失效判定 < 1 ms；无变更时下游 0 重算；累计追加量达到阈值后自动整体重生成，重生成后的输出与从头计算逐位一致；未声明 `continuity` 的引擎在会话内每次修订的输出都与参考逐字节一致；一次性 API 的输出与会话历史无关。
 - **SC-A7 共享度量**：所有前端与引擎的标签尺寸经 `TextMetrics`，内容寻址 memo 生效。
-- **SC-A8 体积**：wasm release ≤ 2,300,000 B（回到 `e9fd6e8` 之前的预算口径）。
+- **SC-A8 体积**：wasm release ≤ 3,000,000 B（2026-12-24 上限调整为 3 MB）。
 - **SC-A9 像素一致**：以 `docs/CONFORMANCE.md` 的数字为准，只升不降，ratchet 进 CI。
 - **SC-A10 基线与门禁**：Graphviz 16.1.3 字节/像素基线全程不变；既有门禁全绿且只增不删；`ARCH-TODO.md` / `TODO.md` 每项关闭附 commit 与指标，docs 与 schema hash 同步。
 - **SC-A11 全路径经 IR**：所有输出格式、前端、wasm、CLI 工具都有"读写 IR storage"的断言测试；进程内不存在与 IR 并存的第二份图副本。

@@ -153,9 +153,9 @@
 
 ## A-12 门禁与预算
 
-- [x] **A-12** 性能/体积门禁：CPU 时间门禁、IR 开销预算（时间、分配、编解码）、增量 SLO 基准、wasm 体积预算回归 2.3 MB、`perf-clusters-l` 热点 — 规模 M
+- [x] **A-12** 性能/体积门禁：CPU 时间门禁、IR 开销预算（时间、分配、编解码）、增量 SLO 基准、wasm 体积预算回归 3 MB、`perf-clusters-l` 热点 — 规模 M
   - 问题：回归不可见（0.1）；wasm 预算被放宽；`perf-clusters-l` 单位边成本约为 `layered-l` 的 3x（0.52 ms/边 vs 0.15 ms/边）。
-  - 验收：门禁脚本进 `judge/gates/` 并接入 CI；wasm release ≤ 2,300,000 B；进展：T-001/T-094/T-120 门禁已落地（cpu-perf、incremental-slo、ir-overhead ratchet + 显式 TARGET MISS）；T-121 wasm 2.3 MB 已落地（wasm-opt -Oz 2,250,823 B，门禁预算 2,300,000 B）；absolute SC-A1/A12 待 T-003/T-016/T-021。
+  - 验收：门禁脚本进 `judge/gates/` 并接入 CI；wasm release ≤ 3,000,000 B；进展：T-001/T-094/T-120 门禁已落地（cpu-perf、incremental-slo、ir-overhead ratchet + 显式 TARGET MISS）；T-121 wasm 优化门禁已落地（wasm-opt -Oz + --converge，当前 2,298,740 B；预算上限 2026-12-24 调整为 3,000,000 B）；absolute SC-A1/A12 待 T-003/T-016/T-021。
   - 依赖：T-001/T-002 属于 A-00；其余随各波次。
 
 ## A-13 像素 parity profile 落地

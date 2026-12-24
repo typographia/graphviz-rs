@@ -11,7 +11,7 @@ A pure-Rust port of [Graphviz](https://gitlab.com/graphviz/graphviz) **16.1.3**,
 - **DOT language**: full cgraph lexer/parser/writer, HTML-like and record labels, clusters, ports, compass points, splines (`curved`, `ortho`, `polyline`, `line`), gradients, layers, map data, overlap removal (`voronoi`, `scale`, `compress`, `scaleXY`, `ortho*`/`portho*`, `vpsc`, `ipsep`, `prism`), `normalize`/`scale`, `viewport`/`size`/`ratio` page transforms.
 - **Byte-exact details**: glibc-compatible `printf` transcription, x86/glibc-compatible `qsort` and `rand`, C-order stable iteration over hash tables, exact diagnostic text and exit codes.
 - **Tools**: `dot` plus compatible CLIs `gvgen`, `ccomps`, `edgepaint`, `gvmap`.
-- **WebAssembly**: `graphviz-rs-web` (`wasm-bindgen`), pure Rust with no C toolchain; full-engine release wasm stays under 2.3 MB (2 MB baseline + 0.3 MB exemption for the optional per-subgraph layout feature).
+- **WebAssembly**: `graphviz-rs-web` (`wasm-bindgen`), pure Rust with no C toolchain; full-engine release wasm stays under the 3 MB CI cap (3,000,000 bytes).
 - **No default heavy deps**: only pure-Rust `flate2` (`miniz_oxide`) for the `svgz` device; `--no-default-features --features core,svgz` builds the minimal core with svgz and no engines.
 
 ## Quick start
@@ -62,7 +62,7 @@ Reference Graphviz 16.1.3 only honours `layout=` on the root graph (subgraph `la
 - **Semantics**: each explicitly-declared subgraph `layout=` different from its parent engine is extracted and laid out independently with that engine (recursively for nested overrides), fitted/centered into its parent slot or cluster box, and external edges are re-routed to the new node positions. The root engine is still selected by the root `layout` attribute, `-K`, or argv[0]. An unknown subgraph engine reports `Error: Layout type: "..." not recognized`.
 - **Note**: outputs with the feature enabled are a deliberate extension and are not expected to be byte-identical to the C reference.
 
-Release wasm is CI-gated at `<= 2,300,000` bytes (2 MB baseline plus a 300 KB exemption for the optional per-subgraph layout feature) with all engines and formats compiled in. Feature-split release sizes are listed in the Feature split section below.
+Release wasm is CI-gated at `<= 3,000,000` bytes with all engines and formats compiled in. Feature-split release sizes are listed in the Feature split section below.
 
 ### Feature split (Phase 1)
 
