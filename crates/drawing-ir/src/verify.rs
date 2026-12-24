@@ -3,7 +3,6 @@
 use crate::ir::{ContainerView, StorageModule};
 use crate::model::{Attr, Module, Operation, Type, ValueId};
 use crate::schema_gen::{self, OpInfo, PortInfo, Shape};
-use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -20,15 +19,20 @@ impl std::fmt::Display for VerifyError {
 }
 impl std::error::Error for VerifyError {}
 
-thread_local! {
-    static VERIFY_SCRATCH: RefCell<VerifyScratch> = RefCell::new(VerifyScratch::default());
-}
-
 /// Verify a module at a trust boundary: parse output, decoded artifact, or
 /// external input.  Hot internal paths use [`debug_assert_valid`] instead so
-/// release builds do not pay repeated full validation.
+/// release builds do not pay repeated full validation.  Each call owns an
+/// isolated scratch, so concurrent or nested calls cannot share verifier state.
 pub fn verify_at_boundary(module: &Module) -> Result<(), Vec<VerifyError>> {
-    VERIFY_SCRATCH.with(|scratch| verify_with_scratch(module, &mut scratch.borrow_mut()))
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    {
+        verify_parallel_with_threads(module, None)
+    }
+    #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
+    {
+        let mut scratch = VerifyScratch::default();
+        verify_with_scratch(module, &mut scratch)
+    }
 }
 
 /// Verify using caller-owned reusable scratch.  Scratch capacity is retained
@@ -52,7 +56,8 @@ pub fn verify_with_scratch(
 /// element patches fall back to the decoded model verifier so patched state is
 /// checked identically.
 pub fn verify_storage_at_boundary(module: &StorageModule) -> Result<(), Vec<VerifyError>> {
-    VERIFY_SCRATCH.with(|scratch| verify_storage_with_scratch(module, &mut scratch.borrow_mut()))
+    let mut scratch = VerifyScratch::default();
+    verify_storage_with_scratch(module, &mut scratch)
 }
 
 /// Verify chunk-backed storage with caller-owned reusable scratch.
@@ -65,8 +70,8 @@ pub fn verify_storage_with_scratch(
 
 /// Verify a borrowed chunk container directly at a trust boundary.
 pub fn verify_container_at_boundary(container: &ContainerView<'_>) -> Result<(), Vec<VerifyError>> {
-    VERIFY_SCRATCH
-        .with(|scratch| verify_container_with_scratch(container, &mut scratch.borrow_mut()))
+    let mut scratch = VerifyScratch::default();
+    verify_container_with_scratch(container, &mut scratch)
 }
 
 /// Verify a borrowed chunk container with caller-owned reusable scratch.
@@ -221,8 +226,9 @@ impl VerifyScratch {
     fn scope_view(&self) -> Scope<'_> {
         Scope {
             dense: &self.scope_dense,
-            sparse: &self.scope_sparse,
+            sparse: Some(&self.scope_sparse),
             arena: &self.scope_arena,
+            frozen: None,
         }
     }
 
@@ -377,13 +383,23 @@ fn same_identity(arena: &[u8], left: &IdentityRecord, right: &IdentityRecord) ->
 /// verification clones no types and keeps no per-call heap tables.
 pub struct Scope<'a> {
     dense: &'a [ScopeSlot],
-    sparse: &'a BTreeMap<ValueId, (u32, u32)>,
+    sparse: Option<&'a BTreeMap<ValueId, (u32, u32)>>,
     arena: &'a [u8],
+    frozen: Option<&'a [FrozenEntry]>,
 }
 
 impl Scope<'_> {
     #[inline]
     fn type_name_bytes(&self, id: &ValueId) -> Option<&[u8]> {
+        if let Some(entries) = self.frozen {
+            let index = entries.binary_search_by_key(id, |entry| entry.id).ok()?;
+            let entry = &entries[index];
+            if !entry.present {
+                return None;
+            }
+            let start = entry.offset as usize;
+            return self.arena.get(start..start + entry.len as usize);
+        }
         let index = *id as usize;
         if index < DENSE_ID_LIMIT {
             let slot = self.dense.get(index)?;
@@ -393,11 +409,19 @@ impl Scope<'_> {
             let start = slot.offset as usize;
             self.arena.get(start..start + slot.len as usize)
         } else {
-            let (offset, len) = *self.sparse.get(id)?;
+            let (offset, len) = *self.sparse?.get(id)?;
             let start = offset as usize;
             self.arena.get(start..start + len as usize)
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct FrozenEntry {
+    id: ValueId,
+    offset: u32,
+    len: u32,
+    present: bool,
 }
 
 fn verify_block(ops: &[Operation], scratch: &mut VerifyScratch, errors: &mut Vec<VerifyError>) {
@@ -448,6 +472,170 @@ fn verify_block(ops: &[Operation], scratch: &mut VerifyScratch, errors: &mut Vec
         }
     }
     scratch.check_identities(identity_mark, identity_arena_mark, errors);
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+struct VerifyPlan<'a> {
+    ops: Vec<&'a Operation>,
+    entries: Vec<FrozenEntry>,
+    arena: Vec<u8>,
+    duplicate_results: Vec<bool>,
+    tasks: Vec<VerifyTask>,
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+enum VerifyTask {
+    Op(OpTask),
+    Identity(Vec<VerifyError>),
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+struct OpTask {
+    op_index: usize,
+    entry_start: u32,
+    entry_len: u32,
+    dup_start: u32,
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+fn verify_parallel_with_threads(
+    module: &Module,
+    threads: Option<usize>,
+) -> Result<(), Vec<VerifyError>> {
+    let mut scratch = VerifyScratch::default();
+    scratch.begin();
+    let mut plan = VerifyPlan {
+        ops: Vec::new(),
+        entries: Vec::new(),
+        arena: Vec::new(),
+        duplicate_results: Vec::new(),
+        tasks: Vec::new(),
+    };
+    plan_block(&module.ops, &mut scratch, &mut plan);
+    let results = match threads {
+        Some(threads) => {
+            crate::datapar::par_map_exact_with_threads(&plan.tasks, threads, |_, task| {
+                evaluate_task(&plan, task)
+            })
+        }
+        None => crate::datapar::par_map_exact(&plan.tasks, |_, task| evaluate_task(&plan, task)),
+    };
+    let mut errors = Vec::new();
+    for mut local in results {
+        errors.append(&mut local);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+fn plan_block<'a>(ops: &'a [Operation], scratch: &mut VerifyScratch, plan: &mut VerifyPlan<'a>) {
+    let introduced_mark = scratch.introduced.len();
+    let identity_mark = scratch.identities.len();
+    let identity_arena_mark = scratch.identity_arena.len();
+    for op in ops {
+        let scope = scratch.scope_view();
+        let mut entries = Vec::with_capacity(op.operands.len());
+        for &id in &op.operands {
+            if let Some(bytes) = scope.type_name_bytes(&id) {
+                let offset = plan.arena.len() as u32;
+                plan.arena.extend_from_slice(bytes);
+                let len = bytes.len() as u32;
+                entries.push(FrozenEntry {
+                    id,
+                    offset,
+                    len,
+                    present: true,
+                });
+            } else {
+                entries.push(FrozenEntry {
+                    id,
+                    offset: 0,
+                    len: 0,
+                    present: false,
+                });
+            }
+        }
+        entries.sort_unstable_by_key(|entry| entry.id);
+        entries.dedup_by_key(|entry| entry.id);
+        let entry_start = plan.entries.len() as u32;
+        plan.entries.extend_from_slice(&entries);
+        let entry_len = plan.entries.len() as u32 - entry_start;
+        let op_index = plan.ops.len();
+        plan.ops.push(op);
+        let dup_start = plan.duplicate_results.len() as u32;
+        for (id, ty) in &op.results {
+            let duplicate = scratch.mark_defined(*id);
+            plan.duplicate_results.push(duplicate);
+            scratch.scope_insert(*id, ty);
+        }
+        if let Some(Attr::Str(id)) = op.attrs.get("id") {
+            scratch.push_identity(&op.name, id);
+        }
+        plan.tasks.push(VerifyTask::Op(OpTask {
+            op_index,
+            entry_start,
+            entry_len,
+            dup_start,
+        }));
+        for region in &op.regions {
+            plan_block(&region.ops, scratch, plan);
+        }
+    }
+    while scratch.introduced.len() > introduced_mark {
+        if let Some(id) = scratch.introduced.pop() {
+            scratch.scope_remove(id);
+        }
+    }
+    let mut block_errors = Vec::new();
+    scratch.check_identities(identity_mark, identity_arena_mark, &mut block_errors);
+    if !block_errors.is_empty() {
+        plan.tasks.push(VerifyTask::Identity(block_errors));
+    }
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+fn evaluate_task(plan: &VerifyPlan<'_>, task: &VerifyTask) -> Vec<VerifyError> {
+    match task {
+        VerifyTask::Identity(errors) => errors.clone(),
+        VerifyTask::Op(task) => {
+            let op = plan.ops[task.op_index];
+            let start = task.entry_start as usize;
+            let entries = &plan.entries[start..start + task.entry_len as usize];
+            let scope = Scope {
+                dense: &[],
+                sparse: None,
+                arena: &plan.arena,
+                frozen: Some(entries),
+            };
+            let mut errors = Vec::new();
+            if let Some((_, verifier)) = schema_gen::op_schema(&op.name) {
+                let _ = verifier(op, &scope, &mut errors);
+            } else {
+                errors.push(VerifyError {
+                    op: op.name.clone(),
+                    message: "unknown op (not in TableGen schema)".to_string(),
+                });
+            }
+            for error in &mut errors {
+                if error.op.is_empty() {
+                    error.op = op.name.clone();
+                }
+            }
+            for (index, (id, _)) in op.results.iter().enumerate() {
+                if plan.duplicate_results[task.dup_start as usize + index] {
+                    errors.push(VerifyError {
+                        op: op.name.clone(),
+                        message: format!("duplicate SSA value %{id}"),
+                    });
+                }
+            }
+            errors
+        }
+    }
 }
 
 pub(crate) fn verify_op_structure(
@@ -1108,3 +1296,79 @@ pub(crate) fn report_non_finite(key: &str, value: &Attr, errors: &mut Vec<Verify
 
 #[path = "verify_chunks.rs"]
 pub(crate) mod chunks;
+
+#[cfg(all(test, feature = "datapar", not(target_family = "wasm")))]
+mod parallel_tests {
+    use super::*;
+
+    fn text_op(id: &str, result: ValueId) -> Operation {
+        Operation::new("draw.text")
+            .with_attr("id", Attr::str(id))
+            .with_attr(
+                "text_layout",
+                Attr::dict([(
+                    "lines",
+                    Attr::Array(vec![Attr::dict([(
+                        "runs",
+                        Attr::Array(vec![Attr::dict([("text", Attr::str("x"))])]),
+                    )])]),
+                )]),
+            )
+            .with_result(result, Type::new("draw.text"))
+    }
+
+    fn sample_module() -> Module {
+        let region_op = Operation::new("draw.text")
+            .with_attr("id", Attr::str("inner"))
+            .with_attr("text_layout", Attr::dict([("lines", Attr::Array(vec![]))]))
+            .with_operand(0, Type::new("draw.text"))
+            .with_result(7, Type::new("draw.text"))
+            .with_region(vec![text_op("inner", 8), text_op("region-dup", 7)]);
+        Module::new(vec![
+            text_op("a", 0),
+            text_op("a", 1),
+            Operation::new("x.unknown")
+                .with_attr("id", Attr::str("u"))
+                .with_result(2, Type::new("draw.text")),
+            Operation::new("draw.text")
+                .with_attr("id", Attr::str("undef"))
+                .with_attr("text_layout", Attr::dict([("lines", Attr::Array(vec![]))]))
+                .with_operand(99, Type::new("draw.text"))
+                .with_result(0, Type::new("draw.text")),
+            region_op,
+            text_op("a", 1),
+        ])
+    }
+
+    #[test]
+    fn parallel_verification_matches_serial_errors_at_1_2_4_threads() {
+        let module = sample_module();
+        let mut scratch = VerifyScratch::default();
+        let expected = verify_with_scratch(&module, &mut scratch);
+        assert!(expected.is_err());
+        for threads in [1usize, 2, 4] {
+            let got = verify_parallel_with_threads(&module, Some(threads));
+            assert_eq!(
+                got, expected,
+                "thread count {threads} changed verifier output"
+            );
+        }
+        for _ in 0..3 {
+            assert_eq!(
+                verify_parallel_with_threads(&module, Some(4)),
+                expected,
+                "repeated parallel verification drifted"
+            );
+        }
+    }
+
+    #[test]
+    fn valid_module_parallel_verification_matches_serial() {
+        let module = Module::new(vec![text_op("first", 0), text_op("second", 1)]);
+        let mut scratch = VerifyScratch::default();
+        verify_with_scratch(&module, &mut scratch).expect("valid serial");
+        for threads in [1usize, 2, 4] {
+            verify_parallel_with_threads(&module, Some(threads)).expect("valid parallel");
+        }
+    }
+}

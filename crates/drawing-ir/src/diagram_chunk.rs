@@ -1196,6 +1196,13 @@ impl DiagramChunkBuilder {
     }
 
     pub fn finish(self) -> Result<DiagramChunk, DiagramChunkError> {
+        self.finish_with_threads(None)
+    }
+
+    fn finish_with_threads(
+        self,
+        threads: Option<usize>,
+    ) -> Result<DiagramChunk, DiagramChunkError> {
         let bytes = ChunkBuilder::from_u8_column(ChunkKind::Extension, "byte", self.blob)?;
         let mut header = ChunkBuilder::new(ChunkKind::Document, HEADER_COLUMNS);
         header.push_row(&[
@@ -1208,19 +1215,55 @@ impl DiagramChunkBuilder {
             Cell::U32(self.tables.rows()),
             Cell::U32(self.attrs.rows()),
         ])?;
-        let chunks = vec![
-            header.finish()?,
-            self.symbols.finish()?,
-            bytes,
-            self.graphs.finish()?,
-            self.nodes.finish()?,
-            self.edges.finish()?,
-            self.dict.finish()?,
-            self.tables.finish()?,
-            self.attrs.finish()?,
-            self.events.finish()?,
-            self.cmd_attrs.finish()?,
+        let builders: [&ChunkBuilder; 9] = [
+            &self.symbols,
+            &self.graphs,
+            &self.nodes,
+            &self.edges,
+            &self.dict,
+            &self.tables,
+            &self.attrs,
+            &self.events,
+            &self.cmd_attrs,
         ];
+        #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+        let results = match threads {
+            Some(threads) => {
+                crate::datapar::par_map_exact_with_threads(&builders, threads, |_, builder| {
+                    builder.finish_ref().map_err(DiagramChunkError::from)
+                })
+            }
+            None => crate::datapar::par_map_exact(&builders, |_, builder| {
+                builder.finish_ref().map_err(DiagramChunkError::from)
+            }),
+        };
+        #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
+        let results: Vec<Result<Chunk, DiagramChunkError>> = {
+            let _ = threads;
+            builders
+                .iter()
+                .map(|builder| builder.finish_ref().map_err(DiagramChunkError::from))
+                .collect()
+        };
+        let mut tail = Vec::with_capacity(builders.len());
+        for result in results {
+            tail.push(result?);
+        }
+        let mut tail = tail.into_iter();
+        let mut chunks = Vec::with_capacity(CHUNK_COUNT);
+        chunks.push(header.finish()?);
+        let symbols = match tail.next() {
+            Some(chunk) => chunk,
+            None => {
+                return Err(DiagramChunkError::UnexpectedChunkCount {
+                    expected: CHUNK_COUNT,
+                    actual: 2,
+                });
+            }
+        };
+        chunks.push(symbols);
+        chunks.push(bytes);
+        chunks.extend(tail);
         DiagramChunk::from_chunks(chunks)
     }
 }
@@ -1275,7 +1318,7 @@ pub fn decode_diagram_chunk_bytes(bytes: &[u8]) -> Result<DiagramChunk, DiagramC
 mod tests {
     use super::*;
 
-    fn sample() -> DiagramChunk {
+    fn sample_builder() -> DiagramChunkBuilder {
         let mut b = DiagramChunkBuilder::new();
         let n0 = b
             .push_node(
@@ -1352,7 +1395,11 @@ mod tests {
         .unwrap();
         assert_eq!(ev2, ev + 1);
         assert_eq!(d1, d0 + 1);
-        b.finish().unwrap()
+        b
+    }
+
+    fn sample() -> DiagramChunk {
+        sample_builder().finish().unwrap()
     }
 
     #[test]
@@ -1486,6 +1533,19 @@ mod tests {
         let chunk = b.finish().unwrap();
         let err = chunk.attr_get(7, "k").unwrap_err();
         assert!(matches!(err, DiagramChunkError::TableOutOfRange(7)));
+    }
+
+    #[test]
+    fn diagram_chunk_encoding_is_identical_at_1_2_4_threads() {
+        let reference = sample_builder().finish_with_threads(Some(1)).unwrap();
+        assert!(reference.equivalent(&sample()));
+        for threads in [2usize, 4] {
+            let parallel = sample_builder().finish_with_threads(Some(threads)).unwrap();
+            assert!(
+                parallel.equivalent(&reference),
+                "thread count {threads} changed diagram chunk bytes"
+            );
+        }
     }
 
     #[test]

@@ -2677,7 +2677,7 @@ fn track_model_copies<'a>(model: Model<'a>) -> Model<'a> {
     crate::ir_path::note_plain_element_copies(model.nodes.len() + model.edges.len());
     model
 }
-fn build<'a>(g: &'a Graph) -> io::Result<Model<'a>> {
+fn build<'a>(g: &'a Graph, pad: f64) -> io::Result<Model<'a>> {
     let latin1 = crate::common::shape::html::charset_is_latin1(g);
     let mut glabel = make_graph_label(g, latin1);
     if let Some((label, _)) = glabel.as_mut()
@@ -2755,7 +2755,7 @@ fn build<'a>(g: &'a Graph) -> io::Result<Model<'a>> {
             x: g.layout.bb.0.0,
             y: g.layout.bb.0.1,
         };
-        apply_job_zoom(g, &mut model);
+        apply_job_zoom(g, &mut model, pad);
         return Ok(track_model_copies(model));
     }
     let pos_of = |id: NodeId| -> Option<[f64; 2]> { g.layout.pos_attr.get(id).copied().flatten() };
@@ -2861,11 +2861,11 @@ fn build<'a>(g: &'a Graph) -> io::Result<Model<'a>> {
         model.bb_ur = bb.1;
     }
     gv_postprocess(&mut model, g, et_present, &mut glabel)?;
-    apply_job_zoom(g, &mut model);
+    apply_job_zoom(g, &mut model, pad);
     Ok(track_model_copies(model))
 }
-fn apply_job_zoom(g: &Graph, model: &mut Model<'_>) {
-    let pad = crate::rich::init_job_pad(g);
+fn apply_job_zoom(g: &Graph, model: &mut Model<'_>, pad: f64) {
+    let pad = crate::rich::init_job_pad(g, pad);
     let span = (
         model.bb_ur.x - model.bb_ll.x + 2.0 * pad.0,
         model.bb_ur.y - model.bb_ll.y + 2.0 * pad.1,
@@ -3060,7 +3060,17 @@ fn write_plain(
     Ok(())
 }
 pub fn render_plain(g: &Graph, w: &mut dyn io::Write, y_invert: bool, ext: bool) -> io::Result<()> {
-    let model = build(g)?;
+    render_plain_with_pad(g, w, y_invert, ext, crate::rich::DEFAULT_PAD)
+}
+
+pub fn render_plain_with_pad(
+    g: &Graph,
+    w: &mut dyn io::Write,
+    y_invert: bool,
+    ext: bool,
+    pad: f64,
+) -> io::Result<()> {
+    let model = build(g, pad)?;
     let y_off = model.bb_ur.y + model.bb_ll.y;
     write_plain(
         &model,
@@ -3073,6 +3083,10 @@ pub fn render_plain(g: &Graph, w: &mut dyn io::Write, y_invert: bool, ext: bool)
     )
 }
 pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
+    publish_nop_geometry_with_pad(g, crate::rich::DEFAULT_PAD)
+}
+
+pub fn publish_nop_geometry_with_pad(g: &mut Graph, pad: f64) -> io::Result<()> {
     use crate::cgraph::model as m;
     if g.layout.nop_level == 0 {
         return Ok(());
@@ -3097,7 +3111,7 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
         cluster_paths,
         clusters,
     ) = {
-        let model = build(g)?;
+        let model = build(g, pad)?;
         let pos: Vec<_> = model
             .nodes
             .iter()

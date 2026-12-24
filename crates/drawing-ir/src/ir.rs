@@ -1151,7 +1151,7 @@ impl ChunkBuilder {
         Ok(())
     }
 
-    pub fn finish(self) -> Result<Chunk, ChunkError> {
+    pub(crate) fn finish_ref(&self) -> Result<Chunk, ChunkError> {
         if self.row_start.is_some() {
             return Err(ChunkError::BadColumnBlock);
         }
@@ -1178,6 +1178,10 @@ impl ChunkBuilder {
             rows,
         }
         .finish()
+    }
+
+    pub fn finish(self) -> Result<Chunk, ChunkError> {
+        self.finish_ref()
     }
 }
 

@@ -17,7 +17,7 @@ pub fn render_pov(graph: &Graph, rich: &RichResult, w: &mut dyn io::Write) -> io
     if let Some(why) = &rich.boundary {
         return Err(io::Error::other(why.clone()));
     }
-    let mut scheme = color::ColorScheme::default();
+    let mut scheme = color::ColorScheme::default().with_device(rich.device_colors);
     scheme.set(graph.attr(&[], AttrCat::Graph, "colorscheme"));
     let mut p = Pov {
         out: Vec::new(),
