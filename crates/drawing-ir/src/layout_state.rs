@@ -764,54 +764,116 @@ fn encode_cluster_paths(state: &LayoutStateData) -> Result<(Chunk, Chunk), Chunk
     Ok((meta.finish()?, indices.finish()?))
 }
 
+enum EncodedChunks {
+    One(Chunk),
+    Two(Chunk, Chunk),
+    Three(Chunk, Chunk, Chunk),
+}
+
+impl EncodedChunks {
+    fn push_into(self, out: &mut Vec<Chunk>) {
+        match self {
+            EncodedChunks::One(a) => out.push(a),
+            EncodedChunks::Two(a, b) => {
+                out.push(a);
+                out.push(b);
+            }
+            EncodedChunks::Three(a, b, c) => {
+                out.push(a);
+                out.push(b);
+                out.push(c);
+            }
+        }
+    }
+}
+
 impl LayoutStateChunk {
     pub fn encode(state: &LayoutStateData) -> Result<LayoutStateChunk, LayoutChunkError> {
-        let (splines_meta, splines_bezier, splines_points) = encode_splines(&state.splines)?;
-        let (user_meta, user_bezier, user_points) = encode_splines(&state.user_splines)?;
-        let (rect_meta, rect_boxes) = encode_record_rects(state)?;
-        let (polygon_meta, polygon_verts) = encode_polygons(state)?;
-        let (path_meta, path_indices) = encode_cluster_paths(state)?;
-        let chunks = vec![
-            encode_meta(state)?,
-            encode_pos_attr(state)?,
-            encode_points(&state.pos)?,
-            splines_meta,
-            splines_bezier,
-            splines_points,
-            user_meta,
-            user_bezier,
-            user_points,
-            encode_points(&state.edge_label_pos)?,
-            encode_bools(&state.edge_label_set)?,
-            encode_bools(&state.head_label_set)?,
-            encode_bools(&state.tail_label_set)?,
-            encode_points(&state.head_label_pos)?,
-            encode_points(&state.tail_label_pos)?,
-            encode_points(&state.node_xlabel_pos)?,
-            encode_points(&state.edge_xlabel_pos)?,
-            encode_clusters(state)?,
-            encode_node_geom(state)?,
-            rect_meta,
-            rect_boxes,
-            polygon_meta,
-            polygon_verts,
-            path_meta,
-            path_indices,
-            encode_bools(&state.clust_node)?,
-            encode_bools(&state.clust_compound)?,
-            encode_channels(&state.node_channel)?,
-            encode_channels(&state.edge_channel)?,
-            encode_channels(&state.node_label_channel)?,
-            encode_channels(&state.edge_label_channel)?,
-            encode_channels(&state.cluster_label_channels)?,
-            encode_anchors(&state.node_label_anchor)?,
-            encode_anchors(&state.node_xlabel_anchor)?,
-            encode_anchors(&state.edge_label_anchor)?,
-            encode_anchors(&state.edge_xlabel_anchor)?,
-            encode_anchors(&state.head_label_anchor)?,
-            encode_anchors(&state.tail_label_anchor)?,
-            encode_anchors(&state.cluster_label_anchors)?,
+        Self::encode_with_threads(state, None)
+    }
+
+    fn encode_with_threads(
+        state: &LayoutStateData,
+        threads: Option<usize>,
+    ) -> Result<LayoutStateChunk, LayoutChunkError> {
+        type Job = fn(&LayoutStateData) -> Result<EncodedChunks, ChunkError>;
+        let jobs: [Job; 32] = [
+            |s| Ok(EncodedChunks::One(encode_meta(s)?)),
+            |s| Ok(EncodedChunks::One(encode_pos_attr(s)?)),
+            |s| Ok(EncodedChunks::One(encode_points(&s.pos)?)),
+            |s| {
+                let (a, b, c) = encode_splines(&s.splines)?;
+                Ok(EncodedChunks::Three(a, b, c))
+            },
+            |s| {
+                let (a, b, c) = encode_splines(&s.user_splines)?;
+                Ok(EncodedChunks::Three(a, b, c))
+            },
+            |s| Ok(EncodedChunks::One(encode_points(&s.edge_label_pos)?)),
+            |s| Ok(EncodedChunks::One(encode_bools(&s.edge_label_set)?)),
+            |s| Ok(EncodedChunks::One(encode_bools(&s.head_label_set)?)),
+            |s| Ok(EncodedChunks::One(encode_bools(&s.tail_label_set)?)),
+            |s| Ok(EncodedChunks::One(encode_points(&s.head_label_pos)?)),
+            |s| Ok(EncodedChunks::One(encode_points(&s.tail_label_pos)?)),
+            |s| Ok(EncodedChunks::One(encode_points(&s.node_xlabel_pos)?)),
+            |s| Ok(EncodedChunks::One(encode_points(&s.edge_xlabel_pos)?)),
+            |s| Ok(EncodedChunks::One(encode_clusters(s)?)),
+            |s| Ok(EncodedChunks::One(encode_node_geom(s)?)),
+            |s| {
+                let (a, b) = encode_record_rects(s)?;
+                Ok(EncodedChunks::Two(a, b))
+            },
+            |s| {
+                let (a, b) = encode_polygons(s)?;
+                Ok(EncodedChunks::Two(a, b))
+            },
+            |s| {
+                let (a, b) = encode_cluster_paths(s)?;
+                Ok(EncodedChunks::Two(a, b))
+            },
+            |s| Ok(EncodedChunks::One(encode_bools(&s.clust_node)?)),
+            |s| Ok(EncodedChunks::One(encode_bools(&s.clust_compound)?)),
+            |s| Ok(EncodedChunks::One(encode_channels(&s.node_channel)?)),
+            |s| Ok(EncodedChunks::One(encode_channels(&s.edge_channel)?)),
+            |s| Ok(EncodedChunks::One(encode_channels(&s.node_label_channel)?)),
+            |s| Ok(EncodedChunks::One(encode_channels(&s.edge_label_channel)?)),
+            |s| {
+                Ok(EncodedChunks::One(encode_channels(
+                    &s.cluster_label_channels,
+                )?))
+            },
+            |s| Ok(EncodedChunks::One(encode_anchors(&s.node_label_anchor)?)),
+            |s| Ok(EncodedChunks::One(encode_anchors(&s.node_xlabel_anchor)?)),
+            |s| Ok(EncodedChunks::One(encode_anchors(&s.edge_label_anchor)?)),
+            |s| Ok(EncodedChunks::One(encode_anchors(&s.edge_xlabel_anchor)?)),
+            |s| Ok(EncodedChunks::One(encode_anchors(&s.head_label_anchor)?)),
+            |s| Ok(EncodedChunks::One(encode_anchors(&s.tail_label_anchor)?)),
+            |s| {
+                Ok(EncodedChunks::One(encode_anchors(
+                    &s.cluster_label_anchors,
+                )?))
+            },
         ];
+        let mut chunks = Vec::with_capacity(CHUNK_COUNT);
+        #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+        {
+            let results = match threads {
+                Some(threads) => {
+                    crate::datapar::par_map_exact_with_threads(&jobs, threads, |_, job| job(state))
+                }
+                None => crate::datapar::par_map_exact(&jobs, |_, job| job(state)),
+            };
+            for result in results {
+                result?.push_into(&mut chunks);
+            }
+        }
+        #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
+        {
+            let _ = threads;
+            for job in jobs {
+                job(state)?.push_into(&mut chunks);
+            }
+        }
         if chunks.len() != CHUNK_COUNT {
             return Err(LayoutChunkError::UnexpectedChunkCount {
                 expected: CHUNK_COUNT,
@@ -1446,6 +1508,20 @@ mod tests {
         let again = LayoutStateChunk::encode(&decoded).unwrap();
         assert!(again.equivalent(&chunk));
         assert!(chunk.byte_len() > 0);
+    }
+
+    #[test]
+    fn layout_state_chunk_encoding_is_identical_at_1_2_4_threads() {
+        let state = sample();
+        let reference = LayoutStateChunk::encode_with_threads(&state, Some(1)).unwrap();
+        assert_eq!(reference.decode().unwrap(), state);
+        for threads in [2usize, 4] {
+            let parallel = LayoutStateChunk::encode_with_threads(&state, Some(threads)).unwrap();
+            assert!(
+                parallel.equivalent(&reference),
+                "thread count {threads} changed layout state chunk bytes"
+            );
+        }
     }
 
     #[test]

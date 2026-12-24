@@ -5629,14 +5629,85 @@ fn layout_attempt(
     if components.len() <= 1 {
         return layout_seed(node_specs, edges, direction, seed, shapes);
     }
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    {
+        return layout_attempt_parallel(node_specs, edges, direction, seed, components, shapes);
+    }
+    #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
+    {
+        let n = node_specs.len();
+        let mut remap = vec![usize::MAX; n];
+        let mut layouts = Vec::with_capacity(components.len());
+        for comp in components {
+            for (li, &global) in comp.iter().enumerate() {
+                remap[global] = li;
+            }
+            let comp_specs: Vec<NodeSpec> = comp.iter().map(|&global| node_specs[global]).collect();
+            let comp_shapes: Vec<ShapeSpec> =
+                comp.iter().map(|&global| shapes[global].clone()).collect();
+            let mut comp_edges = Vec::new();
+            let mut edge_slots = Vec::new();
+            for (slot, edge) in edges.iter().enumerate() {
+                if remap[edge.u] != usize::MAX && remap[edge.v] != usize::MAX {
+                    comp_edges.push(EdgeSpec {
+                        global: edge.global,
+                        u: remap[edge.u],
+                        v: remap[edge.v],
+                        labels: edge.labels,
+                        tail_cluster: None,
+                        head_cluster: None,
+                        tail_anchor: None,
+                        head_anchor: None,
+                        tail_arrow: edge.tail_arrow,
+                        head_arrow: edge.head_arrow,
+                        label_percent: edge.label_percent,
+                        label_fixed: edge.label_fixed,
+                    });
+                    edge_slots.push(slot);
+                }
+            }
+            let candidate = layout_seed(&comp_specs, &comp_edges, direction, seed, &comp_shapes);
+            let bounds = candidate_content_bounds(&candidate);
+            layouts.push(ComponentLayout {
+                nodes: comp.clone(),
+                edge_slots,
+                candidate,
+                bounds,
+            });
+            for &global in comp {
+                remap[global] = usize::MAX;
+            }
+        }
+        pack_component_layouts(layouts, edges)
+    }
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+struct TalaComponentTask {
+    nodes: Vec<usize>,
+    edge_slots: Vec<usize>,
+    specs: Vec<NodeSpec>,
+    shapes: Vec<ShapeSpec>,
+    edges: Vec<EdgeSpec>,
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+fn layout_attempt_parallel(
+    node_specs: &[NodeSpec],
+    edges: &[EdgeSpec],
+    direction: Direction,
+    seed: i64,
+    components: &[Vec<usize>],
+    shapes: &[ShapeSpec],
+) -> Candidate {
     let n = node_specs.len();
     let mut remap = vec![usize::MAX; n];
-    let mut layouts = Vec::with_capacity(components.len());
+    let mut tasks = Vec::with_capacity(components.len());
     for comp in components {
         for (li, &global) in comp.iter().enumerate() {
             remap[global] = li;
         }
-        let comp_specs: Vec<NodeSpec> = comp.iter().map(|&global| node_specs[global]).collect();
+        let specs: Vec<NodeSpec> = comp.iter().map(|&global| node_specs[global]).collect();
         let comp_shapes: Vec<ShapeSpec> =
             comp.iter().map(|&global| shapes[global].clone()).collect();
         let mut comp_edges = Vec::new();
@@ -5660,18 +5731,33 @@ fn layout_attempt(
                 edge_slots.push(slot);
             }
         }
-        let candidate = layout_seed(&comp_specs, &comp_edges, direction, seed, &comp_shapes);
-        let bounds = candidate_content_bounds(&candidate);
-        layouts.push(ComponentLayout {
-            nodes: comp.clone(),
-            edge_slots,
-            candidate,
-            bounds,
-        });
         for &global in comp {
             remap[global] = usize::MAX;
         }
+        tasks.push(TalaComponentTask {
+            nodes: comp.clone(),
+            edge_slots,
+            specs,
+            shapes: comp_shapes,
+            edges: comp_edges,
+        });
     }
+    let candidates = crate::common::datapar::par_map_exact(&tasks, |_, task| {
+        layout_seed(&task.specs, &task.edges, direction, seed, &task.shapes)
+    });
+    let layouts = tasks
+        .into_iter()
+        .zip(candidates)
+        .map(|(task, candidate)| {
+            let bounds = candidate_content_bounds(&candidate);
+            ComponentLayout {
+                nodes: task.nodes,
+                edge_slots: task.edge_slots,
+                candidate,
+                bounds,
+            }
+        })
+        .collect();
     pack_component_layouts(layouts, edges)
 }
 

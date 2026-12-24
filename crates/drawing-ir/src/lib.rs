@@ -20,6 +20,7 @@
 pub mod bitcode;
 pub mod cache;
 pub mod continuity;
+pub mod datapar;
 pub mod delta;
 pub mod delta_chunk;
 pub mod dense;

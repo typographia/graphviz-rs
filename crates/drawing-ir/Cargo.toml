@@ -9,3 +9,7 @@ description = "Unified Drawing IR (Plan/Diagram/Layout/Draw/PPTX dialects): Tabl
 [lib]
 name = "drawing_ir"
 path = "src/lib.rs"
+
+[features]
+default = []
+datapar = []

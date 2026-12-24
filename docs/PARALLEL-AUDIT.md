@@ -9,11 +9,37 @@ T-142 progress (2026-12-24): in addition to the plain-renderer node/edge rows,
 `common::text_metrics::measure_label_blocks` measures pure label blocks in
 input order with `par_map_exact` (serial without `datapar` / on wasm), and the
 neato obstacle router parallelizes independent non-ortho spline edges from
-Sync task snapshots (`layout/neato/router.rs`), merging bounds in edge order;
-`datapar_parity` hashes both the label batch and a 64-node neato spline graph,
-and `graphviz/tests/datapar_determinism.rs` compares `dot -Kneato -Tplain`
-bytes at 1/2/4 threads. Edges with port-label declarations, multi-edge chains,
-self-loops, and ortho routing stay on the serial path.
+Sync task snapshots (`layout/neato/router.rs`), merging bounds in edge order.
+This round adds the remaining candidate points:
+
+- **Component layout**: TALA's `layout_attempt` (`layout/neato/tala.rs`)
+  splits connected components into Sync tasks, runs the pure deterministic
+  `layout_seed` per component with `par_map_exact`, and merges candidates in
+  component order before packing.  dot/neato/fdp/circo component layouts
+  mutate shared `Graph`/`DotState`/`RouterTables`/RNG streams and stay serial.
+- **SVG emission**: `RichResult::write_page` (`rich/mod.rs`) splits top-level
+  prims into fixed contiguous chunks; a serial simulation of the `obj_id`
+  stack and gradient counters yields each chunk's start state, then chunks
+  render independently with `par_map_exact` and concatenate in order.
+  `GRAD_IDS` was removed structurally: gradient counters now live in the
+  per-render `SvgState::gradients` (`GradientIds`).  Device settings and
+  `ANCHOR_ID` remain construction-time thread-locals, so `RichResult`
+  construction stays serial.
+- **Chunk encoding**: `LayoutStateChunk::encode` runs 32 independent chunk
+  jobs in parallel and concatenates the fixed 39 chunks in order.
+  `LayoutChunk::encode` does a deterministic serial string-intern pass, then
+  encodes its 8 chunks in parallel from immutable symbol ids (no shared
+  mutable symbol table on the parallel path).  `DiagramChunkBuilder` and
+  `LayoutDeltaChunk::encode` keep shared mutable interning/point builders and
+  remain serial.
+
+`datapar_parity` hashes label metrics, plain output, neato splines,
+`LayoutStateChunk`, `LayoutChunk`, rich SVG, and a TALA multi-component graph;
+`graphviz/tests/datapar_determinism.rs` compares `dot -Kneato -Tplain`,
+`dot -Tsvg`, and `dot -Ktala -Tplain` bytes at 1/2/4 threads, and drawing-ir
+unit tests compare chunk encoders at 1/2/4 threads.  Edges with port-label
+declarations, multi-edge chains, self-loops, and ortho routing stay on the
+serial path.
 
 Constraints (GOAL.md D-05):
 
@@ -40,10 +66,10 @@ Legend:
 | Text metrics (`common::text_metrics`, `TextMetrics`, T-100) | ① | pure per-label measurement; first T-142 target |
 | Non-orthogonal spline routing (`neato::splines`, `splineEdges`) | ① | per-edge output slots; shared `RouterTables` is read-only |
 | Orthogonal routing (`layout/support/ortho`, VPSC) | ③ | edges avoid each other; shared channel use is order-dependent |
-| Per-connected-component layout | ① only when engines are ① | component result slots are independent, but each engine keeps its own class |
-| SVG / DrawIR emission (per element) | ① after the device/render context is explicit (§3) | ids and anchor counters must be per-emission, not global |
-| IR verification | ① | one result per op/module chunk |
-| IR chunk encoding / delta computation | ① | each chunk writes its own encoded slot; blocks concatenate in order |
+| Per-connected-component layout | ① only when engines are ① | TALA `layout_attempt` is ① and parallel (pure `layout_seed` tasks, component-order merge). dot/neato/fdp/circo component layout mutate shared graph/engine/RNG state and remain ②/③ serial. |
+| SVG / DrawIR emission (per element) | ① after the device/render context is explicit (§3) | rich SVG prim chunks are parallel with serial state simulation; gradient ids are per-render `SvgState::gradients`. Device settings/`ANCHOR_ID` still block parallel construction; DrawIR SVG fragments stay serial. |
+| IR verification | ① | one result per op/module chunk; still serial (remaining A-14 work) |
+| IR chunk encoding / delta computation | ① | `LayoutStateChunk` (39 chunks) and `LayoutChunk` (8 chunks after deterministic string intern) are parallel; `DiagramChunkBuilder`/`LayoutDeltaChunk` keep shared mutable builders and stay serial |
 | dot `acyclic` (FAS) | ③ | cycle-breaking order depends on prior choices |
 | dot `rank` (network simplex) | ③ | pivot order and tolerance are order-dependent |
 | dot `order` / mincross | ③ | layer sweeps reuse the previous layer's ordering |
@@ -83,8 +109,12 @@ The audit covered `thread_local!`, `static mut`, `OnceLock` / `LazyLock` /
 - `OnceLock` / `LazyLock` / `lazy_static` / `OnceCell`: 2 read-only tables,
   both safe for concurrent readers after initialization.
 - `Atomic*`: **none**.
-- `thread_local!` declarations: **20 files** (common 6, layout 11, rich 2,
-  ir_pipeline 1).  T-141 removed the two port-endpoint files, leaving 18.
+- `thread_local!` declarations: **17 files** with declarations (27
+  declaration lines), including `cgraph/column.rs` (per-thread allocation
+  pool), `ir_path.rs`/`ir_stats.rs` (diagnostics), layout engine scratch and
+  the rich device/loader/anchor settings.  T-141 removed the two port-endpoint
+  files; T-142 removed `rich/mod.rs::GRAD_IDS` (moved to per-render
+  `SvgState::gradients`).
 
 `graphviz/src/common/shape/text.rs:544` (`ENTITIES`) and
 `graphviz/src/rich/color_names.rs:25` (`COLOR_TABLES`) are `LazyLock`
@@ -121,7 +151,7 @@ parallel-safe.
 | `layout/support/nodeinit.rs:17` `SILENT_INIT` | warning mute counter around node init | diagnostics-only. Quarantine as per-run diagnostic state. |
 | `layout/support/pathplan.rs:919` `MEMO` | memo cache for `solve3` keyed by coefficient bits | pure cache of a deterministic function; safe if thread-local or context-owned, bytes unchanged. Keep; document as a pure cache. |
 
-### 2.3 rich (2 files, 7 declarations)
+### 2.3 rich (2 files, 9 declarations)
 
 All rich thread-locals are device/render settings or output id counters.  They
 are set at the start of `Job::render` (`graphviz/src/gvc.rs:725-760`) and are
@@ -129,18 +159,26 @@ the blocker called out in PLAN.md §15 for parallel SVG emission.
 
 | Site | Purpose | Disposition |
 |---|---|---|
-| `rich/color.rs:21` `DEVICE_COLORS`, `DEVICE_TRUECOLOR`, `DEVICE_NO_WHITE_BG` | output device color model | must become explicit render context before SVG emission is parallelized. Deferred. |
-| `rich/mod.rs:547` `GRAD_IDS` | monotonic linear/radial gradient ids | output ids; needs per-emission context. Deferred. |
-| `rich/mod.rs:1456` `LOADIMAGE_ENGINE` | per-device image loader selection | render context. Deferred. |
-| `rich/mod.rs:4605`, `:4610`, `:4615` `DEVICE_PAD`, `DEVICE_DPI`, `DEVICE_LAYERS` | device geometry/layer settings | render context. Deferred. |
-| `rich/mod.rs:4623` `OUTPUT_LANGNAME` | current output language | render context. Deferred. |
-| `rich/mod.rs:6546` `ANCHOR_ID` | monotonic anchor ids | output ids; needs per-emission context. Deferred. |
+| `rich/color.rs:21` `DEVICE_COLORS`, `DEVICE_TRUECOLOR`, `DEVICE_NO_WHITE_BG` | output device color model | construction-time render context; blocks parallel `RichResult` construction, not `write_svg` emission. Deferred. |
+| `rich/mod.rs` `GRAD_IDS` | monotonic linear/radial gradient ids | **Removed in T-142.** Gradient counters now live in per-render `SvgState::gradients` (`GradientIds`); `write_page` chunks carry start counters from the serial state simulation. |
+| `rich/mod.rs:1471` `LOADIMAGE_ENGINE` | per-device image loader selection | render context; construction-time. Deferred. |
+| `rich/mod.rs:4575`, `:4580`, `:4585` `DEVICE_PAD`, `DEVICE_DPI`, `DEVICE_LAYERS` | device geometry/layer settings | render context; construction-time. Deferred. |
+| `rich/mod.rs:4593` `OUTPUT_LANGNAME` | current output language | render context; construction-time. Deferred. |
+| `rich/mod.rs:6516` `ANCHOR_ID` | monotonic anchor ids | output ids for HTML table cells; needs per-emission context before parallel construction. Deferred. |
 
 ### 2.4 ir_pipeline (1 file)
 
 | Site | Purpose | Disposition |
 |---|---|---|
-| `ir_pipeline.rs:538` `DEFAULT_SVG_IR_PROJECTIONS` | per-thread diagnostic counter for tests | not on the byte path. Keep for now; a parallel test harness must aggregate counts. |
+| `ir_pipeline.rs:546` `DEFAULT_SVG_IR_PROJECTIONS` | per-thread diagnostic counter for tests | not on the byte path. Keep for now; a parallel test harness must aggregate counts. |
+
+### 2.5 other declaration sites
+
+| Site | Purpose | Disposition |
+|---|---|---|
+| `cgraph/column.rs:17` `POOL` | per-thread typed `Vec` allocation reuse pool | per-thread cache; safe for parallel paths, bytes unchanged. Keep. |
+| `ir_path.rs:36` `STATE`, `GRAPH_CONSTRUCTIONS`, `PLAIN_ELEMENT_COPIES` | per-thread IR path observation counters | diagnostics-only, not on the byte path. Keep for now. |
+| `ir_stats.rs:49` `PHASES_NS` | per-thread phase timing counters | diagnostics-only (`ir-stats` feature). Keep. |
 
 ## 3. What T-141 actually changed
 
@@ -205,6 +243,27 @@ diagnostics-only mute switches remain thread-local, as permitted by PLAN.md
 §6 T-054.  Layout results are byte-identical (layout-oracle, conformance,
 SVG snapshots and default/opt-in tests).
 
+## 3.2 What T-142 changed
+
+1. Shared `par_map_exact` moved to `drawing_ir::datapar` (feature `datapar`);
+   `graphviz` re-exports it and enables `drawing-ir/datapar` from its own
+   `datapar` feature.  Serial/wasm builds compile the same reference loop.
+2. `rich/mod.rs`: removed `GRAD_IDS` thread-local; gradient counters are
+   owned by `SvgState` (`GradientIds`) for one render (continuing across layer
+   pages).  `write_page` simulates state serially per fixed prim chunk and
+   renders chunks in parallel; `write_page_prim`/`simulate_prim` share
+   `gradient_of` so gradient allocation decisions cannot diverge.
+3. `drawing-ir/layout_state.rs`: `LayoutStateChunk::encode` maps 32 independent
+   chunk jobs through `par_map_exact`; `EncodedChunks` avoids per-job heap
+   vectors; results concatenate in the fixed 39-chunk order.
+4. `drawing-ir/layout_chunk.rs`: `LayoutChunk::encode` interns strings in a
+   deterministic serial pre-pass, then encodes 8 chunks in parallel from
+   immutable ids; output bytes and error order match the serial reference.
+5. `layout/neato/tala.rs`: `layout_attempt` maps component tasks through
+   `par_map_exact` (pure `layout_seed`), then merges candidates and packs in
+   component order.  dot/neato/fdp/circo component layouts remain serial by
+   classification.
+
 ## 4. Exact cleanup order
 
 1. Freeze the serial baseline: SVG snapshots, `parallel-parity.sh`, and the
@@ -222,10 +281,12 @@ SVG snapshots and default/opt-in tests).
 5. Keep pure caches (`pathplan::MEMO`, `EPSF CONTENTS`, `USER_SHAPES`) as
    context-owned caches; never share a mutable cache across parallel items
    without proving the function pure.
-6. Only after steps 1-5, enable the T-142 points in this order: IR
-   verification/encoding, text metrics, non-ortho spline routing,
-   per-component layout, SVG element emission.
-7. T-143 then enforces byte equality for 1 / 2 / 4 threads.  No claim of a
+6. T-142 points enabled so far: text metrics, non-ortho spline routing, TALA
+   per-component layout, rich SVG prim emission, `LayoutStateChunk` and
+   `LayoutChunk` encoding.  Still serial: IR verification, `DiagramChunk` /
+   `LayoutDeltaChunk` encoding, rich construction (device settings and
+   `ANCHOR_ID`), and non-TALA component layout engines.
+7. T-143 enforces byte equality for 1 / 2 / 4 threads.  No claim of a
    speed-up is made by T-141.
 
 ## 5. Verification for the removed state

@@ -5,7 +5,7 @@
 //! only and never reduces across items.
 //!
 //! ```text
-//! cargo run -q -p graphviz-rs --example datapar_parity --features datapar
+//! cargo run -q -p graphviz-rs --example datapar_parity --features datapar,layout-tala
 //! ```
 
 use drawing_ir::text_metrics::{FontSpec, TextMetrics};
@@ -136,4 +136,89 @@ fn main() {
         "neato_splines beziers={} hash={neato_hash:016x}",
         spline_count
     );
+
+    // Layout-state chunk encoding: every chunk writes its own encoded slot;
+    // parallel chunk encoding concatenates in the fixed chunk order.
+    let mut svg_source =
+        String::from("digraph par_svg {\n  node [style=filled, fillcolor=\"red:blue\"];\n");
+    for i in 0..160 {
+        svg_source.push_str(&format!("  n{i} [label=\"node {i}\"];\n"));
+        if i > 0 {
+            svg_source.push_str(&format!("  n{} -> n{i};\n", i - 1));
+        }
+    }
+    svg_source.push_str("}\n");
+    let mut svg_graph = parse_dot(&svg_source).expect("parse svg parity graph");
+    gvc::layout(&mut svg_graph, Engine::Dot).expect("layout svg parity graph");
+    let state = graphviz::layout_storage::layout_to_state(&svg_graph.layout);
+    let state_chunk = drawing_ir::LayoutStateChunk::encode(&state).expect("layout state chunk");
+    let mut chunk_hash = FNV_OFFSET;
+    for chunk in state_chunk.chunks() {
+        for byte in chunk.as_bytes() {
+            chunk_hash = (chunk_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+        }
+    }
+    println!(
+        "layout_state chunks={} bytes={} hash={chunk_hash:016x}",
+        state_chunk.chunks().len(),
+        state_chunk.byte_len()
+    );
+    let layout_chunk = svg_graph
+        .layout
+        .publish_layout_chunk(&svg_graph)
+        .expect("layout chunk");
+    let mut layout_chunk_hash = FNV_OFFSET;
+    for chunk in layout_chunk.chunks() {
+        for byte in chunk.as_bytes() {
+            layout_chunk_hash = (layout_chunk_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+        }
+    }
+    println!(
+        "layout_chunk chunks={} bytes={} hash={layout_chunk_hash:016x}",
+        layout_chunk.chunks().len(),
+        layout_chunk.byte_len()
+    );
+
+    // SVG emission: per-render gradient ids and parallel prim chunks must not
+    // change the rendered bytes.
+    let mut svg = Vec::new();
+    graphviz::render::svg::render_svg(&svg_graph, &mut svg, false).expect("svg parity render");
+    let svg_text = String::from_utf8_lossy(&svg);
+    assert!(
+        svg_text.contains("<linearGradient"),
+        "svg parity graph must emit gradients"
+    );
+    let mut svg_hash = FNV_OFFSET;
+    for byte in &svg {
+        svg_hash = (svg_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+    }
+    println!("svg bytes={} hash={svg_hash:016x}", svg.len());
+
+    #[cfg(feature = "layout-tala")]
+    {
+        let mut tala_source = String::from("digraph par_tala {\n");
+        for c in 0..8 {
+            for i in 0..4 {
+                let n = c * 4 + i;
+                tala_source.push_str(&format!("  n{n} [label=\"c{c}-{i}\"];\n"));
+            }
+            for i in 0..3 {
+                let n = c * 4 + i;
+                tala_source.push_str(&format!("  n{n} -> n{};\n", n + 1));
+            }
+        }
+        tala_source.push_str("}\n");
+        let mut tala_graph = parse_dot(&tala_source).expect("parse tala parity graph");
+        gvc::layout(&mut tala_graph, Engine::Tala).expect("layout tala parity graph");
+        let mut tala_plain = Vec::new();
+        render_plain(&tala_graph, &mut tala_plain, false, false).expect("tala plain");
+        let mut tala_hash = FNV_OFFSET;
+        for byte in &tala_plain {
+            tala_hash = (tala_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+        }
+        println!(
+            "tala_components bytes={} hash={tala_hash:016x}",
+            tala_plain.len()
+        );
+    }
 }

@@ -41,7 +41,7 @@ default = ["full"]
 # Deterministic data parallelism (T-140): `std::thread::scope` only, no
 # data-parallel dependency.  Opt-in and never in default/full; wasm and
 # feature-off builds compile the same serial code path (GOAL.md D-05).
-datapar = []
+datapar = ["drawing-ir/datapar"]
 # From-scratch feature split.  `core` is the always-available parser/model/gvc
 # + nop + base render surface (deliberately no layout engine, not even dot yet;
 # dot can be merged into core later if it becomes the mandatory default).
