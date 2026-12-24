@@ -11,7 +11,9 @@
 //! the `print`/`html` flags, so a façade can answer lookups from the chunk
 //! and route writes to an overlay without copying the base table.
 
-use crate::ir::{Chunk, ChunkBuilder, ChunkError, ChunkKind, ColumnSpec, ColumnType, SymbolId};
+use crate::ir::{
+    Cell, Chunk, ChunkBuilder, ChunkError, ChunkKind, ColumnSpec, ColumnType, SymbolId,
+};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -869,14 +871,13 @@ impl AttrTableWriter<'_> {
         }
         let symbol = self.builder.intern(key)?;
         let (value_start, value_len) = self.builder.push_string(value)?;
-        let builder = &mut *self.builder;
-        builder.attrs.begin_row()?;
-        builder.attrs.set_symbol("key", symbol)?;
-        builder.attrs.set_u32("value_start", value_start)?;
-        builder.attrs.set_u32("value_len", value_len)?;
-        builder.attrs.set_bool("print", print)?;
-        builder.attrs.set_bool("html", html)?;
-        builder.attrs.end_row()?;
+        self.builder.attrs.push_row(&[
+            Cell::Symbol(symbol),
+            Cell::U32(value_start),
+            Cell::U32(value_len),
+            Cell::Bool(print),
+            Cell::Bool(html),
+        ])?;
         self.previous = Some(symbol);
         Ok(())
     }
@@ -931,10 +932,7 @@ impl DiagramChunkBuilder {
         let (start, len) = self.push_string(key)?;
         let id = SymbolId(self.symbol_rows);
         self.symbol_ids.insert(key.to_string(), id);
-        self.symbols.begin_row()?;
-        self.symbols.set_u32("start", start)?;
-        self.symbols.set_u32("len", len)?;
-        self.symbols.end_row()?;
+        self.symbols.push_row(&[Cell::U32(start), Cell::U32(len)])?;
         self.symbol_offsets.push((start, len));
         self.symbol_rows += 1;
         Ok(id)
@@ -954,10 +952,8 @@ impl DiagramChunkBuilder {
         }
         let count = self.attrs.rows() - start;
         let table = self.tables.rows();
-        self.tables.begin_row()?;
-        self.tables.set_u32("start", start)?;
-        self.tables.set_u32("count", count)?;
-        self.tables.end_row()?;
+        self.tables
+            .push_row(&[Cell::U32(start), Cell::U32(count)])?;
         Ok(table)
     }
 
@@ -985,12 +981,12 @@ impl DiagramChunkBuilder {
         let table = self.add_attr_table_with(attrs)?;
         let (start, len) = self.push_string(name)?;
         let index = self.nodes.rows();
-        self.nodes.begin_row()?;
-        self.nodes.set_u32("name_start", start)?;
-        self.nodes.set_u32("name_len", len)?;
-        self.nodes.set_bool("html", html)?;
-        self.nodes.set_u32("attrs", table)?;
-        self.nodes.end_row()?;
+        self.nodes.push_row(&[
+            Cell::U32(start),
+            Cell::U32(len),
+            Cell::Bool(html),
+            Cell::U32(table),
+        ])?;
         Ok(index)
     }
 
@@ -1024,13 +1020,13 @@ impl DiagramChunkBuilder {
         let table = self.add_attr_table_with(attrs)?;
         let (start, len) = self.push_string(key)?;
         let index = self.edges.rows();
-        self.edges.begin_row()?;
-        self.edges.set_u32("tail", tail)?;
-        self.edges.set_u32("head", head)?;
-        self.edges.set_u32("key_start", start)?;
-        self.edges.set_u32("key_len", len)?;
-        self.edges.set_u32("attrs", table)?;
-        self.edges.end_row()?;
+        self.edges.push_row(&[
+            Cell::U32(tail),
+            Cell::U32(head),
+            Cell::U32(start),
+            Cell::U32(len),
+            Cell::U32(table),
+        ])?;
         Ok(index)
     }
 
@@ -1055,11 +1051,8 @@ impl DiagramChunkBuilder {
     pub fn push_dict_entry(&mut self, key: &str, node: u32) -> Result<u32, DiagramChunkError> {
         let (start, len) = self.push_string(key)?;
         let row = self.dict.rows();
-        self.dict.begin_row()?;
-        self.dict.set_u32("key_start", start)?;
-        self.dict.set_u32("key_len", len)?;
-        self.dict.set_u32("node", node)?;
-        self.dict.end_row()?;
+        self.dict
+            .push_row(&[Cell::U32(start), Cell::U32(len), Cell::U32(node)])?;
         Ok(row)
     }
 
@@ -1070,10 +1063,7 @@ impl DiagramChunkBuilder {
             DiagramEvent::SubgraphOpen => (1, 0),
             DiagramEvent::Node(node) => (2, node),
         };
-        self.events.begin_row()?;
-        self.events.set_u8("kind", kind)?;
-        self.events.set_u32("node", node)?;
-        self.events.end_row()?;
+        self.events.push_row(&[Cell::U8(kind), Cell::U32(node)])?;
         Ok(row)
     }
 
@@ -1081,12 +1071,12 @@ impl DiagramChunkBuilder {
         let (name_start, name_len) = self.push_string(name)?;
         let (value_start, value_len) = self.push_string(value)?;
         let row = self.cmd_attrs.rows();
-        self.cmd_attrs.begin_row()?;
-        self.cmd_attrs.set_u32("name_start", name_start)?;
-        self.cmd_attrs.set_u32("name_len", name_len)?;
-        self.cmd_attrs.set_u32("value_start", value_start)?;
-        self.cmd_attrs.set_u32("value_len", value_len)?;
-        self.cmd_attrs.end_row()?;
+        self.cmd_attrs.push_row(&[
+            Cell::U32(name_start),
+            Cell::U32(name_len),
+            Cell::U32(value_start),
+            Cell::U32(value_len),
+        ])?;
         Ok(row)
     }
 
@@ -1097,30 +1087,29 @@ impl DiagramChunkBuilder {
         if record.parent.is_some_and(|p| p >= index) {
             return Err(DiagramChunkError::InvalidParent(parent));
         }
-        let chunk = &mut self.graphs;
-        chunk.begin_row()?;
-        chunk.set_i32("parent", parent)?;
-        chunk.set_u8("kind", record.kind)?;
-        chunk.set_u32("name_start", name_start)?;
-        chunk.set_u32("name_len", name_len)?;
-        chunk.set_bool("name_html", record.name_html)?;
-        chunk.set_bool("strict", record.strict)?;
-        chunk.set_u64("seq", record.seq)?;
-        chunk.set_u64("anon_seq", record.anon_seq)?;
-        chunk.set_u64("graph_seq", record.graph_seq)?;
-        chunk.set_u32("graph_attrs", record.graph_attrs)?;
-        chunk.set_u32("node_attrs", record.node_attrs)?;
-        chunk.set_u32("edge_attrs", record.edge_attrs)?;
-        chunk.set_u32("own_attrs", record.own_attrs)?;
-        chunk.set_u32("event_start", record.event_start)?;
-        chunk.set_u32("event_count", record.event_count)?;
-        chunk.set_u32("cmd_start", record.cmd_start)?;
-        chunk.set_u32("cmd_count", record.cmd_count)?;
-        chunk.set_u32("dict_start", record.dict_start)?;
-        chunk.set_u32("dict_count", record.dict_count)?;
-        chunk.set_u32("edge_start", record.edge_start)?;
-        chunk.set_u32("edge_count", record.edge_count)?;
-        chunk.end_row()?;
+        self.graphs.push_row(&[
+            Cell::I32(parent),
+            Cell::U8(record.kind),
+            Cell::U32(name_start),
+            Cell::U32(name_len),
+            Cell::Bool(record.name_html),
+            Cell::Bool(record.strict),
+            Cell::U64(record.seq),
+            Cell::U64(record.anon_seq),
+            Cell::U64(record.graph_seq),
+            Cell::U32(record.graph_attrs),
+            Cell::U32(record.node_attrs),
+            Cell::U32(record.edge_attrs),
+            Cell::U32(record.own_attrs),
+            Cell::U32(record.event_start),
+            Cell::U32(record.event_count),
+            Cell::U32(record.cmd_start),
+            Cell::U32(record.cmd_count),
+            Cell::U32(record.dict_start),
+            Cell::U32(record.dict_count),
+            Cell::U32(record.edge_start),
+            Cell::U32(record.edge_count),
+        ])?;
         Ok(index)
     }
 
@@ -1152,16 +1141,16 @@ impl DiagramChunkBuilder {
         let mut bytes = ChunkBuilder::new(ChunkKind::Extension, BYTE_COLUMNS);
         bytes.append_u8_rows("byte", &self.blob)?;
         let mut header = ChunkBuilder::new(ChunkKind::Document, HEADER_COLUMNS);
-        header.begin_row()?;
-        header.set_u32("magic", HEADER_MAGIC)?;
-        header.set_u32("version", FORMAT_VERSION)?;
-        header.set_u32("graphs", self.graphs.rows())?;
-        header.set_u32("nodes", self.nodes.rows())?;
-        header.set_u32("edges", self.edges.rows())?;
-        header.set_u32("symbols", self.symbol_rows)?;
-        header.set_u32("tables", self.tables.rows())?;
-        header.set_u32("attrs", self.attrs.rows())?;
-        header.end_row()?;
+        header.push_row(&[
+            Cell::U32(HEADER_MAGIC),
+            Cell::U32(FORMAT_VERSION),
+            Cell::U32(self.graphs.rows()),
+            Cell::U32(self.nodes.rows()),
+            Cell::U32(self.edges.rows()),
+            Cell::U32(self.symbol_rows),
+            Cell::U32(self.tables.rows()),
+            Cell::U32(self.attrs.rows()),
+        ])?;
         let chunks = vec![
             header.finish()?,
             self.symbols.finish()?,
