@@ -1199,7 +1199,7 @@ fn build_layout_module(
         .with_region(children)
         .with_result(0, Type::new(schema_gen::OpKind::LayoutGraph.name()));
     let module = Module::new(vec![graph_op]);
-    verify_stage(&module)?;
+    drawing_ir::debug_assert_valid(&module);
     let state = LayoutStateChunk::encode(&layout_to_state(&graph.layout))
         .map_err(|err| invalid_ir(format!("layout state chunk encode failed: {err}")))?;
     Ok((module, state))
@@ -1617,6 +1617,6 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
         .with_region(vec![page_op])
         .with_result(0, Type::new(schema_gen::OpKind::DrawScene.name()));
     let module = Module::new(vec![scene_op]);
-    verify_stage(&module)?;
+    drawing_ir::debug_assert_valid(&module);
     Ok(module)
 }

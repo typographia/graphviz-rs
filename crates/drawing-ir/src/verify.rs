@@ -1,9 +1,9 @@
 //! Structural + TableGen-schema verifier for Drawing IR.
 
 use crate::model::{Attr, Module, Operation, Type, ValueId};
-use crate::schema_gen::{
-    self, AttrTypeInfo, KeyInfo, KeyKind, OpInfo, PortInfo, Shape, StorageColumnInfo, StorageKind,
-};
+use crate::schema_gen::{self, OpInfo, PortInfo, Shape};
+use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,27 +19,26 @@ impl std::fmt::Display for VerifyError {
 }
 impl std::error::Error for VerifyError {}
 
+thread_local! {
+    static VERIFY_SCRATCH: RefCell<VerifyScratch> = RefCell::new(VerifyScratch::default());
+}
+
 /// Verify a module at a trust boundary: parse output, decoded artifact, or
 /// external input.  Hot internal paths use [`debug_assert_valid`] instead so
 /// release builds do not pay repeated full validation.
 pub fn verify_at_boundary(module: &Module) -> Result<(), Vec<VerifyError>> {
+    VERIFY_SCRATCH.with(|scratch| verify_with_scratch(module, &mut scratch.borrow_mut()))
+}
+
+/// Verify using caller-owned reusable scratch.  Scratch capacity is retained
+/// across calls, so repeated verification allocates nothing on the happy path.
+pub fn verify_with_scratch(
+    module: &Module,
+    scratch: &mut VerifyScratch,
+) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
-    // Every SSA id must be unique across the whole module …
-    let mut defined: DenseMap<&Type> = DenseMap::default();
-    // … but a use is only legal when the definition precedes it in the same
-    // block or in an enclosing region (no use-before-def, no sibling/parent
-    // escape of region-scoped values).
-    let mut scope: Scope<'_> = Scope::default();
-    let mut introduced: Vec<ValueId> = Vec::new();
-    let mut identities: Vec<(&str, &str)> = Vec::new();
-    verify_block(
-        &module.ops,
-        &mut scope,
-        &mut defined,
-        &mut introduced,
-        &mut identities,
-        &mut errors,
-    );
+    scratch.begin();
+    verify_block(&module.ops, scratch, &mut errors);
     if errors.is_empty() {
         Ok(())
     } else {
@@ -64,154 +63,324 @@ pub fn debug_assert_valid(module: &Module) {
     let _ = module;
 }
 
-/// Values visible in a block: their type and, when the defining op has an
-/// `id` attr, that id (used to cross-check id references against operands).
-/// Borrowed from the module so verification clones no types or ids.
-pub(crate) type Scope<'a> = DenseMap<(&'a Type, Option<&'a str>)>;
-
-/// Sparse-or-dense map keyed by SSA value id.  Frontend modules number values
-/// densely, so an indexed `Vec` avoids one BTreeMap allocation per value; ids
-/// beyond the dense cap fall back to a small sparse map.
 const DENSE_ID_LIMIT: usize = 1 << 20;
-pub struct DenseMap<T> {
-    dense: Vec<Option<T>>,
-    sparse: BTreeMap<ValueId, T>,
+
+const EMPTY_SCOPE_SLOT: ScopeSlot = ScopeSlot {
+    offset: 0,
+    len: 0,
+    active: false,
+};
+
+#[derive(Clone, Copy, Default)]
+struct ScopeSlot {
+    offset: u32,
+    len: u32,
+    active: bool,
 }
 
-impl<T> Default for DenseMap<T> {
-    fn default() -> Self {
-        DenseMap {
-            dense: Vec::new(),
-            sparse: BTreeMap::new(),
-        }
-    }
+#[derive(Clone, Copy)]
+struct IdentityRecord {
+    hash: u64,
+    op_start: usize,
+    op_len: usize,
+    id_start: usize,
+    id_len: usize,
 }
 
-impl<T: Copy> DenseMap<T> {
-    pub(crate) fn get(&self, id: &ValueId) -> Option<&T> {
-        let index = *id as usize;
-        if index < DENSE_ID_LIMIT {
-            return self.dense.get(index).and_then(|slot| slot.as_ref());
+/// Reusable verifier scratch: dense SSA tables, borrowed-name arena, block
+/// scope rollback stack and identity hash records.  Owned across calls so the
+/// happy path performs no allocations after warm-up.
+#[derive(Default)]
+pub struct VerifyScratch {
+    defined_epoch: u32,
+    defined_dense: Vec<u32>,
+    defined_sparse: BTreeMap<ValueId, ()>,
+    scope_dense: Vec<ScopeSlot>,
+    scope_sparse: BTreeMap<ValueId, (u32, u32)>,
+    scope_arena: Vec<u8>,
+    introduced: Vec<ValueId>,
+    identity_arena: Vec<u8>,
+    identities: Vec<IdentityRecord>,
+}
+
+impl VerifyScratch {
+    fn begin(&mut self) {
+        let next = self.defined_epoch.wrapping_add(1);
+        if next == 0 {
+            self.defined_dense.fill(0);
+            self.defined_epoch = 1;
+        } else {
+            self.defined_epoch = next;
         }
-        self.sparse.get(id)
+        self.defined_sparse.clear();
+        self.scope_dense.clear();
+        self.scope_sparse.clear();
+        self.scope_arena.clear();
+        self.introduced.clear();
+        self.identity_arena.clear();
+        self.identities.clear();
     }
 
-    pub(crate) fn insert(&mut self, id: ValueId, value: T) -> Option<T> {
+    #[inline]
+    fn mark_defined(&mut self, id: ValueId) -> bool {
         let index = id as usize;
         if index < DENSE_ID_LIMIT {
-            if self.dense.len() <= index {
-                self.dense.resize(index + 1, None);
+            if self.defined_dense.len() <= index {
+                self.defined_dense.resize(index + 1, 0);
             }
-            return self.dense[index].replace(value);
+            let epoch = self.defined_epoch;
+            let slot = &mut self.defined_dense[index];
+            if *slot == epoch {
+                true
+            } else {
+                *slot = epoch;
+                false
+            }
+        } else {
+            self.defined_sparse.insert(id, ()).is_some()
         }
-        self.sparse.insert(id, value)
     }
 
-    pub(crate) fn remove(&mut self, id: &ValueId) -> Option<T> {
-        let index = *id as usize;
+    #[inline]
+    fn scope_insert(&mut self, id: ValueId, ty: &Type) {
+        let bytes = ty.name().as_bytes();
+        let offset = self.scope_arena.len() as u32;
+        self.scope_arena.extend_from_slice(bytes);
+        let len = bytes.len() as u32;
+        let index = id as usize;
         if index < DENSE_ID_LIMIT {
-            return self.dense.get_mut(index).and_then(|slot| slot.take());
+            if self.scope_dense.len() <= index {
+                self.scope_dense.resize(index + 1, EMPTY_SCOPE_SLOT);
+            }
+            self.scope_dense[index] = ScopeSlot {
+                offset,
+                len,
+                active: true,
+            };
+        } else {
+            self.scope_sparse.insert(id, (offset, len));
         }
-        self.sparse.remove(id)
+        self.introduced.push(id);
+    }
+
+    #[inline]
+    fn scope_remove(&mut self, id: ValueId) {
+        let index = id as usize;
+        if index < DENSE_ID_LIMIT {
+            if let Some(slot) = self.scope_dense.get_mut(index) {
+                slot.active = false;
+            }
+        } else {
+            self.scope_sparse.remove(&id);
+        }
+    }
+
+    #[inline]
+    fn scope_view(&self) -> Scope<'_> {
+        Scope {
+            dense: &self.scope_dense,
+            sparse: &self.scope_sparse,
+            arena: &self.scope_arena,
+        }
+    }
+
+    fn push_identity(&mut self, op_name: &str, id: &str) {
+        let op_start = self.identity_arena.len();
+        self.identity_arena.extend_from_slice(op_name.as_bytes());
+        let op_len = self.identity_arena.len() - op_start;
+        let id_start = self.identity_arena.len();
+        self.identity_arena.extend_from_slice(id.as_bytes());
+        let id_len = self.identity_arena.len() - id_start;
+        let hash = hash_identity(
+            &self.identity_arena[op_start..op_start + op_len],
+            &self.identity_arena[id_start..id_start + id_len],
+        );
+        self.identities.push(IdentityRecord {
+            hash,
+            op_start,
+            op_len,
+            id_start,
+            id_len,
+        });
+    }
+
+    fn check_identities(
+        &mut self,
+        mark: usize,
+        arena_mark: usize,
+        errors: &mut Vec<VerifyError>,
+    ) {
+        let arena = &self.identity_arena;
+        let slice = &mut self.identities[mark..];
+        slice.sort_unstable_by_key(|record| record.hash);
+        let mut start = 0usize;
+        while start < slice.len() {
+            let mut end = start + 1;
+            while end < slice.len() && slice[end].hash == slice[start].hash {
+                end += 1;
+            }
+            if end - start > 1 {
+                let group = &mut slice[start..end];
+                group.sort_unstable_by(|left, right| compare_identity(arena, left, right));
+                for pair in group.windows(2) {
+                    if same_identity(arena, &pair[0], &pair[1]) {
+                        let op_name = std::str::from_utf8(identity_op(arena, &pair[0]))
+                            .unwrap_or("");
+                        let id =
+                            std::str::from_utf8(identity_id(arena, &pair[0])).unwrap_or("");
+                        errors.push(VerifyError {
+                            op: op_name.to_string(),
+                            message: format!("duplicate identity id '{id}' in the same scope"),
+                        });
+                    }
+                }
+            }
+            start = end;
+        }
+        self.identities.truncate(mark);
+        self.identity_arena.truncate(arena_mark);
     }
 }
 
-fn verify_block<'a>(
-    ops: &'a [Operation],
-    scope: &mut Scope<'a>,
-    defined: &mut DenseMap<&'a Type>,
-    introduced: &mut Vec<ValueId>,
-    identities: &mut Vec<(&'a str, &'a str)>,
+fn hash_identity(op_name: &[u8], id: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in op_name {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash ^= 0xff;
+    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    for &byte in id {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+#[inline]
+fn identity_op<'a>(arena: &'a [u8], record: &IdentityRecord) -> &'a [u8] {
+    &arena[record.op_start..record.op_start + record.op_len]
+}
+
+#[inline]
+fn identity_id<'a>(arena: &'a [u8], record: &IdentityRecord) -> &'a [u8] {
+    &arena[record.id_start..record.id_start + record.id_len]
+}
+
+fn compare_identity(arena: &[u8], left: &IdentityRecord, right: &IdentityRecord) -> Ordering {
+    identity_op(arena, left)
+        .cmp(identity_op(arena, right))
+        .then_with(|| identity_id(arena, left).cmp(identity_id(arena, right)))
+}
+
+fn same_identity(arena: &[u8], left: &IdentityRecord, right: &IdentityRecord) -> bool {
+    identity_op(arena, left) == identity_op(arena, right)
+        && identity_id(arena, left) == identity_id(arena, right)
+}
+
+/// Values visible in a block: their type.  Borrowed from the scratch arena so
+/// verification clones no types and keeps no per-call heap tables.
+pub struct Scope<'a> {
+    dense: &'a [ScopeSlot],
+    sparse: &'a BTreeMap<ValueId, (u32, u32)>,
+    arena: &'a [u8],
+}
+
+impl Scope<'_> {
+    #[inline]
+    fn type_name_bytes(&self, id: &ValueId) -> Option<&[u8]> {
+        let index = *id as usize;
+        if index < DENSE_ID_LIMIT {
+            let slot = self.dense.get(index)?;
+            if !slot.active {
+                return None;
+            }
+            let start = slot.offset as usize;
+            self.arena.get(start..start + slot.len as usize)
+        } else {
+            let (offset, len) = *self.sparse.get(id)?;
+            let start = offset as usize;
+            self.arena.get(start..start + len as usize)
+        }
+    }
+}
+
+fn verify_block(
+    ops: &[Operation],
+    scratch: &mut VerifyScratch,
     errors: &mut Vec<VerifyError>,
 ) {
-    let introduced_mark = introduced.len();
-    let identity_mark = identities.len();
+    let introduced_mark = scratch.introduced.len();
+    let identity_mark = scratch.identities.len();
+    let identity_arena_mark = scratch.identity_arena.len();
     for op in ops {
-        let own_id = match op.attrs.get("id") {
-            Some(Attr::Str(s)) => Some(s.as_str()),
-            _ => None,
+        let error_mark = errors.len();
+        let own_id = {
+            let scope = scratch.scope_view();
+            if let Some((_, verifier)) = schema_gen::op_schema(&op.name) {
+                verifier(op, &scope, errors)
+            } else {
+                errors.push(VerifyError {
+                    op: op.name.clone(),
+                    message: "unknown op (not in TableGen schema)".to_string(),
+                });
+                match op.attrs.get("id") {
+                    Some(Attr::Str(value)) => Some(value.as_str()),
+                    _ => None,
+                }
+            }
         };
         if let Some(id) = own_id {
-            identities.push((op.name.as_str(), id));
+            scratch.push_identity(&op.name, id);
         }
-        if let Some((info, verifier)) = schema_gen::op_schema(&op.name) {
-            verifier(op, scope, errors);
-            verify_op_hooks(op, info, scope, errors);
-        } else {
-            errors.push(VerifyError {
-                op: op.name.clone(),
-                message: "unknown op (not in TableGen schema)".to_string(),
-            });
+        for error in &mut errors[error_mark..] {
+            if error.op.is_empty() {
+                error.op = op.name.clone();
+            }
         }
-        // Results become visible only after the op itself has been checked:
-        // an op cannot consume its own results.
         for (id, ty) in &op.results {
-            if defined.insert(*id, ty).is_some() {
+            if scratch.mark_defined(*id) {
                 errors.push(VerifyError {
                     op: op.name.clone(),
                     message: format!("duplicate SSA value %{id}"),
                 });
             }
-            scope.insert(*id, (ty, own_id));
-            introduced.push(*id);
+            scratch.scope_insert(*id, ty);
         }
         for region in &op.regions {
-            verify_block(&region.ops, scope, defined, introduced, identities, errors);
+            verify_block(&region.ops, scratch, errors);
         }
     }
-    for id in introduced.drain(introduced_mark..) {
-        scope.remove(&id);
-    }
-    identities[identity_mark..].sort_unstable();
-    for pair in identities[identity_mark..].windows(2) {
-        if pair[0] == pair[1] {
-            errors.push(VerifyError {
-                op: pair[0].0.to_string(),
-                message: format!("duplicate identity id '{}' in the same scope", pair[0].1),
-            });
+    while scratch.introduced.len() > introduced_mark {
+        if let Some(id) = scratch.introduced.pop() {
+            scratch.scope_remove(id);
         }
     }
-    identities.truncate(identity_mark);
+    scratch.check_identities(identity_mark, identity_arena_mark, errors);
 }
 
-pub(crate) fn verify_op_with_schema<'a>(
+pub(crate) fn verify_op_structure(
     op: &Operation,
-    scope: &Scope<'a>,
+    scope: &Scope<'_>,
     info: &'static OpInfo,
     errors: &mut Vec<VerifyError>,
 ) {
-    let start = errors.len();
-    verify_op_into(op, scope, info, errors);
-    for error in &mut errors[start..] {
-        if error.op.is_empty() {
-            error.op = op.name.clone();
-        }
-    }
-}
-
-fn verify_op_into<'a>(
-    op: &Operation,
-    scope: &Scope<'a>,
-    info: &'static OpInfo,
-    errors: &mut Vec<VerifyError>,
-) {
-    // operand ids + types
     if op.operands.len() != op.operand_types.len() {
         errors.push(err("operand/types length mismatch"));
     }
     for (i, &id) in op.operands.iter().enumerate() {
-        match scope.get(&id) {
+        match scope.type_name_bytes(&id) {
             None => errors.push(err(&format!(
                 "operand %{id} is not defined (definitions must precede uses and live in this or an enclosing region)"
             ))),
-            Some((actual, _)) => {
+            Some(actual) => {
                 if let Some(ty) = op.operand_types.get(i)
-                    && ty != *actual
+                    && ty.name().as_bytes() != actual
                 {
                     errors.push(err(&format!(
                         "operand %{id} type {} does not match definition {}",
                         ty.name(),
-                        actual.name()
+                        std::str::from_utf8(actual).unwrap_or("<invalid>")
                     )));
                 }
             }
@@ -231,28 +400,6 @@ fn verify_op_into<'a>(
         "result",
         errors,
     );
-    // Attributes: required present, no unknown unless discardable.  The
-    // generated per-op lookup is a closed match; scalar kinds use typed checks
-    // without any schema search.
-    for required in info.required_attrs {
-        if !op.attrs.contains_key(*required) {
-            errors.push(err(&format!("missing required attribute '{required}'")));
-        }
-    }
-    let lookup = info.attr_lookup;
-    for (key, value) in &op.attrs {
-        let column = lookup(key);
-        if column.is_none() && !key.starts_with("discardable.") {
-            errors.push(err(&format!("unknown attribute '{key}'")));
-        }
-        if let Some(column) = column {
-            check_storage_value(key, value, column, errors);
-        }
-    }
-    check_algorithm_options(op, info, errors);
-    check_layout_metadata_blobs(op, info, errors);
-    // regions: only counts required here (single-block regions); region ops
-    // are checked by the caller walk.
     let min_regions = info
         .regions
         .iter()
@@ -278,46 +425,382 @@ fn verify_op_into<'a>(
     }
 }
 
-fn check_storage_value(
+#[inline]
+pub(crate) fn attr_kind_error(
     key: &str,
+    kind: &str,
     value: &Attr,
-    column: &StorageColumnInfo,
     errors: &mut Vec<VerifyError>,
 ) {
-    let ok = match column.storage {
-        StorageKind::I64 => matches!(value, Attr::Int(_)),
-        StorageKind::F64 => matches!(value, Attr::Float(_)),
-        StorageKind::Bool => matches!(value, Attr::Bool(_)),
-        StorageKind::Str => matches!(value, Attr::Str(_)),
-        StorageKind::Bytes => matches!(value, Attr::Bytes(_)),
-        StorageKind::Unit => matches!(value, Attr::Unit),
-        StorageKind::Type => matches!(value, Attr::Type(_)),
-        _ => {
-            check_typed_attr(key, value, column.kind, column.attr_type, errors);
-            return;
-        }
-    };
-    if !ok {
-        errors.push(err(&format!(
-            "attribute '{key}' expects {}, got {value:?}",
-            column.kind
-        )));
-        return;
+    errors.push(err(&format!(
+        "attribute '{key}' expects {kind}, got {value:?}"
+    )));
+}
+
+#[inline]
+pub(crate) fn non_finite_attr_error(key: &str, errors: &mut Vec<VerifyError>) {
+    errors.push(err(&format!("attribute '{key}' has non-finite float")));
+}
+
+#[inline]
+pub(crate) fn key_kind_error(
+    attr: &str,
+    key: &str,
+    kind: &str,
+    value: &Attr,
+    errors: &mut Vec<VerifyError>,
+) {
+    errors.push(err(&format!(
+        "attribute '{attr}' key '{key}' expects {kind}, got {value:?}"
+    )));
+}
+
+#[inline]
+pub(crate) fn non_finite_key_error(key: &str, errors: &mut Vec<VerifyError>) {
+    errors.push(err(&format!("attribute '{key}' has non-finite float")));
+}
+
+#[inline]
+pub(crate) fn enum_attr_bad_value(
+    attr: &str,
+    type_name: &str,
+    declared: &str,
+    value: &str,
+    errors: &mut Vec<VerifyError>,
+) {
+    errors.push(err(&format!(
+        "attribute '{attr}' value '{value}' is not a declared {type_name} (declared: {declared})"
+    )));
+}
+
+#[inline]
+pub(crate) fn enum_attr_bad_type(
+    attr: &str,
+    type_name: &str,
+    value: &Attr,
+    errors: &mut Vec<VerifyError>,
+) {
+    errors.push(err(&format!(
+        "attribute '{attr}' expects {type_name} (string enum), got {value:?}"
+    )));
+}
+
+#[inline]
+pub(crate) fn key_enum_bad_value(
+    attr: &str,
+    key: &str,
+    type_name: &str,
+    declared: &str,
+    value: &str,
+    errors: &mut Vec<VerifyError>,
+) {
+    errors.push(err(&format!(
+        "attribute '{attr}' key '{key}' value '{value}' is not a declared {type_name} (declared: {declared})"
+    )));
+}
+
+#[inline]
+pub(crate) fn key_enum_bad_type(
+    attr: &str,
+    key: &str,
+    type_name: &str,
+    value: &Attr,
+    errors: &mut Vec<VerifyError>,
+) {
+    errors.push(err(&format!(
+        "attribute '{attr}' key '{key}' expects {type_name} (string enum), got {value:?}"
+    )));
+}
+
+#[inline]
+pub(crate) fn struct_type_error(
+    attr: &str,
+    type_name: &str,
+    declared: &str,
+    value: &Attr,
+    errors: &mut Vec<VerifyError>,
+) {
+    errors.push(err(&format!(
+        "attribute '{attr}' expects a dictionary with keys of {type_name} ({declared}), got {value:?}"
+    )));
+}
+
+#[inline]
+pub(crate) fn undeclared_key_error(
+    attr: &str,
+    key: &str,
+    type_name: &str,
+    declared: &str,
+    errors: &mut Vec<VerifyError>,
+) {
+    errors.push(err(&format!(
+        "attribute '{attr}' has undeclared key '{key}' (declared keys of {type_name}: {declared})"
+    )));
+}
+
+#[inline]
+pub(crate) fn missing_required_key(
+    attr: &str,
+    key: &str,
+    type_name: &str,
+    errors: &mut Vec<VerifyError>,
+) {
+    errors.push(err(&format!(
+        "attribute '{attr}' is missing required key '{key}' of {type_name}"
+    )));
+}
+
+#[inline]
+pub(crate) fn missing_required_attribute(name: &str, errors: &mut Vec<VerifyError>) {
+    errors.push(err(&format!("missing required attribute '{name}'")));
+}
+
+#[inline]
+pub(crate) fn unknown_attribute(key: &str, errors: &mut Vec<VerifyError>) {
+    errors.push(err(&format!("unknown attribute '{key}'")));
+}
+
+#[inline]
+pub(crate) fn self_reference_error(
+    op: &str,
+    attr: &str,
+    own: &str,
+    errors: &mut Vec<VerifyError>,
+) {
+    errors.push(VerifyError {
+        op: op.to_string(),
+        message: format!("attribute '{attr}' references the op's own id '{own}'"),
+    });
+}
+
+#[allow(dead_code)]
+pub(crate) fn check_opaque_list(
+    key: &str,
+    value: &Attr,
+    kind: &str,
+    errors: &mut Vec<VerifyError>,
+) {
+    if !matches!(value, Attr::Array(_)) {
+        attr_kind_error(key, kind, value, errors);
     }
-    if let Attr::Float(v) = value
-        && !v.is_finite()
-    {
-        errors.push(err(&format!("attribute '{key}' has non-finite float")));
+    check_finite(key, value, errors);
+}
+
+pub(crate) fn check_opaque_other(
+    key: &str,
+    value: &Attr,
+    kind: &str,
+    errors: &mut Vec<VerifyError>,
+) {
+    if !matches!(
+        value,
+        Attr::Dict(_) | Attr::Str(_) | Attr::Array(_) | Attr::Bytes(_)
+    ) {
+        attr_kind_error(key, kind, value, errors);
+    }
+    check_finite(key, value, errors);
+}
+
+pub(crate) fn check_key_list(
+    attr: &str,
+    key: &str,
+    value: &Attr,
+    errors: &mut Vec<VerifyError>,
+) {
+    if !matches!(value, Attr::Array(_)) {
+        key_kind_error(attr, key, "list", value, errors);
+    } else if contains_non_finite(value) {
+        report_non_finite(&format!("{attr}.{key}"), value, errors);
     }
 }
 
-fn check_layout_metadata_blobs(op: &Operation, info: &OpInfo, errors: &mut Vec<VerifyError>) {
-    if info.dialect != "layout" {
-        return;
+pub(crate) fn check_key_dict(
+    attr: &str,
+    key: &str,
+    value: &Attr,
+    errors: &mut Vec<VerifyError>,
+) {
+    if !matches!(value, Attr::Dict(_)) {
+        key_kind_error(attr, key, "dict", value, errors);
+    } else if contains_non_finite(value) {
+        report_non_finite(&format!("{attr}.{key}"), value, errors);
     }
-    let Some(Attr::Dict(meta)) = op.attrs.get("metadata") else {
+}
+
+pub(crate) fn check_key_any(
+    attr: &str,
+    key: &str,
+    value: &Attr,
+    errors: &mut Vec<VerifyError>,
+) {
+    if contains_non_finite(value) {
+        report_non_finite(&format!("{attr}.{key}"), value, errors);
+    }
+}
+
+pub(crate) fn check_key_list_struct(
+    attr: &str,
+    key: &str,
+    value: &Attr,
+    inner: &str,
+    declared: &str,
+    check: fn(&str, &Attr, &mut Vec<VerifyError>),
+    errors: &mut Vec<VerifyError>,
+) {
+    match value {
+        Attr::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                if matches!(item, Attr::Dict(_)) {
+                    check(key, item, errors);
+                } else {
+                    errors.push(err(&format!(
+                        "attribute '{attr}' key '{key}' element {index} expects a dictionary with keys of {inner} ({declared}), got {item:?}"
+                    )));
+                }
+            }
+        }
+        other => errors.push(err(&format!(
+            "attribute '{attr}' key '{key}' expects list<{inner}>, got {other:?}"
+        ))),
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn check_key_list_enum(
+    attr: &str,
+    key: &str,
+    value: &Attr,
+    inner: &str,
+    declared: &str,
+    accepts: fn(&str) -> bool,
+    errors: &mut Vec<VerifyError>,
+) {
+    match value {
+        Attr::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                match item {
+                    Attr::Str(value) if accepts(value) => {}
+                    Attr::Str(value) => errors.push(err(&format!(
+                        "attribute '{attr}' key '{key}' element {index} value '{value}' is not a declared {inner} (declared: {declared})"
+                    ))),
+                    other => errors.push(err(&format!(
+                        "attribute '{attr}' key '{key}' element {index} expects {inner} (string enum), got {other:?}"
+                    ))),
+                }
+            }
+        }
+        other => errors.push(err(&format!(
+            "attribute '{attr}' key '{key}' expects list<{inner}>, got {other:?}"
+        ))),
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn check_key_list_opaque(
+    attr: &str,
+    key: &str,
+    value: &Attr,
+    inner: &str,
+    errors: &mut Vec<VerifyError>,
+) {
+    match value {
+        Attr::Array(items) => {
+            for item in items {
+                check_finite(key, item, errors);
+            }
+        }
+        other => errors.push(err(&format!(
+            "attribute '{attr}' key '{key}' expects list<{inner}>, got {other:?}"
+        ))),
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn check_key_list_primitive(
+    attr: &str,
+    key: &str,
+    value: &Attr,
+    inner: &str,
+    errors: &mut Vec<VerifyError>,
+) {
+    let Attr::Array(items) = value else {
+        errors.push(err(&format!(
+            "attribute '{attr}' key '{key}' expects list<{inner}>, got {value:?}"
+        )));
         return;
     };
+    for (index, item) in items.iter().enumerate() {
+        if !check_primitive_kind(inner, item) {
+            errors.push(err(&format!(
+                "attribute '{attr}' key '{key}' element {index} expects {inner}, got {item:?}"
+            )));
+        }
+        match inner {
+            "str" | "bytes" | "bool" | "i64" | "unit" | "type" => {}
+            "f64" => {
+                if let Attr::Float(number) = item
+                    && !number.is_finite()
+                {
+                    non_finite_key_error(key, errors);
+                }
+            }
+            _ => check_finite(key, item, errors),
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn check_primitive_kind(kind: &str, value: &Attr) -> bool {
+    match kind {
+        "str" => matches!(value, Attr::Str(_)),
+        "bytes" => matches!(value, Attr::Bytes(_)),
+        "bool" => matches!(value, Attr::Bool(_)),
+        "i64" => matches!(value, Attr::Int(_)),
+        "f64" => matches!(value, Attr::Float(_)),
+        "unit" => matches!(value, Attr::Unit),
+        "type" => matches!(value, Attr::Type(_)),
+        "list" | "dict" | "any" => true,
+        k if k.starts_with("list<") => matches!(value, Attr::Array(_)),
+        _ => matches!(
+            value,
+            Attr::Dict(_) | Attr::Str(_) | Attr::Array(_) | Attr::Bytes(_)
+        ),
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn check_unknown_id_reference(
+    op: &Operation,
+    key: &str,
+    value: &Attr,
+    errors: &mut Vec<VerifyError>,
+) {
+    if key.ends_with("_id")
+        && key != "id"
+        && let Attr::Str(s) = value
+        && let Some(Attr::Str(own)) = op.attrs.get("id")
+        && s == own
+    {
+        self_reference_error(&op.name, key, own, errors);
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn check_open_extra(
+    attr: &str,
+    key: &str,
+    value: &Attr,
+    errors: &mut Vec<VerifyError>,
+) {
+    if contains_non_finite(value) {
+        report_non_finite(&format!("{attr}.{attr}.{key}"), value, errors);
+    }
+}
+
+pub(crate) fn check_metadata_blobs(
+    meta: &BTreeMap<String, Attr>,
+    errors: &mut Vec<VerifyError>,
+) {
     for key in meta.keys() {
         if is_engine_private_blob(key) {
             errors.push(err(&format!(
@@ -340,9 +823,6 @@ fn err(message: &str) -> VerifyError {
     }
 }
 
-/// Port checks are positional: the i-th actual type must satisfy the i-th
-/// schema port, not merely belong to the union of all ports (which would let
-/// e.g. a parent-typed operand pass where a primitive is required).
 fn check_ports<'a>(
     specs: &[PortInfo],
     actual_types: impl Iterator<Item = &'a Type>,
@@ -366,9 +846,6 @@ fn check_ports<'a>(
     }
     for (i, ty) in actual_types.enumerate() {
         if unbounded {
-            // Variadic ports have no fixed index; the element is legal when
-            // any declared port accepts it.  This stays allocation-free on
-            // the happy path (the union is only formatted for diagnostics).
             let allowed_any = specs.iter().any(|p| {
                 p.types.contains(&"any") || p.types.contains(&"*") || p.types.contains(&ty.name())
             });
@@ -411,374 +888,11 @@ fn check_ports<'a>(
     }
 }
 
-fn check_typed_attr(
-    key: &str,
-    value: &Attr,
-    kind: &str,
-    attr_type: Option<&'static AttrTypeInfo>,
+pub(crate) fn check_algorithm_options(
+    op: &Operation,
+    info: &OpInfo,
     errors: &mut Vec<VerifyError>,
 ) {
-    if let Some(t) = attr_type {
-        match t.shape {
-            Shape::Enum => verify_enum_info(key, value, t, errors),
-            Shape::Struct => check_struct(key, value, t, errors),
-            Shape::Opaque => check_attr_primitive(key, value, kind, errors),
-        }
-        return;
-    }
-    check_attr_primitive(key, value, kind, errors)
-}
-
-#[inline]
-fn value_is_finite(value: &Attr) -> bool {
-    !contains_non_finite(value)
-}
-
-fn report_non_finite_path(key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
-    report_non_finite(key, value, errors);
-}
-
-fn check_struct(key: &str, value: &Attr, t: &AttrTypeInfo, errors: &mut Vec<VerifyError>) {
-    let Attr::Dict(map) = value else {
-        let declared = t.keys.iter().map(|k| k.name).collect::<Vec<_>>().join(", ");
-        errors.push(err(&format!(
-            "attribute '{key}' expects a dictionary with keys of {} ({declared}), got {value:?}",
-            t.name
-        )));
-        return;
-    };
-    check_struct_map(key, key, map, t, errors);
-}
-
-/// Primitive kind check shared by opaque attrs and undeclared kinds.
-fn check_attr_primitive(key: &str, value: &Attr, kind: &str, errors: &mut Vec<VerifyError>) {
-    let ok = match kind {
-        "str" => matches!(value, Attr::Str(_)),
-        "bytes" => matches!(value, Attr::Bytes(_)),
-        "bool" => matches!(value, Attr::Bool(_)),
-        "i64" => matches!(value, Attr::Int(_)),
-        "f64" => matches!(value, Attr::Float(_)),
-        "unit" => matches!(value, Attr::Unit),
-        "type" => matches!(value, Attr::Type(_)),
-        k if k.starts_with("list<") => matches!(value, Attr::Array(_)),
-        // structured attrs without a declared key schema are dictionaries
-        // (or string/opaque payload)
-        _ => matches!(
-            value,
-            Attr::Dict(_) | Attr::Str(_) | Attr::Array(_) | Attr::Bytes(_)
-        ),
-    };
-    if !ok {
-        errors.push(err(&format!(
-            "attribute '{key}' expects {}, got {value:?}",
-            kind
-        )));
-    }
-    match kind {
-        "f64" => {
-            if let Attr::Float(v) = value
-                && !v.is_finite()
-            {
-                errors.push(err(&format!("attribute '{key}' has non-finite float")));
-            }
-        }
-        "str" | "bytes" | "bool" | "i64" | "unit" | "type" => {}
-        _ => check_finite(key, value, errors),
-    }
-}
-
-fn verify_enum_info(
-    attr_key: &str,
-    value: &Attr,
-    t: &'static AttrTypeInfo,
-    errors: &mut Vec<VerifyError>,
-) {
-    match value {
-        Attr::Str(s) if t.open || t.values.contains(&s.as_str()) => {}
-        Attr::Str(s) => errors.push(err(&format!(
-            "attribute '{attr_key}' value '{s}' is not a declared {} (declared: {})",
-            t.name,
-            t.values.join(", ")
-        ))),
-        other => errors.push(err(&format!(
-            "attribute '{attr_key}' expects {} (string enum), got {other:?}",
-            t.name
-        ))),
-    }
-}
-
-fn check_key_enum(
-    attr_key: &str,
-    key: &str,
-    value: &Attr,
-    t: &'static AttrTypeInfo,
-    errors: &mut Vec<VerifyError>,
-) {
-    match value {
-        Attr::Str(s) if t.open || t.values.contains(&s.as_str()) => {}
-        Attr::Str(s) => errors.push(err(&format!(
-            "attribute '{attr_key}' key '{key}' value '{s}' is not a declared {} (declared: {})",
-            t.name,
-            t.values.join(", ")
-        ))),
-        other => errors.push(err(&format!(
-            "attribute '{attr_key}' key '{key}' expects {} (string enum), got {other:?}",
-            t.name
-        ))),
-    }
-}
-
-const KEY_STR: u8 = 0;
-const KEY_BYTES: u8 = 1;
-const KEY_BOOL: u8 = 2;
-const KEY_I64: u8 = 3;
-const KEY_F64: u8 = 4;
-const KEY_LIST: u8 = 5;
-const KEY_DICT: u8 = 6;
-const KEY_ANY: u8 = 7;
-
-fn check_key_kind(
-    attr_key: &str,
-    key: &str,
-    value: &Attr,
-    kind: u8,
-    errors: &mut Vec<VerifyError>,
-) {
-    match kind {
-        KEY_STR => {
-            if !matches!(value, Attr::Str(_)) {
-                errors.push(err(&format!(
-                    "attribute '{attr_key}' key '{key}' expects str, got {value:?}"
-                )));
-            }
-        }
-        KEY_BYTES => {
-            if !matches!(value, Attr::Bytes(_)) {
-                errors.push(err(&format!(
-                    "attribute '{attr_key}' key '{key}' expects bytes, got {value:?}"
-                )));
-            }
-        }
-        KEY_BOOL => {
-            if !matches!(value, Attr::Bool(_)) {
-                errors.push(err(&format!(
-                    "attribute '{attr_key}' key '{key}' expects bool, got {value:?}"
-                )));
-            }
-        }
-        KEY_I64 => {
-            if !matches!(value, Attr::Int(_)) {
-                errors.push(err(&format!(
-                    "attribute '{attr_key}' key '{key}' expects i64, got {value:?}"
-                )));
-            }
-        }
-        KEY_F64 => match value {
-            Attr::Float(number) => {
-                if !number.is_finite() {
-                    errors.push(err(&format!("attribute '{key}' has non-finite float")));
-                }
-            }
-            other => errors.push(err(&format!(
-                "attribute '{attr_key}' key '{key}' expects f64, got {other:?}"
-            ))),
-        },
-        KEY_LIST => {
-            if !matches!(value, Attr::Array(_)) {
-                errors.push(err(&format!(
-                    "attribute '{attr_key}' key '{key}' expects list, got {value:?}"
-                )));
-            } else if !value_is_finite(value) {
-                report_non_finite_path(&format!("{attr_key}.{key}"), value, errors);
-            }
-        }
-        KEY_DICT => {
-            if !matches!(value, Attr::Dict(_)) {
-                errors.push(err(&format!(
-                    "attribute '{attr_key}' key '{key}' expects dict, got {value:?}"
-                )));
-            } else if !value_is_finite(value) {
-                report_non_finite_path(&format!("{attr_key}.{key}"), value, errors);
-            }
-        }
-        KEY_ANY if !value_is_finite(value) => {
-            report_non_finite_path(&format!("{attr_key}.{key}"), value, errors);
-        }
-        _ => {}
-    }
-}
-
-fn check_key_list_inner(
-    attr_key: &str,
-    key: &str,
-    value: &Attr,
-    inner: &str,
-    errors: &mut Vec<VerifyError>,
-) {
-    match value {
-        Attr::Array(items) => {
-            for (index, item) in items.iter().enumerate() {
-                check_list_element(attr_key, key, index, item, inner, errors);
-            }
-        }
-        other => errors.push(err(&format!(
-            "attribute '{attr_key}' key '{key}' expects list<{inner}>, got {other:?}"
-        ))),
-    }
-}
-
-fn check_struct_map(
-    attr: &str,
-    key: &str,
-    map: &BTreeMap<String, Attr>,
-    t: &AttrTypeInfo,
-    errors: &mut Vec<VerifyError>,
-) {
-    let lookup = t.key_lookup;
-    for (k, v) in map {
-        match lookup(k) {
-            Some(ki) => check_key_value(key, k, v, ki, errors),
-            None if t.open => {
-                if contains_non_finite(v) {
-                    check_finite(&format!("{attr}.{key}.{k}"), v, errors);
-                }
-            }
-            None => errors.push(err(&format!(
-                "attribute '{key}' has undeclared key '{k}' (declared keys of {}: {})",
-                t.name,
-                t.keys
-                    .iter()
-                    .map(|ki| ki.name)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))),
-        }
-    }
-    for required in t.required_keys {
-        if !map.contains_key(*required) {
-            errors.push(err(&format!(
-                "attribute '{key}' is missing required key '{required}' of {}",
-                t.name
-            )));
-        }
-    }
-}
-
-fn check_list_element(
-    attr: &str,
-    key: &str,
-    index: usize,
-    value: &Attr,
-    inner: &str,
-    errors: &mut Vec<VerifyError>,
-) {
-    if let Some(t) = schema_gen::attr_type(inner) {
-        match t.shape {
-            Shape::Enum => {
-                if let Attr::Str(s) = value {
-                    if !t.open && !t.values.contains(&s.as_str()) {
-                        errors.push(err(&format!(
-                            "attribute '{attr}' key '{key}' element {index} value '{s}' is not a declared {} (declared: {})",
-                            t.name,
-                            t.values.join(", ")
-                        )));
-                    }
-                } else {
-                    errors.push(err(&format!(
-                        "attribute '{attr}' key '{key}' element {index} expects {} (string enum), got {value:?}",
-                        t.name
-                    )));
-                }
-            }
-            Shape::Struct => match value {
-                Attr::Dict(map) => check_struct_map(key, key, map, t, errors),
-                other => errors.push(err(&format!(
-                    "attribute '{attr}' key '{key}' element {index} expects a dictionary with keys of {} ({}), got {other:?}",
-                    t.name,
-                    t.keys.iter().map(|k| k.name).collect::<Vec<_>>().join(", ")
-                ))),
-            },
-            Shape::Opaque => check_finite(key, value, errors),
-        }
-        return;
-    }
-    if !check_primitive_kind(inner, value) {
-        errors.push(err(&format!(
-            "attribute '{attr}' key '{key}' element {index} expects {inner}, got {value:?}"
-        )));
-    }
-    match inner {
-        "str" | "bytes" | "bool" | "i64" | "unit" | "type" => {}
-        "f64" => {
-            if let Attr::Float(v) = value
-                && !v.is_finite()
-            {
-                errors.push(err(&format!("attribute '{key}' has non-finite float")));
-            }
-        }
-        _ => check_finite(key, value, errors),
-    }
-}
-
-fn check_primitive_kind(kind: &str, value: &Attr) -> bool {
-    match kind {
-        "str" => matches!(value, Attr::Str(_)),
-        "bytes" => matches!(value, Attr::Bytes(_)),
-        "bool" => matches!(value, Attr::Bool(_)),
-        "i64" => matches!(value, Attr::Int(_)),
-        "f64" => matches!(value, Attr::Float(_)),
-        "unit" => matches!(value, Attr::Unit),
-        "type" => matches!(value, Attr::Type(_)),
-        "list" | "dict" | "any" => true,
-        k if k.starts_with("list<") => matches!(value, Attr::Array(_)),
-        _ => matches!(
-            value,
-            Attr::Dict(_) | Attr::Str(_) | Attr::Array(_) | Attr::Bytes(_)
-        ),
-    }
-}
-
-fn check_key_value(
-    attr: &str,
-    key: &str,
-    value: &Attr,
-    ki: &KeyInfo,
-    errors: &mut Vec<VerifyError>,
-) {
-    match ki.kind_code {
-        KeyKind::Str => check_key_kind(attr, key, value, KEY_STR, errors),
-        KeyKind::Bytes => check_key_kind(attr, key, value, KEY_BYTES, errors),
-        KeyKind::Bool => check_key_kind(attr, key, value, KEY_BOOL, errors),
-        KeyKind::I64 => check_key_kind(attr, key, value, KEY_I64, errors),
-        KeyKind::F64 => check_key_kind(attr, key, value, KEY_F64, errors),
-        KeyKind::List => check_key_kind(attr, key, value, KEY_LIST, errors),
-        KeyKind::Dict => check_key_kind(attr, key, value, KEY_DICT, errors),
-        KeyKind::Any => check_key_kind(attr, key, value, KEY_ANY, errors),
-        KeyKind::ListInner => {
-            let inner = ki
-                .kind
-                .strip_prefix("list<")
-                .and_then(|s| s.strip_suffix('>'))
-                .unwrap_or("");
-            check_key_list_inner(attr, key, value, inner, errors);
-        }
-        KeyKind::EnumAttr => {
-            let enum_type = schema_gen::ATTRS
-                .get(usize::from(ki.enum_index))
-                .expect("generated enum key index");
-            check_key_enum(attr, key, value, enum_type, errors);
-        }
-        KeyKind::Other => {}
-    }
-}
-
-/// Ops that name a layout algorithm (`engine`, an AlgorithmRefAttr) and
-/// carry an `options` dict validate the options against that algorithm's
-/// declared option table: declared options are type-checked, undeclared
-/// options are rejected unless the algorithm is open (`open = 1`).
-/// The engine value itself and the dict shape are already checked by the
-/// enum/struct attr checks; nothing is reported twice here.
-fn check_algorithm_options(op: &Operation, info: &OpInfo, errors: &mut Vec<VerifyError>) {
     if !info.has_algorithm_options {
         return;
     }
@@ -848,124 +962,62 @@ fn option_kind_ok(kind: &str, value: &Attr) -> bool {
     }
 }
 
-/// Op-level verifiers run for ops declared with `hasVerifier = 1`.
-///
-/// Generic rule for every such op: an id reference never points at the op
-/// itself (a node cannot be its own parent, a slide cannot sit on itself).
-fn verify_op_hooks(
-    op: &Operation,
-    info: &OpInfo,
-    _scope: &Scope<'_>,
-    errors: &mut Vec<VerifyError>,
-) {
-    if !info.has_verifier {
-        return;
-    }
-    if let Some(Attr::Str(own)) = op.attrs.get("id") {
-        for (k, v) in &op.attrs {
-            if k.ends_with("_id") && k != "id" && matches!(v, Attr::Str(s) if s == own) {
-                errors.push(VerifyError {
-                    op: op.name.clone(),
-                    message: format!("attribute '{k}' references the op's own id '{own}'"),
-                });
-            }
-        }
-    }
-}
-
-/// Non-finite floats are rejected everywhere, including inside nested
-/// arrays and dictionaries (a NaN inside a bbox is still not serializable
-/// canonically).
 fn check_finite(key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
-    // Happy path: no key formatting.  Only a value that actually contains a
-    // non-finite float walks again to produce the precise path and message.
     if !contains_non_finite(value) {
         return;
     }
     report_non_finite(key, value, errors);
 }
 
-fn contains_non_finite(value: &Attr) -> bool {
+pub(crate) fn contains_non_finite(value: &Attr) -> bool {
+    match value {
+        Attr::Float(v) => !v.is_finite(),
+        Attr::Array(items) => array_contains_non_finite(items),
+        Attr::Dict(map) => dict_contains_non_finite(map),
+        _ => false,
+    }
+}
+
+fn array_contains_non_finite(items: &[Attr]) -> bool {
+    for item in items {
+        if let Attr::Float(v) = item {
+            if !v.is_finite() {
+                return true;
+            }
+        } else if matches!(item, Attr::Array(_) | Attr::Dict(_))
+            && contains_non_finite(item)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn dict_contains_non_finite(map: &BTreeMap<String, Attr>) -> bool {
+    for value in map.values() {
+        if value_contains_non_finite(value) {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline]
+fn value_contains_non_finite(value: &Attr) -> bool {
     match value {
         Attr::Float(v) => !v.is_finite(),
         Attr::Array(items) => {
             for item in items {
-                match item {
-                    Attr::Float(v) => {
-                        if !v.is_finite() {
-                            return true;
-                        }
-                    }
-                    Attr::Array(inner) => {
-                        for sub in inner {
-                            match sub {
-                                Attr::Float(v) => {
-                                    if !v.is_finite() {
-                                        return true;
-                                    }
-                                }
-                                other => {
-                                    if contains_non_finite(other) {
-                                        return true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Attr::Dict(map) => {
-                        for value in map.values() {
-                            match value {
-                                Attr::Float(v) => {
-                                    if !v.is_finite() {
-                                        return true;
-                                    }
-                                }
-                                other => {
-                                    if contains_non_finite(other) {
-                                        return true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    other => {
-                        if contains_non_finite(other) {
-                            return true;
-                        }
-                    }
+                if value_contains_non_finite(item) {
+                    return true;
                 }
             }
             false
         }
         Attr::Dict(map) => {
             for value in map.values() {
-                match value {
-                    Attr::Float(v) => {
-                        if !v.is_finite() {
-                            return true;
-                        }
-                    }
-                    Attr::Array(items) => {
-                        for item in items {
-                            match item {
-                                Attr::Float(v) => {
-                                    if !v.is_finite() {
-                                        return true;
-                                    }
-                                }
-                                other => {
-                                    if contains_non_finite(other) {
-                                        return true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    other => {
-                        if contains_non_finite(other) {
-                            return true;
-                        }
-                    }
+                if value_contains_non_finite(value) {
+                    return true;
                 }
             }
             false
@@ -974,7 +1026,7 @@ fn contains_non_finite(value: &Attr) -> bool {
     }
 }
 
-fn report_non_finite(key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
+pub(crate) fn report_non_finite(key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
     match value {
         Attr::Float(v) if !v.is_finite() => {
             errors.push(err(&format!("attribute '{key}' has non-finite float")));

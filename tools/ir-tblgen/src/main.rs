@@ -1675,19 +1675,7 @@ pub type AttrInfo = StorageColumnInfo;
         );
     }
     out.push_str("];\n\n#[rustfmt::skip]\npub fn lookup(name: &str) -> Option<&'static OpInfo> {\n    OPS.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| &OPS[i])\n}\n");
-    out.push_str("\n#[rustfmt::skip]\npub type OpVerifier = fn(&crate::model::Operation, &crate::verify::Scope<'_>, &mut Vec<crate::verify::VerifyError>);\n");
-    for index in 0..schema.ops.len() {
-        let _ = writeln!(
-            out,
-            "#[rustfmt::skip]\nfn verify_op_{index}(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {{\n    crate::verify::verify_op_with_schema(op, scope, &OPS[{index}], errors);\n}}"
-        );
-    }
-    out.push_str("\n#[rustfmt::skip]\npub static OP_VERIFIERS: &[OpVerifier] = &[\n");
-    for index in 0..schema.ops.len() {
-        let _ = writeln!(out, "    verify_op_{index},");
-    }
-    out.push_str("];\n");
-    out.push_str("\n#[rustfmt::skip]\npub fn op_schema(name: &str) -> Option<(&'static OpInfo, OpVerifier)> {\n    let id = OpKindId::from_name(name)?;\n    let index = id.as_u16() as usize - 1;\n    Some((&OPS[index], OP_VERIFIERS[index]))\n}\n");
+    render_verifier_schema(&mut out, schema, &attr_index);
     out.push_str("\n#[rustfmt::skip]\npub fn attr_type(kind: &str) -> Option<&'static AttrTypeInfo> {\n    ATTRS.binary_search_by(|a| a.name.cmp(kind)).ok().map(|i| &ATTRS[i])\n}\n");
     render_storage_schema(&mut out, schema);
     render_record_accessors(&mut out, schema);
@@ -1879,6 +1867,483 @@ fn storage_kind(kind: &str) -> &'static str {
         k if k.starts_with("list<") => "Array",
         _ => "Complex",
     }
+}
+
+
+fn joined_keys(keys: &[(String, String, bool)]) -> String {
+    keys.iter()
+        .map(|(name, _, _)| name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn emit_enum_accepts(out: &mut String, attr: &AttrType) {
+    let id = ident(&attr.name);
+    let _ = writeln!(out, "#[rustfmt::skip]\n#[allow(non_snake_case)]\nfn enum_accepts_{id}(s: &str) -> bool {{");
+    if attr.open {
+        out.push_str("    let _ = s;\n    true\n}\n");
+    } else if attr.values.is_empty() {
+        out.push_str("    let _ = s;\n    false\n}\n");
+    } else {
+        let mut unique: Vec<&str> = Vec::new();
+        for value in &attr.values {
+            if !unique.contains(&value.as_str()) {
+                unique.push(value.as_str());
+            }
+        }
+        let values = unique
+            .iter()
+            .map(|v| rstr(v))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let _ = writeln!(out, "    matches!(s, {values})\n}}");
+    }
+}
+
+fn emit_enum_verifier(out: &mut String, attr: &AttrType) {
+    let id = ident(&attr.name);
+    let type_name = rstr(&attr.name);
+    let declared = rstr(&attr.values.join(", "));
+    let _ = writeln!(
+        out,
+        "#[rustfmt::skip]\n#[allow(non_snake_case)]\nfn verify_attr_{id}(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {{\n    match value {{\n        crate::model::Attr::Str(s) if enum_accepts_{id}(s) => {{}}\n        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, {type_name}, {declared}, s, errors),\n        other => crate::verify::enum_attr_bad_type(attr, {type_name}, other, errors),\n    }}\n}}"
+    );
+}
+
+fn attr_type_by_name<'a>(
+    schema: &'a Schema,
+    attr_index: &std::collections::HashMap<&str, usize>,
+    name: &str,
+) -> Option<(usize, &'a AttrType)> {
+    attr_index
+        .get(name)
+        .copied()
+        .map(|index| (index, &schema.attrs[index]))
+}
+
+fn emit_struct_key_check(
+    out: &mut String,
+    schema: &Schema,
+    attr_index: &std::collections::HashMap<&str, usize>,
+    key: &str,
+    kind: &str,
+) {
+    let key_lit = rstr(key);
+    let indent = "            ";
+    let kind_code = key_kind_name(kind, attr_index, schema);
+    match kind_code {
+        "Str" | "Bytes" | "Bool" | "I64" => {
+            let primitive = match kind_code {
+                "Str" => "str",
+                "Bytes" => "bytes",
+                "Bool" => "bool",
+                _ => "i64",
+            };
+            let pattern = match kind_code {
+                "Str" => "crate::model::Attr::Str(_)",
+                "Bytes" => "crate::model::Attr::Bytes(_)",
+                "Bool" => "crate::model::Attr::Bool(_)",
+                _ => "crate::model::Attr::Int(_)",
+            };
+            let _ = writeln!(
+                out,
+                "{indent}if !matches!(v, {pattern}) {{\n{indent}    crate::verify::key_kind_error(attr, {key_lit}, {primitive:?}, v, errors);\n{indent}}}"
+            );
+        }
+        "F64" => {
+            let _ = writeln!(
+                out,
+                "{indent}match v {{\n{indent}    crate::model::Attr::Float(number) => {{\n{indent}        if !number.is_finite() {{\n{indent}            crate::verify::non_finite_key_error({key_lit}, errors);\n{indent}        }}\n{indent}    }}\n{indent}    other => crate::verify::key_kind_error(attr, {key_lit}, \"f64\", other, errors),\n{indent}}}"
+            );
+        }
+        "List" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::check_key_list(attr, {key_lit}, v, errors);"
+            );
+        }
+        "Dict" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::check_key_dict(attr, {key_lit}, v, errors);"
+            );
+        }
+        "Any" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::check_key_any(attr, {key_lit}, v, errors);"
+            );
+        }
+        "EnumAttr" => {
+            if let Some((_, enum_attr)) = attr_type_by_name(schema, attr_index, kind) {
+                let eid = ident(&enum_attr.name);
+                let name_lit = rstr(&enum_attr.name);
+                let declared = rstr(&enum_attr.values.join(", "));
+                let _ = writeln!(
+                    out,
+                    "{indent}match v {{\n{indent}    crate::model::Attr::Str(s) if enum_accepts_{eid}(s) => {{}}\n{indent}    crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, {key_lit}, {name_lit}, {declared}, s, errors),\n{indent}    other => crate::verify::key_enum_bad_type(attr, {key_lit}, {name_lit}, other, errors),\n{indent}}}"
+                );
+            }
+        }
+        "ListInner" => {
+            let inner = kind
+                .strip_prefix("list<")
+                .and_then(|value| value.strip_suffix('>'))
+                .unwrap_or("");
+            let inner_lit = rstr(inner);
+            if let Some((_, inner_attr)) = attr_type_by_name(schema, attr_index, inner) {
+                match inner_attr.shape {
+                    Some("Enum") => {
+                        let iid = ident(&inner_attr.name);
+                        let declared = rstr(&inner_attr.values.join(", "));
+                        let _ = writeln!(
+                            out,
+                            "{indent}crate::verify::check_key_list_enum(attr, {key_lit}, v, {inner_lit}, {declared}, enum_accepts_{iid}, errors);"
+                        );
+                    }
+                    Some("Struct") => {
+                        let iid = ident(&inner_attr.name);
+                        let declared = rstr(&joined_keys(&inner_attr.keys));
+                        let _ = writeln!(
+                            out,
+                            "{indent}crate::verify::check_key_list_struct(attr, {key_lit}, v, {inner_lit}, {declared}, verify_attr_{iid}, errors);"
+                        );
+                    }
+                    _ => {
+                        let _ = writeln!(
+                            out,
+                            "{indent}crate::verify::check_key_list_opaque(attr, {key_lit}, v, {inner_lit}, errors);"
+                        );
+                    }
+                }
+            } else {
+                let _ = writeln!(
+                    out,
+                    "{indent}crate::verify::check_key_list_primitive(attr, {key_lit}, v, {inner_lit}, errors);"
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn emit_struct_verifier(
+    out: &mut String,
+    schema: &Schema,
+    attr_index: &std::collections::HashMap<&str, usize>,
+    attr: &AttrType,
+) {
+    let id = ident(&attr.name);
+    let type_name = rstr(&attr.name);
+    let declared = rstr(&joined_keys(&attr.keys));
+    let required_keys: Vec<(usize, &str)> = attr
+        .keys
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, _, required))| *required)
+        .map(|(index, (name, _, _))| (index, name.as_str()))
+        .collect();
+    let _ = writeln!(
+        out,
+        "#[rustfmt::skip]\n#[allow(non_snake_case)]\nfn verify_attr_{id}(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {{\n    let crate::model::Attr::Dict(map) = value else {{\n        crate::verify::struct_type_error(attr, {type_name}, {declared}, value, errors);\n        return;\n    }};"
+    );
+    for index in 0..required_keys.len() {
+        let _ = writeln!(out, "    let mut seen_{index} = false;");
+    }
+    let mut seen_for_key = vec![None; attr.keys.len()];
+    for (slot, (key_index, _)) in required_keys.iter().enumerate() {
+        seen_for_key[*key_index] = Some(slot);
+    }
+    out.push_str("    for (k, v) in map {\n        match k.as_str() {\n");
+    for (key_index, (name, kind, _)) in attr.keys.iter().enumerate() {
+        let key_lit = rstr(name);
+        let _ = writeln!(out, "            {key_lit} => {{");
+        if let Some(slot) = seen_for_key[key_index] {
+            let _ = writeln!(out, "                seen_{slot} = true;");
+        }
+        emit_struct_key_check(out, schema, attr_index, name, kind);
+        out.push_str("            }\n");
+    }
+    if attr.open {
+        out.push_str("            _ => crate::verify::check_open_extra(attr, k, v, errors),\n");
+    } else {
+        let _ = writeln!(
+            out,
+            "            _ => crate::verify::undeclared_key_error(attr, k, {type_name}, {declared}, errors),"
+        );
+    }
+    out.push_str("        }\n    }\n");
+    for (slot, (_, name)) in required_keys.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "    if !seen_{slot} {{\n        crate::verify::missing_required_key(attr, {}, {type_name}, errors);\n    }}",
+            rstr(name)
+        );
+    }
+    out.push_str("}\n");
+}
+
+fn emit_op_attr_check(
+    out: &mut String,
+    schema: &Schema,
+    attr_index: &std::collections::HashMap<&str, usize>,
+    attr: &AttrPort,
+) {
+    let indent = "                ";
+    let check_scalar = |out: &mut String, pattern: &str, kind: &str| {
+        let _ = writeln!(
+            out,
+            "{indent}if !matches!(value, {pattern}) {{\n{indent}    crate::verify::attr_kind_error(key, {kind:?}, value, errors);\n{indent}}}"
+        );
+    };
+    match storage_kind(&attr.kind) {
+        "I64" => check_scalar(out, "crate::model::Attr::Int(_)", "i64"),
+        "F64" => {
+            let _ = writeln!(
+                out,
+                "{indent}match value {{\n{indent}    crate::model::Attr::Float(number) => {{\n{indent}        if !number.is_finite() {{\n{indent}            crate::verify::non_finite_attr_error(key, errors);\n{indent}        }}\n{indent}    }}\n{indent}    other => crate::verify::attr_kind_error(key, \"f64\", other, errors),\n{indent}}}"
+            );
+        }
+        "Bool" => check_scalar(out, "crate::model::Attr::Bool(_)", "bool"),
+        "Str" => check_scalar(out, "crate::model::Attr::Str(_)", "str"),
+        "Bytes" => check_scalar(out, "crate::model::Attr::Bytes(_)", "bytes"),
+        "Unit" => check_scalar(out, "crate::model::Attr::Unit", "unit"),
+        "Type" => check_scalar(out, "crate::model::Attr::Type(_)", "type"),
+        _ => {
+            if let Some((_, attr_type)) = attr_type_by_name(schema, attr_index, &attr.kind) {
+                match attr_type.shape {
+                    Some("Enum") | Some("Struct") => {
+                        let id = ident(&attr_type.name);
+                        let _ = writeln!(out, "{indent}verify_attr_{id}(key, value, errors);");
+                    }
+                    _ => {
+                        let kind_lit = rstr(&attr.kind);
+                        if attr.kind.starts_with("list<") {
+                            let _ = writeln!(
+                                out,
+                                "{indent}crate::verify::check_opaque_list(key, value, {kind_lit}, errors);"
+                            );
+                        } else {
+                            let _ = writeln!(
+                                out,
+                                "{indent}crate::verify::check_opaque_other(key, value, {kind_lit}, errors);"
+                            );
+                        }
+                    }
+                }
+            } else {
+                let kind_lit = rstr(&attr.kind);
+                if attr.kind.starts_with("list<") {
+                    let _ = writeln!(
+                        out,
+                        "{indent}crate::verify::check_opaque_list(key, value, {kind_lit}, errors);"
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "{indent}crate::verify::check_opaque_other(key, value, {kind_lit}, errors);"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn emit_op_verifier(
+    out: &mut String,
+    schema: &Schema,
+    attr_index: &std::collections::HashMap<&str, usize>,
+    index: usize,
+    op: &Op,
+) {
+    let _ = writeln!(
+        out,
+        "#[rustfmt::skip]\n#[allow(non_snake_case)]\nfn verify_op_{index}<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {{"
+    );
+    let _ = writeln!(
+        out,
+        "    crate::verify::verify_op_structure(op, scope, &OPS[{index}], errors);"
+    );
+    out.push_str("    let mut own_id: Option<&'a str> = None;\n");
+    let required: Vec<(usize, &str)> = op
+        .attrs
+        .iter()
+        .enumerate()
+        .filter(|(_, attr)| !attr.optional)
+        .map(|(attr_index, attr)| (attr_index, attr.name.as_str()))
+        .collect();
+    let mut seen_for_attr = vec![None; op.attrs.len()];
+    for (slot, (attr_index, _)) in required.iter().enumerate() {
+        seen_for_attr[*attr_index] = Some(slot);
+        let _ = writeln!(out, "    let mut seen_{slot} = false;");
+    }
+    let id_refs: Vec<(usize, &str)> = if op.has_verifier {
+        op.attrs
+            .iter()
+            .enumerate()
+            .filter(|(_, attr)| attr.name != "id" && attr.name.ends_with("_id"))
+            .map(|(attr_index, attr)| (attr_index, attr.name.as_str()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut id_ref_for_attr = vec![None; op.attrs.len()];
+    for (slot, (attr_index, _)) in id_refs.iter().enumerate() {
+        id_ref_for_attr[*attr_index] = Some(slot);
+        let _ = writeln!(out, "    let mut id_ref_{slot}: Option<&'a str> = None;");
+    }
+    out.push_str("    for (key, value) in &op.attrs {\n        match key.as_str() {\n");
+    let has_id_attr = op.attrs.iter().any(|attr| attr.name == "id");
+    let has_metadata_attr = op.attrs.iter().any(|attr| attr.name == "metadata");
+    if !has_id_attr {
+        out.push_str("            \"id\" => {\n                if let crate::model::Attr::Str(s) = value {\n                    own_id = Some(s.as_str());\n                }\n                crate::verify::unknown_attribute(key, errors);\n            }\n");
+    }
+    if op.dialect == "layout" && !has_metadata_attr {
+        out.push_str("            \"metadata\" => {\n                if let crate::model::Attr::Dict(meta) = value {\n                    crate::verify::check_metadata_blobs(meta, errors);\n                }\n                crate::verify::unknown_attribute(key, errors);\n            }\n");
+    }
+    for (column_index, attr) in op.attrs.iter().enumerate() {
+        let _ = writeln!(out, "            {} => {{", rstr(&attr.name));
+        if let Some(slot) = seen_for_attr[column_index] {
+            let _ = writeln!(out, "                seen_{slot} = true;");
+        }
+        if attr.name == "id" {
+            out.push_str("                if let crate::model::Attr::Str(s) = value {\n                    own_id = Some(s.as_str());\n                }\n");
+        }
+        if let Some(slot) = id_ref_for_attr[column_index] {
+            let _ = writeln!(
+                out,
+                "                if let crate::model::Attr::Str(s) = value {{\n                    id_ref_{slot} = Some(s.as_str());\n                }}"
+            );
+        }
+        emit_op_attr_check(out, schema, attr_index, attr);
+        if op.dialect == "layout" && attr.name == "metadata" {
+            out.push_str("                if let crate::model::Attr::Dict(meta) = value {\n                    crate::verify::check_metadata_blobs(meta, errors);\n                }\n");
+        }
+        out.push_str("            }\n");
+    }
+    if op.has_verifier {
+        out.push_str("            _ if key.starts_with(\"discardable.\") => {\n                crate::verify::check_unknown_id_reference(op, key, value, errors);\n            }\n            _ => {\n                crate::verify::unknown_attribute(key, errors);\n                crate::verify::check_unknown_id_reference(op, key, value, errors);\n            }\n");
+    } else {
+        out.push_str("            _ if key.starts_with(\"discardable.\") => {}\n            _ => crate::verify::unknown_attribute(key, errors),\n");
+    }
+    out.push_str("        }\n    }\n");
+    let has_algorithm_options = op
+        .attrs
+        .iter()
+        .any(|a| a.kind == "algorithm" && a.name == "engine")
+        && op.attrs.iter().any(|a| a.name == "options");
+    if has_algorithm_options {
+        let _ = writeln!(
+            out,
+            "    crate::verify::check_algorithm_options(op, &OPS[{index}], errors);"
+        );
+    }
+    for (slot, (_, name)) in required.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "    if !seen_{slot} {{\n        crate::verify::missing_required_attribute({}, errors);\n    }}",
+            rstr(name)
+        );
+    }
+    if op.has_verifier {
+        for (slot, (_, name)) in id_refs.iter().enumerate() {
+            let name_lit = rstr(name);
+            let _ = writeln!(
+                out,
+                "    if let Some(own) = own_id\n        && let Some(reference) = id_ref_{slot}\n        && reference == own\n    {{\n        crate::verify::self_reference_error(&op.name, {name_lit}, own, errors);\n    }}"
+            );
+        }
+    }
+    out.push_str("    own_id\n}\n");
+}
+
+fn render_verifier_schema(
+    out: &mut String,
+    schema: &Schema,
+    attr_index: &std::collections::HashMap<&str, usize>,
+) {
+    let mut fn_enums: BTreeSet<usize> = BTreeSet::new();
+    let mut fn_structs: BTreeSet<usize> = BTreeSet::new();
+    let mut enum_accepts: BTreeSet<usize> = BTreeSet::new();
+    for op in &schema.ops {
+        for attr in &op.attrs {
+            if let Some((index, attr_type)) = attr_type_by_name(schema, attr_index, &attr.kind) {
+                match attr_type.shape {
+                    Some("Enum") => {
+                        fn_enums.insert(index);
+                        enum_accepts.insert(index);
+                    }
+                    Some("Struct") => {
+                        fn_structs.insert(index);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    loop {
+        let mut changed = false;
+        let current: Vec<usize> = fn_structs.iter().copied().collect();
+        for index in current {
+            let attr = &schema.attrs[index];
+            for (_, kind, _) in &attr.keys {
+                match key_kind_name(kind, attr_index, schema) {
+                    "EnumAttr" => {
+                        if let Some((enum_index, _)) = attr_type_by_name(schema, attr_index, kind) {
+                            changed |= enum_accepts.insert(enum_index);
+                        }
+                    }
+                    "ListInner" => {
+                        let inner = kind
+                            .strip_prefix("list<")
+                            .and_then(|value| value.strip_suffix('>'))
+                            .unwrap_or("");
+                        if let Some((inner_index, inner_attr)) =
+                            attr_type_by_name(schema, attr_index, inner)
+                        {
+                            match inner_attr.shape {
+                                Some("Enum") => {
+                                    changed |= enum_accepts.insert(inner_index);
+                                }
+                                Some("Struct") => {
+                                    changed |= fn_structs.insert(inner_index);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for index in &enum_accepts {
+        emit_enum_accepts(out, &schema.attrs[*index]);
+    }
+    for index in &fn_enums {
+        emit_enum_verifier(out, &schema.attrs[*index]);
+    }
+    for index in &fn_structs {
+        emit_struct_verifier(out, schema, attr_index, &schema.attrs[*index]);
+    }
+    out.push_str("\n#[rustfmt::skip]\npub type OpVerifier = for<'a, 'b> fn(&'a crate::model::Operation, &crate::verify::Scope<'b>, &mut Vec<crate::verify::VerifyError>) -> Option<&'a str>;\n");
+    for (index, op) in schema.ops.iter().enumerate() {
+        emit_op_verifier(out, schema, attr_index, index, op);
+    }
+    out.push_str("\n#[rustfmt::skip]\nfn op_schema_index(name: &str) -> Option<usize> {\n    match name {\n");
+    for (index, op) in schema.ops.iter().enumerate() {
+        let _ = writeln!(out, "        {} => Some({index}),", rstr(&op.name));
+    }
+    out.push_str("        _ => None,\n    }\n}\n");
+    out.push_str("\n#[rustfmt::skip]\npub static OP_VERIFIERS: &[OpVerifier] = &[\n");
+    for index in 0..schema.ops.len() {
+        let _ = writeln!(out, "    verify_op_{index},");
+    }
+    out.push_str("];\n");
+    out.push_str("\n#[rustfmt::skip]\npub fn op_schema(name: &str) -> Option<(&'static OpInfo, OpVerifier)> {\n    let index = op_schema_index(name)?;\n    Some((&OPS[index], OP_VERIFIERS[index]))\n}\n");
 }
 
 /// Generated typed-storage column schema per op kind (T-021).

@@ -136,6 +136,9 @@ pub use tween::{
     interpolate_route, interpolate_value, resample_polyline, sanitize_progress,
     tween_layout_chunks, tween_layouts,
 };
-pub use verify::{VerifyError, debug_assert_valid, verify_at_boundary, verify_module};
+pub use verify::{
+    VerifyError, VerifyScratch, debug_assert_valid, verify_at_boundary, verify_module,
+    verify_with_scratch,
+};
 
 pub const FORMAT_VERSION: u32 = bitcode::FORMAT_VERSION;
