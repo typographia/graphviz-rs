@@ -29,6 +29,14 @@ pub struct IrPathSnapshot {
     pub graph_constructions: u64,
     /// Per-element owned plain-renderer structs materialized.
     pub plain_element_copies: u64,
+    /// Explicit graph -> diagram chunk exports (`graph_to_diagram_chunk`).
+    pub diagram_chunk_exports: u64,
+    /// Explicit diagram chunk -> graph reconstructions.
+    pub diagram_chunk_reconstructions: u64,
+    /// Explicit graph -> Drawing IR module projections.
+    pub graph_to_module_calls: u64,
+    /// Explicit Drawing IR module -> graph reconstructions.
+    pub module_to_graph_calls: u64,
     /// CLI tool entry points observed (see [`note_tool_invocation`]).
     pub tool_invocations: BTreeMap<String, u64>,
 }
@@ -37,6 +45,10 @@ thread_local! {
     static STATE: RefCell<IrPathSnapshot> = RefCell::new(IrPathSnapshot::default());
     static GRAPH_CONSTRUCTIONS: Cell<u64> = const { Cell::new(0) };
     static PLAIN_ELEMENT_COPIES: Cell<u64> = const { Cell::new(0) };
+    static DIAGRAM_CHUNK_EXPORTS: Cell<u64> = const { Cell::new(0) };
+    static DIAGRAM_CHUNK_RECONSTRUCTIONS: Cell<u64> = const { Cell::new(0) };
+    static GRAPH_TO_MODULE_CALLS: Cell<u64> = const { Cell::new(0) };
+    static MODULE_TO_GRAPH_CALLS: Cell<u64> = const { Cell::new(0) };
 }
 
 fn with_state<R>(f: impl FnOnce(&mut IrPathSnapshot) -> R) -> R {
@@ -52,6 +64,10 @@ pub fn reset() {
     with_state(|state| *state = IrPathSnapshot::default());
     GRAPH_CONSTRUCTIONS.with(|count| count.set(0));
     PLAIN_ELEMENT_COPIES.with(|count| count.set(0));
+    DIAGRAM_CHUNK_EXPORTS.with(|count| count.set(0));
+    DIAGRAM_CHUNK_RECONSTRUCTIONS.with(|count| count.set(0));
+    GRAPH_TO_MODULE_CALLS.with(|count| count.set(0));
+    MODULE_TO_GRAPH_CALLS.with(|count| count.set(0));
 }
 
 /// Snapshot the counters observed on the current thread.
@@ -59,6 +75,10 @@ pub fn snapshot() -> IrPathSnapshot {
     let mut snap = with_state(|state| state.clone());
     snap.graph_constructions = GRAPH_CONSTRUCTIONS.with(Cell::get);
     snap.plain_element_copies = PLAIN_ELEMENT_COPIES.with(Cell::get);
+    snap.diagram_chunk_exports = DIAGRAM_CHUNK_EXPORTS.with(Cell::get);
+    snap.diagram_chunk_reconstructions = DIAGRAM_CHUNK_RECONSTRUCTIONS.with(Cell::get);
+    snap.graph_to_module_calls = GRAPH_TO_MODULE_CALLS.with(Cell::get);
+    snap.module_to_graph_calls = MODULE_TO_GRAPH_CALLS.with(Cell::get);
     snap
 }
 
@@ -78,6 +98,31 @@ pub fn note_format_ir_projection(format: &str) {
 /// parser and CLI tools whose graph store lives in chunks).
 pub fn note_graph_ir_projection() {
     trace("ir-projection");
+}
+
+/// Record that a parser/tool published its diagram chunk directly.
+pub fn note_diagram_chunk_direct() {
+    trace("diagram-chunk-direct");
+}
+
+/// Record an explicit `graph_to_diagram_chunk` export (not the parse path).
+pub fn note_diagram_chunk_export() {
+    DIAGRAM_CHUNK_EXPORTS.with(|count| count.set(count.get() + 1));
+}
+
+/// Record an explicit diagram-chunk reconstruction.
+pub fn note_diagram_chunk_reconstruction() {
+    DIAGRAM_CHUNK_RECONSTRUCTIONS.with(|count| count.set(count.get() + 1));
+}
+
+/// Record an explicit `graph_to_module` projection.
+pub fn note_graph_to_module() {
+    GRAPH_TO_MODULE_CALLS.with(|count| count.set(count.get() + 1));
+}
+
+/// Record an explicit `module_to_graph` reconstruction.
+pub fn note_module_to_graph() {
+    MODULE_TO_GRAPH_CALLS.with(|count| count.set(count.get() + 1));
 }
 
 /// Record a successful DOT parse (graph-store read).

@@ -52,9 +52,33 @@ pub struct AttrDefRef<'a> {
     pub print: bool,
     pub html: bool,
 }
+pub(crate) struct DiagramChunkCell {
+    chunk: std::sync::OnceLock<Arc<drawing_ir::diagram_chunk::DiagramChunk>>,
+}
+
+impl DiagramChunkCell {
+    pub(crate) fn new() -> DiagramChunkCell {
+        DiagramChunkCell {
+            chunk: std::sync::OnceLock::new(),
+        }
+    }
+    pub(crate) fn publish(&self, chunk: Arc<drawing_ir::diagram_chunk::DiagramChunk>) {
+        let _ = self.chunk.set(chunk);
+    }
+    fn get(&self) -> Option<&Arc<drawing_ir::diagram_chunk::DiagramChunk>> {
+        self.chunk.get()
+    }
+}
+
+#[derive(Clone)]
+enum ChunkSource {
+    Ready(Arc<drawing_ir::diagram_chunk::DiagramChunk>),
+    Pending(Arc<DiagramChunkCell>),
+}
+
 #[derive(Clone)]
 struct ChunkedAttrs {
-    chunk: Arc<drawing_ir::diagram_chunk::DiagramChunk>,
+    source: ChunkSource,
     base_start: u32,
     base_len: u32,
     overlay: Vec<AttrDef>,
@@ -65,9 +89,24 @@ impl ChunkedAttrs {
     fn overlay_pos(&self, name: &str) -> Result<usize, usize> {
         self.overlay.binary_search_by(|d| d.name.as_str().cmp(name))
     }
+    fn base_chunk(&self) -> Option<&Arc<drawing_ir::diagram_chunk::DiagramChunk>> {
+        match &self.source {
+            ChunkSource::Ready(chunk) => Some(chunk),
+            ChunkSource::Pending(cell) => cell.get(),
+        }
+    }
+    fn base_at(
+        &self,
+        index: u32,
+    ) -> Option<drawing_ir::diagram_chunk::AttrValue<'_>> {
+        let chunk = self.base_chunk()?;
+        chunk
+            .attr_at_range(self.base_start, self.base_len, index)
+            .ok()
+    }
     fn base_get(&self, name: &str) -> Option<AttrDef> {
-        let value = self
-            .chunk
+        let chunk = self.base_chunk()?;
+        let value = chunk
             .attr_get_range(self.base_start, self.base_len, name)
             .ok()??;
         Some(AttrDef {
@@ -125,10 +164,7 @@ impl<'a> Iterator for AttrIter<'a> {
             AttrIterInner::Chunked { attrs, base, over } => {
                 let attrs: &'a ChunkedAttrs = attrs;
                 let base_value = if *base < attrs.base_len {
-                    attrs
-                        .chunk
-                        .attr_at_range(attrs.base_start, attrs.base_len, *base)
-                        .ok()
+                    attrs.base_at(*base)
                 } else {
                     None
                 };
@@ -203,7 +239,7 @@ impl AttrList {
         let (base_start, base_len) = chunk.attr_table_range(table)?;
         Ok(AttrList {
             backing: Arc::new(AttrBacking::Chunked(ChunkedAttrs {
-                chunk,
+                source: ChunkSource::Ready(chunk),
                 base_start,
                 base_len,
                 overlay: Vec::new(),
@@ -211,10 +247,25 @@ impl AttrList {
             })),
         })
     }
+    pub(crate) fn from_pending(
+        cell: Arc<DiagramChunkCell>,
+        base_start: u32,
+        base_len: u32,
+    ) -> Self {
+        AttrList {
+            backing: Arc::new(AttrBacking::Chunked(ChunkedAttrs {
+                source: ChunkSource::Pending(cell),
+                base_start,
+                base_len,
+                overlay: Vec::new(),
+                added: 0,
+            })),
+        }
+    }
     pub(crate) fn chunk(&self) -> Option<&Arc<drawing_ir::diagram_chunk::DiagramChunk>> {
         match self.backing.as_ref() {
             AttrBacking::Owned(_) => None,
-            AttrBacking::Chunked(c) => Some(&c.chunk),
+            AttrBacking::Chunked(c) => c.base_chunk(),
         }
     }
     pub fn get(&self, name: &str) -> Option<&str> {
@@ -227,7 +278,7 @@ impl AttrList {
                 if let Ok(i) = c.overlay_pos(name) {
                     return Some(c.overlay[i].defval.as_str());
                 }
-                c.chunk
+                c.base_chunk()?
                     .attr_get_range(c.base_start, c.base_len, name)
                     .ok()
                     .flatten()
@@ -244,11 +295,13 @@ impl AttrList {
                 if c.overlay_pos(name).is_ok() {
                     return true;
                 }
-                c.chunk
-                    .attr_get_range(c.base_start, c.base_len, name)
-                    .ok()
-                    .flatten()
-                    .is_some()
+                c.base_chunk().is_some_and(|chunk| {
+                    chunk
+                        .attr_get_range(c.base_start, c.base_len, name)
+                        .ok()
+                        .flatten()
+                        .is_some()
+                })
             }
         }
     }
@@ -275,7 +328,7 @@ impl AttrList {
                     });
                 }
                 let value = c
-                    .chunk
+                    .base_chunk()?
                     .attr_get_range(c.base_start, c.base_len, name)
                     .ok()??;
                 Some(AttrDefRef {

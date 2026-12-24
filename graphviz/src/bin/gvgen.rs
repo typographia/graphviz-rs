@@ -366,6 +366,7 @@ impl<W: Write> Emitter<W> {
         }
         self.pending.clear();
         graphviz::ir_path::note_graph_ir_projection();
+        graphviz::ir_path::note_diagram_chunk_direct();
         Ok(())
     }
     fn close_open(&mut self) {

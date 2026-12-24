@@ -408,6 +408,7 @@ fn collect_graphs<'a>(
 /// `NodeId`, cluster order is preorder, edge order follows each graph's
 /// `edges` vector, and all dictionaries are `BTreeMap`-sorted.
 pub fn graph_to_module(graph: &Graph) -> Module {
+    crate::ir_path::note_graph_to_module();
     let page_id = "page:0";
     let mut builder = crate::frontends::common::ModuleBuilder::new(1);
     builder.emit(
@@ -837,6 +838,7 @@ fn apply_graph_body(graph: &mut Graph, body: &BTreeMap<String, Attr>) -> Result<
 /// losslessly; layout geometry is not reconstructed (the returned Graph has
 /// the default empty layout).
 pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
+    crate::ir_path::note_module_to_graph();
     let view = crate::graph_view::DiagramGraphView::new(module, FRONTEND_ID)
         .map_err(|err| fe(err.message))?;
     let document = view.document;

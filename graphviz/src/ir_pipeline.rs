@@ -59,7 +59,7 @@ use crate::cgraph::model::{Bezier, Boxf, Graph, NodeGeom, Pt, Spline};
 use crate::diagram_storage::{graph_from_diagram_chunk, graph_to_diagram_chunk};
 use crate::gvc::{self, Engine};
 use crate::ir_frontend::{graph_to_module, parse_dot_graph_and_module};
-use crate::layout_storage::{layout_from_state, layout_to_state};
+use crate::layout_storage::{layout_from_state, publish_layout_state_chunk};
 use crate::render::svg::render_svg_raw;
 use drawing_ir::diagram_chunk::{DiagramChunk, DiagramChunkError};
 use drawing_ir::layout_state::LayoutStateChunk;
@@ -1200,7 +1200,7 @@ fn build_layout_module(
         .with_result(0, Type::new(schema_gen::OpKind::LayoutGraph.name()));
     let module = Module::new(vec![graph_op]);
     verify_stage(&module)?;
-    let state = LayoutStateChunk::encode(&layout_to_state(&graph.layout))
+    let state = publish_layout_state_chunk(&graph.layout)
         .map_err(|err| invalid_ir(format!("layout state chunk encode failed: {err}")))?;
     Ok((module, state))
 }

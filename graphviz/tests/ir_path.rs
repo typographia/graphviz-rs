@@ -52,6 +52,18 @@ fn svg_family() -> Vec<(Format, &'static str)> {
 }
 
 #[test]
+fn parsed_graph_publishes_diagram_chunk_without_graph_export() {
+    ir_path::reset();
+    let graph = parse_dot(SRC).expect("parse fixture");
+    assert!(graph.is_chunk_backed());
+    let snap = ir_path::snapshot();
+    assert_eq!(snap.diagram_chunk_exports, 0, "{snap:?}");
+    assert_eq!(snap.diagram_chunk_reconstructions, 0, "{snap:?}");
+    assert_eq!(snap.graph_to_module_calls, 0, "{snap:?}");
+    assert_eq!(snap.module_to_graph_calls, 0, "{snap:?}");
+}
+
+#[test]
 fn every_format_observes_a_graph_store_read() {
     for (format, name) in format_cases() {
         let mut graph = laid_out();
@@ -131,6 +143,37 @@ fn non_svg_formats_render_without_a_second_graph_copy() {
 }
 
 #[test]
+fn render_paths_do_not_use_legacy_graph_bridges() {
+    for (format, name) in format_cases() {
+        let mut graph = laid_out();
+        ir_path::reset();
+        let job = Job {
+            engine: Engine::Dot,
+            format,
+            diagnostics: RefCell::new(Default::default()),
+            y_invert: false,
+            subgraph_layouts: false,
+        };
+        let mut out = Vec::new();
+        job.render(&mut graph, &mut out)
+            .unwrap_or_else(|err| panic!("render {name}: {err}"));
+        let snap = ir_path::snapshot();
+        assert_eq!(snap.graph_constructions, 0, "{name}: {snap:?}");
+        assert_eq!(snap.diagram_chunk_exports, 0, "{name}: {snap:?}");
+        assert_eq!(snap.diagram_chunk_reconstructions, 0, "{name}: {snap:?}");
+        assert_eq!(snap.graph_to_module_calls, 0, "{name}: {snap:?}");
+        assert_eq!(snap.module_to_graph_calls, 0, "{name}: {snap:?}");
+        if svg_family().iter().any(|(svg, _)| *svg == format) {
+            assert_eq!(
+                snap.format_ir_reads.get(name).copied().unwrap_or(0),
+                1,
+                "{name}: SVG must consume the published layout chunk: {snap:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn non_svg_formats_read_ir_storage() {
     for (format, name) in format_cases() {
         if svg_family().iter().any(|(svg, _)| *svg == format) {
@@ -172,12 +215,18 @@ fn svg_render_does_not_construct_a_second_graph() {
         y_invert: false,
         subgraph_layouts: false,
     };
+    let before = graphviz::ir_pipeline::default_svg_ir_projection_count();
     let mut out = Vec::new();
     job.render(&mut graph, &mut out).expect("render svg");
     let snap = ir_path::snapshot();
     assert_eq!(
         snap.graph_constructions, 0,
         "T-003 blocker: SVG rendering rebuilt a Graph from IR: {snap:?}"
+    );
+    assert_eq!(
+        graphviz::ir_pipeline::default_svg_ir_projection_count(),
+        before + 1,
+        "default SVG did not publish/consume the layout chunk"
     );
 }
 
@@ -358,6 +407,12 @@ mod tools {
             assert!(
                 run.stderr.contains(&needle),
                 "T-003 blocker: {tag} never projected through IR; stderr:\n{}",
+                run.stderr
+            );
+            let direct = format!("tag={tag} event=diagram-chunk-direct");
+            assert!(
+                run.stderr.contains(&direct),
+                "T-014 blocker: {tag} did not publish a chunk-backed diagram store; stderr:\n{}",
                 run.stderr
             );
         }
