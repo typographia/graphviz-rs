@@ -1,7 +1,6 @@
 //! The neato-family edge router behind osage's spline branches —
 use super::{Osage, nd_xsize, nd_ysize};
 use crate::cgraph::model::{AttrCat, Graph, NodeId, Pt};
-use crate::common::glibc_qsort::glibc_qsort;
 use crate::common::shape::{self, text};
 use crate::common::spline::{
     self, EDGETYPE_CURVED, EDGETYPE_NONE, EDGETYPE_ORTHO, EDGETYPE_PLINE, EDGETYPE_SPLINE, EndShape,
@@ -12,7 +11,10 @@ use crate::layout::osage::out_edge_walk;
 use crate::layout::support::attrs::late_double_edge;
 use crate::layout::support::cycles::{bend, cycle_centroid_from};
 use crate::layout::support::pathplan::{self, PPoly};
-use crate::layout::support::router::{ObstacleShape, make_obstacle as shared_obstacle};
+use crate::layout::support::router::{
+    ObstacleShape, RouterDriver, RouterMode, edge_key, make_obstacle as shared_obstacle,
+    path_between,
+};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 const POLYID_NONE: i32 = pathplan::POLYID_NONE;
 pub(crate) fn spline_edges0(
@@ -48,17 +50,19 @@ fn spline_edges(
         g.attr(&[], AttrCat::Graph, "esep"),
     );
     resolve_ports(st);
-    let mut map: Vec<Key> = Vec::new();
     let walk = out_edge_walk(st);
-    for tail_list in walk.iter() {
-        for &i in tail_list {
-            let leader = equiv_edge(&mut map, st, i);
-            if leader != i {
-                st.edge[leader].count += 1;
-                st.edge[i].to_virt = st.edge[leader].to_virt;
-                st.edge[leader].to_virt = Some(i);
-            }
-        }
+    let flat: Vec<usize> = walk.iter().flatten().copied().collect();
+    let equiv = RouterDriver::new(RouterMode::Osage).equivalent_edges(
+        st.edge.len(),
+        flat,
+        |i| {
+            let e = &st.edge[i];
+            edge_key(e.tail, e.head, e.tail_port.p, e.head_port.p)
+        },
+    );
+    for i in 0..st.edge.len() {
+        st.edge[i].count = equiv.count[i];
+        st.edge[i].to_virt = equiv.to_virt[i];
     }
     spline_edges_(g, st, edgetype, ctx)
 }
@@ -91,70 +95,6 @@ fn resolve_ports(st: &mut Osage) {
         }
     }
 }
-type Key = ([u32; 2], [Pt; 2], usize);
-fn equiv_edge(map: &mut Vec<Key>, st: &mut Osage, e: usize) -> usize {
-    let (tail, head) = (st.edge[e].tail, st.edge[e].head);
-    let tp = st.edge[e].tail_port.p;
-    let hp = st.edge[e].head_port.p;
-    let key: ([u32; 2], [Pt; 2]) = if tail < head {
-        ([tail as u32, head as u32], [tp, hp])
-    } else if tail > head {
-        ([head as u32, tail as u32], [hp, tp])
-    } else {
-        let (p1, p2) = if tp.0 < hp.0 {
-            (tp, hp)
-        } else if tp.0 > hp.0 {
-            (hp, tp)
-        } else if tp.1 < hp.1 {
-            (tp, hp)
-        } else if tp.1 > hp.1 {
-            (hp, tp)
-        } else {
-            (tp, tp)
-        };
-        ([tail as u32, tail as u32], [p1, p2])
-    };
-    let cmp = |probe: &Key| -> std::cmp::Ordering {
-        use std::cmp::Ordering;
-        let (n1, p1, _) = probe;
-        let (n2, p2) = (&key.0, &key.1);
-        if n1[0] > n2[0] {
-            return Ordering::Greater;
-        }
-        if n1[0] < n2[0] {
-            return Ordering::Less;
-        }
-        if n1[1] > n2[1] {
-            return Ordering::Greater;
-        }
-        if n1[1] < n2[1] {
-            return Ordering::Less;
-        }
-        for k in 0..2 {
-            if p1[k].0 > p2[k].0 {
-                return Ordering::Greater;
-            }
-            if p1[k].0 < p2[k].0 {
-                return Ordering::Less;
-            }
-            if p1[k].1 > p2[k].1 {
-                return Ordering::Greater;
-            }
-            if p1[k].1 < p2[k].1 {
-                return Ordering::Less;
-            }
-        }
-        Ordering::Equal
-    };
-    match map.binary_search_by(|probe| cmp(probe)) {
-        Ok(at) => map[at].2,
-        Err(at) => {
-            st.edge[e].count = 1;
-            map.insert(at, (key.0, key.1, e));
-            e
-        }
-    }
-}
 fn spline_edges_(
     g: &mut Graph,
     st: &mut Osage,
@@ -162,48 +102,30 @@ fn spline_edges_(
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let mut obs: Vec<PPoly> = Vec::new();
-    if edgetype >= EDGETYPE_PLINE {
-        let n_nodes = st.node.len();
-        for id in 0..n_nodes {
-            match make_obstacle(g, st, id, edgetype == EDGETYPE_ORTHO) {
-                Some(poly) => {
-                    st.node[id].lim = obs.len() as i32;
-                    obs.push(poly);
-                }
-                None => st.node[id].lim = POLYID_NONE,
-            }
-        }
-    }
-    let npoly = obs.len();
-    let obs_refs: Vec<&PPoly> = obs.iter().collect_vec();
-    let legal = if npoly > 0 {
-        plegal_arrangement(&obs_refs)
-    } else {
-        false
-    };
+    let mut legal = false;
     let mut vconfig = None;
-    if npoly > 0 {
-        if legal {
-            if edgetype != EDGETYPE_ORTHO {
-                vconfig = pathplan::pobsopen(&obs_refs);
-            }
-        } else if edgetype == EDGETYPE_ORTHO {
-            ctx.diagnostics.record(
-                DiagLevel::Warn,
-                "the bounding boxes of some nodes touch - falling back to straight line edges\n"
-                    .to_string(),
-            );
-        } else {
-            ctx.diagnostics.record(
-                DiagLevel::Warn,
-                format!(
-                    "some nodes with margin ({},{}) touch - falling back to straight line edges\n",
-                    crate::render::fmt::fmt_f(st.margin.x, 2),
-                    crate::render::fmt::fmt_f(st.margin.y, 2)
-                ),
-            );
+    if edgetype >= EDGETYPE_PLINE {
+        let is_ortho = edgetype == EDGETYPE_ORTHO;
+        let plan = RouterDriver::new(RouterMode::Osage).plan_obstacles(
+            st.node.len(),
+            0..st.node.len(),
+            is_ortho,
+            st.margin,
+            |id| make_obstacle(g, st, id, is_ortho),
+        );
+        if !plan.obs.is_empty()
+            && let Some(warning) = plan.warning
+        {
+            ctx.diagnostics.record(DiagLevel::Warn, warning);
         }
+        for id in 0..st.node.len() {
+            st.node[id].lim = plan.limits[id];
+        }
+        obs = plan.obs;
+        legal = plan.legal;
+        vconfig = plan.vconfig;
     }
+    let obs_refs: Vec<&PPoly> = obs.iter().collect();
     let mut use_edges = false;
     let mut ortho: Option<crate::layout::support::ortho::OrthoRoutes> = None;
     if vconfig.is_none() && legal && edgetype == EDGETYPE_ORTHO {
@@ -352,20 +274,20 @@ fn install_ortho_spline(
 }
 fn get_path(st: &Osage, i: usize, conf: &pathplan::VConfig, chk_pts: bool) -> Vec<Pt> {
     let (tail, head) = (st.edge[i].tail, st.edge[i].head);
-    let p = (
-        st.node[tail].coord.0 + st.edge[i].tail_port.p.0,
-        st.node[tail].coord.1 + st.edge[i].tail_port.p.1,
-    );
-    let q = (
-        st.node[head].coord.0 + st.edge[i].head_port.p.0,
-        st.node[head].coord.1 + st.edge[i].head_port.p.1,
-    );
     let (pp, qp) = if chk_pts {
         (st.node[tail].lim, st.node[head].lim)
     } else {
         (POLYID_NONE, POLYID_NONE)
     };
-    pathplan::pobspath(conf, p, pp, q, qp)
+    path_between(
+        conf,
+        st.node[tail].coord,
+        st.edge[i].tail_port.p,
+        pp,
+        st.node[head].coord,
+        st.edge[i].head_port.p,
+        qp,
+    )
 }
 fn make_polyline_edge(
     g: &mut Graph,
@@ -449,7 +371,7 @@ fn make_straight_edges_osage(
         return Ok(());
     }
     let del: Pt;
-    if approx_eqpt(dumb[0], dumb[3], spline::MILLIPOINT) {
+    if crate::common::postproc::approx_eqpt(dumb[0], dumb[3], spline::MILLIPOINT) {
         dumb[1] = dumb[0];
         dumb[2] = dumb[3];
         del = (0.0, 0.0);
@@ -501,9 +423,6 @@ fn get_cycle_centroid(st: &Osage, e: usize) -> Pt {
         head,
         bb,
     )
-}
-fn approx_eqpt(p: Pt, q: Pt, eps: f64) -> bool {
-    ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt() <= eps
 }
 fn make_self_arcs(
     g: &mut Graph,
@@ -772,315 +691,6 @@ fn make_obstacle(g: &Graph, st: &mut Osage, id: NodeId, is_ortho: bool) -> Optio
         penwidth,
     };
     shared_obstacle(&shape, st.margin, is_ortho)
-}
-fn plegal_arrangement(polys: &[&PPoly]) -> bool {
-    let n_polys = polys.len();
-    let mut polygon_list: Vec<Polygon> = Vec::with_capacity(n_polys);
-    let mut vertex_list: Vec<Vertex> = Vec::new();
-    for (i, poly) in polys.iter().enumerate() {
-        let start = vertex_list.len();
-        let mut bb: ((f64, f64), (f64, f64)) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-        for &p in &poly.ps {
-            bb.0.0 = bb.0.0.min(p.0);
-            bb.0.1 = bb.0.1.min(p.1);
-            bb.1.0 = bb.1.0.max(p.0);
-            bb.1.1 = bb.1.1.max(p.1);
-            vertex_list.push(Vertex {
-                pos: p,
-                poly: i,
-                active: false,
-            });
-        }
-        let finish = vertex_list.len() - 1;
-        polygon_list.push(Polygon { start, finish, bb });
-    }
-    let found = find_ints(&mut vertex_list, &polygon_list);
-    if found < 0 {
-        return false;
-    }
-    if found == 0 && find_inside(polys, &polygon_list) {
-        return false;
-    }
-    found == 0
-}
-struct Vertex {
-    pos: Pt,
-    poly: usize,
-    active: bool,
-}
-struct Polygon {
-    start: usize,
-    finish: usize,
-    bb: ((f64, f64), (f64, f64)),
-}
-fn after(v: usize, poly: &Polygon) -> usize {
-    if v == poly.finish { poly.start } else { v + 1 }
-}
-fn prior(v: usize, poly: &Polygon) -> usize {
-    if v == poly.start { poly.finish } else { v - 1 }
-}
-fn sgn(v: f64) -> i32 {
-    if v < 0.0 {
-        -1
-    } else if v > 0.0 {
-        1
-    } else {
-        0
-    }
-}
-fn sgnarea(verts: &[Vertex], polys: &[Polygon], l: usize, m: usize, i: &mut [i32; 3]) {
-    let a = verts[l].pos.0;
-    let b = verts[l].pos.1;
-    let la = after(l, &polys[verts[l].poly]);
-    let c = verts[la].pos.0 - a;
-    let d = verts[la].pos.1 - b;
-    let e = verts[m].pos.0 - a;
-    let f = verts[m].pos.1 - b;
-    let ma = after(m, &polys[verts[m].poly]);
-    let g = verts[ma].pos.0 - a;
-    let h = verts[ma].pos.1 - b;
-    let t = c * f - d * e;
-    i[0] = sgn(t);
-    let t = c * h - d * g;
-    i[1] = sgn(t);
-    i[2] = i[0] * i[1];
-}
-fn between(f: f64, g: f64, h: f64) -> i32 {
-    if f < g {
-        if g < h {
-            return 1;
-        }
-        if g > h {
-            return -1;
-        }
-        return 0;
-    }
-    if f > g {
-        if g > h {
-            return 1;
-        }
-        if g < h {
-            return -1;
-        }
-        return 0;
-    }
-    0
-}
-fn online(verts: &[Vertex], polys: &[Polygon], l: usize, m: usize, i: usize) -> i32 {
-    let la = after(l, &polys[verts[l].poly]);
-    let a = verts[l].pos;
-    let b = verts[la].pos;
-    let ma = after(m, &polys[verts[m].poly]);
-    let c = if i == 0 { verts[m].pos } else { verts[ma].pos };
-    if a.0 == b.0 {
-        if a.0 == c.0 && -1 != between(a.1, c.1, b.1) {
-            1
-        } else {
-            0
-        }
-    } else {
-        between(a.0, c.0, b.0)
-    }
-}
-fn find_intersection(verts: &[Vertex], polys: &[Polygon], l: usize, m: usize) -> bool {
-    let mut i = [0i32; 3];
-    sgnarea(verts, polys, l, m, &mut i);
-    if i[2] > 0 {
-        return false;
-    }
-    let pt: Option<Pt>;
-    if i[2] < 0 {
-        sgnarea(verts, polys, m, l, &mut i);
-        if i[2] > 0 {
-            return false;
-        }
-        let cond = if i[2] < 0 {
-            3
-        } else {
-            online(verts, polys, m, l, i[0].unsigned_abs() as usize)
-        };
-        pt = intpoint(verts, polys, l, m, cond);
-    } else {
-        let cond = if i[0] == i[1] {
-            2 * online(verts, polys, l, m, 0).max(online(verts, polys, l, m, 1))
-        } else {
-            online(verts, polys, l, m, i[0].unsigned_abs() as usize)
-        };
-        pt = intpoint(verts, polys, l, m, cond);
-    }
-    let Some(p) = pt else {
-        return false;
-    };
-    real_intersect(verts, polys, l, m, p)
-}
-fn intpoint(verts: &[Vertex], polys: &[Polygon], l: usize, m: usize, cond: i32) -> Option<Pt> {
-    if cond <= 0 {
-        return None;
-    }
-    let ls = verts[l].pos;
-    let le = verts[after(l, &polys[verts[l].poly])].pos;
-    let ms = verts[m].pos;
-    let me = verts[after(m, &polys[verts[m].poly])].pos;
-    let slope = |p: Pt, q: Pt| -> f64 { (p.1 - q.1) / (p.0 - q.0) };
-    match cond {
-        3 => {
-            if ls.0 == le.0 {
-                Some((ls.0, me.1 + slope(ms, me) * (ls.0 - me.0)))
-            } else if ms.0 == me.0 {
-                Some((ms.0, le.1 + slope(ls, le) * (ms.0 - le.0)))
-            } else {
-                let m1 = slope(ms, me);
-                let m2 = slope(ls, le);
-                let c1 = ms.1 - m1 * ms.0;
-                let c2 = ls.1 - m2 * ls.0;
-                let x = (c2 - c1) / (m1 - m2);
-                let y = (m1 * c2 - c1 * m2) / (m1 - m2);
-                Some((x, y))
-            }
-        }
-        2 => {
-            let (pt1, pt2);
-            if online(verts, polys, l, m, 0) == -1 {
-                pt1 = ms;
-                pt2 = if online(verts, polys, m, l, 1) == -1 {
-                    if online(verts, polys, m, l, 0) == -1 {
-                        le
-                    } else {
-                        ls
-                    }
-                } else {
-                    me
-                };
-            } else if online(verts, polys, l, m, 1) == -1 {
-                pt1 = me;
-                pt2 = if online(verts, polys, l, m, 0) == -1 {
-                    if online(verts, polys, m, l, 0) == -1 {
-                        le
-                    } else {
-                        ls
-                    }
-                } else {
-                    ms
-                };
-            } else {
-                if online(verts, polys, m, l, 0) != -1 {
-                    return None;
-                }
-                pt1 = ls;
-                pt2 = le;
-            }
-            Some(((pt1.0 + pt2.0) / 2.0, (pt1.1 + pt2.1) / 2.0))
-        }
-        1 => {
-            if (ls.0 - le.0) * (ms.1 - ls.1) == (ls.1 - le.1) * (ms.0 - ls.0) {
-                Some((ms.0, ms.1))
-            } else {
-                Some((me.0, me.1))
-            }
-        }
-        _ => None,
-    }
-}
-fn real_intersect(
-    verts: &[Vertex],
-    polys: &[Polygon],
-    firstv: usize,
-    secondv: usize,
-    p: Pt,
-) -> bool {
-    let vft = verts[firstv].pos;
-    let avft = verts[after(firstv, &polys[verts[firstv].poly])].pos;
-    let vsd = verts[secondv].pos;
-    let avsd = verts[after(secondv, &polys[verts[secondv].poly])].pos;
-    (vft.0 != avft.0 && vsd.0 != avsd.0)
-        || (vft.0 == avft.0 && vft != p && avft != p)
-        || (vsd.0 == avsd.0 && vsd != p && avsd != p)
-}
-fn vertex_gt(a: &Vertex, b: &Vertex) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    if a.pos.0 > b.pos.0 {
-        return Ordering::Greater;
-    }
-    if a.pos.0 < b.pos.0 {
-        return Ordering::Less;
-    }
-    if a.pos.1 > b.pos.1 {
-        return Ordering::Greater;
-    }
-    if a.pos.1 < b.pos.1 {
-        return Ordering::Less;
-    }
-    Ordering::Equal
-}
-fn find_ints(verts: &mut [Vertex], polys: &[Polygon]) -> i32 {
-    let nvertices = verts.len();
-    let mut pvertex: Vec<usize> = (0..nvertices).collect_vec();
-    glibc_qsort(&mut pvertex, |&a, &b| {
-        match vertex_gt(&verts[a], &verts[b]) {
-            std::cmp::Ordering::Greater => 1,
-            std::cmp::Ordering::Less => -1,
-            std::cmp::Ordering::Equal => 0,
-        }
-    });
-    let mut all: Vec<usize> = Vec::new();
-    for pi in pvertex {
-        let pt1 = pi;
-        let mut pt2 = prior(pi, &polys[verts[pi].poly]);
-        let mut templ = pt2;
-        for _k in 0..2 {
-            match vertex_gt(&verts[pt1], &verts[pt2]) {
-                std::cmp::Ordering::Greater => {
-                    if !verts[templ].active {
-                        return -1;
-                    }
-                    all.retain(|&x| x != templ);
-                    verts[templ].active = false;
-                }
-                std::cmp::Ordering::Less => {
-                    for &tempi in &all {
-                        if find_intersection(verts, polys, tempi, templ) {
-                            return 1;
-                        }
-                    }
-                    all.push(templ);
-                    verts[templ].active = true;
-                }
-                std::cmp::Ordering::Equal => {}
-            }
-            pt2 = after(pi, &polys[verts[pi].poly]);
-            templ = pi;
-        }
-    }
-    0
-}
-fn find_inside(polys: &[&PPoly], polygon_list: &[Polygon]) -> bool {
-    let nested = |a: ((f64, f64), (f64, f64)), b: ((f64, f64), (f64, f64))| {
-        a.0.0 <= b.1.0
-            && a.0.0 >= b.0.0
-            && a.0.1 <= b.1.1
-            && a.0.1 >= b.0.1
-            && a.1.0 <= b.1.0
-            && a.1.0 >= b.0.0
-            && a.1.1 <= b.1.1
-            && a.1.1 >= b.0.1
-    };
-    for i in 0..polys.len() {
-        let p1 = polys[i];
-        let pt = p1.ps[0];
-        for j in (i + 1)..polys.len() {
-            let p2 = polys[j];
-            if nested(polygon_list[i].bb, polygon_list[j].bb) {
-                if pathplan::in_poly(&p2.ps, pt) {
-                    return true;
-                }
-            } else if nested(polygon_list[j].bb, polygon_list[i].bb)
-                && pathplan::in_poly(&p1.ps, p2.ps[0])
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
 fn neato_set_aspect(st: &mut Osage) {
     let mut arena: Vec<(AspectCluster, Option<usize>)> = Vec::new();

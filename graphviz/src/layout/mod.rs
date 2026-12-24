@@ -1,4 +1,7 @@
 //! The engine contract (RULEBOOK §6, Ruling P25): one pluggable trait every
+pub(crate) mod adapter;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod schedule;
 #[cfg(feature = "layout-circo")]
 pub(crate) mod circo;
 pub mod conventions;

@@ -11,13 +11,17 @@
 //! ```
 //!
 //! The atomic `neato_layout` path stays available and byte-equivalent; the
-//! phase bodies are the same helpers used by both entries.
+//! phase bodies are the same helpers used by both entries.  Engines that run
+//! on the neato scaffold (dagre, ELK layered, TALA, grid, sequence, sequence2,
+//! near) reuse the same four passes through [`run_schedule_with`].
 
-use crate::cgraph::model::Graph;
+use crate::cgraph::model::{AttrCat, Graph};
 use crate::layout::neato::engine::{
     NeatoLayoutData, NeatoPostState, ProcessStreams, neato_layout_core, neato_postprocess_phase,
     neato_prepare, neato_publish,
 };
+use crate::layout::neato::state;
+use crate::layout::schedule::{ScopeHasher, module_anchor_children, with_module_anchor};
 use crate::layout::{LayoutCtx, LayoutFailure};
 use drawing_ir::pass::{
     Anchor, AnchorKind, ExecutionScope, LayoutPass, PassContext, PassError, PassManager, Schedule,
@@ -48,27 +52,18 @@ struct NeatoScheduleScope<'a> {
 }
 
 fn scope_hash(scope: &NeatoScheduleScope<'_>) -> u64 {
-    const OFFSET: u64 = 0xcbf29ce484222325;
-    const PRIME: u64 = 0x100000001b3;
-    let mut hash = OFFSET;
-    let mut write = |bytes: &[u8]| {
-        for &byte in bytes {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(PRIME);
-        }
-    };
-    write(b"neato-layout");
-    write(&(scope.graph.iter_nodes().count() as u64).to_le_bytes());
-    write(&(scope.graph.edges.len() as u64).to_le_bytes());
+    let mut hash = ScopeHasher::new(b"neato-layout");
+    hash.u64(scope.graph.iter_nodes().count() as u64);
+    hash.u64(scope.graph.edges.len() as u64);
     if let Some(data) = &scope.data {
-        write(&(data.outcomes.len() as u64).to_le_bytes());
+        hash.u64(data.outcomes.len() as u64);
         for &(x, y) in &data.coords {
-            write(&x.to_bits().to_le_bytes());
-            write(&y.to_bits().to_le_bytes());
+            hash.u64(x.to_bits());
+            hash.u64(y.to_bits());
         }
     }
-    write(&[u8::from(scope.post.is_some())]);
-    hash
+    hash.bool(scope.post.is_some());
+    hash.finish()
 }
 
 impl ExecutionScope for NeatoScheduleScope<'_> {
@@ -77,10 +72,7 @@ impl ExecutionScope for NeatoScheduleScope<'_> {
     }
 
     fn anchor_children(&self, kind: AnchorKind) -> Vec<Anchor> {
-        match kind {
-            AnchorKind::Module => vec![Anchor::Module],
-            _ => Vec::new(),
-        }
+        module_anchor_children(kind)
     }
 
     fn with_anchor(
@@ -88,13 +80,7 @@ impl ExecutionScope for NeatoScheduleScope<'_> {
         anchor: &Anchor,
         f: &mut dyn FnMut(&mut Self) -> Result<(), PassError>,
     ) -> Result<bool, PassError> {
-        match anchor {
-            Anchor::Module => {
-                f(self)?;
-                Ok(true)
-            }
-            _ => Ok(false),
-        }
+        with_module_anchor(self, anchor, f)
     }
 }
 
@@ -103,19 +89,36 @@ fn record_failure(
     pass: &str,
     failure: LayoutFailure,
 ) -> Result<(), PassError> {
-    let message = format!("{failure:?}");
-    scope.failure = Some(failure);
-    Err(PassError::Failed {
-        pass: pass.to_string(),
-        message,
-    })
+    crate::layout::schedule::record_failure(&mut scope.failure, pass, failure)
 }
 
-struct PreparePass;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Prepare,
+    Layout,
+    Postproc,
+    Publish,
+}
 
-impl LayoutPass<NeatoScheduleScope<'_>> for PreparePass {
+impl Phase {
+    fn suffix(self) -> &'static str {
+        match self {
+            Phase::Prepare => "prepare",
+            Phase::Layout => "layout",
+            Phase::Postproc => "postproc",
+            Phase::Publish => "publish",
+        }
+    }
+}
+
+struct NamedPhasePass {
+    name: String,
+    phase: Phase,
+}
+
+impl LayoutPass<NeatoScheduleScope<'_>> for NamedPhasePass {
     fn name(&self) -> &str {
-        "neato.prepare"
+        &self.name
     }
 
     fn run(
@@ -123,146 +126,125 @@ impl LayoutPass<NeatoScheduleScope<'_>> for PreparePass {
         scope: &mut NeatoScheduleScope<'_>,
         _ctx: &mut PassContext<'_>,
     ) -> Result<(), PassError> {
-        let result = {
-            let NeatoScheduleScope {
-                graph,
-                ctx,
-                streams,
-                forced_mode,
-                overlap_default,
-                force_notranslate,
-                ..
-            } = scope;
-            neato_prepare(
-                graph,
-                ctx,
-                streams,
-                *forced_mode,
-                *overlap_default,
-                *force_notranslate,
-            )
-        };
-        match result {
-            Ok(data) => {
-                scope.data = Some(data);
+        let pass_name = self.name.clone();
+        match self.phase {
+            Phase::Prepare => {
+                let result = {
+                    let NeatoScheduleScope {
+                        graph,
+                        ctx,
+                        streams,
+                        forced_mode,
+                        overlap_default,
+                        force_notranslate,
+                        ..
+                    } = scope;
+                    neato_prepare(
+                        graph,
+                        ctx,
+                        streams,
+                        *forced_mode,
+                        *overlap_default,
+                        *force_notranslate,
+                    )
+                };
+                match result {
+                    Ok(data) => {
+                        scope.data = Some(data);
+                        Ok(())
+                    }
+                    Err(failure) => record_failure(scope, &pass_name, failure),
+                }
+            }
+            Phase::Layout => {
+                let result = {
+                    let NeatoScheduleScope {
+                        graph,
+                        ctx,
+                        streams,
+                        data,
+                        ..
+                    } = scope;
+                    let Some(data) = data.as_mut() else {
+                        return Err(PassError::Failed {
+                            pass: pass_name.clone(),
+                            message: "neato.prepare did not run".to_string(),
+                        });
+                    };
+                    neato_layout_core(graph, ctx, streams, data)
+                };
+                if let Err(failure) = result {
+                    return record_failure(scope, &pass_name, failure);
+                }
                 Ok(())
             }
-            Err(failure) => record_failure(scope, "neato.prepare", failure),
-        }
-    }
-}
-
-struct LayoutPassPhase;
-
-impl LayoutPass<NeatoScheduleScope<'_>> for LayoutPassPhase {
-    fn name(&self) -> &str {
-        "neato.layout"
-    }
-
-    fn run(
-        &mut self,
-        scope: &mut NeatoScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
-    ) -> Result<(), PassError> {
-        let result = {
-            let NeatoScheduleScope {
-                graph,
-                ctx,
-                streams,
-                data,
-                ..
-            } = scope;
-            let Some(data) = data.as_mut() else {
-                return Err(PassError::Failed {
-                    pass: "neato.layout".to_string(),
-                    message: "neato.prepare did not run".to_string(),
-                });
-            };
-            neato_layout_core(graph, ctx, streams, data)
-        };
-        if let Err(failure) = result {
-            return record_failure(scope, "neato.layout", failure);
-        }
-        Ok(())
-    }
-}
-
-struct PostprocPass;
-
-impl LayoutPass<NeatoScheduleScope<'_>> for PostprocPass {
-    fn name(&self) -> &str {
-        "neato.postproc"
-    }
-
-    fn run(
-        &mut self,
-        scope: &mut NeatoScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
-    ) -> Result<(), PassError> {
-        let result = {
-            let NeatoScheduleScope {
-                graph, ctx, data, ..
-            } = scope;
-            let Some(data) = data.as_ref() else {
-                return Err(PassError::Failed {
-                    pass: "neato.postproc".to_string(),
-                    message: "neato.prepare did not run".to_string(),
-                });
-            };
-            neato_postprocess_phase(graph, ctx, data)
-        };
-        match result {
-            Ok(post) => {
-                scope.post = Some(post);
+            Phase::Postproc => {
+                let result = {
+                    let NeatoScheduleScope {
+                        graph, ctx, data, ..
+                    } = scope;
+                    let Some(data) = data.as_ref() else {
+                        return Err(PassError::Failed {
+                            pass: pass_name.clone(),
+                            message: "neato.prepare did not run".to_string(),
+                        });
+                    };
+                    neato_postprocess_phase(graph, ctx, data)
+                };
+                match result {
+                    Ok(post) => {
+                        scope.post = Some(post);
+                        Ok(())
+                    }
+                    Err(failure) => record_failure(scope, &pass_name, failure),
+                }
+            }
+            Phase::Publish => {
+                let Some(data) = scope.data.as_ref() else {
+                    return Err(PassError::Failed {
+                        pass: pass_name,
+                        message: "neato.prepare did not run".to_string(),
+                    });
+                };
+                let Some(post) = scope.post.as_ref() else {
+                    return Err(PassError::Failed {
+                        pass: pass_name,
+                        message: "neato.postproc did not run".to_string(),
+                    });
+                };
+                neato_publish(scope.graph, data, post);
                 Ok(())
             }
-            Err(failure) => record_failure(scope, "neato.postproc", failure),
         }
     }
 }
 
-struct PublishPass;
-
-impl LayoutPass<NeatoScheduleScope<'_>> for PublishPass {
-    fn name(&self) -> &str {
-        "neato.publish"
-    }
-
-    fn run(
-        &mut self,
-        scope: &mut NeatoScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
-    ) -> Result<(), PassError> {
-        let Some(data) = scope.data.as_ref() else {
-            return Err(PassError::Failed {
-                pass: "neato.publish".to_string(),
-                message: "neato.prepare did not run".to_string(),
-            });
-        };
-        let Some(post) = scope.post.as_ref() else {
-            return Err(PassError::Failed {
-                pass: "neato.publish".to_string(),
-                message: "neato.postproc did not run".to_string(),
-            });
-        };
-        neato_publish(scope.graph, data, post);
-        Ok(())
+fn register_phase_passes<'a>(manager: &mut PassManager<NeatoScheduleScope<'a>>, prefix: &str) {
+    for phase in [
+        Phase::Prepare,
+        Phase::Layout,
+        Phase::Postproc,
+        Phase::Publish,
+    ] {
+        manager.register_layout(NamedPhasePass {
+            name: format!("{prefix}.{}", phase.suffix()),
+            phase,
+        });
     }
 }
 
-fn run_schedule(
+fn run_schedule_with(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
+    schedule: &Schedule,
+    prefix: &str,
     forced_mode: Option<i32>,
     overlap_default: Option<&'static str>,
     force_notranslate: bool,
 ) -> Result<(), LayoutFailure> {
     let streams = ProcessStreams::take();
     let mut manager: PassManager<NeatoScheduleScope<'_>> = PassManager::new();
-    manager.register_layout(PreparePass);
-    manager.register_layout(LayoutPassPhase);
-    manager.register_layout(PostprocPass);
-    manager.register_layout(PublishPass);
+    register_phase_passes(&mut manager, prefix);
     let mut scope = NeatoScheduleScope {
         graph: g,
         ctx,
@@ -274,7 +256,7 @@ fn run_schedule(
         post: None,
         failure: None,
     };
-    let result = manager.run(&mut scope, &neato_layout_schedule());
+    let result = manager.run(&mut scope, schedule);
     scope.streams.store();
     if let Some(failure) = scope.failure.take() {
         return Err(failure);
@@ -285,9 +267,192 @@ fn run_schedule(
     })
 }
 
-/// Scheduled equivalent of [`crate::layout::neato::engine::neato_layout`].
 pub fn neato_layout_via_schedule(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    run_schedule(g, ctx, None, None, false)
+    let schedule = neato_layout_schedule();
+    run_schedule_with(g, ctx, &schedule, "neato", None, None, false)
+}
+
+fn overlap_default_from_attr(g: &Graph) -> Option<&'static str> {
+    match g.attr(&[], AttrCat::Graph, "overlap") {
+        Some(_) => None,
+        None => Some("true"),
+    }
+}
+
+#[cfg(feature = "layout-dagre")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn dagre_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let schedule = drawing_ir::pass::algorithm_layout_schedule("dagre")
+        .expect("dagre layout schedule is declared in algorithms.td");
+    let r = run_schedule_with(
+        g,
+        ctx,
+        &schedule,
+        "dagre",
+        Some(state::MODE_DAGRE),
+        Some("true"),
+        true,
+    );
+    if let Err(err) = r {
+        let _ = ctx.take_pending_edge_labels();
+        return Err(err);
+    }
+    crate::layout::neato::engine::dagre_post_fixups(g, ctx);
+    Ok(())
+}
+
+#[cfg(feature = "layout-elk-layered")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn elk_layered_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let schedule = drawing_ir::pass::algorithm_layout_schedule("elk.layered")
+        .expect("elk.layered layout schedule is declared in algorithms.td");
+    let ends: Vec<(String, String)> = g
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(ei, _)| {
+            (
+                g.edge_attr(&[], ei, "tailport").unwrap_or("").to_string(),
+                g.edge_attr(&[], ei, "headport").unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    for ei in 0..g.edges.len() {
+        g.set_edge_attr(&[], ei, "tailport", "");
+        g.set_edge_attr(&[], ei, "headport", "");
+    }
+    let saved_port_ends = ctx.port_ends.replace(ends.clone());
+    let r = run_schedule_with(
+        g,
+        ctx,
+        &schedule,
+        "elk_layered",
+        Some(state::MODE_ELK_LAYERED),
+        Some("true"),
+        false,
+    );
+    ctx.port_ends = saved_port_ends;
+    for (ei, (t, h)) in ends.into_iter().enumerate() {
+        g.set_edge_attr(&[], ei, "tailport", &t);
+        g.set_edge_attr(&[], ei, "headport", &h);
+    }
+    r
+}
+
+#[cfg(feature = "layout-tala")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn tala_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let schedule = drawing_ir::pass::algorithm_layout_schedule("tala")
+        .expect("tala layout schedule is declared in algorithms.td");
+    crate::layout::neato::tala::prepare_tala_shapes(g);
+    let tween = crate::layout::neato::tala::tween_request(g)?;
+    let prev = match tween {
+        Some(_) => Some(crate::layout::neato::tala::capture_previous_geometry(g)?),
+        None => None,
+    };
+    let no_translate = crate::layout::neato::tala::continuity_notranslate(g);
+    run_schedule_with(
+        g,
+        ctx,
+        &schedule,
+        "tala",
+        Some(state::MODE_TALA),
+        Some("true"),
+        no_translate,
+    )?;
+    if let (Some(req), Some(prev)) = (tween, prev.as_ref()) {
+        crate::layout::neato::tala::apply_saved_tween(g, prev, req)?;
+    }
+    crate::layout::neato::tala::publish_tala_geometry(g);
+    Ok(())
+}
+
+#[cfg(feature = "layout-structured")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn grid_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let schedule = drawing_ir::pass::algorithm_layout_schedule("grid")
+        .expect("grid layout schedule is declared in algorithms.td");
+    let overlap_default = overlap_default_from_attr(g);
+    run_schedule_with(
+        g,
+        ctx,
+        &schedule,
+        "grid",
+        Some(state::MODE_GRID),
+        overlap_default,
+        false,
+    )
+}
+
+#[cfg(feature = "layout-structured")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn sequence_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let schedule = drawing_ir::pass::algorithm_layout_schedule("sequence")
+        .expect("sequence layout schedule is declared in algorithms.td");
+    let overlap_default = overlap_default_from_attr(g);
+    run_schedule_with(
+        g,
+        ctx,
+        &schedule,
+        "sequence",
+        Some(state::MODE_SEQUENCE),
+        overlap_default,
+        false,
+    )
+}
+
+#[cfg(feature = "layout-sequence2")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn sequence2_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let schedule = drawing_ir::pass::algorithm_layout_schedule("sequence2")
+        .expect("sequence2 layout schedule is declared in algorithms.td");
+    let overlap_default = overlap_default_from_attr(g);
+    run_schedule_with(
+        g,
+        ctx,
+        &schedule,
+        "sequence2",
+        Some(state::MODE_SEQUENCE2),
+        overlap_default,
+        false,
+    )
+}
+
+#[cfg(feature = "layout-near")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn near_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let schedule = drawing_ir::pass::algorithm_layout_schedule("near")
+        .expect("near layout schedule is declared in algorithms.td");
+    run_schedule_with(
+        g,
+        ctx,
+        &schedule,
+        "near",
+        Some(state::MODE_NEAR),
+        Some("true"),
+        false,
+    )
 }
 
 #[cfg(test)]
@@ -363,12 +528,10 @@ mod tests {
             let mut atomic_ctx = ctx_for(&atomic_g);
             crate::layout::neato::engine::neato_layout(&mut atomic_g, &mut atomic_ctx)
                 .unwrap_or_else(|e| panic!("{name}: atomic neato failed: {e:?}"));
-
             let mut sched_g = parse(source);
             let mut sched_ctx = ctx_for(&sched_g);
             neato_layout_via_schedule(&mut sched_g, &mut sched_ctx)
                 .unwrap_or_else(|e| panic!("{name}: scheduled neato failed: {e:?}"));
-
             assert_eq!(
                 atomic_g.layout, sched_g.layout,
                 "{name}: neato layout rows differ between atomic and scheduled paths"
@@ -379,14 +542,117 @@ mod tests {
     #[test]
     fn phase_names_match_registered_passes() {
         let mut manager: PassManager<NeatoScheduleScope<'_>> = PassManager::new();
-        manager.register_layout(PreparePass);
-        manager.register_layout(LayoutPassPhase);
-        manager.register_layout(PostprocPass);
-        manager.register_layout(PublishPass);
+        register_phase_passes(&mut manager, "neato");
         for entry in neato_layout_schedule().entries {
             if let drawing_ir::pass::Entry::Pass(pass) = entry {
                 assert!(manager.has_pass(&pass.name), "missing {}", pass.name);
             }
         }
     }
+
+    fn family_fixtures() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("chain", r#"digraph G { a -> b -> c; }"#),
+            (
+                "diamond",
+                r#"digraph G { a -> b; a -> c; b -> d; c -> d; }"#,
+            ),
+            (
+                "labels",
+                r#"digraph G { a -> b [label="edge"]; b -> c; }"#,
+            ),
+            (
+                "cluster",
+                r#"digraph G { subgraph cluster_a { label="A"; a -> b; } c -> a; }"#,
+            ),
+        ]
+    }
+
+    fn grid_fixtures() -> Vec<(&'static str, &'static str)> {
+        vec![
+            (
+                "rows",
+                r#"digraph G { "grid-rows"=2; a; b; c; d; a -> b; }"#,
+            ),
+            (
+                "columns",
+                r#"digraph G { "grid-columns"=2; a; b; c; d; a -> b; c -> d; }"#,
+            ),
+        ]
+    }
+
+    macro_rules! family_equivalence_test {
+        ($test:ident, $feature:literal, $fixtures:expr, $atomic:path, $scheduled:path) => {
+            #[cfg(feature = $feature)]
+            #[test]
+            fn $test() {
+                for (name, source) in $fixtures {
+                    let mut atomic_g = parse(source);
+                    let mut atomic_ctx = ctx_for(&atomic_g);
+                    $atomic(&mut atomic_g, &mut atomic_ctx)
+                        .unwrap_or_else(|e| panic!("{name}: atomic failed: {e:?}"));
+
+                    let mut sched_g = parse(source);
+                    let mut sched_ctx = ctx_for(&sched_g);
+                    $scheduled(&mut sched_g, &mut sched_ctx)
+                        .unwrap_or_else(|e| panic!("{name}: scheduled failed: {e:?}"));
+
+                    assert_eq!(
+                        atomic_g.layout, sched_g.layout,
+                        "{name}: layout rows differ between atomic and scheduled paths"
+                    );
+                }
+            }
+        };
+    }
+
+    family_equivalence_test!(
+        dagre_schedule_matches_atomic_layout,
+        "layout-dagre",
+        family_fixtures(),
+        crate::layout::neato::engine::dagre_layout,
+        dagre_layout_via_schedule
+    );
+    family_equivalence_test!(
+        elk_layered_schedule_matches_atomic_layout,
+        "layout-elk-layered",
+        family_fixtures(),
+        crate::layout::neato::engine::elk_layered_layout,
+        elk_layered_layout_via_schedule
+    );
+    family_equivalence_test!(
+        tala_schedule_matches_atomic_layout,
+        "layout-tala",
+        family_fixtures(),
+        crate::layout::neato::engine::tala_layout,
+        tala_layout_via_schedule
+    );
+    family_equivalence_test!(
+        grid_schedule_matches_atomic_layout,
+        "layout-structured",
+        grid_fixtures(),
+        crate::layout::neato::engine::grid_layout,
+        grid_layout_via_schedule
+    );
+    family_equivalence_test!(
+        sequence_schedule_matches_atomic_layout,
+        "layout-structured",
+        family_fixtures(),
+        crate::layout::neato::engine::sequence_layout,
+        sequence_layout_via_schedule
+    );
+    family_equivalence_test!(
+        sequence2_schedule_matches_atomic_layout,
+        "layout-sequence2",
+        family_fixtures(),
+        crate::layout::neato::engine::sequence2_layout,
+        sequence2_layout_via_schedule
+    );
+    family_equivalence_test!(
+        near_schedule_matches_atomic_layout,
+        "layout-near",
+        family_fixtures(),
+        crate::layout::neato::engine::near_layout,
+        near_layout_via_schedule
+    );
 }

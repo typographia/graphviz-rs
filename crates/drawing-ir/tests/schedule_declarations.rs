@@ -67,6 +67,29 @@ fn undeclared_algorithms_stay_atomic_and_layout_entry_expands() {
             "sfdp.publish"
         ]
     );
+    for (engine, prefix) in [
+        ("dagre", "dagre"),
+        ("elk.layered", "elk_layered"),
+        ("tala", "tala"),
+        ("grid", "grid"),
+        ("near", "near"),
+        ("sequence", "sequence"),
+        ("sequence2", "sequence2"),
+    ] {
+        assert_eq!(
+            pass_names(
+                &algorithm_layout_schedule(engine)
+                    .unwrap_or_else(|| panic!("{engine} has a declared schedule"))
+            ),
+            [
+                format!("{prefix}.prepare"),
+                format!("{prefix}.layout"),
+                format!("{prefix}.postproc"),
+                format!("{prefix}.publish"),
+            ],
+            "{engine} schedule phase names"
+        );
+    }
     assert!(algorithm_layout_schedule("patchwork").is_none());
     let atomic = Pass::new("layout")
         .with_option("engine", "patchwork")

@@ -29,25 +29,40 @@ component-anchored schedules.  `dot/phase.rs` gives all dot phases the unified
 including a standalone `acyclic` pass, with an atomic-vs-nano state-hash gate.
 
 Shared implementation slices landed:
-- T-062: shared `layout/support/router.rs` now owns obstacle construction
+- T-062: shared `layout/support/router.rs` owns obstacle construction
   (normalized `ObstacleShape` for epsf/record/poly/ellipse), barrier building,
   path planning through obstacles, circumscribed-corner geometry and port-label
-  anchor/position math used by neato/osage/twopi; `osage/route.rs` no longer
-  copies `support/cycles.rs` (uses the shared `bend` / `cycle_centroid_from`).
-  The three engine-specific route drivers remain separate because their state
-  adapters (ports/obstacle attributes/edge records) differ; shared geometry is
-  parameterised, not branched by engine.
+  anchor/position math used by neato/osage/twopi.  `RouterDriver`/
+  `RouterMode` now drives the shared obstacle plan (collection, legality,
+  vconfig opening, warnings, path planning/`path_between`); shared
+  `EdgeKey`/`edge_key`/`cmp_edge_keys`/`equivalent_edges`/`chain_of` replace
+  the three equivalence-grouping and chain copies, and `osage/route.rs` uses
+  `neato::legal::plegal_arrangement` instead of its local 300-line copy.  The
+  engine-specific spline/self-arc/label installation loops remain adapters
+  over the shared driver.
 - T-063: one shared `support::attrs` late-value helper (`late_double_edge`,
   `late_double_graph*`) replaces the local copies across dot/neato/fdp/twopi/
-  osage/patchwork/circo; one `bootstrap_cluster_label` helper replaces the
-  dagre/elk_layered/grid copies; postprocess root-bb/label/translation/xlabel
-  arithmetic lives once in `common::postproc`; circo pack config uses
-  `support::pack::get_pack_info_graph`.  Engine-specific drivers (postproc
-  attribute iteration, ELK mrtree packing, osage/twopi route loops) remain
-  thin adapters over those shared primitives.
-- T-065: shared `drawing_ir::tween` primitives are used by TALA tweening and
-  layout chunks have a shared tween pass; `tala::tween_chunks` drives the
-  shared chunk tween.
+  osage/patchwork/circo/rich and thin wrappers in dot-state/patchwork-tree;
+  one `bootstrap_cluster_label` helper replaces the dagre/elk_layered/grid
+  copies; postprocess root-bb/label/translation/xlabel arithmetic lives once
+  in `common::postproc`; circo and twopi pack config use
+  `support::pack::get_pack_info_graph`; `elk_common::shelf_pack_positions` /
+  `shelf_pack_component_offsets` is the single ELK shelf/outline packer used
+  by `elk_pack` (box SIMPLE), `elk_graph::recombine` and
+  `elk_mrtree::pack_components`.  Engine-specific postproc attribute drivers
+  remain thin adapters over those shared primitives.
+- T-065: `layout/schedule.rs` provides the shared schedule scope hasher,
+  module anchor helpers and failure recording used by dot/neato/sfdp; the
+  shared neato-family `NamedPhasePass`/`run_schedule_with` driver executes the
+  declared four-phase schedules for dagre/elk.layered/tala/grid/near/sequence/
+  sequence2 with atomic-vs-schedule Layout row equality tests.  The shared
+  `layout/adapter.rs` owns `prepare_cgraph`/`publish_state` for Graphviz
+  engines, `LayoutState::to_layout_chunk`/`LayoutResult::to_layout_chunk` own
+  chunk publication, and the dot `publish` phase can write `LayoutState`
+  directly from `DotState` (equivalence gate against `GraphvizAlgorithm`).
+  Shared `drawing_ir::tween` primitives are used by TALA tweening and layout
+  chunks have a shared tween pass; `tala::tween_chunks` drives the shared
+  chunk tween.
 
 Next concrete sharing candidates: the full mode-parameterised router
 driver, pack glue adapters, then the Brandes–Köpf position core. Every shared

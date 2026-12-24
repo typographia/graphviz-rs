@@ -2661,19 +2661,6 @@ fn spl_headpoint(spl: &[spline::Bezier]) -> Pt {
 }
 const PORT_LABEL_ANGLE: f64 = -25.0;
 const PORT_LABEL_DISTANCE: f64 = 10.0;
-fn late_double_edge(graph: &Graph, ei: usize, name: &str, dflt: f64, min: f64) -> f64 {
-    if graph.attr_def(&[], AttrCat::Edge, name).is_none() {
-        return dflt;
-    }
-    match graph.edges[ei].attrs.get(name) {
-        Some(raw) if !raw.is_empty() => match text::c_atof(raw) {
-            Some(v) if v < min => min,
-            Some(v) => v,
-            None => dflt,
-        },
-        _ => dflt,
-    }
-}
 fn place_portlabel(graph: &Graph, ei: usize, e: &mut EdgeRt, head_p: bool) -> bool {
     let angle_attr = graph.edges[ei].attrs.get("labelangle").unwrap_or("");
     let dist_attr = graph.edges[ei].attrs.get("labeldistance").unwrap_or("");
@@ -2707,8 +2694,16 @@ fn place_portlabel(graph: &Graph, ei: usize, e: &mut EdgeRt, head_p: bool) -> bo
         }
     }
     let angle = (pf.1 - pe.1).atan2(pf.0 - pe.0)
-        + late_double_edge(graph, ei, "labelangle", PORT_LABEL_ANGLE, -180.0).to_radians();
-    let dist = PORT_LABEL_DISTANCE * late_double_edge(graph, ei, "labeldistance", 1.0, 0.0);
+        + crate::layout::support::attrs::late_double_edge(
+            graph,
+            ei,
+            "labelangle",
+            PORT_LABEL_ANGLE,
+            -180.0,
+        )
+        .to_radians();
+    let dist = PORT_LABEL_DISTANCE
+        * crate::layout::support::attrs::late_double_edge(graph, ei, "labeldistance", 1.0, 0.0);
     let l = if head_p {
         e.head_label.as_mut()
     } else {

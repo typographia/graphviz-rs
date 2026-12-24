@@ -359,7 +359,14 @@ fn circular_layout(
     let n_root_declared = g.attr_def(&[], AttrCat::Node, "root").is_some();
     let rootname = g.attr(&[], AttrCat::Graph, "root").map(str::to_string);
     state.order_count = 1;
-    state.min_dist = late_double_graph(g, mindist_declared, "mindist", MINDIST, 0.0);
+    state.min_dist = crate::layout::support::attrs::late_double_graph_declared(
+        g,
+        &[],
+        "mindist",
+        mindist_declared,
+        MINDIST,
+        0.0,
+    );
     let oneblock = crate::common::map_bool(g.attr(&[], AttrCat::Graph, "oneblock").unwrap_or(""));
     let (mut blocks, root_ix) = if oneblock {
         let b = blocktree::create_one_block(g, dg, view);
@@ -379,9 +386,6 @@ fn circular_layout(
     circpos::circ_pos(dg, view, &mut blocks, root_ix, &mut state, rows)?;
     *block_count = state.block_count;
     Ok(())
-}
-fn late_double_graph(g: &Graph, declared: bool, name: &str, dflt: f64, min: f64) -> f64 {
-    crate::layout::support::attrs::late_double_graph_declared(g, &[], name, declared, dflt, min)
 }
 fn adjust_derived(
     g: &Graph,

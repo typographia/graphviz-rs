@@ -266,6 +266,231 @@ pub(crate) fn port_label_position(g: &Graph, ei: usize, bez: &Bezier, head_p: bo
     Some((pe.0 + dist * angle.cos(), pe.1 + dist * angle.sin()))
 }
 
+/// Plan one routed edge path between two resolved node ports.
+pub(crate) fn path_between(
+    conf: &pathplan::VConfig,
+    tail_coord: Pt,
+    tail_port: Pt,
+    tail_lim: i32,
+    head_coord: Pt,
+    head_port: Pt,
+    head_lim: i32,
+) -> Vec<Pt> {
+    pathplan::pobspath(
+        conf,
+        (tail_coord.0 + tail_port.0, tail_coord.1 + tail_port.1),
+        tail_lim,
+        (head_coord.0 + head_port.0, head_coord.1 + head_port.1),
+        head_lim,
+    )
+}
+
+pub(crate) fn canonical_same_node(tp: Pt, hp: Pt) -> (Pt, Pt) {
+    if tp.0 < hp.0 {
+        (tp, hp)
+    } else if tp.0 > hp.0 {
+        (hp, tp)
+    } else if tp.1 < hp.1 {
+        (tp, hp)
+    } else if tp.1 > hp.1 {
+        (hp, tp)
+    } else {
+        (tp, tp)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EdgeKey {
+    pub n1: usize,
+    pub p1: Pt,
+    pub n2: usize,
+    pub p2: Pt,
+}
+
+pub(crate) fn edge_key(tail: usize, head: usize, tp: Pt, hp: Pt) -> EdgeKey {
+    if tail < head {
+        EdgeKey {
+            n1: tail,
+            p1: tp,
+            n2: head,
+            p2: hp,
+        }
+    } else if tail > head {
+        EdgeKey {
+            n1: head,
+            p1: hp,
+            n2: tail,
+            p2: tp,
+        }
+    } else {
+        let (p1, p2) = canonical_same_node(tp, hp);
+        EdgeKey {
+            n1: tail,
+            p1,
+            n2: tail,
+            p2,
+        }
+    }
+}
+
+pub(crate) fn cmp_edge_keys(a: &EdgeKey, b: &EdgeKey) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let f = |x: f64, y: f64| {
+        if x > y {
+            Ordering::Greater
+        } else if x < y {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        }
+    };
+    if a.n1 != b.n1 {
+        return a.n1.cmp(&b.n1);
+    }
+    if a.n2 != b.n2 {
+        return a.n2.cmp(&b.n2);
+    }
+    f(a.p1.0, b.p1.0)
+        .then(f(a.p1.1, b.p1.1))
+        .then(f(a.p2.0, b.p2.0))
+        .then(f(a.p2.1, b.p2.1))
+}
+
+pub(crate) struct EdgeEquivalence {
+    pub count: Vec<i32>,
+    pub to_virt: Vec<Option<usize>>,
+    pub leader_of: Vec<Option<usize>>,
+}
+
+pub(crate) fn chain_of(leader: usize, to_virt: &[Option<usize>]) -> Vec<usize> {
+    let mut out = vec![leader];
+    let mut cur = leader;
+    while let Some(next) = to_virt.get(cur).copied().flatten() {
+        if next == cur {
+            break;
+        }
+        out.push(next);
+        cur = next;
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RouterMode {
+    Neato,
+    #[cfg_attr(not(any(feature = "layout-osage", feature = "layout-twopi")), allow(dead_code, reason = "mode selected by optional router engines"))]
+    Osage,
+    #[cfg_attr(not(any(feature = "layout-osage", feature = "layout-twopi")), allow(dead_code, reason = "mode selected by optional router engines"))]
+    Twopi,
+}
+
+pub(crate) struct ObstaclePlan {
+    pub obs: Vec<PPoly>,
+    pub limits: Vec<i32>,
+    pub legal: bool,
+    pub vconfig: Option<pathplan::VConfig>,
+    pub warning: Option<String>,
+}
+
+pub(crate) struct RouterDriver {
+    mode: RouterMode,
+}
+
+impl RouterDriver {
+    pub(crate) fn new(mode: RouterMode) -> Self {
+        Self { mode }
+    }
+
+    pub(crate) fn plan_obstacles(
+        &self,
+        n_nodes: usize,
+        node_ids: impl IntoIterator<Item = usize>,
+        is_ortho: bool,
+        margin: Expand,
+        mut make_obstacle: impl FnMut(usize) -> Option<PPoly>,
+    ) -> ObstaclePlan {
+        let mut obs: Vec<PPoly> = Vec::new();
+        let mut limits: Vec<i32> = vec![pathplan::POLYID_NONE; n_nodes];
+        for node in node_ids {
+            if let Some(poly) = make_obstacle(node) {
+                limits[node] = obs.len() as i32;
+                obs.push(poly);
+            }
+        }
+        let legal = if obs.is_empty() && self.mode != RouterMode::Neato {
+            false
+        } else {
+            let slices: Vec<&[Pt]> = obs.iter().map(|o| o.ps.as_slice()).collect();
+            crate::layout::neato::legal::plegal_arrangement(&slices)
+        };
+        let vconfig = if legal && !is_ortho {
+            let refs: Vec<&PPoly> = obs.iter().collect();
+            pathplan::pobsopen(&refs)
+        } else {
+            None
+        };
+        let warning = if legal {
+            None
+        } else if is_ortho {
+            Some(
+                "the bounding boxes of some nodes touch - falling back to straight line edges\n"
+                    .to_string(),
+            )
+        } else {
+            Some(format!(
+                "some nodes with margin ({},{}) touch - falling back to straight line edges\n",
+                crate::render::fmt::fmt_f(margin.x, 2),
+                crate::render::fmt::fmt_f(margin.y, 2)
+            ))
+        };
+        ObstaclePlan {
+            obs,
+            limits,
+            legal,
+            vconfig,
+            warning,
+        }
+    }
+
+    pub(crate) fn equivalent_edges(
+        &self,
+        n_edges: usize,
+        walk: impl IntoIterator<Item = usize>,
+        mut key_of: impl FnMut(usize) -> EdgeKey,
+    ) -> EdgeEquivalence {
+        let mut count = vec![0i32; n_edges];
+        let mut to_virt: Vec<Option<usize>> = vec![None; n_edges];
+        let mut leader_of: Vec<Option<usize>> = vec![None; n_edges];
+        let mut buckets: std::collections::BTreeMap<(usize, usize), Vec<(EdgeKey, usize)>> =
+            std::collections::BTreeMap::new();
+        for ei in walk {
+            let key = key_of(ei);
+            let bucket = buckets.entry((key.n1, key.n2)).or_default();
+            match bucket
+                .iter()
+                .find(|(k, _)| cmp_edge_keys(k, &key) == std::cmp::Ordering::Equal)
+            {
+                Some(&(_, leader)) => {
+                    count[leader] += 1;
+                    to_virt[ei] = to_virt[leader];
+                    to_virt[leader] = Some(ei);
+                    leader_of[ei] = Some(leader);
+                }
+                None => {
+                    count[ei] = 1;
+                    leader_of[ei] = Some(ei);
+                    bucket.push((key, ei));
+                }
+            }
+        }
+        EdgeEquivalence {
+            count,
+            to_virt,
+            leader_of,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,5 +551,82 @@ mod tests {
         let b = circumscribed_corner(2.0, 1.0, 0, 8);
         assert_eq!(a, b);
         assert!(a.0.is_finite() && a.1.is_finite());
+    }
+
+    #[test]
+    fn edge_keys_canonicalize_direction_and_same_node_ports() {
+        let ab = edge_key(1, 2, (1.0, 2.0), (3.0, 4.0));
+        let ba = edge_key(2, 1, (3.0, 4.0), (1.0, 2.0));
+        assert_eq!(cmp_edge_keys(&ab, &ba), std::cmp::Ordering::Equal);
+        let self_a = edge_key(5, 5, (9.0, 0.0), (1.0, 0.0));
+        let self_b = edge_key(5, 5, (1.0, 0.0), (9.0, 0.0));
+        assert_eq!(cmp_edge_keys(&self_a, &self_b), std::cmp::Ordering::Equal);
+        assert_eq!(self_a.p1, (1.0, 0.0));
+        assert_eq!(self_a.p2, (9.0, 0.0));
+    }
+
+    #[test]
+    fn equivalent_edges_chain_duplicates_in_visit_order() {
+        let keys = [
+            (0usize, 1usize, (0.0, 0.0), (1.0, 1.0)),
+            (1, 0, (1.0, 1.0), (0.0, 0.0)),
+            (2, 2, (0.0, 0.0), (5.0, 0.0)),
+            (0, 1, (0.0, 0.0), (1.0, 1.0)),
+            (2, 2, (5.0, 0.0), (0.0, 0.0)),
+        ];
+        let equiv = RouterDriver::new(RouterMode::Neato).equivalent_edges(
+            keys.len(),
+            0..keys.len(),
+            |i| {
+                let (t, h, tp, hp) = keys[i];
+                edge_key(t, h, tp, hp)
+            },
+        );
+        assert_eq!(equiv.count, [3, 0, 2, 0, 0]);
+        assert_eq!(equiv.to_virt[0], Some(3));
+        assert_eq!(equiv.to_virt[3], Some(1));
+        assert_eq!(equiv.to_virt[1], None);
+        assert_eq!(equiv.to_virt[2], Some(4));
+        assert_eq!(equiv.leader_of[1], Some(0));
+        assert_eq!(equiv.leader_of[3], Some(0));
+        assert_eq!(equiv.leader_of[4], Some(2));
+        assert_eq!(chain_of(0, &equiv.to_virt), vec![0, 3, 1]);
+        assert_eq!(chain_of(2, &equiv.to_virt), vec![2, 4]);
+    }
+
+    #[test]
+    fn router_modes_differ_only_on_empty_obstacle_legality() {
+        let neato = RouterDriver::new(RouterMode::Neato).plan_obstacles(
+            1,
+            0..1,
+            false,
+            Expand::default(),
+            |_| None,
+        );
+        assert!(neato.legal);
+        assert!(neato.warning.is_none());
+        let osage = RouterDriver::new(RouterMode::Osage).plan_obstacles(
+            1,
+            0..1,
+            false,
+            Expand::default(),
+            |_| None,
+        );
+        assert!(!osage.legal);
+        assert!(osage.warning.is_some());
+        let twopi = RouterDriver::new(RouterMode::Twopi).plan_obstacles(
+            1,
+            0..1,
+            true,
+            Expand::default(),
+            |_| None,
+        );
+        assert!(!twopi.legal);
+        assert!(
+            twopi
+                .warning
+                .as_deref()
+                .is_some_and(|w| w.contains("bounding boxes"))
+        );
     }
 }

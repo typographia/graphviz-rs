@@ -69,6 +69,74 @@ impl V2 {
     }
 }
 
+pub(crate) struct ComponentBox {
+    pub min: V2,
+    pub max: V2,
+    pub priority: i64,
+}
+
+pub(crate) fn shelf_pack_positions(
+    sizes: &[V2],
+    order: &[usize],
+    max_row_width: f64,
+    spacing: f64,
+    origin: V2,
+) -> Vec<V2> {
+    let mut positions = vec![V2::default(); sizes.len()];
+    let mut x = origin.x;
+    let mut y = origin.y;
+    let mut highest = 0.0f64;
+    for &idx in order {
+        let size = sizes[idx];
+        if x + size.x > max_row_width {
+            x = origin.x;
+            y += highest + spacing;
+            highest = 0.0;
+        }
+        positions[idx] = V2::new(x, y);
+        highest = highest.max(size.y);
+        x += size.x + spacing;
+    }
+    positions
+}
+
+pub(crate) fn shelf_pack_component_offsets(
+    bounds: &[ComponentBox],
+    spacing: f64,
+    aspect: f64,
+) -> Vec<V2> {
+    let sizes: Vec<V2> = bounds.iter().map(|b| b.max.sub(b.min)).collect();
+    let mut order: Vec<usize> = (0..bounds.len()).collect();
+    order.sort_by(|&a, &b| {
+        if bounds[a].priority != bounds[b].priority {
+            return bounds[b].priority.cmp(&bounds[a].priority);
+        }
+        let aa = sizes[a].x * sizes[a].y;
+        let ab = sizes[b].x * sizes[b].y;
+        if aa < ab {
+            std::cmp::Ordering::Less
+        } else if aa > ab {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+    let mut max_row_width = 0.0f64;
+    let mut total_area = 0.0f64;
+    for b in bounds {
+        let size = b.max.sub(b.min);
+        max_row_width = max_row_width.max(size.x);
+        total_area += size.x * size.y;
+    }
+    max_row_width = max_row_width.max((total_area.sqrt() as f32) as f64 * aspect);
+    let positions = shelf_pack_positions(&sizes, &order, max_row_width, spacing, V2::default());
+    positions
+        .iter()
+        .zip(bounds)
+        .map(|(p, b)| p.sub(b.min))
+        .collect()
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Spacing {
     pub top: f64,
@@ -572,4 +640,39 @@ pub(crate) fn supply_routes(
         edge_label_set,
         ..SuppliedRoutes::default()
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shelf_pack_wraps_rows_and_offsets_component_bounds() {
+        let sizes = vec![
+            V2::new(10.0, 4.0),
+            V2::new(10.0, 4.0),
+            V2::new(10.0, 4.0),
+        ];
+        let pos = shelf_pack_positions(&sizes, &[0, 1, 2], 24.0, 2.0, V2::new(1.0, 1.0));
+        assert_eq!(pos[0], V2::new(1.0, 1.0));
+        assert_eq!(pos[1], V2::new(13.0, 1.0));
+        assert_eq!(pos[2], V2::new(1.0, 7.0));
+
+        let bounds = vec![
+            ComponentBox {
+                min: V2::new(0.0, 0.0),
+                max: V2::new(10.0, 10.0),
+                priority: 1,
+            },
+            ComponentBox {
+                min: V2::new(5.0, 5.0),
+                max: V2::new(15.0, 9.0),
+                priority: 2,
+            },
+        ];
+        let offsets = shelf_pack_component_offsets(&bounds, 2.0, 1.0);
+        assert_eq!(offsets[1], V2::new(0.0 - 5.0, 0.0 - 5.0));
+        assert_eq!(offsets[0].x, 0.0);
+        assert!(offsets[0].y >= 6.0);
+    }
 }

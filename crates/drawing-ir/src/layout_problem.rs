@@ -9,6 +9,7 @@
 //! result.
 
 use crate::layout_bridge::LayoutBridgeError;
+use crate::layout_chunk::{LayoutChunk, LayoutChunkError};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One range in a CSR column (`start..start+count`).
@@ -713,6 +714,14 @@ impl LayoutState {
         }
     }
 
+    /// Publish the state columns as a deterministic layout chunk (T-065).
+    pub fn to_layout_chunk(
+        &self,
+        problem: &LayoutProblem,
+    ) -> Result<LayoutChunk, LayoutChunkError> {
+        LayoutChunk::encode(&self.to_result(problem))
+    }
+
     pub fn validate_finite(&self) -> Result<(), LayoutBridgeError> {
         if !self.graph_width.is_finite() || !self.graph_height.is_finite() {
             return Err(LayoutBridgeError::NonFinite {
@@ -829,6 +838,11 @@ pub struct LayoutResult {
 }
 
 impl LayoutResult {
+    /// Publish the completed result as a deterministic layout chunk.
+    pub fn to_layout_chunk(&self) -> Result<LayoutChunk, LayoutChunkError> {
+        LayoutChunk::encode(self)
+    }
+
     /// Success requires every output coordinate/dimension to be finite.
     pub fn validate_finite(&self) -> Result<(), LayoutBridgeError> {
         if !self.graph_size.is_finite() {
@@ -1163,5 +1177,21 @@ mod tests {
         ];
         assert!(bad.validate().is_err());
         let _ = node("z", 1.0, 1.0);
+    }
+
+    #[test]
+    fn layout_state_publishes_the_same_chunk_as_the_result() {
+        let problem = problem();
+        let mut state = LayoutState::for_problem(&problem);
+        state.node_x[0] = 3.0;
+        state.node_y[1] = 4.0;
+        state.graph_width = 10.0;
+        state.graph_height = 20.0;
+        let from_state = state.to_layout_chunk(&problem).expect("state chunk");
+        let from_result = state
+            .to_result(&problem)
+            .to_layout_chunk()
+            .expect("result chunk");
+        assert!(from_state.equivalent(&from_result));
     }
 }

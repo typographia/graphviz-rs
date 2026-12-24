@@ -43,16 +43,6 @@ pub(crate) struct NodeInit {
     pub poly_h: f64,
     pub poly: Option<shape::PolyInfo>,
 }
-pub(crate) fn late_double_graph(
-    g: &Graph,
-    path: &[usize],
-    name: &str,
-    declared: bool,
-    dflt: f64,
-    min: f64,
-) -> f64 {
-    crate::layout::support::attrs::late_double_graph_declared(g, path, name, declared, dflt, min)
-}
 fn get_area(declared: bool, value: Option<&str>) -> f64 {
     let area = match value {
         _ if !declared => DFLT_SZ,
@@ -71,7 +61,14 @@ fn get_node_area(g: &Graph, id: NodeId) -> (bool, Option<&str>) {
     (declared, g.node_attr(id, "area"))
 }
 fn full_area(g: &Graph, path: &[usize], inset_declared: bool, child_area: f64) -> f64 {
-    let m = late_double_graph(g, path, "inset", inset_declared, 0.0, 0.0);
+    let m = crate::layout::support::attrs::late_double_graph_declared(
+        g,
+        path,
+        "inset",
+        inset_declared,
+        0.0,
+        0.0,
+    );
     let wid = 2.0 * m + child_area.sqrt();
     wid * wid
 }
