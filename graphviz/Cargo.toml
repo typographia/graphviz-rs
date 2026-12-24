@@ -160,6 +160,11 @@ name = "ir_overhead"
 path = "examples/ir_overhead.rs"
 required-features = ["ir-stats"]
 
+[[example]]
+name = "verify_cost"
+path = "examples/verify_cost.rs"
+required-features = ["ir-stats"]
+
 [[bin]]
 name = "gvgen"
 path = "src/bin/gvgen.rs"

@@ -11467,456 +11467,14200 @@ pub static OPS: &[OpInfo] = &[
 pub fn lookup(name: &str) -> Option<&'static OpInfo> {
     OPS.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| &OPS[i])
 }
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ALGORITHM(s: &str) -> bool {
+    matches!(s, "circo" | "d2.ports" | "dagre" | "dot" | "elk.box" | "elk.fixed" | "elk.force" | "elk.layered" | "elk.mrtree" | "elk.radial" | "elk.random" | "elk.rectangle-packing" | "elk.spore-compaction" | "elk.spore-overlap" | "elk.stress" | "fdp" | "fm3" | "forceatlas2" | "grid" | "layered" | "linlog" | "maxent-stress" | "near" | "neato" | "nop1" | "nop2" | "osage" | "patchwork" | "pivot-mds" | "radial-tree" | "sequence" | "sequence2" | "sfdp" | "strip-treemap" | "tala" | "tree" | "twopi")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_DAGRE_ACYCLICER(s: &str) -> bool {
+    matches!(s, "greedy" | "dfs")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_DAGRE_RANKALIGN(s: &str) -> bool {
+    matches!(s, "center" | "top" | "bottom" | "left" | "right" | "TL" | "TR" | "BL" | "BR")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_DAGRE_RANKER(s: &str) -> bool {
+    matches!(s, "network-simplex" | "tight-tree" | "longest-path")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_DIAGRAM_CHART_CHART_KIND(s: &str) -> bool {
+    matches!(s, "pie" | "xy" | "quadrant" | "gantt" | "timeline" | "sankey" | "radar" | "treemap" | "journey" | "git" | "bar" | "Chronology" | "Chart" | "Pie" | "venn" | "ishikawa" | "wardley")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_DIAGRAM_DOCUMENT_KIND(s: &str) -> bool {
+    matches!(s, "dot" | "d2" | "mermaid" | "plantuml" | "paperdraw" | "textusm" | "generic")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_DIRECTION(s: &str) -> bool {
+    matches!(s, "in" | "out" | "inout")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_EDGE_ROUTING(s: &str) -> bool {
+    matches!(s, "spline" | "orthogonal")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELEMENT_KIND(s: &str) -> bool {
+    matches!(s, "actor" | "class" | "state" | "entity" | "lifeline" | "note" | "task" | "cluster" | "container" | "group" | "combined_fragment" | "connection" | "message" | "relation" | "packet" | "directed" | "undirected" | "bidirected" | "item" | "partition" | "port" | "anchor" | "pipeline" | "set" | "detail" | "union" | "hierarchy" | "architecture" | "problem" | "cause" | "requirement" | "element" | "artifact" | "transition" | "table" | "story" | "textusm-table" | "topic" | "activity_flow" | "map" | "archimate" | "control" | "boundary" | "database" | "collections" | "queue" | "storage" | "file" | "stack" | "process" | "circle" | "agent" | "card" | "cloud" | "frame" | "folder" | "node" | "component" | "interface" | "enum" | "annotation" | "hexagon" | "commit" | "merge" | "cherry-pick" | "activity" | "kanban-column" | "er-section" | "sequence-participants" | "fragment" | "subgraph" | "section" | "package" | "rectangle" | "person" | "object" | "participant" | "usecase")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_BOX_PACKING_MODE(s: &str) -> bool {
+    matches!(s, "SIMPLE" | "GROUP_DEC" | "GROUP_MIXED" | "GROUP_INC")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_DIRECTION(s: &str) -> bool {
+    matches!(s, "DOWN" | "RIGHT" | "UP" | "LEFT" | "UNDEFINED")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_EDGE_ROUTING(s: &str) -> bool {
+    matches!(s, "UNDEFINED" | "ORTHOGONAL" | "POLYLINE" | "SPLINES")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_FORCE_MODEL(s: &str) -> bool {
+    matches!(s, "FRUCHTERMAN_REINGOLD" | "EADES")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_MRTREE_EDGE_ROUTING_MODE(s: &str) -> bool {
+    matches!(s, "NONE" | "MIDDLE_TO_MIDDLE" | "AVOID_OVERLAP")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_MRTREE_SEARCH_ORDER(s: &str) -> bool {
+    matches!(s, "DFS" | "BFS")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_MRTREE_WEIGHTING(s: &str) -> bool {
+    matches!(s, "MODEL_ORDER" | "DESCENDANTS" | "FAN" | "CONSTRAINT")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_PORT_CONSTRAINTS(s: &str) -> bool {
+    matches!(s, "FREE" | "FIXED_SIDE" | "FIXED_ORDER" | "FIXED_POS")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_RADIAL_COMPACTOR(s: &str) -> bool {
+    matches!(s, "NONE" | "RADIAL_COMPACTION" | "WEDGE_COMPACTION")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_RADIAL_OPTIMIZATION_CRITERIA(s: &str) -> bool {
+    matches!(s, "NONE" | "EDGE_LENGTH" | "EDGE_LENGTH_BY_POSITION" | "CROSSING_MINIMIZATION_BY_POSITION")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_RADIAL_SORTER(s: &str) -> bool {
+    matches!(s, "NONE" | "POLAR_COORDINATE" | "ID")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_RADIAL_WEDGE_CRITERIA(s: &str) -> bool {
+    matches!(s, "LEAF_NUMBER" | "NODE_SIZE")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_RECTPACKING_OPTIMIZATION_GOAL(s: &str) -> bool {
+    matches!(s, "MAX_SCALE_DRIVEN" | "ASPECT_RATIO_DRIVEN" | "AREA_DRIVEN")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_RECTPACKING_STRATEGY(s: &str) -> bool {
+    matches!(s, "COMPACTION" | "SIMPLE" | "NONE")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_RECTPACKING_WHITE_SPACE(s: &str) -> bool {
+    matches!(s, "EQUAL_BETWEEN_STRUCTURES" | "TO_ASPECT_RATIO" | "NONE")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_RECTPACKING_WIDTH_STRATEGY(s: &str) -> bool {
+    matches!(s, "GREEDY" | "TARGET_WIDTH")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_SPORE_COMPACTION(s: &str) -> bool {
+    matches!(s, "DEPTH_FIRST")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_SPORE_ROOT_SELECTION(s: &str) -> bool {
+    matches!(s, "FIXED" | "CENTER_NODE")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_SPORE_SPANNING_TREE_COST(s: &str) -> bool {
+    matches!(s, "CENTER_DISTANCE" | "CIRCLE_UNDERLAP" | "RECTANGLE_UNDERLAP" | "INVERTED_OVERLAP" | "MINIMUM_ROOT_DISTANCE")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_SPORE_STRUCTURE(s: &str) -> bool {
+    matches!(s, "DELAUNAY_TRIANGULATION")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_SPORE_TREE_CONSTRUCTION(s: &str) -> bool {
+    matches!(s, "MINIMUM_SPANNING_TREE" | "MAXIMUM_SPANNING_TREE")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_ELK_STRESS_DIMENSION(s: &str) -> bool {
+    matches!(s, "XY" | "X" | "Y")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_FIDELITY_LEVEL(s: &str) -> bool {
+    matches!(s, "NativeStable" | "NativeNormalized" | "Approximate" | "BakeRequired" | "SidecarPackage" | "DirectPreservation" | "Unsupported")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_LAYOUT_DIRECTION(s: &str) -> bool {
+    matches!(s, "TB" | "BT" | "LR" | "RL" | "down" | "right" | "up" | "left" | "DOWN" | "RIGHT" | "UP" | "LEFT" | "UNDEFINED")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_MEDIA_KIND(s: &str) -> bool {
+    matches!(s, "audio" | "video")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_MERMAID_SOURCE_KIND(s: &str) -> bool {
+    matches!(s, "flowchart" | "class" | "state" | "sequence" | "er" | "pie" | "mindmap" | "journey" | "timeline" | "gantt" | "requirement" | "gitgraph" | "c4" | "sankey" | "quadrant" | "zenuml" | "block" | "packet" | "kanban" | "architecture" | "radar" | "treemap" | "xychart" | "venn" | "ishikawa" | "wardley" | "info")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_OPM_LINK_KIND(s: &str) -> bool {
+    matches!(s, "agent" | "instrument" | "event" | "consumption" | "result" | "effect")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_OPM_THING_KIND(s: &str) -> bool {
+    matches!(s, "object" | "process")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_PACKAGE_KIND(s: &str) -> bool {
+    matches!(s, "pptx")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_PAPERDRAW_KIND(s: &str) -> bool {
+    matches!(s, "first-figure" | "experiment" | "table" | "appendix")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_PIPELINE_ARTIFACT_ARTIFACT_KIND(s: &str) -> bool {
+    matches!(s, "parse" | "normalize" | "lower" | "layout" | "layerize" | "materialize" | "render" | "package")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_PLANTUML_EXTENSION_KIND(s: &str) -> bool {
+    matches!(s, "class" | "sequence" | "activity" | "state" | "component" | "usecase" | "object" | "timing" | "erd" | "gantt" | "json" | "yaml" | "mindmap" | "wbs" | "nwdiag" | "salt" | "dot" | "ebnf" | "regex" | "bpm" | "board" | "chronology" | "chart" | "pie" | "hcl" | "flow" | "wire" | "archimate" | "packet" | "creole" | "def" | "math" | "latex" | "git" | "files" | "ditaa" | "jcckit" | "project" | "sequence.divider" | "state.concurrent")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_PORT_CONSTRAINTS(s: &str) -> bool {
+    matches!(s, "free" | "fixed_side" | "fixed_order" | "fixed_pos")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_PPTX_NATIVE_OBJECT_KIND(s: &str) -> bool {
+    matches!(s, "chart" | "table" | "formula")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_PPTX_PLACEHOLDER_KIND(s: &str) -> bool {
+    matches!(s, "title" | "body" | "subtitle" | "ctrTitle" | "pic" | "obj")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_PROFILE(s: &str) -> bool {
+    matches!(s, "graphviz" | "d2")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_RELATION_KIND(s: &str) -> bool {
+    matches!(s, "association" | "aggregation" | "composition" | "generalization" | "include" | "extend" | "realize" | "dependency" | "message" | "parent_child" | "one_to_many" | "many_to_one" | "one_to_one" | "many_to_many" | "verifies" | "satisfies" | "contains" | "copies" | "derives" | "refines" | "traces" | "relates" | "needs")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_SPLINE_KIND(s: &str) -> bool {
+    matches!(s, "line" | "polyline" | "curved" | "ortho" | "spline")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_STRUCTURE_MODE(s: &str) -> bool {
+    matches!(s, "flat" | "structured" | "baseline" | "preserve")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_SYSML_CONNECTION_KIND(s: &str) -> bool {
+    matches!(s, "connection" | "interface" | "flow" | "allocation")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_SYSML_DEFINITION_KIND(s: &str) -> bool {
+    matches!(s, "part_def" | "item_def" | "action_def" | "port_def" | "attribute_def" | "package" | "requirement")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_SYSML_FEATURE_KIND(s: &str) -> bool {
+    matches!(s, "attribute" | "reference" | "enumeration" | "literal")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_SYSML_USAGE_KIND(s: &str) -> bool {
+    matches!(s, "part_usage" | "item_usage" | "action_usage" | "port_usage" | "connection" | "allocation")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_SYSML_VIEW_VIEW_KIND(s: &str) -> bool {
+    matches!(s, "BDD" | "IBD" | "state" | "activity" | "requirement" | "parametric" | "sequence" | "use_case" | "timing")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_TEXT_KIND(s: &str) -> bool {
+    matches!(s, "json" | "yaml" | "ebnf" | "regex" | "creole" | "hcl" | "code" | "markdown" | "plain" | "latex" | "math" | "JSON" | "YAML" | "EBNF" | "Regex" | "HCL" | "Creole" | "Def" | "DITAA" | "JCCKit" | "Project")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_TEXTUSM_KIND(s: &str) -> bool {
+    matches!(s, "userstorymap" | "mindmap" | "sequence" | "table" | "er" | "kanban" | "freeform")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_TWEEN_EASING(s: &str) -> bool {
+    matches!(s, "linear" | "ease-in-out")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn enum_accepts_VISIBILITY(s: &str) -> bool {
+    matches!(s, "public" | "protected" | "private" | "package")
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_ALGORITHM(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_ALGORITHM(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "algorithm", "circo, d2.ports, dagre, dot, elk.box, elk.fixed, elk.force, elk.layered, elk.mrtree, elk.radial, elk.random, elk.rectangle-packing, elk.spore-compaction, elk.spore-overlap, elk.stress, fdp, fm3, forceatlas2, grid, layered, linlog, maxent-stress, near, neato, nop1, nop2, osage, patchwork, pivot-mds, radial-tree, sequence, sequence2, sfdp, strip-treemap, tala, tree, twopi", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "algorithm", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_DIAGRAM_CHART_CHART_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_DIAGRAM_CHART_CHART_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "diagram.chart.chart_kind", "pie, xy, quadrant, gantt, timeline, sankey, radar, treemap, journey, git, bar, Chronology, Chart, Pie, venn, ishikawa, wardley", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "diagram.chart.chart_kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_DIAGRAM_DOCUMENT_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_DIAGRAM_DOCUMENT_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "diagram.document.kind", "dot, d2, mermaid, plantuml, paperdraw, textusm, generic", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "diagram.document.kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_DIRECTION(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_DIRECTION(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "direction", "in, out, inout", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "direction", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_ELEMENT_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_ELEMENT_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "element_kind", "actor, class, state, entity, lifeline, note, task, cluster, container, group, combined_fragment, connection, message, relation, packet, directed, undirected, bidirected, item, partition, port, anchor, pipeline, set, detail, union, hierarchy, architecture, problem, cause, requirement, element, artifact, transition, table, story, textusm-table, topic, activity_flow, map, archimate, control, boundary, database, collections, queue, storage, file, stack, process, circle, agent, card, cloud, frame, folder, node, component, interface, enum, annotation, hexagon, commit, merge, cherry-pick, activity, kanban-column, er-section, sequence-participants, fragment, subgraph, section, package, rectangle, folder, frame, cloud, database, node, component, boundary, control, collections, queue, interface, enum, annotation, circle, person, process, stack, storage, card, file, agent, object, participant, usecase, hexagon", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "element_kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_MEDIA_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_MEDIA_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "media_kind", "audio, video", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "media_kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_OPM_LINK_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_OPM_LINK_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "opm.link.kind", "agent, instrument, event, consumption, result, effect", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "opm.link.kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_OPM_THING_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_OPM_THING_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "opm.thing.kind", "object, process", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "opm.thing.kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PACKAGE_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_PACKAGE_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "package_kind", "pptx", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "package_kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PAPERDRAW_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_PAPERDRAW_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "paperdraw_kind", "first-figure, experiment, table, appendix", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "paperdraw_kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PIPELINE_ARTIFACT_ARTIFACT_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_PIPELINE_ARTIFACT_ARTIFACT_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "pipeline.artifact.artifact_kind", "parse, normalize, lower, layout, layerize, materialize, render, package", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "pipeline.artifact.artifact_kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PPTX_NATIVE_OBJECT_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_PPTX_NATIVE_OBJECT_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "pptx.native_object.kind", "chart, table, formula", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "pptx.native_object.kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PPTX_PLACEHOLDER_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_PPTX_PLACEHOLDER_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "pptx.placeholder.kind", "title, body, subtitle, ctrTitle, pic, obj", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "pptx.placeholder.kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_RELATION_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_RELATION_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "relation_kind", "association, aggregation, composition, generalization, include, extend, realize, dependency, message, parent_child, one_to_many, many_to_one, one_to_one, many_to_many, verifies, satisfies, contains, copies, derives, refines, traces, relates, needs", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "relation_kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_SPLINE_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_SPLINE_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "spline_kind", "line, polyline, curved, ortho, spline", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "spline_kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_STRUCTURE_MODE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_STRUCTURE_MODE(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "structure_mode", "flat, structured, baseline, preserve", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "structure_mode", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_SYSML_CONNECTION_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_SYSML_CONNECTION_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "sysml.connection.kind", "connection, interface, flow, allocation", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "sysml.connection.kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_SYSML_DEFINITION_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_SYSML_DEFINITION_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "sysml.definition.kind", "part_def, item_def, action_def, port_def, attribute_def, package, requirement", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "sysml.definition.kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_SYSML_FEATURE_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_SYSML_FEATURE_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "sysml.feature.kind", "attribute, reference, enumeration, literal", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "sysml.feature.kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_SYSML_USAGE_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_SYSML_USAGE_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "sysml.usage.kind", "part_usage, item_usage, action_usage, port_usage, connection, allocation", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "sysml.usage.kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_SYSML_VIEW_VIEW_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_SYSML_VIEW_VIEW_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "sysml.view.view_kind", "BDD, IBD, state, activity, requirement, parametric, sequence, use_case, timing", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "sysml.view.view_kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_TEXT_KIND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_TEXT_KIND(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "text_kind", "json, yaml, ebnf, regex, creole, hcl, code, markdown, plain, latex, math, JSON, YAML, EBNF, Regex, HCL, Creole, Def, DITAA, JCCKit, Project", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "text_kind", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_VISIBILITY(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    match value {
+        crate::model::Attr::Str(s) if enum_accepts_VISIBILITY(s) => {}
+        crate::model::Attr::Str(s) => crate::verify::enum_attr_bad_value(attr, "visibility", "public, protected, private, package", s, errors),
+        other => crate::verify::enum_attr_bad_type(attr, "visibility", other, errors),
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_ARROWS(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "arrows", "end, start", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "end" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "end", "str", v, errors);
+            }
+            }
+            "start" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "start", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "arrows", "end, start", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_BINDING(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "binding", "kind, required, target", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "required" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "required", "bool", v, errors);
+            }
+            }
+            "target" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "target", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "binding", "kind, required, target", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_BLEND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "blend", "mode, opacity", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "mode" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "mode", "str", v, errors);
+            }
+            }
+            "opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "opacity", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "blend", "mode, opacity", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "mode", "blend", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_BOARD(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "board", "columns", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "columns" => {
+                seen_0 = true;
+            crate::verify::check_key_list(attr, "columns", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "board", "columns", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "columns", "board", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_BOX(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "box", "x, y, w, h", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut seen_3 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "x" => {
+                seen_0 = true;
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("x", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "x", "f64", other, errors),
+            }
+            }
+            "y" => {
+                seen_1 = true;
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("y", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "y", "f64", other, errors),
+            }
+            }
+            "w" => {
+                seen_2 = true;
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("w", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "w", "f64", other, errors),
+            }
+            }
+            "h" => {
+                seen_3 = true;
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("h", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "h", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "box", "x, y, w, h", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "x", "box", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_key(attr, "y", "box", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_key(attr, "w", "box", errors);
+    }
+    if !seen_3 {
+        crate::verify::missing_required_key(attr, "h", "box", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_CANVAS(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "canvas", "emu_per_px, height, unit, viewBox, width", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "emu_per_px" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "emu_per_px", "i64", v, errors);
+            }
+            }
+            "height" => {
+                seen_0 = true;
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "height", "f64", other, errors),
+            }
+            }
+            "unit" => {
+                seen_1 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "unit", "str", v, errors);
+            }
+            }
+            "viewBox" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "viewBox", "str", v, errors);
+            }
+            }
+            "width" => {
+                seen_2 = true;
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("width", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "width", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "canvas", "emu_per_px, height, unit, viewBox, width", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "height", "canvas", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_key(attr, "unit", "canvas", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_key(attr, "width", "canvas", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_CHART(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "chart", "actors, axes, categories, data, dateFormat, details, edges, events, flows, hierarchy, kind, links, max, nodes, periods, points, quadrants, sections, series, sets, showData, slices, statements, styles, tasks, unions, v_axis, values, xAxis, yAxis, axisFormat, excludes, todayMarker, tickInterval, min, inclusiveEndDates, weekend, weekday, showLegend, includes, ticks, graticule", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "actors" => {
+            crate::verify::check_key_list(attr, "actors", v, errors);
+            }
+            "axes" => {
+            crate::verify::check_key_any(attr, "axes", v, errors);
+            }
+            "categories" => {
+            crate::verify::check_key_list(attr, "categories", v, errors);
+            }
+            "data" => {
+            crate::verify::check_key_list(attr, "data", v, errors);
+            }
+            "dateFormat" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "dateFormat", "str", v, errors);
+            }
+            }
+            "details" => {
+            crate::verify::check_key_list(attr, "details", v, errors);
+            }
+            "edges" => {
+            crate::verify::check_key_list(attr, "edges", v, errors);
+            }
+            "events" => {
+            crate::verify::check_key_list(attr, "events", v, errors);
+            }
+            "flows" => {
+            crate::verify::check_key_list(attr, "flows", v, errors);
+            }
+            "hierarchy" => {
+            crate::verify::check_key_list(attr, "hierarchy", v, errors);
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "links" => {
+            crate::verify::check_key_list(attr, "links", v, errors);
+            }
+            "max" => {
+            crate::verify::check_key_any(attr, "max", v, errors);
+            }
+            "nodes" => {
+            crate::verify::check_key_list(attr, "nodes", v, errors);
+            }
+            "periods" => {
+            crate::verify::check_key_list(attr, "periods", v, errors);
+            }
+            "points" => {
+            crate::verify::check_key_list(attr, "points", v, errors);
+            }
+            "quadrants" => {
+            crate::verify::check_key_any(attr, "quadrants", v, errors);
+            }
+            "sections" => {
+            crate::verify::check_key_list(attr, "sections", v, errors);
+            }
+            "series" => {
+            crate::verify::check_key_list(attr, "series", v, errors);
+            }
+            "sets" => {
+            crate::verify::check_key_list(attr, "sets", v, errors);
+            }
+            "showData" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "showData", "bool", v, errors);
+            }
+            }
+            "slices" => {
+            crate::verify::check_key_list(attr, "slices", v, errors);
+            }
+            "statements" => {
+            crate::verify::check_key_list(attr, "statements", v, errors);
+            }
+            "styles" => {
+            crate::verify::check_key_list(attr, "styles", v, errors);
+            }
+            "tasks" => {
+            crate::verify::check_key_list(attr, "tasks", v, errors);
+            }
+            "unions" => {
+            crate::verify::check_key_list(attr, "unions", v, errors);
+            }
+            "v_axis" => {
+            crate::verify::check_key_list(attr, "v_axis", v, errors);
+            }
+            "values" => {
+            crate::verify::check_key_list(attr, "values", v, errors);
+            }
+            "xAxis" => {
+            crate::verify::check_key_any(attr, "xAxis", v, errors);
+            }
+            "yAxis" => {
+            crate::verify::check_key_any(attr, "yAxis", v, errors);
+            }
+            "axisFormat" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "axisFormat", "str", v, errors);
+            }
+            }
+            "excludes" => {
+            crate::verify::check_key_any(attr, "excludes", v, errors);
+            }
+            "todayMarker" => {
+            crate::verify::check_key_any(attr, "todayMarker", v, errors);
+            }
+            "tickInterval" => {
+            crate::verify::check_key_any(attr, "tickInterval", v, errors);
+            }
+            "min" => {
+            crate::verify::check_key_any(attr, "min", v, errors);
+            }
+            "inclusiveEndDates" => {
+            crate::verify::check_key_any(attr, "inclusiveEndDates", v, errors);
+            }
+            "weekend" => {
+            crate::verify::check_key_any(attr, "weekend", v, errors);
+            }
+            "weekday" => {
+            crate::verify::check_key_any(attr, "weekday", v, errors);
+            }
+            "showLegend" => {
+            crate::verify::check_key_any(attr, "showLegend", v, errors);
+            }
+            "includes" => {
+            crate::verify::check_key_any(attr, "includes", v, errors);
+            }
+            "ticks" => {
+            crate::verify::check_key_any(attr, "ticks", v, errors);
+            }
+            "graticule" => {
+            crate::verify::check_key_any(attr, "graticule", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "chart", "actors, axes, categories, data, dateFormat, details, edges, events, flows, hierarchy, kind, links, max, nodes, periods, points, quadrants, sections, series, sets, showData, slices, statements, styles, tasks, unions, v_axis, values, xAxis, yAxis, axisFormat, excludes, todayMarker, tickInterval, min, inclusiveEndDates, weekend, weekday, showLegend, includes, ticks, graticule", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_CLIP(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "clip", "bounds, shape", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "bounds" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "bounds", "str", v, errors);
+            }
+            }
+            "shape" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "shape", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "clip", "bounds, shape", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_COMPOSITING(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "compositing", "isolation, clip, mask, alpha", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "isolation" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "isolation", "bool", v, errors);
+            }
+            }
+            "clip" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "clip", "str", v, errors);
+            }
+            }
+            "mask" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "mask", "str", v, errors);
+            }
+            }
+            "alpha" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("alpha", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "alpha", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "compositing", "isolation, clip, mask, alpha", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_CONNECTION(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "connection", "flow, kind", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "flow" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "flow", "str", v, errors);
+            }
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "connection", "flow, kind", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_CONSTRAINT(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "constraint", "constraint, minlen, overlap, rank, splines, weight", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "constraint" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "constraint", "str", v, errors);
+            }
+            }
+            "minlen" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "minlen", "i64", v, errors);
+            }
+            }
+            "overlap" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "overlap", "str", v, errors);
+            }
+            }
+            "rank" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "rank", "str", v, errors);
+            }
+            }
+            "splines" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "splines", "str", v, errors);
+            }
+            }
+            "weight" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "weight", "i64", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "constraint", "constraint, minlen, overlap, rank, splines, weight", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_CROP_POLICY(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "crop_policy", "policy", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "policy" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "policy", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "crop_policy", "policy", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "policy", "crop_policy", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_D2_CLASS(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "d2_class", "name, key, members", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "name" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "name", "str", v, errors);
+            }
+            }
+            "key" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "key", "str", v, errors);
+            }
+            }
+            "members" => {
+            crate::verify::check_key_list(attr, "members", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "d2_class", "name, key, members", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_D2_IMAGE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "d2_image", "key, href, icon, width, height", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "key" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "key", "str", v, errors);
+            }
+            }
+            "href" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "href", "str", v, errors);
+            }
+            }
+            "icon" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "icon", "str", v, errors);
+            }
+            }
+            "width" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("width", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "width", "f64", other, errors),
+            }
+            }
+            "height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "height", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "d2_image", "key, href, icon, width, height", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "href", "d2_image", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_D2_METADATA(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "d2_metadata", "direction, layout, shape, width, height, vars, classes, root_props", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "direction" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "direction", "str", v, errors);
+            }
+            }
+            "layout" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "layout", "str", v, errors);
+            }
+            }
+            "shape" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "shape", "str", v, errors);
+            }
+            }
+            "width" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "width", "str", v, errors);
+            }
+            }
+            "height" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "height", "str", v, errors);
+            }
+            }
+            "vars" => {
+            crate::verify::check_key_dict(attr, "vars", v, errors);
+            }
+            "classes" => {
+            crate::verify::check_key_dict(attr, "classes", v, errors);
+            }
+            "root_props" => {
+            crate::verify::check_key_dict(attr, "root_props", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "d2_metadata", "direction, layout, shape, width, height, vars, classes, root_props", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_D2_SEQUENCE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "d2_sequence", "key, shape", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "key" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "key", "str", v, errors);
+            }
+            }
+            "shape" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "shape", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "d2_sequence", "key, shape", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "shape", "d2_sequence", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_D2_SQL_TABLE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "d2_sql_table", "name, key, columns", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "name" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "name", "str", v, errors);
+            }
+            }
+            "key" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "key", "str", v, errors);
+            }
+            }
+            "columns" => {
+            crate::verify::check_key_list(attr, "columns", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "d2_sql_table", "name, key, columns", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_D2CLUSTER(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "d2cluster", "key, props, shape", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "key" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "key", "str", v, errors);
+            }
+            }
+            "props" => {
+            crate::verify::check_key_dict(attr, "props", v, errors);
+            }
+            "shape" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "shape", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "d2cluster", "key, props, shape", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_D2EDGE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "d2edge", "arrow, from, to, props", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "arrow" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "arrow", "str", v, errors);
+            }
+            }
+            "from" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "from", "str", v, errors);
+            }
+            }
+            "to" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "to", "str", v, errors);
+            }
+            }
+            "props" => {
+            crate::verify::check_key_dict(attr, "props", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "d2edge", "arrow, from, to, props", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_D2NODE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "d2node", "key, props, classes, columns, class_members, label_kind", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "key" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "key", "str", v, errors);
+            }
+            }
+            "props" => {
+            crate::verify::check_key_dict(attr, "props", v, errors);
+            }
+            "classes" => {
+            crate::verify::check_key_list(attr, "classes", v, errors);
+            }
+            "columns" => {
+            crate::verify::check_key_list(attr, "columns", v, errors);
+            }
+            "class_members" => {
+            crate::verify::check_key_list(attr, "class_members", v, errors);
+            }
+            "label_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "label_kind", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "d2node", "key, props, classes, columns, class_members, label_kind", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_DOTEDGE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "dotedge", "attributes, scope, order, label_html, label_kind", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "attributes" => {
+            crate::verify::check_key_list(attr, "attributes", v, errors);
+            }
+            "scope" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "scope", "str", v, errors);
+            }
+            }
+            "order" => {
+                seen_1 = true;
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "order", "i64", v, errors);
+            }
+            }
+            "label_html" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "label_html", "bool", v, errors);
+            }
+            }
+            "label_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "label_kind", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "dotedge", "attributes, scope, order, label_html, label_kind", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "scope", "dotedge", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_key(attr, "order", "dotedge", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_DOTGRAPH(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "dotgraph", "kind, path, strict, name, name_html, anonymous, seq, nodes, parse_events, cmd_graph_attrs, graph_attributes, node_attributes, edge_attributes, own_attributes", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "path" => {
+            crate::verify::check_key_list(attr, "path", v, errors);
+            }
+            "strict" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "strict", "bool", v, errors);
+            }
+            }
+            "name" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "name", "str", v, errors);
+            }
+            }
+            "name_html" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "name_html", "bool", v, errors);
+            }
+            }
+            "anonymous" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "anonymous", "bool", v, errors);
+            }
+            }
+            "seq" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "seq", "i64", v, errors);
+            }
+            }
+            "nodes" => {
+            crate::verify::check_key_list(attr, "nodes", v, errors);
+            }
+            "parse_events" => {
+            crate::verify::check_key_list(attr, "parse_events", v, errors);
+            }
+            "cmd_graph_attrs" => {
+            crate::verify::check_key_list(attr, "cmd_graph_attrs", v, errors);
+            }
+            "graph_attributes" => {
+            crate::verify::check_key_list(attr, "graph_attributes", v, errors);
+            }
+            "node_attributes" => {
+            crate::verify::check_key_list(attr, "node_attributes", v, errors);
+            }
+            "edge_attributes" => {
+            crate::verify::check_key_list(attr, "edge_attributes", v, errors);
+            }
+            "own_attributes" => {
+            crate::verify::check_key_list(attr, "own_attributes", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "dotgraph", "kind, path, strict, name, name_html, anonymous, seq, nodes, parse_events, cmd_graph_attrs, graph_attributes, node_attributes, edge_attributes, own_attributes", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "kind", "dotgraph", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_DOTNODE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "dotnode", "attributes, index, name, html, label_html, label_kind, ports, memberships", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "attributes" => {
+            crate::verify::check_key_list(attr, "attributes", v, errors);
+            }
+            "index" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "index", "i64", v, errors);
+            }
+            }
+            "name" => {
+                seen_1 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "name", "str", v, errors);
+            }
+            }
+            "html" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "html", "bool", v, errors);
+            }
+            }
+            "label_html" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "label_html", "bool", v, errors);
+            }
+            }
+            "label_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "label_kind", "str", v, errors);
+            }
+            }
+            "ports" => {
+            crate::verify::check_key_list(attr, "ports", v, errors);
+            }
+            "memberships" => {
+            crate::verify::check_key_list(attr, "memberships", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "dotnode", "attributes, index, name, html, label_html, label_kind, ports, memberships", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "index", "dotnode", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_key(attr, "name", "dotnode", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_EFFECT(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "effect", "blur, reflection, shadow, text_bake", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "blur" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "blur", "str", v, errors);
+            }
+            }
+            "reflection" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "reflection", "str", v, errors);
+            }
+            }
+            "shadow" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "shadow", "str", v, errors);
+            }
+            }
+            "text_bake" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_bake", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "effect", "blur, reflection, shadow, text_bake", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_EXPRESSION(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "expression", "kind, source, unit", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "source" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "source", "str", v, errors);
+            }
+            }
+            "unit" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "unit", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "expression", "kind, source, unit", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_FALLBACK_HASH(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "fallback_hash", "sha256", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "sha256" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "sha256", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "fallback_hash", "sha256", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "sha256", "fallback_hash", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_FIDELITY(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "fidelity", "level", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "level" => {
+                seen_0 = true;
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_FIDELITY_LEVEL(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "level", "fidelity_level", "NativeStable, NativeNormalized, Approximate, BakeRequired, SidecarPackage, DirectPreservation, Unsupported", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "level", "fidelity_level", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "fidelity", "level", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "level", "fidelity", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_FILL(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "fill", "alpha, color, kind, opacity, paint, stops, value", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "alpha" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("alpha", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "alpha", "f64", other, errors),
+            }
+            }
+            "color" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "color", "str", v, errors);
+            }
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "opacity", "f64", other, errors),
+            }
+            }
+            "paint" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "paint", "str", v, errors);
+            }
+            }
+            "stops" => {
+            crate::verify::check_key_list(attr, "stops", v, errors);
+            }
+            "value" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "value", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "fill", "alpha, color, kind, opacity, paint, stops, value", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_FONT(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "font", "anchor, baseline_shift, color, decoration, dx, dy, fallback, family, font-family, font-fallback, font_family, font_fallback, font_size, font_style, font_weight, letter_spacing, line_height, opacity, size, strike, style, underline, weight, width, x, y", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "anchor" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "anchor", "str", v, errors);
+            }
+            }
+            "baseline_shift" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "baseline_shift", "str", v, errors);
+            }
+            }
+            "color" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "color", "str", v, errors);
+            }
+            }
+            "decoration" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "decoration", "str", v, errors);
+            }
+            }
+            "dx" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("dx", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "dx", "f64", other, errors),
+            }
+            }
+            "dy" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("dy", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "dy", "f64", other, errors),
+            }
+            }
+            "fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "fallback", "str", v, errors);
+            }
+            }
+            "family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "family", "str", v, errors);
+            }
+            }
+            "font-family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font-family", "str", v, errors);
+            }
+            }
+            "font-fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font-fallback", "str", v, errors);
+            }
+            }
+            "font_family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font_family", "str", v, errors);
+            }
+            }
+            "font_fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font_fallback", "str", v, errors);
+            }
+            }
+            "font_size" => {
+            crate::verify::check_key_any(attr, "font_size", v, errors);
+            }
+            "font_style" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font_style", "str", v, errors);
+            }
+            }
+            "font_weight" => {
+            crate::verify::check_key_any(attr, "font_weight", v, errors);
+            }
+            "letter_spacing" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("letter_spacing", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "letter_spacing", "f64", other, errors),
+            }
+            }
+            "line_height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("line_height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "line_height", "f64", other, errors),
+            }
+            }
+            "opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "opacity", "f64", other, errors),
+            }
+            }
+            "size" => {
+            crate::verify::check_key_any(attr, "size", v, errors);
+            }
+            "strike" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "strike", "bool", v, errors);
+            }
+            }
+            "style" => {
+            crate::verify::check_key_any(attr, "style", v, errors);
+            }
+            "underline" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "underline", "bool", v, errors);
+            }
+            }
+            "weight" => {
+            crate::verify::check_key_any(attr, "weight", v, errors);
+            }
+            "width" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("width", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "width", "f64", other, errors),
+            }
+            }
+            "x" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("x", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "x", "f64", other, errors),
+            }
+            }
+            "y" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("y", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "y", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "font", "anchor, baseline_shift, color, decoration, dx, dy, fallback, family, font-family, font-fallback, font_family, font_fallback, font_size, font_style, font_weight, letter_spacing, line_height, opacity, size, strike, style, underline, weight, width, x, y", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_FORMULA(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "formula", "display, engine, omml, source", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "display" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "display", "bool", v, errors);
+            }
+            }
+            "engine" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "engine", "str", v, errors);
+            }
+            }
+            "omml" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "omml", "str", v, errors);
+            }
+            }
+            "source" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "source", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "formula", "display, engine, omml, source", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_FRAGMENT(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "fragment", "guards, kind, operands", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "guards" => {
+            crate::verify::check_key_list(attr, "guards", v, errors);
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "operands" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "operands", "i64", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "fragment", "guards, kind, operands", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_FRONTEND(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "frontend", "id, aliases", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "id" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "id", "str", v, errors);
+            }
+            }
+            "aliases" => {
+            crate::verify::check_key_list(attr, "aliases", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "frontend", "id, aliases", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "id", "frontend", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_GEOMETRY(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "geometry", "d, height, points, preset, record_rects, rects, shape, width, x, y", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "d" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "d", "str", v, errors);
+            }
+            }
+            "height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "height", "f64", other, errors),
+            }
+            }
+            "points" => {
+            crate::verify::check_key_list(attr, "points", v, errors);
+            }
+            "preset" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "preset", "str", v, errors);
+            }
+            }
+            "record_rects" => {
+            crate::verify::check_key_list(attr, "record_rects", v, errors);
+            }
+            "rects" => {
+            crate::verify::check_key_list(attr, "rects", v, errors);
+            }
+            "shape" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "shape", "str", v, errors);
+            }
+            }
+            "width" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("width", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "width", "f64", other, errors),
+            }
+            }
+            "x" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("x", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "x", "f64", other, errors),
+            }
+            }
+            "y" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("y", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "y", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "geometry", "d, height, points, preset, record_rects, rects, shape, width, x, y", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_HYPERLINK(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "hyperlink", "target, text", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "target" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "target", "str", v, errors);
+            }
+            }
+            "text" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "hyperlink", "target, text", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "target", "hyperlink", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_LAYER(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "layer", "stack, group, role, z", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "stack" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "stack", "str", v, errors);
+            }
+            }
+            "group" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "group", "str", v, errors);
+            }
+            }
+            "role" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "role", "str", v, errors);
+            }
+            }
+            "z" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "z", "i64", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "layer", "stack, group, role, z", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_LAYER_GROUP(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "layer_group", "expanded, label", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "expanded" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "expanded", "bool", v, errors);
+            }
+            }
+            "label" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "label", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "layer_group", "expanded, label", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_LAYER_INHERITANCE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "layer_inheritance", "transform, style, clip", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "transform" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "transform", "str", v, errors);
+            }
+            }
+            "style" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "style", "str", v, errors);
+            }
+            }
+            "clip" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "clip", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "layer_inheritance", "transform, style, clip", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_LAYER_ITEM(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "layer_item", "element, kind", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "element" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "element", "str", v, errors);
+            }
+            }
+            "kind" => {
+                seen_1 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "layer_item", "element, kind", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "element", "layer_item", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_key(attr, "kind", "layer_item", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_LAYER_ORDER(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "layer_order", "kind, target, z", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "target" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "target", "str", v, errors);
+            }
+            }
+            "z" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "z", "i64", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "layer_order", "kind, target, z", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "kind", "layer_order", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_LAYER_REF(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "layer_ref", "target, instance", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "target" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "target", "str", v, errors);
+            }
+            }
+            "instance" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "instance", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "layer_ref", "target, instance", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "target", "layer_ref", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_LAYER_STACK(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "layer_stack", "order, default_visibility", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "order" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "order", "str", v, errors);
+            }
+            }
+            "default_visibility" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "default_visibility", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "layer_stack", "order, default_visibility", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "order", "layer_stack", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_LAYER_VISIBILITY(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "layer_visibility", "visible, locked, printable, exportable", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "visible" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "visible", "bool", v, errors);
+            }
+            }
+            "locked" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "locked", "bool", v, errors);
+            }
+            }
+            "printable" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "printable", "bool", v, errors);
+            }
+            }
+            "exportable" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "exportable", "bool", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "layer_visibility", "visible, locked, printable, exportable", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_LAYOUT_OPTIONS(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "layout_options", "K, actor_gap, acyclicer, align, approx, area, aspect, branch_gap, columns, compound, concentrate, cycle_radius, d2_direction, d2_layout, direction, edge_routing, edgesep, elk.aspectRatio, elk.box.packingMode, elk.compaction.compactionStrategy, elk.compaction.orthogonal, elk.debugMode, elk.direction, elk.edgeLabels.inline, elk.edgeRouting, elk.expandNodes, elk.force.iterations, elk.force.model, elk.force.repulsion, elk.force.repulsivePower, elk.force.temperature, elk.interactive, elk.layered.considerModelOrder.strategy, elk.layered.crossingMinimization.forceNodeModelOrder, elk.layered.crossingMinimization.strategy, elk.layered.cycleBreaking.strategy, elk.layered.layering.coffmanGraham.layerBound, elk.layered.layering.strategy, elk.layered.nodePlacement.bk.fixedAlignment, elk.layered.nodePlacement.strategy, elk.layered.spacing.edgeEdgeBetweenLayers, elk.layered.spacing.edgeNodeBetweenLayers, elk.layered.spacing.nodeNodeBetweenLayers, elk.mrtree.compaction, elk.mrtree.edgeEndTextureLength, elk.mrtree.edgeRoutingMode, elk.mrtree.positionConstraint, elk.mrtree.searchOrder, elk.mrtree.treeLevel, elk.mrtree.weighting, elk.omitNodeMicroLayout, elk.overlapRemoval.maxIterations, elk.overlapRemoval.runScanline, elk.padding, elk.portConstraints, elk.priority, elk.processingOrder.preferredRoot, elk.processingOrder.rootSelection, elk.processingOrder.spanningTreeCostFunction, elk.processingOrder.treeConstruction, elk.radial.centerOnRoot, elk.radial.compactionStepSize, elk.radial.compactor, elk.radial.optimizationCriteria, elk.radial.orderId, elk.radial.radius, elk.radial.rotate, elk.radial.rotation.computeAdditionalWedgeSpace, elk.radial.rotation.outgoingEdgeAngles, elk.radial.rotation.targetAngle, elk.radial.sorter, elk.radial.wedgeCriteria, elk.randomSeed, elk.rectpacking.currentPosition, elk.rectpacking.desiredPosition, elk.rectpacking.inNewRow, elk.rectpacking.orderBySize, elk.rectpacking.packing.compaction.iterations, elk.rectpacking.packing.compaction.rowHeightReevaluation, elk.rectpacking.packing.strategy, elk.rectpacking.trybox, elk.rectpacking.whiteSpaceElimination.strategy, elk.rectpacking.widthApproximation.lastPlaceShift, elk.rectpacking.widthApproximation.optimizationGoal, elk.rectpacking.widthApproximation.strategy, elk.rectpacking.widthApproximation.targetWidth, elk.separateConnectedComponents, elk.spacing.edgeEdge, elk.spacing.edgeLabel, elk.spacing.edgeNode, elk.spacing.nodeNode, elk.spacing.nodeSelfLoop, elk.spacing.portPort, elk.stress.desiredEdgeLength, elk.stress.dimension, elk.stress.epsilon, elk.stress.fixed, elk.stress.iterationLimit, elk.structure.structureExtractionStrategy, elk.underlyingLayoutAlgorithm, entropy, gap, gravity, grid_columns, grid_gap, grid_rows, horizontal_gap, iterations, lane_step, layer_gap, marginx, marginy, max_levels, max_width, maxiter, message_gap, mindist, mode, newrank, ngrid, node_gap, nodesep, ordering, orientation, overlap, overlap_scaling, overlap_shrink, pack, packmode, padding, paint, pivots, port_constraints, prevent_overlap, profile, quad_method, rankalign, rankdir, ranker, ranksep, repulsiveforce, ring_gap, root, rows, scale, scaling_ratio, sibling_gap, smoothing, spacing, spacing_edge_node, spacing_layer_layer, spacing_node_node, splines, start, start_angle, subtree_gap, tala-continuity, tala-export-previous, tala-nested-hints, tala-paint, tala-seeds, tala-tween, tala-tween-easing, theta, vertical_gap", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "K" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("K", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "K", "f64", other, errors),
+            }
+            }
+            "actor_gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("actor_gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "actor_gap", "f64", other, errors),
+            }
+            }
+            "acyclicer" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_DAGRE_ACYCLICER(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "acyclicer", "dagre_acyclicer", "greedy, dfs", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "acyclicer", "dagre_acyclicer", other, errors),
+            }
+            }
+            "align" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "align", "str", v, errors);
+            }
+            }
+            "approx" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "approx", "str", v, errors);
+            }
+            }
+            "area" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("area", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "area", "f64", other, errors),
+            }
+            }
+            "aspect" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("aspect", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "aspect", "f64", other, errors),
+            }
+            }
+            "branch_gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("branch_gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "branch_gap", "f64", other, errors),
+            }
+            }
+            "columns" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "columns", "i64", v, errors);
+            }
+            }
+            "compound" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "compound", "bool", v, errors);
+            }
+            }
+            "concentrate" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "concentrate", "bool", v, errors);
+            }
+            }
+            "cycle_radius" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("cycle_radius", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "cycle_radius", "f64", other, errors),
+            }
+            }
+            "d2_direction" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "d2_direction", "str", v, errors);
+            }
+            }
+            "d2_layout" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "d2_layout", "str", v, errors);
+            }
+            }
+            "direction" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_LAYOUT_DIRECTION(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "direction", "layout_direction", "TB, BT, LR, RL, down, right, up, left, DOWN, RIGHT, UP, LEFT, UNDEFINED", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "direction", "layout_direction", other, errors),
+            }
+            }
+            "edge_routing" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_EDGE_ROUTING(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "edge_routing", "edge_routing", "spline, orthogonal", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "edge_routing", "edge_routing", other, errors),
+            }
+            }
+            "edgesep" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("edgesep", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "edgesep", "f64", other, errors),
+            }
+            }
+            "elk.aspectRatio" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.aspectRatio", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.aspectRatio", "f64", other, errors),
+            }
+            }
+            "elk.box.packingMode" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_BOX_PACKING_MODE(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.box.packingMode", "elk_box_packing_mode", "SIMPLE, GROUP_DEC, GROUP_MIXED, GROUP_INC", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.box.packingMode", "elk_box_packing_mode", other, errors),
+            }
+            }
+            "elk.compaction.compactionStrategy" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_SPORE_COMPACTION(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.compaction.compactionStrategy", "elk_spore_compaction", "DEPTH_FIRST", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.compaction.compactionStrategy", "elk_spore_compaction", other, errors),
+            }
+            }
+            "elk.compaction.orthogonal" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.compaction.orthogonal", "bool", v, errors);
+            }
+            }
+            "elk.debugMode" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.debugMode", "bool", v, errors);
+            }
+            }
+            "elk.direction" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_DIRECTION(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.direction", "elk_direction", "DOWN, RIGHT, UP, LEFT, UNDEFINED", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.direction", "elk_direction", other, errors),
+            }
+            }
+            "elk.edgeLabels.inline" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.edgeLabels.inline", "bool", v, errors);
+            }
+            }
+            "elk.edgeRouting" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_EDGE_ROUTING(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.edgeRouting", "elk_edge_routing", "UNDEFINED, ORTHOGONAL, POLYLINE, SPLINES", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.edgeRouting", "elk_edge_routing", other, errors),
+            }
+            }
+            "elk.expandNodes" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.expandNodes", "bool", v, errors);
+            }
+            }
+            "elk.force.iterations" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.force.iterations", "i64", v, errors);
+            }
+            }
+            "elk.force.model" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_FORCE_MODEL(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.force.model", "elk_force_model", "FRUCHTERMAN_REINGOLD, EADES", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.force.model", "elk_force_model", other, errors),
+            }
+            }
+            "elk.force.repulsion" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.force.repulsion", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.force.repulsion", "f64", other, errors),
+            }
+            }
+            "elk.force.repulsivePower" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.force.repulsivePower", "i64", v, errors);
+            }
+            }
+            "elk.force.temperature" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.force.temperature", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.force.temperature", "f64", other, errors),
+            }
+            }
+            "elk.interactive" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.interactive", "bool", v, errors);
+            }
+            }
+            "elk.layered.considerModelOrder.strategy" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "elk.layered.considerModelOrder.strategy", "str", v, errors);
+            }
+            }
+            "elk.layered.crossingMinimization.forceNodeModelOrder" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.layered.crossingMinimization.forceNodeModelOrder", "bool", v, errors);
+            }
+            }
+            "elk.layered.crossingMinimization.strategy" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "elk.layered.crossingMinimization.strategy", "str", v, errors);
+            }
+            }
+            "elk.layered.cycleBreaking.strategy" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "elk.layered.cycleBreaking.strategy", "str", v, errors);
+            }
+            }
+            "elk.layered.layering.coffmanGraham.layerBound" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.layered.layering.coffmanGraham.layerBound", "i64", v, errors);
+            }
+            }
+            "elk.layered.layering.strategy" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "elk.layered.layering.strategy", "str", v, errors);
+            }
+            }
+            "elk.layered.nodePlacement.bk.fixedAlignment" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "elk.layered.nodePlacement.bk.fixedAlignment", "str", v, errors);
+            }
+            }
+            "elk.layered.nodePlacement.strategy" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "elk.layered.nodePlacement.strategy", "str", v, errors);
+            }
+            }
+            "elk.layered.spacing.edgeEdgeBetweenLayers" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.layered.spacing.edgeEdgeBetweenLayers", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.layered.spacing.edgeEdgeBetweenLayers", "f64", other, errors),
+            }
+            }
+            "elk.layered.spacing.edgeNodeBetweenLayers" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.layered.spacing.edgeNodeBetweenLayers", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.layered.spacing.edgeNodeBetweenLayers", "f64", other, errors),
+            }
+            }
+            "elk.layered.spacing.nodeNodeBetweenLayers" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.layered.spacing.nodeNodeBetweenLayers", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.layered.spacing.nodeNodeBetweenLayers", "f64", other, errors),
+            }
+            }
+            "elk.mrtree.compaction" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.mrtree.compaction", "bool", v, errors);
+            }
+            }
+            "elk.mrtree.edgeEndTextureLength" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.mrtree.edgeEndTextureLength", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.mrtree.edgeEndTextureLength", "f64", other, errors),
+            }
+            }
+            "elk.mrtree.edgeRoutingMode" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_MRTREE_EDGE_ROUTING_MODE(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.mrtree.edgeRoutingMode", "elk_mrtree_edge_routing_mode", "NONE, MIDDLE_TO_MIDDLE, AVOID_OVERLAP", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.mrtree.edgeRoutingMode", "elk_mrtree_edge_routing_mode", other, errors),
+            }
+            }
+            "elk.mrtree.positionConstraint" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.mrtree.positionConstraint", "i64", v, errors);
+            }
+            }
+            "elk.mrtree.searchOrder" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_MRTREE_SEARCH_ORDER(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.mrtree.searchOrder", "elk_mrtree_search_order", "DFS, BFS", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.mrtree.searchOrder", "elk_mrtree_search_order", other, errors),
+            }
+            }
+            "elk.mrtree.treeLevel" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.mrtree.treeLevel", "i64", v, errors);
+            }
+            }
+            "elk.mrtree.weighting" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_MRTREE_WEIGHTING(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.mrtree.weighting", "elk_mrtree_weighting", "MODEL_ORDER, DESCENDANTS, FAN, CONSTRAINT", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.mrtree.weighting", "elk_mrtree_weighting", other, errors),
+            }
+            }
+            "elk.omitNodeMicroLayout" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.omitNodeMicroLayout", "bool", v, errors);
+            }
+            }
+            "elk.overlapRemoval.maxIterations" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.overlapRemoval.maxIterations", "i64", v, errors);
+            }
+            }
+            "elk.overlapRemoval.runScanline" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.overlapRemoval.runScanline", "bool", v, errors);
+            }
+            }
+            "elk.padding" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "elk.padding", "str", v, errors);
+            }
+            }
+            "elk.portConstraints" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_PORT_CONSTRAINTS(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.portConstraints", "elk_port_constraints", "FREE, FIXED_SIDE, FIXED_ORDER, FIXED_POS", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.portConstraints", "elk_port_constraints", other, errors),
+            }
+            }
+            "elk.priority" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.priority", "i64", v, errors);
+            }
+            }
+            "elk.processingOrder.preferredRoot" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "elk.processingOrder.preferredRoot", "str", v, errors);
+            }
+            }
+            "elk.processingOrder.rootSelection" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_SPORE_ROOT_SELECTION(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.processingOrder.rootSelection", "elk_spore_root_selection", "FIXED, CENTER_NODE", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.processingOrder.rootSelection", "elk_spore_root_selection", other, errors),
+            }
+            }
+            "elk.processingOrder.spanningTreeCostFunction" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_SPORE_SPANNING_TREE_COST(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.processingOrder.spanningTreeCostFunction", "elk_spore_spanning_tree_cost", "CENTER_DISTANCE, CIRCLE_UNDERLAP, RECTANGLE_UNDERLAP, INVERTED_OVERLAP, MINIMUM_ROOT_DISTANCE", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.processingOrder.spanningTreeCostFunction", "elk_spore_spanning_tree_cost", other, errors),
+            }
+            }
+            "elk.processingOrder.treeConstruction" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_SPORE_TREE_CONSTRUCTION(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.processingOrder.treeConstruction", "elk_spore_tree_construction", "MINIMUM_SPANNING_TREE, MAXIMUM_SPANNING_TREE", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.processingOrder.treeConstruction", "elk_spore_tree_construction", other, errors),
+            }
+            }
+            "elk.radial.centerOnRoot" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.radial.centerOnRoot", "bool", v, errors);
+            }
+            }
+            "elk.radial.compactionStepSize" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.radial.compactionStepSize", "i64", v, errors);
+            }
+            }
+            "elk.radial.compactor" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_RADIAL_COMPACTOR(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.radial.compactor", "elk_radial_compactor", "NONE, RADIAL_COMPACTION, WEDGE_COMPACTION", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.radial.compactor", "elk_radial_compactor", other, errors),
+            }
+            }
+            "elk.radial.optimizationCriteria" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_RADIAL_OPTIMIZATION_CRITERIA(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.radial.optimizationCriteria", "elk_radial_optimization_criteria", "NONE, EDGE_LENGTH, EDGE_LENGTH_BY_POSITION, CROSSING_MINIMIZATION_BY_POSITION", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.radial.optimizationCriteria", "elk_radial_optimization_criteria", other, errors),
+            }
+            }
+            "elk.radial.orderId" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.radial.orderId", "i64", v, errors);
+            }
+            }
+            "elk.radial.radius" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.radial.radius", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.radial.radius", "f64", other, errors),
+            }
+            }
+            "elk.radial.rotate" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.radial.rotate", "bool", v, errors);
+            }
+            }
+            "elk.radial.rotation.computeAdditionalWedgeSpace" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.radial.rotation.computeAdditionalWedgeSpace", "bool", v, errors);
+            }
+            }
+            "elk.radial.rotation.outgoingEdgeAngles" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.radial.rotation.outgoingEdgeAngles", "bool", v, errors);
+            }
+            }
+            "elk.radial.rotation.targetAngle" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.radial.rotation.targetAngle", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.radial.rotation.targetAngle", "f64", other, errors),
+            }
+            }
+            "elk.radial.sorter" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_RADIAL_SORTER(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.radial.sorter", "elk_radial_sorter", "NONE, POLAR_COORDINATE, ID", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.radial.sorter", "elk_radial_sorter", other, errors),
+            }
+            }
+            "elk.radial.wedgeCriteria" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_RADIAL_WEDGE_CRITERIA(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.radial.wedgeCriteria", "elk_radial_wedge_criteria", "LEAF_NUMBER, NODE_SIZE", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.radial.wedgeCriteria", "elk_radial_wedge_criteria", other, errors),
+            }
+            }
+            "elk.randomSeed" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.randomSeed", "i64", v, errors);
+            }
+            }
+            "elk.rectpacking.currentPosition" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.rectpacking.currentPosition", "i64", v, errors);
+            }
+            }
+            "elk.rectpacking.desiredPosition" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.rectpacking.desiredPosition", "i64", v, errors);
+            }
+            }
+            "elk.rectpacking.inNewRow" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.rectpacking.inNewRow", "bool", v, errors);
+            }
+            }
+            "elk.rectpacking.orderBySize" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.rectpacking.orderBySize", "bool", v, errors);
+            }
+            }
+            "elk.rectpacking.packing.compaction.iterations" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.rectpacking.packing.compaction.iterations", "i64", v, errors);
+            }
+            }
+            "elk.rectpacking.packing.compaction.rowHeightReevaluation" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.rectpacking.packing.compaction.rowHeightReevaluation", "bool", v, errors);
+            }
+            }
+            "elk.rectpacking.packing.strategy" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_RECTPACKING_STRATEGY(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.rectpacking.packing.strategy", "elk_rectpacking_strategy", "COMPACTION, SIMPLE, NONE", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.rectpacking.packing.strategy", "elk_rectpacking_strategy", other, errors),
+            }
+            }
+            "elk.rectpacking.trybox" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.rectpacking.trybox", "bool", v, errors);
+            }
+            }
+            "elk.rectpacking.whiteSpaceElimination.strategy" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_RECTPACKING_WHITE_SPACE(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.rectpacking.whiteSpaceElimination.strategy", "elk_rectpacking_white_space", "EQUAL_BETWEEN_STRUCTURES, TO_ASPECT_RATIO, NONE", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.rectpacking.whiteSpaceElimination.strategy", "elk_rectpacking_white_space", other, errors),
+            }
+            }
+            "elk.rectpacking.widthApproximation.lastPlaceShift" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.rectpacking.widthApproximation.lastPlaceShift", "bool", v, errors);
+            }
+            }
+            "elk.rectpacking.widthApproximation.optimizationGoal" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_RECTPACKING_OPTIMIZATION_GOAL(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.rectpacking.widthApproximation.optimizationGoal", "elk_rectpacking_optimization_goal", "MAX_SCALE_DRIVEN, ASPECT_RATIO_DRIVEN, AREA_DRIVEN", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.rectpacking.widthApproximation.optimizationGoal", "elk_rectpacking_optimization_goal", other, errors),
+            }
+            }
+            "elk.rectpacking.widthApproximation.strategy" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_RECTPACKING_WIDTH_STRATEGY(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.rectpacking.widthApproximation.strategy", "elk_rectpacking_width_strategy", "GREEDY, TARGET_WIDTH", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.rectpacking.widthApproximation.strategy", "elk_rectpacking_width_strategy", other, errors),
+            }
+            }
+            "elk.rectpacking.widthApproximation.targetWidth" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.rectpacking.widthApproximation.targetWidth", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.rectpacking.widthApproximation.targetWidth", "f64", other, errors),
+            }
+            }
+            "elk.separateConnectedComponents" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.separateConnectedComponents", "bool", v, errors);
+            }
+            }
+            "elk.spacing.edgeEdge" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.spacing.edgeEdge", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.spacing.edgeEdge", "f64", other, errors),
+            }
+            }
+            "elk.spacing.edgeLabel" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.spacing.edgeLabel", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.spacing.edgeLabel", "f64", other, errors),
+            }
+            }
+            "elk.spacing.edgeNode" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.spacing.edgeNode", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.spacing.edgeNode", "f64", other, errors),
+            }
+            }
+            "elk.spacing.nodeNode" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.spacing.nodeNode", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.spacing.nodeNode", "f64", other, errors),
+            }
+            }
+            "elk.spacing.nodeSelfLoop" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.spacing.nodeSelfLoop", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.spacing.nodeSelfLoop", "f64", other, errors),
+            }
+            }
+            "elk.spacing.portPort" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.spacing.portPort", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.spacing.portPort", "f64", other, errors),
+            }
+            }
+            "elk.stress.desiredEdgeLength" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.stress.desiredEdgeLength", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.stress.desiredEdgeLength", "f64", other, errors),
+            }
+            }
+            "elk.stress.dimension" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_STRESS_DIMENSION(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.stress.dimension", "elk_stress_dimension", "XY, X, Y", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.stress.dimension", "elk_stress_dimension", other, errors),
+            }
+            }
+            "elk.stress.epsilon" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("elk.stress.epsilon", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "elk.stress.epsilon", "f64", other, errors),
+            }
+            }
+            "elk.stress.fixed" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "elk.stress.fixed", "bool", v, errors);
+            }
+            }
+            "elk.stress.iterationLimit" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "elk.stress.iterationLimit", "i64", v, errors);
+            }
+            }
+            "elk.structure.structureExtractionStrategy" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_ELK_SPORE_STRUCTURE(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "elk.structure.structureExtractionStrategy", "elk_spore_structure", "DELAUNAY_TRIANGULATION", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "elk.structure.structureExtractionStrategy", "elk_spore_structure", other, errors),
+            }
+            }
+            "elk.underlyingLayoutAlgorithm" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "elk.underlyingLayoutAlgorithm", "str", v, errors);
+            }
+            }
+            "entropy" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("entropy", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "entropy", "f64", other, errors),
+            }
+            }
+            "gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "gap", "f64", other, errors),
+            }
+            }
+            "gravity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("gravity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "gravity", "f64", other, errors),
+            }
+            }
+            "grid_columns" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("grid_columns", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "grid_columns", "f64", other, errors),
+            }
+            }
+            "grid_gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("grid_gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "grid_gap", "f64", other, errors),
+            }
+            }
+            "grid_rows" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("grid_rows", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "grid_rows", "f64", other, errors),
+            }
+            }
+            "horizontal_gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("horizontal_gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "horizontal_gap", "f64", other, errors),
+            }
+            }
+            "iterations" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "iterations", "i64", v, errors);
+            }
+            }
+            "lane_step" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("lane_step", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "lane_step", "f64", other, errors),
+            }
+            }
+            "layer_gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("layer_gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "layer_gap", "f64", other, errors),
+            }
+            }
+            "marginx" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("marginx", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "marginx", "f64", other, errors),
+            }
+            }
+            "marginy" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("marginy", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "marginy", "f64", other, errors),
+            }
+            }
+            "max_levels" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "max_levels", "i64", v, errors);
+            }
+            }
+            "max_width" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("max_width", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "max_width", "f64", other, errors),
+            }
+            }
+            "maxiter" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "maxiter", "i64", v, errors);
+            }
+            }
+            "message_gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("message_gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "message_gap", "f64", other, errors),
+            }
+            }
+            "mindist" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("mindist", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "mindist", "f64", other, errors),
+            }
+            }
+            "mode" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "mode", "str", v, errors);
+            }
+            }
+            "newrank" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "newrank", "bool", v, errors);
+            }
+            }
+            "ngrid" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "ngrid", "i64", v, errors);
+            }
+            }
+            "node_gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("node_gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "node_gap", "f64", other, errors),
+            }
+            }
+            "nodesep" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("nodesep", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "nodesep", "f64", other, errors),
+            }
+            }
+            "ordering" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "ordering", "str", v, errors);
+            }
+            }
+            "orientation" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "orientation", "str", v, errors);
+            }
+            }
+            "overlap" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "overlap", "str", v, errors);
+            }
+            }
+            "overlap_scaling" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("overlap_scaling", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "overlap_scaling", "f64", other, errors),
+            }
+            }
+            "overlap_shrink" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "overlap_shrink", "bool", v, errors);
+            }
+            }
+            "pack" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("pack", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "pack", "f64", other, errors),
+            }
+            }
+            "packmode" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "packmode", "str", v, errors);
+            }
+            }
+            "padding" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("padding", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "padding", "f64", other, errors),
+            }
+            }
+            "paint" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "paint", "str", v, errors);
+            }
+            }
+            "pivots" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "pivots", "i64", v, errors);
+            }
+            }
+            "port_constraints" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_PORT_CONSTRAINTS(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "port_constraints", "port_constraints", "free, fixed_side, fixed_order, fixed_pos", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "port_constraints", "port_constraints", other, errors),
+            }
+            }
+            "prevent_overlap" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "prevent_overlap", "bool", v, errors);
+            }
+            }
+            "profile" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_PROFILE(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "profile", "profile", "graphviz, d2", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "profile", "profile", other, errors),
+            }
+            }
+            "quad_method" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "quad_method", "str", v, errors);
+            }
+            }
+            "rankalign" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_DAGRE_RANKALIGN(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "rankalign", "dagre_rankalign", "center, top, bottom, left, right, TL, TR, BL, BR", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "rankalign", "dagre_rankalign", other, errors),
+            }
+            }
+            "rankdir" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "rankdir", "str", v, errors);
+            }
+            }
+            "ranker" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_DAGRE_RANKER(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "ranker", "dagre_ranker", "network-simplex, tight-tree, longest-path", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "ranker", "dagre_ranker", other, errors),
+            }
+            }
+            "ranksep" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("ranksep", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "ranksep", "f64", other, errors),
+            }
+            }
+            "repulsiveforce" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("repulsiveforce", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "repulsiveforce", "f64", other, errors),
+            }
+            }
+            "ring_gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("ring_gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "ring_gap", "f64", other, errors),
+            }
+            }
+            "root" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "root", "str", v, errors);
+            }
+            }
+            "rows" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "rows", "i64", v, errors);
+            }
+            }
+            "scale" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("scale", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "scale", "f64", other, errors),
+            }
+            }
+            "scaling_ratio" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("scaling_ratio", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "scaling_ratio", "f64", other, errors),
+            }
+            }
+            "sibling_gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("sibling_gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "sibling_gap", "f64", other, errors),
+            }
+            }
+            "smoothing" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "smoothing", "str", v, errors);
+            }
+            }
+            "spacing" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("spacing", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "spacing", "f64", other, errors),
+            }
+            }
+            "spacing_edge_node" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("spacing_edge_node", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "spacing_edge_node", "f64", other, errors),
+            }
+            }
+            "spacing_layer_layer" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("spacing_layer_layer", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "spacing_layer_layer", "f64", other, errors),
+            }
+            }
+            "spacing_node_node" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("spacing_node_node", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "spacing_node_node", "f64", other, errors),
+            }
+            }
+            "splines" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "splines", "str", v, errors);
+            }
+            }
+            "start" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "start", "str", v, errors);
+            }
+            }
+            "start_angle" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("start_angle", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "start_angle", "f64", other, errors),
+            }
+            }
+            "subtree_gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("subtree_gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "subtree_gap", "f64", other, errors),
+            }
+            }
+            "tala-continuity" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "tala-continuity", "bool", v, errors);
+            }
+            }
+            "tala-export-previous" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "tala-export-previous", "bool", v, errors);
+            }
+            }
+            "tala-nested-hints" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "tala-nested-hints", "bool", v, errors);
+            }
+            }
+            "tala-paint" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "tala-paint", "bool", v, errors);
+            }
+            }
+            "tala-seeds" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "tala-seeds", "str", v, errors);
+            }
+            }
+            "tala-tween" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "tala-tween", "str", v, errors);
+            }
+            }
+            "tala-tween-easing" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_TWEEN_EASING(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "tala-tween-easing", "tween_easing", "linear, ease-in-out", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "tala-tween-easing", "tween_easing", other, errors),
+            }
+            }
+            "theta" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("theta", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "theta", "f64", other, errors),
+            }
+            }
+            "vertical_gap" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("vertical_gap", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "vertical_gap", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "layout_options", "K, actor_gap, acyclicer, align, approx, area, aspect, branch_gap, columns, compound, concentrate, cycle_radius, d2_direction, d2_layout, direction, edge_routing, edgesep, elk.aspectRatio, elk.box.packingMode, elk.compaction.compactionStrategy, elk.compaction.orthogonal, elk.debugMode, elk.direction, elk.edgeLabels.inline, elk.edgeRouting, elk.expandNodes, elk.force.iterations, elk.force.model, elk.force.repulsion, elk.force.repulsivePower, elk.force.temperature, elk.interactive, elk.layered.considerModelOrder.strategy, elk.layered.crossingMinimization.forceNodeModelOrder, elk.layered.crossingMinimization.strategy, elk.layered.cycleBreaking.strategy, elk.layered.layering.coffmanGraham.layerBound, elk.layered.layering.strategy, elk.layered.nodePlacement.bk.fixedAlignment, elk.layered.nodePlacement.strategy, elk.layered.spacing.edgeEdgeBetweenLayers, elk.layered.spacing.edgeNodeBetweenLayers, elk.layered.spacing.nodeNodeBetweenLayers, elk.mrtree.compaction, elk.mrtree.edgeEndTextureLength, elk.mrtree.edgeRoutingMode, elk.mrtree.positionConstraint, elk.mrtree.searchOrder, elk.mrtree.treeLevel, elk.mrtree.weighting, elk.omitNodeMicroLayout, elk.overlapRemoval.maxIterations, elk.overlapRemoval.runScanline, elk.padding, elk.portConstraints, elk.priority, elk.processingOrder.preferredRoot, elk.processingOrder.rootSelection, elk.processingOrder.spanningTreeCostFunction, elk.processingOrder.treeConstruction, elk.radial.centerOnRoot, elk.radial.compactionStepSize, elk.radial.compactor, elk.radial.optimizationCriteria, elk.radial.orderId, elk.radial.radius, elk.radial.rotate, elk.radial.rotation.computeAdditionalWedgeSpace, elk.radial.rotation.outgoingEdgeAngles, elk.radial.rotation.targetAngle, elk.radial.sorter, elk.radial.wedgeCriteria, elk.randomSeed, elk.rectpacking.currentPosition, elk.rectpacking.desiredPosition, elk.rectpacking.inNewRow, elk.rectpacking.orderBySize, elk.rectpacking.packing.compaction.iterations, elk.rectpacking.packing.compaction.rowHeightReevaluation, elk.rectpacking.packing.strategy, elk.rectpacking.trybox, elk.rectpacking.whiteSpaceElimination.strategy, elk.rectpacking.widthApproximation.lastPlaceShift, elk.rectpacking.widthApproximation.optimizationGoal, elk.rectpacking.widthApproximation.strategy, elk.rectpacking.widthApproximation.targetWidth, elk.separateConnectedComponents, elk.spacing.edgeEdge, elk.spacing.edgeLabel, elk.spacing.edgeNode, elk.spacing.nodeNode, elk.spacing.nodeSelfLoop, elk.spacing.portPort, elk.stress.desiredEdgeLength, elk.stress.dimension, elk.stress.epsilon, elk.stress.fixed, elk.stress.iterationLimit, elk.structure.structureExtractionStrategy, elk.underlyingLayoutAlgorithm, entropy, gap, gravity, grid_columns, grid_gap, grid_rows, horizontal_gap, iterations, lane_step, layer_gap, marginx, marginy, max_levels, max_width, maxiter, message_gap, mindist, mode, newrank, ngrid, node_gap, nodesep, ordering, orientation, overlap, overlap_scaling, overlap_shrink, pack, packmode, padding, paint, pivots, port_constraints, prevent_overlap, profile, quad_method, rankalign, rankdir, ranker, ranksep, repulsiveforce, ring_gap, root, rows, scale, scaling_ratio, sibling_gap, smoothing, spacing, spacing_edge_node, spacing_layer_layer, spacing_node_node, splines, start, start_angle, subtree_gap, tala-continuity, tala-export-previous, tala-nested-hints, tala-paint, tala-seeds, tala-tween, tala-tween-easing, theta, vertical_gap", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_LOWERING_RULE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "lowering_rule", "name, source, target", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "name" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "name", "str", v, errors);
+            }
+            }
+            "source" => {
+                seen_1 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "source", "str", v, errors);
+            }
+            }
+            "target" => {
+                seen_2 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "target", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "lowering_rule", "name, source, target", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "name", "lowering_rule", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_key(attr, "source", "lowering_rule", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_key(attr, "target", "lowering_rule", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_MERMAID(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "mermaid", "activation, arrow, block, block_span, class, classes, click, column, composite, depth, edge_id, end_arrow, from, id, kind, label, line_style, marker, metadata, mindmap_shape, parent, participant_kind, raw, relation, role, scope, source, source_circle, start_arrow, stereotype, style, target, target_circle, to, transition", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "activation" => {
+            crate::verify::check_key_any(attr, "activation", v, errors);
+            }
+            "arrow" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "arrow", "str", v, errors);
+            }
+            }
+            "block" => {
+            crate::verify::check_key_any(attr, "block", v, errors);
+            }
+            "block_span" => {
+            crate::verify::check_key_any(attr, "block_span", v, errors);
+            }
+            "class" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "class", "str", v, errors);
+            }
+            }
+            "classes" => {
+            crate::verify::check_key_any(attr, "classes", v, errors);
+            }
+            "click" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "click", "str", v, errors);
+            }
+            }
+            "column" => {
+            crate::verify::check_key_any(attr, "column", v, errors);
+            }
+            "composite" => {
+            crate::verify::check_key_any(attr, "composite", v, errors);
+            }
+            "depth" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "depth", "i64", v, errors);
+            }
+            }
+            "edge_id" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "edge_id", "str", v, errors);
+            }
+            }
+            "end_arrow" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "end_arrow", "str", v, errors);
+            }
+            }
+            "from" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "from", "str", v, errors);
+            }
+            }
+            "id" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "id", "str", v, errors);
+            }
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "label" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "label", "str", v, errors);
+            }
+            }
+            "line_style" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "line_style", "str", v, errors);
+            }
+            }
+            "marker" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "marker", "str", v, errors);
+            }
+            }
+            "metadata" => {
+            crate::verify::check_key_dict(attr, "metadata", v, errors);
+            }
+            "mindmap_shape" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "mindmap_shape", "str", v, errors);
+            }
+            }
+            "parent" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "parent", "str", v, errors);
+            }
+            }
+            "participant_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "participant_kind", "str", v, errors);
+            }
+            }
+            "raw" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "raw", "str", v, errors);
+            }
+            }
+            "relation" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "relation", "str", v, errors);
+            }
+            }
+            "role" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "role", "str", v, errors);
+            }
+            }
+            "scope" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "scope", "str", v, errors);
+            }
+            }
+            "source" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "source", "str", v, errors);
+            }
+            }
+            "source_circle" => {
+            crate::verify::check_key_any(attr, "source_circle", v, errors);
+            }
+            "start_arrow" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "start_arrow", "str", v, errors);
+            }
+            }
+            "stereotype" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "stereotype", "str", v, errors);
+            }
+            }
+            "style" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "style", "str", v, errors);
+            }
+            }
+            "target" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "target", "str", v, errors);
+            }
+            }
+            "target_circle" => {
+            crate::verify::check_key_any(attr, "target_circle", v, errors);
+            }
+            "to" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "to", "str", v, errors);
+            }
+            }
+            "transition" => {
+            crate::verify::check_key_any(attr, "transition", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "mermaid", "activation, arrow, block, block_span, class, classes, click, column, composite, depth, edge_id, end_arrow, from, id, kind, label, line_style, marker, metadata, mindmap_shape, parent, participant_kind, raw, relation, role, scope, source, source_circle, start_arrow, stereotype, style, target, target_circle, to, transition", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_MERMAID_ARCHITECTURE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "mermaid_architecture", "c4_type, args, kind, icon", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "c4_type" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "c4_type", "str", v, errors);
+            }
+            }
+            "args" => {
+            crate::verify::check_key_list(attr, "args", v, errors);
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "icon" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "icon", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "mermaid_architecture", "c4_type, args, kind, icon", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_MERMAID_GITGRAPH(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "mermaid_gitgraph", "id, type, branch, kind, order, parents, tags, merged_branch, source", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "id" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "id", "str", v, errors);
+            }
+            }
+            "type" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "type", "str", v, errors);
+            }
+            }
+            "branch" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "branch", "str", v, errors);
+            }
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "order" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "order", "i64", v, errors);
+            }
+            }
+            "parents" => {
+            crate::verify::check_key_list(attr, "parents", v, errors);
+            }
+            "tags" => {
+            crate::verify::check_key_list(attr, "tags", v, errors);
+            }
+            "merged_branch" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "merged_branch", "str", v, errors);
+            }
+            }
+            "source" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "source", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "mermaid_gitgraph", "id, type, branch, kind, order, parents, tags, merged_branch, source", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_MERMAID_NOTE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "mermaid_note", "text, position, index", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "text" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text", "str", v, errors);
+            }
+            }
+            "position" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "position", "str", v, errors);
+            }
+            }
+            "index" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "index", "i64", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "mermaid_note", "text, position, index", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "text", "mermaid_note", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_MERMAID_PACKET(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "mermaid_packet", "kind, title, fields, bits", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "title" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "title", "str", v, errors);
+            }
+            }
+            "fields" => {
+            crate::verify::check_key_list(attr, "fields", v, errors);
+            }
+            "bits" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "bits", "i64", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "mermaid_packet", "kind, title, fields, bits", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_MERMAID_REQUIREMENT(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "mermaid_requirement", "kind, id, text, risk, verify_method, verifyMethod, rationale, fields", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "id" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "id", "str", v, errors);
+            }
+            }
+            "text" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text", "str", v, errors);
+            }
+            }
+            "risk" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "risk", "str", v, errors);
+            }
+            }
+            "verify_method" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "verify_method", "str", v, errors);
+            }
+            }
+            "verifyMethod" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "verifyMethod", "str", v, errors);
+            }
+            }
+            "rationale" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "rationale", "str", v, errors);
+            }
+            }
+            "fields" => {
+            crate::verify::check_key_list(attr, "fields", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "mermaid_requirement", "kind, id, text, risk, verify_method, verifyMethod, rationale, fields", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "kind", "mermaid_requirement", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_MERMAID_SOURCE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "mermaid_source", "kind, raw_body, title, direction, header_rest, attributes, metadata", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+                seen_0 = true;
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_MERMAID_SOURCE_KIND(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "kind", "mermaid_source_kind", "flowchart, class, state, sequence, er, pie, mindmap, journey, timeline, gantt, requirement, gitgraph, c4, sankey, quadrant, zenuml, block, packet, kanban, architecture, radar, treemap, xychart, venn, ishikawa, wardley, info", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "kind", "mermaid_source_kind", other, errors),
+            }
+            }
+            "raw_body" => {
+                seen_1 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "raw_body", "str", v, errors);
+            }
+            }
+            "title" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "title", "str", v, errors);
+            }
+            }
+            "direction" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "direction", "str", v, errors);
+            }
+            }
+            "header_rest" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "header_rest", "str", v, errors);
+            }
+            }
+            "attributes" => {
+            crate::verify::check_key_list(attr, "attributes", v, errors);
+            }
+            "metadata" => {
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "mermaid_source", "kind, raw_body, title, direction, header_rest, attributes, metadata", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "kind", "mermaid_source", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_key(attr, "raw_body", "mermaid_source", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_METADATA(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "metadata", "URL, bbox, constraints, diagram_type, dot_label_kind, dot_order, element_id, fidelity, frontend, graphviz_engine, graphviz_version, headlabel, ir_index, ir_label_size, ir_ports, ir_routing_kind, ir_source_port, ir_target_port, label, label_role, native_data_ref, objectives, page_role, pptx, pts, semantic_role, source_frontend, source_id, source_port, style, taillabel, target_id, target_port, text_policy, tooltip, unsupported_shape_kinds, variation, xlabel", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "URL" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "URL", "str", v, errors);
+            }
+            }
+            "bbox" => {
+            crate::verify::check_key_dict(attr, "bbox", v, errors);
+            }
+            "constraints" => {
+            crate::verify::check_key_list(attr, "constraints", v, errors);
+            }
+            "diagram_type" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "diagram_type", "str", v, errors);
+            }
+            }
+            "dot_label_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "dot_label_kind", "str", v, errors);
+            }
+            }
+            "dot_order" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "dot_order", "i64", v, errors);
+            }
+            }
+            "element_id" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "element_id", "str", v, errors);
+            }
+            }
+            "fidelity" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "fidelity", "str", v, errors);
+            }
+            }
+            "frontend" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "frontend", "str", v, errors);
+            }
+            }
+            "graphviz_engine" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "graphviz_engine", "str", v, errors);
+            }
+            }
+            "graphviz_version" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "graphviz_version", "str", v, errors);
+            }
+            }
+            "headlabel" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "headlabel", "str", v, errors);
+            }
+            }
+            "ir_index" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "ir_index", "i64", v, errors);
+            }
+            }
+            "ir_label_size" => {
+            crate::verify::check_key_dict(attr, "ir_label_size", v, errors);
+            }
+            "ir_ports" => {
+            crate::verify::check_key_list(attr, "ir_ports", v, errors);
+            }
+            "ir_routing_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "ir_routing_kind", "str", v, errors);
+            }
+            }
+            "ir_source_port" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "ir_source_port", "str", v, errors);
+            }
+            }
+            "ir_target_port" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "ir_target_port", "str", v, errors);
+            }
+            }
+            "label" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "label", "str", v, errors);
+            }
+            }
+            "label_role" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "label_role", "str", v, errors);
+            }
+            }
+            "native_data_ref" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "native_data_ref", "str", v, errors);
+            }
+            }
+            "objectives" => {
+            crate::verify::check_key_list(attr, "objectives", v, errors);
+            }
+            "page_role" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "page_role", "str", v, errors);
+            }
+            }
+            "pptx" => {
+            crate::verify::check_key_dict(attr, "pptx", v, errors);
+            }
+            "pts" => {
+            crate::verify::check_key_list(attr, "pts", v, errors);
+            }
+            "semantic_role" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "semantic_role", "str", v, errors);
+            }
+            }
+            "source_frontend" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "source_frontend", "str", v, errors);
+            }
+            }
+            "source_id" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "source_id", "str", v, errors);
+            }
+            }
+            "source_port" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "source_port", "str", v, errors);
+            }
+            }
+            "style" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "style", "str", v, errors);
+            }
+            }
+            "taillabel" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "taillabel", "str", v, errors);
+            }
+            }
+            "target_id" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "target_id", "str", v, errors);
+            }
+            }
+            "target_port" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "target_port", "str", v, errors);
+            }
+            }
+            "text_policy" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_policy", "str", v, errors);
+            }
+            }
+            "tooltip" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "tooltip", "str", v, errors);
+            }
+            }
+            "unsupported_shape_kinds" => {
+            crate::verify::check_key_list(attr, "unsupported_shape_kinds", v, errors);
+            }
+            "variation" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "variation", "str", v, errors);
+            }
+            }
+            "xlabel" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "xlabel", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "metadata", "URL, bbox, constraints, diagram_type, dot_label_kind, dot_order, element_id, fidelity, frontend, graphviz_engine, graphviz_version, headlabel, ir_index, ir_label_size, ir_ports, ir_routing_kind, ir_source_port, ir_target_port, label, label_role, native_data_ref, objectives, page_role, pptx, pts, semantic_role, source_frontend, source_id, source_port, style, taillabel, target_id, target_port, text_policy, tooltip, unsupported_shape_kinds, variation, xlabel", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_MOTION(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "motion", "autoplay, duration, effect, order, purpose, start, start_silence_ms, trigger", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "autoplay" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "autoplay", "bool", v, errors);
+            }
+            }
+            "duration" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("duration", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "duration", "f64", other, errors),
+            }
+            }
+            "effect" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "effect", "str", v, errors);
+            }
+            }
+            "order" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "order", "i64", v, errors);
+            }
+            }
+            "purpose" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "purpose", "str", v, errors);
+            }
+            }
+            "start" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("start", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "start", "f64", other, errors),
+            }
+            }
+            "start_silence_ms" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "start_silence_ms", "i64", v, errors);
+            }
+            }
+            "trigger" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "trigger", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "motion", "autoplay, duration, effect, order, purpose, start, start_silence_ms, trigger", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_MULTIPLICITY(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "multiplicity", "lower, upper", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "lower" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "lower", "i64", v, errors);
+            }
+            }
+            "upper" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "upper", "i64", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "multiplicity", "lower, upper", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_NATIVE_DATA_REF(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "native_data_ref", "kind, sidecar", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "sidecar" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "sidecar", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "native_data_ref", "kind, sidecar", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_OPM_DURATION(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "opm_duration", "max, min, nominal, unit", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "max" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("max", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "max", "f64", other, errors),
+            }
+            }
+            "min" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("min", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "min", "f64", other, errors),
+            }
+            }
+            "nominal" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("nominal", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "nominal", "f64", other, errors),
+            }
+            }
+            "unit" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "unit", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "opm_duration", "max, min, nominal, unit", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_OPM_LINK_MODIFIERS(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "opm_link_modifiers", "condition, probability", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "condition" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "condition", "str", v, errors);
+            }
+            }
+            "probability" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "probability", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "opm_link_modifiers", "condition, probability", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_OPM_ZOOM(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "opm_zoom", "in_zoom, unfold", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "in_zoom" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "in_zoom", "str", v, errors);
+            }
+            }
+            "unfold" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "unfold", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "opm_zoom", "in_zoom, unfold", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PAPERDRAW_ARTIST_VARIANT(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "paperdraw_artist_variant", "model, selected, variant", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "model" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "model", "str", v, errors);
+            }
+            }
+            "selected" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "selected", "bool", v, errors);
+            }
+            }
+            "variant" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "variant", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "paperdraw_artist_variant", "model, selected, variant", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PAPERDRAW_FIGURE_PLAN(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "paperdraw_figure_plan", "colors, composition, content, labels", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "colors" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "colors", "str", v, errors);
+            }
+            }
+            "composition" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "composition", "str", v, errors);
+            }
+            }
+            "content" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "content", "str", v, errors);
+            }
+            }
+            "labels" => {
+            crate::verify::check_key_list(attr, "labels", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "paperdraw_figure_plan", "colors, composition, content, labels", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PAPERDRAW_INSTALL(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "paperdraw_install", "figure_env, installed, target", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "figure_env" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "figure_env", "str", v, errors);
+            }
+            }
+            "installed" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "installed", "bool", v, errors);
+            }
+            }
+            "target" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "target", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "paperdraw_install", "figure_env, installed, target", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PAPERDRAW_LATEX_SOURCE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "paperdraw_latex_source", "figure_env, file, section", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "figure_env" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "figure_env", "str", v, errors);
+            }
+            }
+            "file" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "file", "str", v, errors);
+            }
+            }
+            "section" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "section", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "paperdraw_latex_source", "figure_env, file, section", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PAPERDRAW_PLAN(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "paperdraw_plan", "conclusion, figure_type, layout_width, palette", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "conclusion" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "conclusion", "str", v, errors);
+            }
+            }
+            "figure_type" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "figure_type", "str", v, errors);
+            }
+            }
+            "layout_width" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "layout_width", "str", v, errors);
+            }
+            }
+            "palette" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "palette", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "paperdraw_plan", "conclusion, figure_type, layout_width, palette", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PAPERDRAW_PREFERENCE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "paperdraw_preference", "avoid_ai_habits, colors, density, icons, palette, typefaces", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "avoid_ai_habits" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "avoid_ai_habits", "bool", v, errors);
+            }
+            }
+            "colors" => {
+            crate::verify::check_key_list(attr, "colors", v, errors);
+            }
+            "density" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "density", "str", v, errors);
+            }
+            }
+            "icons" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "icons", "str", v, errors);
+            }
+            }
+            "palette" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "palette", "str", v, errors);
+            }
+            }
+            "typefaces" => {
+            crate::verify::check_key_list(attr, "typefaces", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "paperdraw_preference", "avoid_ai_habits, colors, density, icons, palette, typefaces", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PAPERDRAW_PROOFREAD(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "paperdraw_proofread", "fact_errors, technical_errors", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "fact_errors" => {
+            crate::verify::check_key_list(attr, "fact_errors", v, errors);
+            }
+            "technical_errors" => {
+            crate::verify::check_key_list(attr, "technical_errors", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "paperdraw_proofread", "fact_errors, technical_errors", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PAPERDRAW_REFERENCE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "paperdraw_reference", "paths, standard", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "paths" => {
+            crate::verify::check_key_list(attr, "paths", v, errors);
+            }
+            "standard" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "standard", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "paperdraw_reference", "paths, standard", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PAPERDRAW_TABLE_PLAN(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "paperdraw_table_plan", "caption, columns, notes, rows", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "caption" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "caption", "str", v, errors);
+            }
+            }
+            "columns" => {
+            crate::verify::check_key_list(attr, "columns", v, errors);
+            }
+            "notes" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "notes", "str", v, errors);
+            }
+            }
+            "rows" => {
+            crate::verify::check_key_list(attr, "rows", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "paperdraw_table_plan", "caption, columns, notes, rows", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PATTERN(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "pattern", "kind", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "pattern", "kind", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "kind", "pattern", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PAYLOAD(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "payload", "activation, args, arrow, arrowhead, attributes, bits, body, branches, c4_type, caption, card_index, cardinality, cardinality_from, cardinality_to, cells, child_path, child_role, classes, column, column_index, columns, comments, compound, connected, count, created, depth, destroyed, details, diagram_kind, direction, edges, features, fields, fragment_id, fragment_kind, gradient, header_line, header_rest, height, href, icon, in_zoom, index, key, kind, label, label_line, latex_source, left_cardinality, line, lines, links, margin, members, merged_branch, messages, metadata, multiplicity, name, node_id, nodes, number, operator, order, paperdraw_figure, paperdraw_kind, paperdraw_node, parent_path, participants, path, port_kind, participant_kind, ports, properties, raw, raw_body, record_fields, relation, reversed, right_cardinality, role, scope, section, separator, sequence_kind, sets, shape, source, statements, styles, tag, text, title, tooltip, uml_kind, unions, variant_count, vars, width, activations, annotations, c4_relation, identifying, raw_cardinality_from, raw_cardinality_to, technology, wardley_position, branch, commit_type, flow_value, element_kind_detail, arch_kind, chen_operator, composite, description, erd_flavor, target_multiplicity, color, source_cardinality, stereotype, target_cardinality, cardinality_source, cardinality_target, box_color, bidirectional", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "activation" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "activation", "str", v, errors);
+            }
+            }
+            "args" => {
+            crate::verify::check_key_any(attr, "args", v, errors);
+            }
+            "arrow" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "arrow", "str", v, errors);
+            }
+            }
+            "arrowhead" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "arrowhead", "str", v, errors);
+            }
+            }
+            "attributes" => {
+            crate::verify::check_key_list(attr, "attributes", v, errors);
+            }
+            "bits" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "bits", "i64", v, errors);
+            }
+            }
+            "body" => {
+            crate::verify::check_key_any(attr, "body", v, errors);
+            }
+            "branches" => {
+            crate::verify::check_key_list(attr, "branches", v, errors);
+            }
+            "c4_type" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "c4_type", "str", v, errors);
+            }
+            }
+            "caption" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "caption", "str", v, errors);
+            }
+            }
+            "card_index" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "card_index", "i64", v, errors);
+            }
+            }
+            "cardinality" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "cardinality", "str", v, errors);
+            }
+            }
+            "cardinality_from" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "cardinality_from", "str", v, errors);
+            }
+            }
+            "cardinality_to" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "cardinality_to", "str", v, errors);
+            }
+            }
+            "cells" => {
+            crate::verify::check_key_any(attr, "cells", v, errors);
+            }
+            "child_path" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "child_path", "str", v, errors);
+            }
+            }
+            "child_role" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "child_role", "str", v, errors);
+            }
+            }
+            "classes" => {
+            crate::verify::check_key_dict(attr, "classes", v, errors);
+            }
+            "column" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "column", "str", v, errors);
+            }
+            }
+            "column_index" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "column_index", "i64", v, errors);
+            }
+            }
+            "columns" => {
+            crate::verify::check_key_any(attr, "columns", v, errors);
+            }
+            "comments" => {
+            crate::verify::check_key_list(attr, "comments", v, errors);
+            }
+            "compound" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "compound", "bool", v, errors);
+            }
+            }
+            "connected" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "connected", "str", v, errors);
+            }
+            }
+            "count" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "count", "i64", v, errors);
+            }
+            }
+            "created" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "created", "bool", v, errors);
+            }
+            }
+            "depth" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "depth", "i64", v, errors);
+            }
+            }
+            "destroyed" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "destroyed", "bool", v, errors);
+            }
+            }
+            "details" => {
+            crate::verify::check_key_list(attr, "details", v, errors);
+            }
+            "diagram_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "diagram_kind", "str", v, errors);
+            }
+            }
+            "direction" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "direction", "str", v, errors);
+            }
+            }
+            "edges" => {
+            crate::verify::check_key_list(attr, "edges", v, errors);
+            }
+            "features" => {
+            crate::verify::check_key_list(attr, "features", v, errors);
+            }
+            "fields" => {
+            crate::verify::check_key_list(attr, "fields", v, errors);
+            }
+            "fragment_id" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "fragment_id", "str", v, errors);
+            }
+            }
+            "fragment_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "fragment_kind", "str", v, errors);
+            }
+            }
+            "gradient" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "gradient", "str", v, errors);
+            }
+            }
+            "header_line" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "header_line", "i64", v, errors);
+            }
+            }
+            "header_rest" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "header_rest", "str", v, errors);
+            }
+            }
+            "height" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "height", "i64", v, errors);
+            }
+            }
+            "href" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "href", "str", v, errors);
+            }
+            }
+            "icon" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "icon", "str", v, errors);
+            }
+            }
+            "in_zoom" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "in_zoom", "str", v, errors);
+            }
+            }
+            "index" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "index", "i64", v, errors);
+            }
+            }
+            "key" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "key", "str", v, errors);
+            }
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "label" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "label", "str", v, errors);
+            }
+            }
+            "label_line" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "label_line", "i64", v, errors);
+            }
+            }
+            "latex_source" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "latex_source", "str", v, errors);
+            }
+            }
+            "left_cardinality" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "left_cardinality", "str", v, errors);
+            }
+            }
+            "line" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "line", "i64", v, errors);
+            }
+            }
+            "lines" => {
+            crate::verify::check_key_any(attr, "lines", v, errors);
+            }
+            "links" => {
+            crate::verify::check_key_list(attr, "links", v, errors);
+            }
+            "margin" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("margin", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "margin", "f64", other, errors),
+            }
+            }
+            "members" => {
+            crate::verify::check_key_any(attr, "members", v, errors);
+            }
+            "merged_branch" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "merged_branch", "str", v, errors);
+            }
+            }
+            "messages" => {
+            crate::verify::check_key_list(attr, "messages", v, errors);
+            }
+            "metadata" => {
+            crate::verify::check_key_dict(attr, "metadata", v, errors);
+            }
+            "multiplicity" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "multiplicity", "str", v, errors);
+            }
+            }
+            "name" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "name", "str", v, errors);
+            }
+            }
+            "node_id" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "node_id", "str", v, errors);
+            }
+            }
+            "nodes" => {
+            crate::verify::check_key_list(attr, "nodes", v, errors);
+            }
+            "number" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "number", "i64", v, errors);
+            }
+            }
+            "operator" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "operator", "str", v, errors);
+            }
+            }
+            "order" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "order", "i64", v, errors);
+            }
+            }
+            "paperdraw_figure" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "paperdraw_figure", "str", v, errors);
+            }
+            }
+            "paperdraw_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "paperdraw_kind", "str", v, errors);
+            }
+            }
+            "paperdraw_node" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "paperdraw_node", "str", v, errors);
+            }
+            }
+            "parent_path" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "parent_path", "str", v, errors);
+            }
+            }
+            "participants" => {
+            crate::verify::check_key_list(attr, "participants", v, errors);
+            }
+            "path" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "path", "str", v, errors);
+            }
+            }
+            "port_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "port_kind", "str", v, errors);
+            }
+            }
+            "participant_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "participant_kind", "str", v, errors);
+            }
+            }
+            "ports" => {
+            crate::verify::check_key_any(attr, "ports", v, errors);
+            }
+            "properties" => {
+            crate::verify::check_key_dict(attr, "properties", v, errors);
+            }
+            "raw" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "raw", "str", v, errors);
+            }
+            }
+            "raw_body" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "raw_body", "str", v, errors);
+            }
+            }
+            "record_fields" => {
+            crate::verify::check_key_list(attr, "record_fields", v, errors);
+            }
+            "relation" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "relation", "str", v, errors);
+            }
+            }
+            "reversed" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "reversed", "bool", v, errors);
+            }
+            }
+            "right_cardinality" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "right_cardinality", "str", v, errors);
+            }
+            }
+            "role" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "role", "str", v, errors);
+            }
+            }
+            "scope" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "scope", "str", v, errors);
+            }
+            }
+            "section" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "section", "str", v, errors);
+            }
+            }
+            "separator" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "separator", "str", v, errors);
+            }
+            }
+            "sequence_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "sequence_kind", "str", v, errors);
+            }
+            }
+            "sets" => {
+            crate::verify::check_key_list(attr, "sets", v, errors);
+            }
+            "shape" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "shape", "str", v, errors);
+            }
+            }
+            "source" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "source", "str", v, errors);
+            }
+            }
+            "statements" => {
+            crate::verify::check_key_list(attr, "statements", v, errors);
+            }
+            "styles" => {
+            crate::verify::check_key_list(attr, "styles", v, errors);
+            }
+            "tag" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "tag", "str", v, errors);
+            }
+            }
+            "text" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text", "str", v, errors);
+            }
+            }
+            "title" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "title", "str", v, errors);
+            }
+            }
+            "tooltip" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "tooltip", "str", v, errors);
+            }
+            }
+            "uml_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "uml_kind", "str", v, errors);
+            }
+            }
+            "unions" => {
+            crate::verify::check_key_list(attr, "unions", v, errors);
+            }
+            "variant_count" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "variant_count", "i64", v, errors);
+            }
+            }
+            "vars" => {
+            crate::verify::check_key_dict(attr, "vars", v, errors);
+            }
+            "width" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "width", "i64", v, errors);
+            }
+            }
+            "activations" => {
+            crate::verify::check_key_list(attr, "activations", v, errors);
+            }
+            "annotations" => {
+            crate::verify::check_key_list(attr, "annotations", v, errors);
+            }
+            "c4_relation" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "c4_relation", "str", v, errors);
+            }
+            }
+            "identifying" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "identifying", "bool", v, errors);
+            }
+            }
+            "raw_cardinality_from" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "raw_cardinality_from", "str", v, errors);
+            }
+            }
+            "raw_cardinality_to" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "raw_cardinality_to", "str", v, errors);
+            }
+            }
+            "technology" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "technology", "str", v, errors);
+            }
+            }
+            "wardley_position" => {
+            crate::verify::check_key_any(attr, "wardley_position", v, errors);
+            }
+            "branch" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "branch", "str", v, errors);
+            }
+            }
+            "commit_type" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "commit_type", "str", v, errors);
+            }
+            }
+            "flow_value" => {
+            crate::verify::check_key_any(attr, "flow_value", v, errors);
+            }
+            "element_kind_detail" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "element_kind_detail", "str", v, errors);
+            }
+            }
+            "arch_kind" => {
+            crate::verify::check_key_any(attr, "arch_kind", v, errors);
+            }
+            "chen_operator" => {
+            crate::verify::check_key_any(attr, "chen_operator", v, errors);
+            }
+            "composite" => {
+            crate::verify::check_key_any(attr, "composite", v, errors);
+            }
+            "description" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "description", "str", v, errors);
+            }
+            }
+            "erd_flavor" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "erd_flavor", "str", v, errors);
+            }
+            }
+            "target_multiplicity" => {
+            crate::verify::check_key_any(attr, "target_multiplicity", v, errors);
+            }
+            "color" => {
+            crate::verify::check_key_any(attr, "color", v, errors);
+            }
+            "source_cardinality" => {
+            crate::verify::check_key_any(attr, "source_cardinality", v, errors);
+            }
+            "stereotype" => {
+            crate::verify::check_key_any(attr, "stereotype", v, errors);
+            }
+            "target_cardinality" => {
+            crate::verify::check_key_any(attr, "target_cardinality", v, errors);
+            }
+            "cardinality_source" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "cardinality_source", "str", v, errors);
+            }
+            }
+            "cardinality_target" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "cardinality_target", "str", v, errors);
+            }
+            }
+            "box_color" => {
+            crate::verify::check_key_any(attr, "box_color", v, errors);
+            }
+            "bidirectional" => {
+            crate::verify::check_key_any(attr, "bidirectional", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "payload", "activation, args, arrow, arrowhead, attributes, bits, body, branches, c4_type, caption, card_index, cardinality, cardinality_from, cardinality_to, cells, child_path, child_role, classes, column, column_index, columns, comments, compound, connected, count, created, depth, destroyed, details, diagram_kind, direction, edges, features, fields, fragment_id, fragment_kind, gradient, header_line, header_rest, height, href, icon, in_zoom, index, key, kind, label, label_line, latex_source, left_cardinality, line, lines, links, margin, members, merged_branch, messages, metadata, multiplicity, name, node_id, nodes, number, operator, order, paperdraw_figure, paperdraw_kind, paperdraw_node, parent_path, participants, path, port_kind, participant_kind, ports, properties, raw, raw_body, record_fields, relation, reversed, right_cardinality, role, scope, section, separator, sequence_kind, sets, shape, source, statements, styles, tag, text, title, tooltip, uml_kind, unions, variant_count, vars, width, activations, annotations, c4_relation, identifying, raw_cardinality_from, raw_cardinality_to, technology, wardley_position, branch, commit_type, flow_value, element_kind_detail, arch_kind, chen_operator, composite, description, erd_flavor, target_multiplicity, color, source_cardinality, stereotype, target_cardinality, cardinality_source, cardinality_target, box_color, bidirectional", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PENROSE_BLOCK(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "penrose_block", "assignments, encourage, ensure, layer, layers, path_assignments, shape_assignments, unsupported, warnings", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "assignments" => {
+            crate::verify::check_key_list(attr, "assignments", v, errors);
+            }
+            "encourage" => {
+            crate::verify::check_key_list(attr, "encourage", v, errors);
+            }
+            "ensure" => {
+            crate::verify::check_key_list(attr, "ensure", v, errors);
+            }
+            "layer" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "layer", "str", v, errors);
+            }
+            }
+            "layers" => {
+            crate::verify::check_key_list(attr, "layers", v, errors);
+            }
+            "path_assignments" => {
+            crate::verify::check_key_list(attr, "path_assignments", v, errors);
+            }
+            "shape_assignments" => {
+            crate::verify::check_key_list(attr, "shape_assignments", v, errors);
+            }
+            "unsupported" => {
+            crate::verify::check_key_list(attr, "unsupported", v, errors);
+            }
+            "warnings" => {
+            crate::verify::check_key_list(attr, "warnings", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "penrose_block", "assignments, encourage, ensure, layer, layers, path_assignments, shape_assignments, unsupported, warnings", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PENROSE_DOMAIN_PROGRAM(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "penrose_domain_program", "functions, predicates, types", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "functions" => {
+            crate::verify::check_key_list(attr, "functions", v, errors);
+            }
+            "predicates" => {
+            crate::verify::check_key_list(attr, "predicates", v, errors);
+            }
+            "types" => {
+            crate::verify::check_key_list(attr, "types", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "penrose_domain_program", "functions, predicates, types", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PENROSE_LABEL(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "penrose_label", "A, B, fontSize, kind, string", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "A" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "A", "str", v, errors);
+            }
+            }
+            "B" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "B", "str", v, errors);
+            }
+            }
+            "fontSize" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "fontSize", "str", v, errors);
+            }
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "string" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "string", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "penrose_label", "A, B, fontSize, kind, string", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PENROSE_OPTIMIZATION(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "penrose_optimization", "constraints, method, objectives", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "constraints" => {
+            crate::verify::check_key_list(attr, "constraints", v, errors);
+            }
+            "method" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "method", "str", v, errors);
+            }
+            }
+            "objectives" => {
+            crate::verify::check_key_list(attr, "objectives", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "penrose_optimization", "constraints, method, objectives", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PENROSE_SHAPE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "penrose_shape", "center, kind, r", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "center" => {
+            crate::verify::check_key_list(attr, "center", v, errors);
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "r" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("r", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "r", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "penrose_shape", "center, kind, r", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PENROSE_STYLE_PROGRAM(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "penrose_style_program", "assignments, canvas, namespace_assignments, namespaces, raw, selectors, shape_kinds, unsupported, warnings", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "assignments" => {
+            crate::verify::check_key_list(attr, "assignments", v, errors);
+            }
+            "canvas" => {
+            crate::verify::check_key_dict(attr, "canvas", v, errors);
+            }
+            "namespace_assignments" => {
+            crate::verify::check_key_dict(attr, "namespace_assignments", v, errors);
+            }
+            "namespaces" => {
+            crate::verify::check_key_list(attr, "namespaces", v, errors);
+            }
+            "raw" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "raw", "str", v, errors);
+            }
+            }
+            "selectors" => {
+            crate::verify::check_key_list(attr, "selectors", v, errors);
+            }
+            "shape_kinds" => {
+            crate::verify::check_key_list(attr, "shape_kinds", v, errors);
+            }
+            "unsupported" => {
+            crate::verify::check_key_list(attr, "unsupported", v, errors);
+            }
+            "warnings" => {
+            crate::verify::check_key_list(attr, "warnings", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "penrose_style_program", "assignments, canvas, namespace_assignments, namespaces, raw, selectors, shape_kinds, unsupported, warnings", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PENROSE_SUBSTANCE_PROGRAM(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "penrose_substance_program", "autolabel, declarations, predicates", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "autolabel" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "autolabel", "str", v, errors);
+            }
+            }
+            "declarations" => {
+            crate::verify::check_key_list(attr, "declarations", v, errors);
+            }
+            "predicates" => {
+            crate::verify::check_key_list(attr, "predicates", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "penrose_substance_program", "autolabel, declarations, predicates", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PENROSE_VARIATION(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "penrose_variation", "name, seed", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "name" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "name", "str", v, errors);
+            }
+            }
+            "seed" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "seed", "i64", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "penrose_variation", "name, seed", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PIPELINE_OPTIONS(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "pipeline_options", "deterministic, diagnostics", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "deterministic" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "deterministic", "bool", v, errors);
+            }
+            }
+            "diagnostics" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "diagnostics", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "pipeline_options", "deterministic, diagnostics", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "deterministic", "pipeline_options", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PLANTUML(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "plantuml", "key, line, from, to, kind", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "key" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "key", "str", v, errors);
+            }
+            }
+            "line" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "line", "i64", v, errors);
+            }
+            }
+            "from" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "from", "str", v, errors);
+            }
+            }
+            "to" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "to", "str", v, errors);
+            }
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "plantuml", "key, line, from, to, kind", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PLANTUML_ARCHITECTURE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "plantuml_architecture", "kind, layer, stereotype", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "layer" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "layer", "str", v, errors);
+            }
+            }
+            "stereotype" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "stereotype", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "plantuml_architecture", "kind, layer, stereotype", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "kind", "plantuml_architecture", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PLANTUML_EXTENSION(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "plantuml_extension", "kind, source, diagram_kind, title, direction, separator, text, line", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+                seen_0 = true;
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_PLANTUML_EXTENSION_KIND(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "kind", "plantuml_extension_kind", "class, sequence, activity, state, component, usecase, object, timing, erd, gantt, json, yaml, mindmap, wbs, nwdiag, salt, dot, ebnf, regex, bpm, board, chronology, chart, pie, hcl, flow, wire, archimate, packet, creole, def, math, latex, git, files, ditaa, jcckit, project, sequence.divider, state.concurrent", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "kind", "plantuml_extension_kind", other, errors),
+            }
+            }
+            "source" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "source", "str", v, errors);
+            }
+            }
+            "diagram_kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "diagram_kind", "str", v, errors);
+            }
+            }
+            "title" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "title", "str", v, errors);
+            }
+            }
+            "direction" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "direction", "str", v, errors);
+            }
+            }
+            "separator" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "separator", "str", v, errors);
+            }
+            }
+            "text" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text", "str", v, errors);
+            }
+            }
+            "line" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "line", "i64", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "plantuml_extension", "kind, source, diagram_kind, title, direction, separator, text, line", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "kind", "plantuml_extension", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PLANTUML_METADATA(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "plantuml_metadata", "diagram_kind, direction, title", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "diagram_kind" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "diagram_kind", "str", v, errors);
+            }
+            }
+            "direction" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "direction", "str", v, errors);
+            }
+            }
+            "title" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "title", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "plantuml_metadata", "diagram_kind, direction, title", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "diagram_kind", "plantuml_metadata", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PLANTUML_NOTE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "plantuml_note", "kind, text, position, floating, line", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "text" => {
+                seen_0 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text", "str", v, errors);
+            }
+            }
+            "position" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "position", "str", v, errors);
+            }
+            }
+            "floating" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "floating", "bool", v, errors);
+            }
+            }
+            "line" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "line", "i64", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "plantuml_note", "kind, text, position, floating, line", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "text", "plantuml_note", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_POINT(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "point", "x, y", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "x" => {
+                seen_0 = true;
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("x", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "x", "f64", other, errors),
+            }
+            }
+            "y" => {
+                seen_1 = true;
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("y", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "y", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "point", "x, y", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "x", "point", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_key(attr, "y", "point", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PORT(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "port", "compass, n", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "compass" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "compass", "str", v, errors);
+            }
+            }
+            "n" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "n", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "port", "compass, n", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_PROVENANCE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "provenance", "auto_labels, bindings, calls, col, command, constructor_signatures, constructors, declarations, file, format, frontend, function_signatures, functions, input, label_kinds, line, metadata, namespaces, nolabel, predicate_signatures, raw_program, raw_source, source, symmetric_predicates, tool, type_hierarchy, warnings", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "auto_labels" => {
+            crate::verify::check_key_list(attr, "auto_labels", v, errors);
+            }
+            "bindings" => {
+            crate::verify::check_key_list(attr, "bindings", v, errors);
+            }
+            "calls" => {
+            crate::verify::check_key_list(attr, "calls", v, errors);
+            }
+            "col" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "col", "i64", v, errors);
+            }
+            }
+            "command" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "command", "str", v, errors);
+            }
+            }
+            "constructor_signatures" => {
+            crate::verify::check_key_list(attr, "constructor_signatures", v, errors);
+            }
+            "constructors" => {
+            crate::verify::check_key_list(attr, "constructors", v, errors);
+            }
+            "declarations" => {
+            crate::verify::check_key_list(attr, "declarations", v, errors);
+            }
+            "file" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "file", "str", v, errors);
+            }
+            }
+            "format" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "format", "str", v, errors);
+            }
+            }
+            "frontend" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "frontend", "str", v, errors);
+            }
+            }
+            "function_signatures" => {
+            crate::verify::check_key_list(attr, "function_signatures", v, errors);
+            }
+            "functions" => {
+            crate::verify::check_key_list(attr, "functions", v, errors);
+            }
+            "input" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "input", "str", v, errors);
+            }
+            }
+            "label_kinds" => {
+            crate::verify::check_key_dict(attr, "label_kinds", v, errors);
+            }
+            "line" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "line", "i64", v, errors);
+            }
+            }
+            "metadata" => {
+            crate::verify::check_key_dict(attr, "metadata", v, errors);
+            }
+            "namespaces" => {
+            crate::verify::check_key_list(attr, "namespaces", v, errors);
+            }
+            "nolabel" => {
+            crate::verify::check_key_any(attr, "nolabel", v, errors);
+            }
+            "predicate_signatures" => {
+            crate::verify::check_key_list(attr, "predicate_signatures", v, errors);
+            }
+            "raw_program" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "raw_program", "str", v, errors);
+            }
+            }
+            "raw_source" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "raw_source", "str", v, errors);
+            }
+            }
+            "source" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "source", "str", v, errors);
+            }
+            }
+            "symmetric_predicates" => {
+            crate::verify::check_key_list(attr, "symmetric_predicates", v, errors);
+            }
+            "tool" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "tool", "str", v, errors);
+            }
+            }
+            "type_hierarchy" => {
+            crate::verify::check_key_dict(attr, "type_hierarchy", v, errors);
+            }
+            "warnings" => {
+            crate::verify::check_key_list(attr, "warnings", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "provenance", "auto_labels, bindings, calls, col, command, constructor_signatures, constructors, declarations, file, format, frontend, function_signatures, functions, input, label_kinds, line, metadata, namespaces, nolabel, predicate_signatures, raw_program, raw_source, source, symmetric_predicates, tool, type_hierarchy, warnings", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_RANGE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "range", "expr, lower, unit, upper", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "expr" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "expr", "str", v, errors);
+            }
+            }
+            "lower" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "lower", "str", v, errors);
+            }
+            }
+            "unit" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "unit", "str", v, errors);
+            }
+            }
+            "upper" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "upper", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "range", "expr, lower, unit, upper", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_RELATIONSHIPS(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "relationships", "order, parent, satisfy, verify", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "order" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "order", "str", v, errors);
+            }
+            }
+            "parent" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "parent", "str", v, errors);
+            }
+            }
+            "satisfy" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "satisfy", "str", v, errors);
+            }
+            }
+            "verify" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "verify", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "relationships", "order, parent, satisfy, verify", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_SEQUENCE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "sequence", "activation, arrow, destroy, kind, number, participant, reply", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "activation" => {
+            crate::verify::check_key_any(attr, "activation", v, errors);
+            }
+            "arrow" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "arrow", "str", v, errors);
+            }
+            }
+            "destroy" => {
+            crate::verify::check_key_any(attr, "destroy", v, errors);
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "number" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "number", "i64", v, errors);
+            }
+            }
+            "participant" => {
+            crate::verify::check_key_any(attr, "participant", v, errors);
+            }
+            "reply" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "reply", "bool", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "sequence", "activation, arrow, destroy, kind, number, participant, reply", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_SIZE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "size", "width, height", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "width" => {
+                seen_0 = true;
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("width", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "width", "f64", other, errors),
+            }
+            }
+            "height" => {
+                seen_1 = true;
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "height", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "size", "width, height", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "width", "size", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_key(attr, "height", "size", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_SPLINE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "spline", "beziers, eflag, kind, points, sflag", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "beziers" => {
+            crate::verify::check_key_list(attr, "beziers", v, errors);
+            }
+            "eflag" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "eflag", "bool", v, errors);
+            }
+            }
+            "kind" => {
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_SPLINE_KIND(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "kind", "spline_kind", "line, polyline, curved, ortho, spline", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "kind", "spline_kind", other, errors),
+            }
+            }
+            "points" => {
+            crate::verify::check_key_list(attr, "points", v, errors);
+            }
+            "sflag" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "sflag", "bool", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "spline", "beziers, eflag, kind, points, sflag", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_STATE_MACHINE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "state_machine", "final, initial, owner", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "final" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "final", "str", v, errors);
+            }
+            }
+            "initial" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "initial", "str", v, errors);
+            }
+            }
+            "owner" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "owner", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "state_machine", "final, initial, owner", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_STROKE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "stroke", "alpha, cap, color, dash, dash_array, dasharray, join, line_cap, line_join, linecap, linejoin, miterlimit, opacity, paint, value, width", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "alpha" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("alpha", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "alpha", "f64", other, errors),
+            }
+            }
+            "cap" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "cap", "str", v, errors);
+            }
+            }
+            "color" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "color", "str", v, errors);
+            }
+            }
+            "dash" => {
+            crate::verify::check_key_any(attr, "dash", v, errors);
+            }
+            "dash_array" => {
+            crate::verify::check_key_any(attr, "dash_array", v, errors);
+            }
+            "dasharray" => {
+            crate::verify::check_key_any(attr, "dasharray", v, errors);
+            }
+            "join" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "join", "str", v, errors);
+            }
+            }
+            "line_cap" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "line_cap", "str", v, errors);
+            }
+            }
+            "line_join" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "line_join", "str", v, errors);
+            }
+            }
+            "linecap" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "linecap", "str", v, errors);
+            }
+            }
+            "linejoin" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "linejoin", "str", v, errors);
+            }
+            }
+            "miterlimit" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("miterlimit", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "miterlimit", "f64", other, errors),
+            }
+            }
+            "opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "opacity", "f64", other, errors),
+            }
+            }
+            "paint" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "paint", "str", v, errors);
+            }
+            }
+            "value" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "value", "str", v, errors);
+            }
+            }
+            "width" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("width", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "width", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "stroke", "alpha, cap, color, dash, dash_array, dasharray, join, line_cap, line_join, linecap, linejoin, miterlimit, opacity, paint, value, width", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_STYLE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "style", "3d, Nd, animated, bold, border, border-color, border-radius, border-style, border-width, double-border, fill, fill-opacity, fill-pattern, font, font-color, font-family, font-size, font-style, font-weight, height, horizontal-align, icon, italic, underline, text-decoration, line-width, corner-radius, label, color, background-color, stroke-linecap, stroke-linejoin, fill-background, label-position, margin, max-height, max-width, min-height, min-width, multiple, near, opacity, padding, shadow, stroke, stroke-dash, stroke-dasharray, stroke-opacity, stroke-width, text-align, text-transform, vertical-align, width", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "3d" => {
+            crate::verify::check_key_any(attr, "3d", v, errors);
+            }
+            "Nd" => {
+            crate::verify::check_key_any(attr, "Nd", v, errors);
+            }
+            "animated" => {
+            crate::verify::check_key_any(attr, "animated", v, errors);
+            }
+            "bold" => {
+            crate::verify::check_key_any(attr, "bold", v, errors);
+            }
+            "border" => {
+            crate::verify::check_key_any(attr, "border", v, errors);
+            }
+            "border-color" => {
+            crate::verify::check_key_any(attr, "border-color", v, errors);
+            }
+            "border-radius" => {
+            crate::verify::check_key_any(attr, "border-radius", v, errors);
+            }
+            "border-style" => {
+            crate::verify::check_key_any(attr, "border-style", v, errors);
+            }
+            "border-width" => {
+            crate::verify::check_key_any(attr, "border-width", v, errors);
+            }
+            "double-border" => {
+            crate::verify::check_key_any(attr, "double-border", v, errors);
+            }
+            "fill" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "fill", "str", v, errors);
+            }
+            }
+            "fill-opacity" => {
+            crate::verify::check_key_any(attr, "fill-opacity", v, errors);
+            }
+            "fill-pattern" => {
+            crate::verify::check_key_any(attr, "fill-pattern", v, errors);
+            }
+            "font" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font", "str", v, errors);
+            }
+            }
+            "font-color" => {
+            crate::verify::check_key_any(attr, "font-color", v, errors);
+            }
+            "font-family" => {
+            crate::verify::check_key_any(attr, "font-family", v, errors);
+            }
+            "font-size" => {
+            crate::verify::check_key_any(attr, "font-size", v, errors);
+            }
+            "font-style" => {
+            crate::verify::check_key_any(attr, "font-style", v, errors);
+            }
+            "font-weight" => {
+            crate::verify::check_key_any(attr, "font-weight", v, errors);
+            }
+            "height" => {
+            crate::verify::check_key_any(attr, "height", v, errors);
+            }
+            "horizontal-align" => {
+            crate::verify::check_key_any(attr, "horizontal-align", v, errors);
+            }
+            "icon" => {
+            crate::verify::check_key_any(attr, "icon", v, errors);
+            }
+            "italic" => {
+            crate::verify::check_key_any(attr, "italic", v, errors);
+            }
+            "underline" => {
+            crate::verify::check_key_any(attr, "underline", v, errors);
+            }
+            "text-decoration" => {
+            crate::verify::check_key_any(attr, "text-decoration", v, errors);
+            }
+            "line-width" => {
+            crate::verify::check_key_any(attr, "line-width", v, errors);
+            }
+            "corner-radius" => {
+            crate::verify::check_key_any(attr, "corner-radius", v, errors);
+            }
+            "label" => {
+            crate::verify::check_key_any(attr, "label", v, errors);
+            }
+            "color" => {
+            crate::verify::check_key_any(attr, "color", v, errors);
+            }
+            "background-color" => {
+            crate::verify::check_key_any(attr, "background-color", v, errors);
+            }
+            "stroke-linecap" => {
+            crate::verify::check_key_any(attr, "stroke-linecap", v, errors);
+            }
+            "stroke-linejoin" => {
+            crate::verify::check_key_any(attr, "stroke-linejoin", v, errors);
+            }
+            "fill-background" => {
+            crate::verify::check_key_any(attr, "fill-background", v, errors);
+            }
+            "label-position" => {
+            crate::verify::check_key_any(attr, "label-position", v, errors);
+            }
+            "margin" => {
+            crate::verify::check_key_any(attr, "margin", v, errors);
+            }
+            "max-height" => {
+            crate::verify::check_key_any(attr, "max-height", v, errors);
+            }
+            "max-width" => {
+            crate::verify::check_key_any(attr, "max-width", v, errors);
+            }
+            "min-height" => {
+            crate::verify::check_key_any(attr, "min-height", v, errors);
+            }
+            "min-width" => {
+            crate::verify::check_key_any(attr, "min-width", v, errors);
+            }
+            "multiple" => {
+            crate::verify::check_key_any(attr, "multiple", v, errors);
+            }
+            "near" => {
+            crate::verify::check_key_any(attr, "near", v, errors);
+            }
+            "opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "opacity", "f64", other, errors),
+            }
+            }
+            "padding" => {
+            crate::verify::check_key_any(attr, "padding", v, errors);
+            }
+            "shadow" => {
+            crate::verify::check_key_any(attr, "shadow", v, errors);
+            }
+            "stroke" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "stroke", "str", v, errors);
+            }
+            }
+            "stroke-dash" => {
+            crate::verify::check_key_any(attr, "stroke-dash", v, errors);
+            }
+            "stroke-dasharray" => {
+            crate::verify::check_key_any(attr, "stroke-dasharray", v, errors);
+            }
+            "stroke-opacity" => {
+            crate::verify::check_key_any(attr, "stroke-opacity", v, errors);
+            }
+            "stroke-width" => {
+            crate::verify::check_key_any(attr, "stroke-width", v, errors);
+            }
+            "text-align" => {
+            crate::verify::check_key_any(attr, "text-align", v, errors);
+            }
+            "text-transform" => {
+            crate::verify::check_key_any(attr, "text-transform", v, errors);
+            }
+            "vertical-align" => {
+            crate::verify::check_key_any(attr, "vertical-align", v, errors);
+            }
+            "width" => {
+            crate::verify::check_key_any(attr, "width", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "style", "3d, Nd, animated, bold, border, border-color, border-radius, border-style, border-width, double-border, fill, fill-opacity, fill-pattern, font, font-color, font-family, font-size, font-style, font-weight, height, horizontal-align, icon, italic, underline, text-decoration, line-width, corner-radius, label, color, background-color, stroke-linecap, stroke-linejoin, fill-background, label-position, margin, max-height, max-width, min-height, min-width, multiple, near, opacity, padding, shadow, stroke, stroke-dash, stroke-dasharray, stroke-opacity, stroke-width, text-align, text-transform, vertical-align, width", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_TABLE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "table", "caption, columns, header, notes, rows", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "caption" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "caption", "str", v, errors);
+            }
+            }
+            "columns" => {
+            crate::verify::check_key_list(attr, "columns", v, errors);
+            }
+            "header" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "header", "bool", v, errors);
+            }
+            }
+            "notes" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "notes", "str", v, errors);
+            }
+            }
+            "rows" => {
+            crate::verify::check_key_list(attr, "rows", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "table", "caption, columns, header, notes, rows", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_TEXT_LAYOUT(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "text_layout", "align, anchor, baseline-shift, baseline_shift, color, content, decoration, dx, dy, fallback, family, fill-opacity, fill_opacity, font, font-fallback, font-family, font-size, font-style, font-weight, font_fallback, font_family, font_size, font_style, font_weight, height, kind, label, letter-spacing, letter_spacing, line-height, line_height, lines, opacity, overflow, size, strike, strike_through, strikethrough, style, text, text-decoration, text_anchor, text_color, text_decoration, text_flow, tracking, underline, value, weight, width, x, y", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "align" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "align", "str", v, errors);
+            }
+            }
+            "anchor" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "anchor", "str", v, errors);
+            }
+            }
+            "baseline-shift" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "baseline-shift", "str", v, errors);
+            }
+            }
+            "baseline_shift" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "baseline_shift", "str", v, errors);
+            }
+            }
+            "color" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "color", "str", v, errors);
+            }
+            }
+            "content" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "content", "str", v, errors);
+            }
+            }
+            "decoration" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "decoration", "str", v, errors);
+            }
+            }
+            "dx" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("dx", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "dx", "f64", other, errors),
+            }
+            }
+            "dy" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("dy", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "dy", "f64", other, errors),
+            }
+            }
+            "fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "fallback", "str", v, errors);
+            }
+            }
+            "family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "family", "str", v, errors);
+            }
+            }
+            "fill-opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("fill-opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "fill-opacity", "f64", other, errors),
+            }
+            }
+            "fill_opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("fill_opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "fill_opacity", "f64", other, errors),
+            }
+            }
+            "font" => {
+            crate::verify::check_key_dict(attr, "font", v, errors);
+            }
+            "font-fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font-fallback", "str", v, errors);
+            }
+            }
+            "font-family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font-family", "str", v, errors);
+            }
+            }
+            "font-size" => {
+            crate::verify::check_key_any(attr, "font-size", v, errors);
+            }
+            "font-style" => {
+            crate::verify::check_key_any(attr, "font-style", v, errors);
+            }
+            "font-weight" => {
+            crate::verify::check_key_any(attr, "font-weight", v, errors);
+            }
+            "font_fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font_fallback", "str", v, errors);
+            }
+            }
+            "font_family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font_family", "str", v, errors);
+            }
+            }
+            "font_size" => {
+            crate::verify::check_key_any(attr, "font_size", v, errors);
+            }
+            "font_style" => {
+            crate::verify::check_key_any(attr, "font_style", v, errors);
+            }
+            "font_weight" => {
+            crate::verify::check_key_any(attr, "font_weight", v, errors);
+            }
+            "height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "height", "f64", other, errors),
+            }
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "label" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "label", "str", v, errors);
+            }
+            }
+            "letter-spacing" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("letter-spacing", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "letter-spacing", "f64", other, errors),
+            }
+            }
+            "letter_spacing" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("letter_spacing", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "letter_spacing", "f64", other, errors),
+            }
+            }
+            "line-height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("line-height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "line-height", "f64", other, errors),
+            }
+            }
+            "line_height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("line_height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "line_height", "f64", other, errors),
+            }
+            }
+            "lines" => {
+            crate::verify::check_key_list_struct(attr, "lines", v, "text_line", "runs, spans, text, value, content, label, x, y, dx, dy, width, height, size, font_size, font-size, weight, font_weight, font-weight, font_style, font-style, family, font_family, font-family, fallback, font_fallback, font-fallback, color, text_color, fill, opacity, fill_opacity, fill-opacity, decoration, text_decoration, text-decoration, underline, strike, strike_through, strikethrough, letter_spacing, letter-spacing, tracking, line_height, line-height, baseline_shift, baseline-shift, anchor, text_anchor, align, style, font, kind", verify_attr_TEXT_LINE, errors);
+            }
+            "opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "opacity", "f64", other, errors),
+            }
+            }
+            "overflow" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "overflow", "str", v, errors);
+            }
+            }
+            "size" => {
+            crate::verify::check_key_any(attr, "size", v, errors);
+            }
+            "strike" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "strike", "bool", v, errors);
+            }
+            }
+            "strike_through" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "strike_through", "bool", v, errors);
+            }
+            }
+            "strikethrough" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "strikethrough", "bool", v, errors);
+            }
+            }
+            "style" => {
+            crate::verify::check_key_any(attr, "style", v, errors);
+            }
+            "text" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text", "str", v, errors);
+            }
+            }
+            "text-decoration" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text-decoration", "str", v, errors);
+            }
+            }
+            "text_anchor" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_anchor", "str", v, errors);
+            }
+            }
+            "text_color" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_color", "str", v, errors);
+            }
+            }
+            "text_decoration" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_decoration", "str", v, errors);
+            }
+            }
+            "text_flow" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_flow", "str", v, errors);
+            }
+            }
+            "tracking" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("tracking", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "tracking", "f64", other, errors),
+            }
+            }
+            "underline" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "underline", "bool", v, errors);
+            }
+            }
+            "value" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "value", "str", v, errors);
+            }
+            }
+            "weight" => {
+            crate::verify::check_key_any(attr, "weight", v, errors);
+            }
+            "width" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("width", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "width", "f64", other, errors),
+            }
+            }
+            "x" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("x", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "x", "f64", other, errors),
+            }
+            }
+            "y" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("y", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "y", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "text_layout", "align, anchor, baseline-shift, baseline_shift, color, content, decoration, dx, dy, fallback, family, fill-opacity, fill_opacity, font, font-fallback, font-family, font-size, font-style, font-weight, font_fallback, font_family, font_size, font_style, font_weight, height, kind, label, letter-spacing, letter_spacing, line-height, line_height, lines, opacity, overflow, size, strike, strike_through, strikethrough, style, text, text-decoration, text_anchor, text_color, text_decoration, text_flow, tracking, underline, value, weight, width, x, y", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_TEXT_LINE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "text_line", "runs, spans, text, value, content, label, x, y, dx, dy, width, height, size, font_size, font-size, weight, font_weight, font-weight, font_style, font-style, family, font_family, font-family, fallback, font_fallback, font-fallback, color, text_color, fill, opacity, fill_opacity, fill-opacity, decoration, text_decoration, text-decoration, underline, strike, strike_through, strikethrough, letter_spacing, letter-spacing, tracking, line_height, line-height, baseline_shift, baseline-shift, anchor, text_anchor, align, style, font, kind", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "runs" => {
+            crate::verify::check_key_list_struct(attr, "runs", v, "text_run", "text, value, content, label, x, y, dx, dy, width, height, size, font_size, font-size, weight, font_weight, font-weight, font_style, font-style, family, font_family, font-family, fallback, font_fallback, font-fallback, color, text_color, fill, opacity, fill_opacity, fill-opacity, decoration, text_decoration, text-decoration, underline, strike, strike_through, strikethrough, letter_spacing, letter-spacing, tracking, line_height, line-height, baseline_shift, baseline-shift, anchor, text_anchor, align, style, font", verify_attr_TEXT_RUN, errors);
+            }
+            "spans" => {
+            crate::verify::check_key_list_struct(attr, "spans", v, "text_run", "text, value, content, label, x, y, dx, dy, width, height, size, font_size, font-size, weight, font_weight, font-weight, font_style, font-style, family, font_family, font-family, fallback, font_fallback, font-fallback, color, text_color, fill, opacity, fill_opacity, fill-opacity, decoration, text_decoration, text-decoration, underline, strike, strike_through, strikethrough, letter_spacing, letter-spacing, tracking, line_height, line-height, baseline_shift, baseline-shift, anchor, text_anchor, align, style, font", verify_attr_TEXT_RUN, errors);
+            }
+            "text" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text", "str", v, errors);
+            }
+            }
+            "value" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "value", "str", v, errors);
+            }
+            }
+            "content" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "content", "str", v, errors);
+            }
+            }
+            "label" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "label", "str", v, errors);
+            }
+            }
+            "x" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("x", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "x", "f64", other, errors),
+            }
+            }
+            "y" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("y", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "y", "f64", other, errors),
+            }
+            }
+            "dx" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("dx", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "dx", "f64", other, errors),
+            }
+            }
+            "dy" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("dy", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "dy", "f64", other, errors),
+            }
+            }
+            "width" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("width", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "width", "f64", other, errors),
+            }
+            }
+            "height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "height", "f64", other, errors),
+            }
+            }
+            "size" => {
+            crate::verify::check_key_any(attr, "size", v, errors);
+            }
+            "font_size" => {
+            crate::verify::check_key_any(attr, "font_size", v, errors);
+            }
+            "font-size" => {
+            crate::verify::check_key_any(attr, "font-size", v, errors);
+            }
+            "weight" => {
+            crate::verify::check_key_any(attr, "weight", v, errors);
+            }
+            "font_weight" => {
+            crate::verify::check_key_any(attr, "font_weight", v, errors);
+            }
+            "font-weight" => {
+            crate::verify::check_key_any(attr, "font-weight", v, errors);
+            }
+            "font_style" => {
+            crate::verify::check_key_any(attr, "font_style", v, errors);
+            }
+            "font-style" => {
+            crate::verify::check_key_any(attr, "font-style", v, errors);
+            }
+            "family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "family", "str", v, errors);
+            }
+            }
+            "font_family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font_family", "str", v, errors);
+            }
+            }
+            "font-family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font-family", "str", v, errors);
+            }
+            }
+            "fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "fallback", "str", v, errors);
+            }
+            }
+            "font_fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font_fallback", "str", v, errors);
+            }
+            }
+            "font-fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font-fallback", "str", v, errors);
+            }
+            }
+            "color" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "color", "str", v, errors);
+            }
+            }
+            "text_color" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_color", "str", v, errors);
+            }
+            }
+            "fill" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "fill", "str", v, errors);
+            }
+            }
+            "opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "opacity", "f64", other, errors),
+            }
+            }
+            "fill_opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("fill_opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "fill_opacity", "f64", other, errors),
+            }
+            }
+            "fill-opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("fill-opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "fill-opacity", "f64", other, errors),
+            }
+            }
+            "decoration" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "decoration", "str", v, errors);
+            }
+            }
+            "text_decoration" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_decoration", "str", v, errors);
+            }
+            }
+            "text-decoration" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text-decoration", "str", v, errors);
+            }
+            }
+            "underline" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "underline", "bool", v, errors);
+            }
+            }
+            "strike" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "strike", "bool", v, errors);
+            }
+            }
+            "strike_through" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "strike_through", "bool", v, errors);
+            }
+            }
+            "strikethrough" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "strikethrough", "bool", v, errors);
+            }
+            }
+            "letter_spacing" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("letter_spacing", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "letter_spacing", "f64", other, errors),
+            }
+            }
+            "letter-spacing" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("letter-spacing", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "letter-spacing", "f64", other, errors),
+            }
+            }
+            "tracking" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("tracking", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "tracking", "f64", other, errors),
+            }
+            }
+            "line_height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("line_height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "line_height", "f64", other, errors),
+            }
+            }
+            "line-height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("line-height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "line-height", "f64", other, errors),
+            }
+            }
+            "baseline_shift" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "baseline_shift", "str", v, errors);
+            }
+            }
+            "baseline-shift" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "baseline-shift", "str", v, errors);
+            }
+            }
+            "anchor" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "anchor", "str", v, errors);
+            }
+            }
+            "text_anchor" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_anchor", "str", v, errors);
+            }
+            }
+            "align" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "align", "str", v, errors);
+            }
+            }
+            "style" => {
+            crate::verify::check_key_any(attr, "style", v, errors);
+            }
+            "font" => {
+            crate::verify::check_key_dict(attr, "font", v, errors);
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "text_line", "runs, spans, text, value, content, label, x, y, dx, dy, width, height, size, font_size, font-size, weight, font_weight, font-weight, font_style, font-style, family, font_family, font-family, fallback, font_fallback, font-fallback, color, text_color, fill, opacity, fill_opacity, fill-opacity, decoration, text_decoration, text-decoration, underline, strike, strike_through, strikethrough, letter_spacing, letter-spacing, tracking, line_height, line-height, baseline_shift, baseline-shift, anchor, text_anchor, align, style, font, kind", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_TEXT_RUN(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "text_run", "text, value, content, label, x, y, dx, dy, width, height, size, font_size, font-size, weight, font_weight, font-weight, font_style, font-style, family, font_family, font-family, fallback, font_fallback, font-fallback, color, text_color, fill, opacity, fill_opacity, fill-opacity, decoration, text_decoration, text-decoration, underline, strike, strike_through, strikethrough, letter_spacing, letter-spacing, tracking, line_height, line-height, baseline_shift, baseline-shift, anchor, text_anchor, align, style, font", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "text" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text", "str", v, errors);
+            }
+            }
+            "value" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "value", "str", v, errors);
+            }
+            }
+            "content" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "content", "str", v, errors);
+            }
+            }
+            "label" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "label", "str", v, errors);
+            }
+            }
+            "x" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("x", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "x", "f64", other, errors),
+            }
+            }
+            "y" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("y", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "y", "f64", other, errors),
+            }
+            }
+            "dx" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("dx", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "dx", "f64", other, errors),
+            }
+            }
+            "dy" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("dy", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "dy", "f64", other, errors),
+            }
+            }
+            "width" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("width", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "width", "f64", other, errors),
+            }
+            }
+            "height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "height", "f64", other, errors),
+            }
+            }
+            "size" => {
+            crate::verify::check_key_any(attr, "size", v, errors);
+            }
+            "font_size" => {
+            crate::verify::check_key_any(attr, "font_size", v, errors);
+            }
+            "font-size" => {
+            crate::verify::check_key_any(attr, "font-size", v, errors);
+            }
+            "weight" => {
+            crate::verify::check_key_any(attr, "weight", v, errors);
+            }
+            "font_weight" => {
+            crate::verify::check_key_any(attr, "font_weight", v, errors);
+            }
+            "font-weight" => {
+            crate::verify::check_key_any(attr, "font-weight", v, errors);
+            }
+            "font_style" => {
+            crate::verify::check_key_any(attr, "font_style", v, errors);
+            }
+            "font-style" => {
+            crate::verify::check_key_any(attr, "font-style", v, errors);
+            }
+            "family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "family", "str", v, errors);
+            }
+            }
+            "font_family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font_family", "str", v, errors);
+            }
+            }
+            "font-family" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font-family", "str", v, errors);
+            }
+            }
+            "fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "fallback", "str", v, errors);
+            }
+            }
+            "font_fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font_fallback", "str", v, errors);
+            }
+            }
+            "font-fallback" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "font-fallback", "str", v, errors);
+            }
+            }
+            "color" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "color", "str", v, errors);
+            }
+            }
+            "text_color" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_color", "str", v, errors);
+            }
+            }
+            "fill" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "fill", "str", v, errors);
+            }
+            }
+            "opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "opacity", "f64", other, errors),
+            }
+            }
+            "fill_opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("fill_opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "fill_opacity", "f64", other, errors),
+            }
+            }
+            "fill-opacity" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("fill-opacity", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "fill-opacity", "f64", other, errors),
+            }
+            }
+            "decoration" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "decoration", "str", v, errors);
+            }
+            }
+            "text_decoration" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_decoration", "str", v, errors);
+            }
+            }
+            "text-decoration" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text-decoration", "str", v, errors);
+            }
+            }
+            "underline" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "underline", "bool", v, errors);
+            }
+            }
+            "strike" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "strike", "bool", v, errors);
+            }
+            }
+            "strike_through" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "strike_through", "bool", v, errors);
+            }
+            }
+            "strikethrough" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "strikethrough", "bool", v, errors);
+            }
+            }
+            "letter_spacing" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("letter_spacing", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "letter_spacing", "f64", other, errors),
+            }
+            }
+            "letter-spacing" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("letter-spacing", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "letter-spacing", "f64", other, errors),
+            }
+            }
+            "tracking" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("tracking", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "tracking", "f64", other, errors),
+            }
+            }
+            "line_height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("line_height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "line_height", "f64", other, errors),
+            }
+            }
+            "line-height" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("line-height", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "line-height", "f64", other, errors),
+            }
+            }
+            "baseline_shift" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "baseline_shift", "str", v, errors);
+            }
+            }
+            "baseline-shift" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "baseline-shift", "str", v, errors);
+            }
+            }
+            "anchor" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "anchor", "str", v, errors);
+            }
+            }
+            "text_anchor" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "text_anchor", "str", v, errors);
+            }
+            }
+            "align" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "align", "str", v, errors);
+            }
+            }
+            "style" => {
+            crate::verify::check_key_any(attr, "style", v, errors);
+            }
+            "font" => {
+            crate::verify::check_key_dict(attr, "font", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "text_run", "text, value, content, label, x, y, dx, dy, width, height, size, font_size, font-size, weight, font_weight, font-weight, font_style, font-style, family, font_family, font-family, fallback, font_fallback, font-fallback, color, text_color, fill, opacity, fill_opacity, fill-opacity, decoration, text_decoration, text-decoration, underline, strike, strike_through, strikethrough, letter_spacing, letter-spacing, tracking, line_height, line-height, baseline_shift, baseline-shift, anchor, text_anchor, align, style, font", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_TEXTUSM(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "textusm", "kind, role, attributes", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "role" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "role", "str", v, errors);
+            }
+            }
+            "attributes" => {
+            crate::verify::check_key_any(attr, "attributes", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "textusm", "kind, role, attributes", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_TEXTUSM_SOURCE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "textusm_source", "kind, raw, body, lines, header_line, comments, properties", value, errors);
+        return;
+    };
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+                seen_0 = true;
+            match v {
+                crate::model::Attr::Str(s) if enum_accepts_TEXTUSM_KIND(s) => {}
+                crate::model::Attr::Str(s) => crate::verify::key_enum_bad_value(attr, "kind", "textusm_kind", "userstorymap, mindmap, sequence, table, er, kanban, freeform", s, errors),
+                other => crate::verify::key_enum_bad_type(attr, "kind", "textusm_kind", other, errors),
+            }
+            }
+            "raw" => {
+                seen_1 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "raw", "str", v, errors);
+            }
+            }
+            "body" => {
+                seen_2 = true;
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "body", "str", v, errors);
+            }
+            }
+            "lines" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "lines", "i64", v, errors);
+            }
+            }
+            "header_line" => {
+            if !matches!(v, crate::model::Attr::Int(_)) {
+                crate::verify::key_kind_error(attr, "header_line", "i64", v, errors);
+            }
+            }
+            "comments" => {
+            crate::verify::check_key_list(attr, "comments", v, errors);
+            }
+            "properties" => {
+            crate::verify::check_key_dict(attr, "properties", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "textusm_source", "kind, raw, body, lines, header_line, comments, properties", errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_key(attr, "kind", "textusm_source", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_key(attr, "raw", "textusm_source", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_key(attr, "body", "textusm_source", errors);
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_THEME(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "theme", "colors, roles", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "colors" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "colors", "str", v, errors);
+            }
+            }
+            "roles" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "roles", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "theme", "colors, roles", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_TRANSFORM(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "transform", "center_x, center_y, cx, cy, matrix, mirror, rotate, scale, scale_x, scale_y, skew_x, skew_y, skewx, skewy, sx, sy, translate, translate_x, translate_y, tx, ty", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "center_x" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("center_x", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "center_x", "f64", other, errors),
+            }
+            }
+            "center_y" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("center_y", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "center_y", "f64", other, errors),
+            }
+            }
+            "cx" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("cx", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "cx", "f64", other, errors),
+            }
+            }
+            "cy" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("cy", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "cy", "f64", other, errors),
+            }
+            }
+            "matrix" => {
+            crate::verify::check_key_any(attr, "matrix", v, errors);
+            }
+            "mirror" => {
+            if !matches!(v, crate::model::Attr::Bool(_)) {
+                crate::verify::key_kind_error(attr, "mirror", "bool", v, errors);
+            }
+            }
+            "rotate" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("rotate", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "rotate", "f64", other, errors),
+            }
+            }
+            "scale" => {
+            crate::verify::check_key_any(attr, "scale", v, errors);
+            }
+            "scale_x" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("scale_x", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "scale_x", "f64", other, errors),
+            }
+            }
+            "scale_y" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("scale_y", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "scale_y", "f64", other, errors),
+            }
+            }
+            "skew_x" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("skew_x", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "skew_x", "f64", other, errors),
+            }
+            }
+            "skew_y" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("skew_y", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "skew_y", "f64", other, errors),
+            }
+            }
+            "skewx" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("skewx", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "skewx", "f64", other, errors),
+            }
+            }
+            "skewy" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("skewy", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "skewy", "f64", other, errors),
+            }
+            }
+            "sx" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("sx", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "sx", "f64", other, errors),
+            }
+            }
+            "sy" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("sy", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "sy", "f64", other, errors),
+            }
+            }
+            "translate" => {
+            crate::verify::check_key_any(attr, "translate", v, errors);
+            }
+            "translate_x" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("translate_x", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "translate_x", "f64", other, errors),
+            }
+            }
+            "translate_y" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("translate_y", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "translate_y", "f64", other, errors),
+            }
+            }
+            "tx" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("tx", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "tx", "f64", other, errors),
+            }
+            }
+            "ty" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("ty", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "ty", "f64", other, errors),
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "transform", "center_x, center_y, cx, cy, matrix, mirror, rotate, scale, scale_x, scale_y, skew_x, skew_y, skewx, skewy, sx, sy, translate, translate_x, translate_y, tx, ty", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_TRANSITION(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "transition", "duration, kind", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "duration" => {
+            match v {
+                crate::model::Attr::Float(number) => {
+                    if !number.is_finite() {
+                        crate::verify::non_finite_key_error("duration", errors);
+                    }
+                }
+                other => crate::verify::key_kind_error(attr, "duration", "f64", other, errors),
+            }
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "transition", "duration, kind", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_TYPOGRAPHY(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "typography", "body, roles, title", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "body" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "body", "str", v, errors);
+            }
+            }
+            "roles" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "roles", "str", v, errors);
+            }
+            }
+            "title" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "title", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "typography", "body, roles, title", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_UI(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "ui", "kind, tree", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            "tree" => {
+            crate::verify::check_key_list(attr, "tree", v, errors);
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "ui", "kind, tree", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_UNIT_MEASURE(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "unit_measure", "dimension, unit", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "dimension" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "dimension", "str", v, errors);
+            }
+            }
+            "unit" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "unit", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "unit_measure", "dimension, unit", errors),
+        }
+    }
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_attr_VIEW(attr: &str, value: &crate::model::Attr, errors: &mut Vec<crate::verify::VerifyError>) {
+    let crate::model::Attr::Dict(map) = value else {
+        crate::verify::struct_type_error(attr, "view", "filters, kind", value, errors);
+        return;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "filters" => {
+            crate::verify::check_key_list(attr, "filters", v, errors);
+            }
+            "kind" => {
+            if !matches!(v, crate::model::Attr::Str(_)) {
+                crate::verify::key_kind_error(attr, "kind", "str", v, errors);
+            }
+            }
+            _ => crate::verify::undeclared_key_error(attr, k, "view", "filters, kind", errors),
+        }
+    }
+}
 
 #[rustfmt::skip]
-pub type OpVerifier = fn(&crate::model::Operation, &crate::verify::Scope<'_>, &mut Vec<crate::verify::VerifyError>);
-#[rustfmt::skip]
-fn verify_op_0(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[0], errors);
-}
-#[rustfmt::skip]
-fn verify_op_1(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[1], errors);
-}
-#[rustfmt::skip]
-fn verify_op_2(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[2], errors);
-}
-#[rustfmt::skip]
-fn verify_op_3(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[3], errors);
-}
-#[rustfmt::skip]
-fn verify_op_4(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[4], errors);
-}
-#[rustfmt::skip]
-fn verify_op_5(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[5], errors);
-}
-#[rustfmt::skip]
-fn verify_op_6(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[6], errors);
-}
-#[rustfmt::skip]
-fn verify_op_7(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[7], errors);
-}
-#[rustfmt::skip]
-fn verify_op_8(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[8], errors);
-}
-#[rustfmt::skip]
-fn verify_op_9(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[9], errors);
-}
-#[rustfmt::skip]
-fn verify_op_10(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[10], errors);
-}
-#[rustfmt::skip]
-fn verify_op_11(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[11], errors);
-}
-#[rustfmt::skip]
-fn verify_op_12(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[12], errors);
-}
-#[rustfmt::skip]
-fn verify_op_13(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[13], errors);
-}
-#[rustfmt::skip]
-fn verify_op_14(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[14], errors);
-}
-#[rustfmt::skip]
-fn verify_op_15(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[15], errors);
-}
-#[rustfmt::skip]
-fn verify_op_16(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[16], errors);
-}
-#[rustfmt::skip]
-fn verify_op_17(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[17], errors);
-}
-#[rustfmt::skip]
-fn verify_op_18(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[18], errors);
-}
-#[rustfmt::skip]
-fn verify_op_19(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[19], errors);
-}
-#[rustfmt::skip]
-fn verify_op_20(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[20], errors);
-}
-#[rustfmt::skip]
-fn verify_op_21(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[21], errors);
-}
-#[rustfmt::skip]
-fn verify_op_22(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[22], errors);
-}
-#[rustfmt::skip]
-fn verify_op_23(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[23], errors);
-}
-#[rustfmt::skip]
-fn verify_op_24(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[24], errors);
-}
-#[rustfmt::skip]
-fn verify_op_25(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[25], errors);
-}
-#[rustfmt::skip]
-fn verify_op_26(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[26], errors);
-}
-#[rustfmt::skip]
-fn verify_op_27(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[27], errors);
-}
-#[rustfmt::skip]
-fn verify_op_28(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[28], errors);
-}
-#[rustfmt::skip]
-fn verify_op_29(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[29], errors);
-}
-#[rustfmt::skip]
-fn verify_op_30(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[30], errors);
-}
-#[rustfmt::skip]
-fn verify_op_31(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[31], errors);
-}
-#[rustfmt::skip]
-fn verify_op_32(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[32], errors);
-}
-#[rustfmt::skip]
-fn verify_op_33(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[33], errors);
-}
-#[rustfmt::skip]
-fn verify_op_34(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[34], errors);
-}
-#[rustfmt::skip]
-fn verify_op_35(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[35], errors);
-}
-#[rustfmt::skip]
-fn verify_op_36(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[36], errors);
-}
-#[rustfmt::skip]
-fn verify_op_37(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[37], errors);
-}
-#[rustfmt::skip]
-fn verify_op_38(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[38], errors);
-}
-#[rustfmt::skip]
-fn verify_op_39(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[39], errors);
-}
-#[rustfmt::skip]
-fn verify_op_40(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[40], errors);
-}
-#[rustfmt::skip]
-fn verify_op_41(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[41], errors);
-}
-#[rustfmt::skip]
-fn verify_op_42(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[42], errors);
-}
-#[rustfmt::skip]
-fn verify_op_43(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[43], errors);
-}
-#[rustfmt::skip]
-fn verify_op_44(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[44], errors);
-}
-#[rustfmt::skip]
-fn verify_op_45(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[45], errors);
-}
-#[rustfmt::skip]
-fn verify_op_46(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[46], errors);
-}
-#[rustfmt::skip]
-fn verify_op_47(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[47], errors);
-}
-#[rustfmt::skip]
-fn verify_op_48(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[48], errors);
-}
-#[rustfmt::skip]
-fn verify_op_49(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[49], errors);
-}
-#[rustfmt::skip]
-fn verify_op_50(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[50], errors);
-}
-#[rustfmt::skip]
-fn verify_op_51(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[51], errors);
-}
-#[rustfmt::skip]
-fn verify_op_52(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[52], errors);
-}
-#[rustfmt::skip]
-fn verify_op_53(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[53], errors);
-}
-#[rustfmt::skip]
-fn verify_op_54(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[54], errors);
-}
-#[rustfmt::skip]
-fn verify_op_55(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[55], errors);
-}
-#[rustfmt::skip]
-fn verify_op_56(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[56], errors);
-}
-#[rustfmt::skip]
-fn verify_op_57(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[57], errors);
-}
-#[rustfmt::skip]
-fn verify_op_58(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[58], errors);
-}
-#[rustfmt::skip]
-fn verify_op_59(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[59], errors);
-}
-#[rustfmt::skip]
-fn verify_op_60(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[60], errors);
-}
-#[rustfmt::skip]
-fn verify_op_61(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[61], errors);
-}
-#[rustfmt::skip]
-fn verify_op_62(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[62], errors);
-}
-#[rustfmt::skip]
-fn verify_op_63(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[63], errors);
-}
-#[rustfmt::skip]
-fn verify_op_64(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[64], errors);
-}
-#[rustfmt::skip]
-fn verify_op_65(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[65], errors);
-}
-#[rustfmt::skip]
-fn verify_op_66(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[66], errors);
-}
-#[rustfmt::skip]
-fn verify_op_67(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[67], errors);
-}
-#[rustfmt::skip]
-fn verify_op_68(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[68], errors);
-}
-#[rustfmt::skip]
-fn verify_op_69(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[69], errors);
-}
-#[rustfmt::skip]
-fn verify_op_70(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[70], errors);
-}
-#[rustfmt::skip]
-fn verify_op_71(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[71], errors);
-}
-#[rustfmt::skip]
-fn verify_op_72(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[72], errors);
-}
-#[rustfmt::skip]
-fn verify_op_73(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[73], errors);
-}
-#[rustfmt::skip]
-fn verify_op_74(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[74], errors);
-}
-#[rustfmt::skip]
-fn verify_op_75(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[75], errors);
-}
-#[rustfmt::skip]
-fn verify_op_76(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[76], errors);
-}
-#[rustfmt::skip]
-fn verify_op_77(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[77], errors);
-}
-#[rustfmt::skip]
-fn verify_op_78(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[78], errors);
-}
-#[rustfmt::skip]
-fn verify_op_79(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[79], errors);
-}
-#[rustfmt::skip]
-fn verify_op_80(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[80], errors);
-}
-#[rustfmt::skip]
-fn verify_op_81(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[81], errors);
-}
-#[rustfmt::skip]
-fn verify_op_82(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[82], errors);
-}
-#[rustfmt::skip]
-fn verify_op_83(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[83], errors);
-}
-#[rustfmt::skip]
-fn verify_op_84(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[84], errors);
-}
-#[rustfmt::skip]
-fn verify_op_85(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[85], errors);
-}
-#[rustfmt::skip]
-fn verify_op_86(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[86], errors);
-}
-#[rustfmt::skip]
-fn verify_op_87(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[87], errors);
-}
-#[rustfmt::skip]
-fn verify_op_88(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[88], errors);
-}
-#[rustfmt::skip]
-fn verify_op_89(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[89], errors);
-}
-#[rustfmt::skip]
-fn verify_op_90(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[90], errors);
-}
-#[rustfmt::skip]
-fn verify_op_91(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[91], errors);
-}
-#[rustfmt::skip]
-fn verify_op_92(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[92], errors);
-}
-#[rustfmt::skip]
-fn verify_op_93(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[93], errors);
-}
-#[rustfmt::skip]
-fn verify_op_94(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[94], errors);
-}
-#[rustfmt::skip]
-fn verify_op_95(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[95], errors);
-}
-#[rustfmt::skip]
-fn verify_op_96(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[96], errors);
-}
-#[rustfmt::skip]
-fn verify_op_97(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[97], errors);
-}
-#[rustfmt::skip]
-fn verify_op_98(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[98], errors);
-}
-#[rustfmt::skip]
-fn verify_op_99(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[99], errors);
-}
-#[rustfmt::skip]
-fn verify_op_100(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[100], errors);
-}
-#[rustfmt::skip]
-fn verify_op_101(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[101], errors);
-}
-#[rustfmt::skip]
-fn verify_op_102(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[102], errors);
-}
-#[rustfmt::skip]
-fn verify_op_103(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[103], errors);
-}
-#[rustfmt::skip]
-fn verify_op_104(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[104], errors);
-}
-#[rustfmt::skip]
-fn verify_op_105(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[105], errors);
-}
-#[rustfmt::skip]
-fn verify_op_106(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[106], errors);
-}
-#[rustfmt::skip]
-fn verify_op_107(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[107], errors);
-}
-#[rustfmt::skip]
-fn verify_op_108(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[108], errors);
-}
-#[rustfmt::skip]
-fn verify_op_109(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[109], errors);
-}
-#[rustfmt::skip]
-fn verify_op_110(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[110], errors);
-}
-#[rustfmt::skip]
-fn verify_op_111(op: &crate::model::Operation, scope: &crate::verify::Scope<'_>, errors: &mut Vec<crate::verify::VerifyError>) {
-    crate::verify::verify_op_with_schema(op, scope, &OPS[111], errors);
+pub type OpVerifier = for<'a, 'b> fn(&'a crate::model::Operation, &crate::verify::Scope<'b>, &mut Vec<crate::verify::VerifyError>) -> Option<&'a str>;
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_0<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[0], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "class" => {
+                seen_0 = true;
+                verify_attr_D2_CLASS(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("class", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_1<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[1], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "image" => {
+                seen_0 = true;
+                verify_attr_D2_IMAGE(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("image", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_2<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[2], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "metadata" => {
+                seen_0 = true;
+                verify_attr_D2_METADATA(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("metadata", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_3<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[3], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "sequence" => {
+                seen_0 = true;
+                verify_attr_D2_SEQUENCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("sequence", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_4<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[4], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "table" => {
+                seen_0 = true;
+                verify_attr_D2_SQL_TABLE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("table", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_5<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[5], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "board" => {
+                seen_0 = true;
+                verify_attr_BOARD(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "page_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "style" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("board", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "page_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_6<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[6], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "chart" => {
+                seen_0 = true;
+                verify_attr_CHART(key, value, errors);
+            }
+            "chart_kind" => {
+                seen_1 = true;
+                verify_attr_DIAGRAM_CHART_CHART_KIND(key, value, errors);
+            }
+            "id" => {
+                seen_2 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "page_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "style" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "title" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("chart", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("chart_kind", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "page_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_7<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[7], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    let mut id_ref_1: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "body" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "cluster_kind" => {
+                verify_attr_ELEMENT_KIND(key, value, errors);
+            }
+            "d2_cluster" => {
+                verify_attr_D2CLUSTER(key, value, errors);
+            }
+            "dot_graph" => {
+                verify_attr_DOTGRAPH(key, value, errors);
+            }
+            "fragment" => {
+                verify_attr_FRAGMENT(key, value, errors);
+            }
+            "geometry_hint" => {
+                verify_attr_GEOMETRY(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "label" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "layout_options" => {
+                verify_attr_LAYOUT_OPTIONS(key, value, errors);
+            }
+            "mermaid" => {
+                verify_attr_MERMAID(key, value, errors);
+            }
+            "page_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "parent_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_1 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "plantuml" => {
+                verify_attr_PLANTUML(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "style" => {
+                verify_attr_STYLE(key, value, errors);
+            }
+            "textusm" => {
+                verify_attr_TEXTUSM(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "page_id", own, errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_1
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "parent_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_8<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[8], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "canvas" => {
+                verify_attr_CANVAS(key, value, errors);
+            }
+            "kind" => {
+                seen_0 = true;
+                verify_attr_DIAGRAM_DOCUMENT_KIND(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "name" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "source_frontend" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("kind", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_9<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[9], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    let mut id_ref_1: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "activity" => {
+                crate::verify::check_opaque_other(key, value, "activity", errors);
+            }
+            "body" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "constraints" => {
+                verify_attr_CONSTRAINT(key, value, errors);
+            }
+            "d2_edge" => {
+                verify_attr_D2EDGE(key, value, errors);
+            }
+            "dot_edge" => {
+                verify_attr_DOTEDGE(key, value, errors);
+            }
+            "edge_kind" => {
+                verify_attr_ELEMENT_KIND(key, value, errors);
+            }
+            "fragment_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "identifying" => {
+                if !matches!(value, crate::model::Attr::Bool(_)) {
+                    crate::verify::attr_kind_error(key, "bool", value, errors);
+                }
+            }
+            "label" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "mermaid" => {
+                verify_attr_MERMAID(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "name" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "notation" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "page_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_1 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "plantuml" => {
+                verify_attr_PLANTUML(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "relation_kind" => {
+                verify_attr_RELATION_KIND(key, value, errors);
+            }
+            "sequence" => {
+                verify_attr_SEQUENCE(key, value, errors);
+            }
+            "sequence_style" => {
+                verify_attr_SEQUENCE(key, value, errors);
+            }
+            "source_multiplicity" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "source_port" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "state" => {
+                crate::verify::check_opaque_other(key, value, "state", errors);
+            }
+            "style" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "target_multiplicity" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "target_port" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "textusm" => {
+                verify_attr_TEXTUSM(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "fragment_id", own, errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_1
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "page_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_10<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[10], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "formula" => {
+                seen_0 = true;
+                verify_attr_FORMULA(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "page_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "style" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("formula", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "page_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_11<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[11], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    let mut id_ref_1: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "activity" => {
+                crate::verify::check_opaque_other(key, value, "activity", errors);
+            }
+            "body" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "d2_node" => {
+                verify_attr_D2NODE(key, value, errors);
+            }
+            "dot_node" => {
+                verify_attr_DOTNODE(key, value, errors);
+            }
+            "element_kind" => {
+                verify_attr_ELEMENT_KIND(key, value, errors);
+            }
+            "entity" => {
+                crate::verify::check_opaque_other(key, value, "entity", errors);
+            }
+            "geometry" => {
+                verify_attr_GEOMETRY(key, value, errors);
+            }
+            "icon" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "label" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "member" => {
+                crate::verify::check_opaque_other(key, value, "class_member", errors);
+            }
+            "mermaid" => {
+                verify_attr_MERMAID(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "page_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "parent_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_1 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "plantuml" => {
+                verify_attr_PLANTUML(key, value, errors);
+            }
+            "ports" => {
+                verify_attr_PORT(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "semantic_role" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "sequence" => {
+                verify_attr_SEQUENCE(key, value, errors);
+            }
+            "shape" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "size" => {
+                verify_attr_SIZE(key, value, errors);
+            }
+            "state" => {
+                crate::verify::check_opaque_other(key, value, "state", errors);
+            }
+            "style" => {
+                verify_attr_STYLE(key, value, errors);
+            }
+            "textusm" => {
+                verify_attr_TEXTUSM(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "page_id", own, errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_1
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "parent_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_12<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[12], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "canvas" => {
+                verify_attr_CANVAS(key, value, errors);
+            }
+            "document_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "theme_ref" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "document_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_13<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[13], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "page_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "style" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "table" => {
+                seen_1 = true;
+                verify_attr_TABLE(key, value, errors);
+            }
+            "table_kind" => {
+                verify_attr_ELEMENT_KIND(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("table", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "page_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_14<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[14], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "content" => {
+                seen_0 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "language" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "page_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "style" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "text_kind" => {
+                seen_2 = true;
+                verify_attr_TEXT_KIND(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("content", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("text_kind", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "page_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_15<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[15], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "page_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "style" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "ui" => {
+                seen_1 = true;
+                verify_attr_UI(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("ui", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "page_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_16<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[16], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "bbox" => {
+                seen_0 = true;
+                verify_attr_BOX(key, value, errors);
+            }
+            "chart" => {
+                seen_1 = true;
+                verify_attr_CHART(key, value, errors);
+            }
+            "effect" => {
+                verify_attr_EFFECT(key, value, errors);
+            }
+            "fallback_hash" => {
+                verify_attr_FALLBACK_HASH(key, value, errors);
+            }
+            "fidelity" => {
+                verify_attr_FIDELITY(key, value, errors);
+            }
+            "id" => {
+                seen_2 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "native_data_ref" => {
+                verify_attr_NATIVE_DATA_REF(key, value, errors);
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("bbox", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("chart", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_17<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[17], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "arrows" => {
+                verify_attr_ARROWS(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "source_anchor" => {
+                verify_attr_POINT(key, value, errors);
+            }
+            "spline" => {
+                verify_attr_SPLINE(key, value, errors);
+            }
+            "stroke" => {
+                verify_attr_STROKE(key, value, errors);
+            }
+            "target_anchor" => {
+                verify_attr_POINT(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_18<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[18], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "bbox" => {
+                seen_0 = true;
+                verify_attr_BOX(key, value, errors);
+            }
+            "fidelity" => {
+                verify_attr_FIDELITY(key, value, errors);
+            }
+            "formula" => {
+                seen_1 = true;
+                verify_attr_FORMULA(key, value, errors);
+            }
+            "id" => {
+                seen_2 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("bbox", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("formula", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_19<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[19], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "clip" => {
+                verify_attr_CLIP(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_20<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[20], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "bbox" => {
+                seen_0 = true;
+                verify_attr_BOX(key, value, errors);
+            }
+            "clip" => {
+                verify_attr_CLIP(key, value, errors);
+            }
+            "crop_policy" => {
+                verify_attr_CROP_POLICY(key, value, errors);
+            }
+            "effect" => {
+                verify_attr_EFFECT(key, value, errors);
+            }
+            "embedded" => {
+                if !matches!(value, crate::model::Attr::Bytes(_)) {
+                    crate::verify::attr_kind_error(key, "bytes", value, errors);
+                }
+            }
+            "fidelity" => {
+                verify_attr_FIDELITY(key, value, errors);
+            }
+            "hyperlink" => {
+                verify_attr_HYPERLINK(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "image_fit" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "image_scale" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "shape_clip" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "source" => {
+                seen_2 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("bbox", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("source", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_21<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[21], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut seen_3 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "bbox" => {
+                seen_0 = true;
+                verify_attr_BOX(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "media_kind" => {
+                seen_2 = true;
+                verify_attr_MEDIA_KIND(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "poster" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "source" => {
+                seen_3 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "timing" => {
+                verify_attr_MOTION(key, value, errors);
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("bbox", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("media_kind", errors);
+    }
+    if !seen_3 {
+        crate::verify::missing_required_attribute("source", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_22<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[22], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                seen_1 = true;
+                verify_attr_METADATA(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("metadata", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_23<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[23], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "canvas" => {
+                verify_attr_CANVAS(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_24<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[24], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "d" => {
+                seen_0 = true;
+                crate::verify::check_opaque_other(key, value, "path_data", errors);
+            }
+            "fidelity" => {
+                verify_attr_FIDELITY(key, value, errors);
+            }
+            "fill" => {
+                verify_attr_FILL(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "stroke" => {
+                verify_attr_STROKE(key, value, errors);
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("d", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_25<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[25], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "canvas" => {
+                verify_attr_CANVAS(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "page_index" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            "page_role" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "theme_ref" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_26<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[26], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "clip" => {
+                verify_attr_CLIP(key, value, errors);
+            }
+            "effect" => {
+                verify_attr_EFFECT(key, value, errors);
+            }
+            "fidelity" => {
+                verify_attr_FIDELITY(key, value, errors);
+            }
+            "fill" => {
+                verify_attr_FILL(key, value, errors);
+            }
+            "geometry" => {
+                seen_0 = true;
+                verify_attr_GEOMETRY(key, value, errors);
+            }
+            "hyperlink" => {
+                verify_attr_HYPERLINK(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "pattern" => {
+                verify_attr_PATTERN(key, value, errors);
+            }
+            "stroke" => {
+                verify_attr_STROKE(key, value, errors);
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("geometry", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_27<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[27], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "bbox" => {
+                seen_0 = true;
+                verify_attr_BOX(key, value, errors);
+            }
+            "clip" => {
+                verify_attr_CLIP(key, value, errors);
+            }
+            "fidelity" => {
+                verify_attr_FIDELITY(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "style" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "table" => {
+                seen_2 = true;
+                verify_attr_TABLE(key, value, errors);
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("bbox", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("table", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_28<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[28], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "clip" => {
+                verify_attr_CLIP(key, value, errors);
+            }
+            "effect" => {
+                verify_attr_EFFECT(key, value, errors);
+            }
+            "fidelity" => {
+                verify_attr_FIDELITY(key, value, errors);
+            }
+            "font" => {
+                verify_attr_FONT(key, value, errors);
+            }
+            "hyperlink" => {
+                verify_attr_HYPERLINK(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "run_style" => {
+                verify_attr_TEXT_RUN(key, value, errors);
+            }
+            "text_layout" => {
+                seen_1 = true;
+                verify_attr_TEXT_LAYOUT(key, value, errors);
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("text_layout", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_29<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[29], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "blend" => {
+                verify_attr_BLEND(key, value, errors);
+            }
+            "clip" => {
+                verify_attr_CLIP(key, value, errors);
+            }
+            "compositing" => {
+                verify_attr_COMPOSITING(key, value, errors);
+            }
+            "group" => {
+                verify_attr_LAYER_GROUP(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "inheritance" => {
+                verify_attr_LAYER_INHERITANCE(key, value, errors);
+            }
+            "kind" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "name" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "parent_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "visibility" => {
+                verify_attr_LAYER_VISIBILITY(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "parent_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_30<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[30], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "binding" => {
+                verify_attr_LAYER_ITEM(key, value, errors);
+            }
+            "blend" => {
+                verify_attr_BLEND(key, value, errors);
+            }
+            "clip" => {
+                verify_attr_CLIP(key, value, errors);
+            }
+            "compositing" => {
+                verify_attr_COMPOSITING(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "inheritance" => {
+                verify_attr_LAYER_INHERITANCE(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "parent_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "visibility" => {
+                verify_attr_LAYER_VISIBILITY(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "parent_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_31<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[31], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "order" => {
+                seen_1 = true;
+                verify_attr_LAYER_ORDER(key, value, errors);
+            }
+            "parent_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("order", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "parent_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_32<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[32], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "blend" => {
+                verify_attr_BLEND(key, value, errors);
+            }
+            "compositing" => {
+                verify_attr_COMPOSITING(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "inheritance" => {
+                verify_attr_LAYER_INHERITANCE(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "parent_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "ref" => {
+                seen_1 = true;
+                verify_attr_LAYER_REF(key, value, errors);
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "visibility" => {
+                verify_attr_LAYER_VISIBILITY(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("ref", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "parent_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_33<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[33], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "compositing" => {
+                verify_attr_COMPOSITING(key, value, errors);
+            }
+            "defaults" => {
+                verify_attr_LAYER_VISIBILITY(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "inheritance" => {
+                verify_attr_LAYER_INHERITANCE(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "owner_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "stack" => {
+                seen_1 = true;
+                verify_attr_LAYER_STACK(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("stack", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "owner_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_34<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[34], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "metadata" => {
+                if let crate::model::Attr::Dict(meta) = value {
+                    crate::verify::check_metadata_blobs(meta, errors);
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "bbox" => {
+                seen_0 = true;
+                verify_attr_BOX(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "label_dimen" => {
+                verify_attr_SIZE(key, value, errors);
+            }
+            "label_pos" => {
+                verify_attr_POINT(key, value, errors);
+            }
+            "path" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("bbox", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_35<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[35], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "metadata" => {
+                if let crate::model::Attr::Dict(meta) = value {
+                    crate::verify::check_metadata_blobs(meta, errors);
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "anchor" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "level" => {
+                seen_0 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "message" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("level", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("message", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_36<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[36], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "head_label_pos" => {
+                verify_attr_POINT(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "label_pos" => {
+                verify_attr_POINT(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+                if let crate::model::Attr::Dict(meta) = value {
+                    crate::verify::check_metadata_blobs(meta, errors);
+                }
+            }
+            "routing_kind" => {
+                verify_attr_SPLINE_KIND(key, value, errors);
+            }
+            "spline" => {
+                verify_attr_SPLINE(key, value, errors);
+            }
+            "tail_label_pos" => {
+                verify_attr_POINT(key, value, errors);
+            }
+            "xlabel_pos" => {
+                verify_attr_POINT(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_37<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[37], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "metadata" => {
+                if let crate::model::Attr::Dict(meta) = value {
+                    crate::verify::check_metadata_blobs(meta, errors);
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "canvas" => {
+                verify_attr_CANVAS(key, value, errors);
+            }
+            "engine" => {
+                seen_0 = true;
+                verify_attr_ALGORITHM(key, value, errors);
+            }
+            "engine_version" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "graph_size" => {
+                verify_attr_SIZE(key, value, errors);
+            }
+            "options" => {
+                seen_2 = true;
+                verify_attr_LAYOUT_OPTIONS(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    crate::verify::check_algorithm_options(op, &OPS[37], errors);
+    if !seen_0 {
+        crate::verify::missing_required_attribute("engine", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("engine_version", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("options", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_38<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[38], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut seen_3 = false;
+    let mut seen_4 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "bbox" => {
+                verify_attr_BOX(key, value, errors);
+            }
+            "geometry" => {
+                verify_attr_GEOMETRY(key, value, errors);
+            }
+            "height" => {
+                seen_0 = true;
+                match value {
+                    crate::model::Attr::Float(number) => {
+                        if !number.is_finite() {
+                            crate::verify::non_finite_attr_error(key, errors);
+                        }
+                    }
+                    other => crate::verify::attr_kind_error(key, "f64", other, errors),
+                }
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+                if let crate::model::Attr::Dict(meta) = value {
+                    crate::verify::check_metadata_blobs(meta, errors);
+                }
+            }
+            "shape" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "style" => {
+                verify_attr_STYLE(key, value, errors);
+            }
+            "width" => {
+                seen_2 = true;
+                match value {
+                    crate::model::Attr::Float(number) => {
+                        if !number.is_finite() {
+                            crate::verify::non_finite_attr_error(key, errors);
+                        }
+                    }
+                    other => crate::verify::attr_kind_error(key, "f64", other, errors),
+                }
+            }
+            "x" => {
+                seen_3 = true;
+                match value {
+                    crate::model::Attr::Float(number) => {
+                        if !number.is_finite() {
+                            crate::verify::non_finite_attr_error(key, errors);
+                        }
+                    }
+                    other => crate::verify::attr_kind_error(key, "f64", other, errors),
+                }
+            }
+            "xlabel_pos" => {
+                verify_attr_POINT(key, value, errors);
+            }
+            "y" => {
+                seen_4 = true;
+                match value {
+                    crate::model::Attr::Float(number) => {
+                        if !number.is_finite() {
+                            crate::verify::non_finite_attr_error(key, errors);
+                        }
+                    }
+                    other => crate::verify::attr_kind_error(key, "f64", other, errors),
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("height", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("width", errors);
+    }
+    if !seen_3 {
+        crate::verify::missing_required_attribute("x", errors);
+    }
+    if !seen_4 {
+        crate::verify::missing_required_attribute("y", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_39<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[39], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "bbox" => {
+                verify_attr_BOX(key, value, errors);
+            }
+            "canvas" => {
+                verify_attr_CANVAS(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+                if let crate::model::Attr::Dict(meta) = value {
+                    crate::verify::check_metadata_blobs(meta, errors);
+                }
+            }
+            "rotation" => {
+                match value {
+                    crate::model::Attr::Float(number) => {
+                        if !number.is_finite() {
+                            crate::verify::non_finite_attr_error(key, errors);
+                        }
+                    }
+                    other => crate::verify::attr_kind_error(key, "f64", other, errors),
+                }
+            }
+            "spline_kind" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "viewport" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "zoom" => {
+                match value {
+                    crate::model::Attr::Float(number) => {
+                        if !number.is_finite() {
+                            crate::verify::non_finite_attr_error(key, errors);
+                        }
+                    }
+                    other => crate::verify::attr_kind_error(key, "f64", other, errors),
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_40<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[40], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "architecture" => {
+                seen_0 = true;
+                verify_attr_MERMAID_ARCHITECTURE(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("architecture", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_41<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[41], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "gitgraph" => {
+                seen_0 = true;
+                verify_attr_MERMAID_GITGRAPH(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("gitgraph", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_42<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[42], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "note" => {
+                seen_0 = true;
+                verify_attr_MERMAID_NOTE(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("note", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_43<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[43], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "packet" => {
+                seen_0 = true;
+                verify_attr_MERMAID_PACKET(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("packet", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_44<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[44], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "requirement" => {
+                seen_0 = true;
+                verify_attr_MERMAID_REQUIREMENT(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("requirement", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_45<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[45], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "source" => {
+                seen_0 = true;
+                verify_attr_MERMAID_SOURCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("source", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_46<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[46], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "bi" => {
+                if !matches!(value, crate::model::Attr::Bool(_)) {
+                    crate::verify::attr_kind_error(key, "bool", value, errors);
+                }
+            }
+            "blabel" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "cardinality" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "cond" => {
+                if !matches!(value, crate::model::Attr::Bool(_)) {
+                    crate::verify::attr_kind_error(key, "bool", value, errors);
+                }
+            }
+            "duration" => {
+                verify_attr_OPM_DURATION(key, value, errors);
+            }
+            "evt" => {
+                if !matches!(value, crate::model::Attr::Bool(_)) {
+                    crate::verify::attr_kind_error(key, "bool", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "kind" => {
+                seen_1 = true;
+                verify_attr_OPM_LINK_KIND(key, value, errors);
+            }
+            "label" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "logic" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "modifiers" => {
+                verify_attr_OPM_LINK_MODIFIERS(key, value, errors);
+            }
+            "not" => {
+                if !matches!(value, crate::model::Attr::Bool(_)) {
+                    crate::verify::attr_kind_error(key, "bool", value, errors);
+                }
+            }
+            "path" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "payload" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "prob" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "source_state" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "tag" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "target_state" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "where" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("kind", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_47<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[47], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "layout" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "name" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "parent_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "root_view" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "visible" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "zoom" => {
+                verify_attr_OPM_ZOOM(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "parent_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_48<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[48], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "projection" => {
+                crate::verify::check_opaque_other(key, value, "opm_sentence", errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "sentence" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "source" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("sentence", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_49<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[49], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "duration" => {
+                verify_attr_OPM_DURATION(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "markers" => {
+                crate::verify::check_opaque_other(key, value, "opm_state_marker", errors);
+            }
+            "name" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "ordinal" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            "owner_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "payload" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "value" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "owner_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_50<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[50], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "affiliation" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "body" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "duration" => {
+                verify_attr_OPM_DURATION(key, value, errors);
+            }
+            "essence" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "kind" => {
+                seen_1 = true;
+                verify_attr_OPM_THING_KIND(key, value, errors);
+            }
+            "name" => {
+                seen_2 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "opm_attributes" => {
+                crate::verify::check_opaque_other(key, value, "opm_attributes", errors);
+            }
+            "perseverance" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "states_open" => {
+                if !matches!(value, crate::model::Attr::Bool(_)) {
+                    crate::verify::attr_kind_error(key, "bool", value, errors);
+                }
+            }
+            "value_type" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("kind", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_51<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[51], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "preferences" => {
+                verify_attr_PAPERDRAW_PREFERENCE(key, value, errors);
+            }
+            "reference" => {
+                verify_attr_PAPERDRAW_REFERENCE(key, value, errors);
+            }
+            "variant" => {
+                seen_1 = true;
+                verify_attr_PAPERDRAW_ARTIST_VARIANT(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("variant", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_52<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[52], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "content" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "figure_plan" => {
+                verify_attr_PAPERDRAW_FIGURE_PLAN(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "kind" => {
+                seen_1 = true;
+                verify_attr_PAPERDRAW_KIND(key, value, errors);
+            }
+            "preferences" => {
+                verify_attr_PAPERDRAW_PREFERENCE(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "reference" => {
+                verify_attr_PAPERDRAW_REFERENCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("kind", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_53<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[53], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "install" => {
+                seen_1 = true;
+                verify_attr_PAPERDRAW_INSTALL(key, value, errors);
+            }
+            "latex_source" => {
+                verify_attr_PAPERDRAW_LATEX_SOURCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("install", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_54<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[54], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "content" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "latex_source" => {
+                seen_1 = true;
+                verify_attr_PAPERDRAW_LATEX_SOURCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("latex_source", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_55<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[55], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "latex_source" => {
+                verify_attr_PAPERDRAW_LATEX_SOURCE(key, value, errors);
+            }
+            "plan" => {
+                seen_1 = true;
+                verify_attr_PAPERDRAW_PLAN(key, value, errors);
+            }
+            "preferences" => {
+                verify_attr_PAPERDRAW_PREFERENCE(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("plan", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_56<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[56], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "preferences" => {
+                seen_1 = true;
+                verify_attr_PAPERDRAW_PREFERENCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("preferences", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_57<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[57], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "proofread" => {
+                seen_1 = true;
+                verify_attr_PAPERDRAW_PROOFREAD(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("proofread", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_58<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[58], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "preferences" => {
+                verify_attr_PAPERDRAW_PREFERENCE(key, value, errors);
+            }
+            "reference" => {
+                seen_1 = true;
+                verify_attr_PAPERDRAW_REFERENCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("reference", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_59<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[59], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "content" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "kind" => {
+                seen_1 = true;
+                verify_attr_PAPERDRAW_KIND(key, value, errors);
+            }
+            "preferences" => {
+                verify_attr_PAPERDRAW_PREFERENCE(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "table_plan" => {
+                seen_2 = true;
+                verify_attr_PAPERDRAW_TABLE_PLAN(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("kind", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("table_plan", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_60<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[60], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "program" => {
+                seen_1 = true;
+                verify_attr_PENROSE_DOMAIN_PROGRAM(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("program", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_61<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[61], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "center" => {
+                verify_attr_POINT(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "label" => {
+                seen_1 = true;
+                verify_attr_PENROSE_LABEL(key, value, errors);
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "style" => {
+                verify_attr_STYLE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("label", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_62<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[62], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "optimization" => {
+                seen_1 = true;
+                verify_attr_PENROSE_OPTIMIZATION(key, value, errors);
+            }
+            "variation" => {
+                verify_attr_PENROSE_VARIATION(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("optimization", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_63<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[63], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "canvas" => {
+                verify_attr_CANVAS(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "renderer" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_64<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[64], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "shape" => {
+                seen_1 = true;
+                verify_attr_PENROSE_SHAPE(key, value, errors);
+            }
+            "style" => {
+                verify_attr_STYLE(key, value, errors);
+            }
+            "transform" => {
+                verify_attr_TRANSFORM(key, value, errors);
+            }
+            "z" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("shape", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_65<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[65], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "canvas" => {
+                verify_attr_CANVAS(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "program" => {
+                seen_1 = true;
+                verify_attr_PENROSE_STYLE_PROGRAM(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "variation" => {
+                verify_attr_PENROSE_VARIATION(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("program", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_66<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[66], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "block" => {
+                seen_0 = true;
+                verify_attr_PENROSE_BLOCK(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "selector" => {
+                seen_2 = true;
+                crate::verify::check_opaque_other(key, value, "penrose_selector", errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("block", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("selector", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_67<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[67], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "labels" => {
+                crate::verify::check_opaque_other(key, value, "penrose_labels", errors);
+            }
+            "program" => {
+                seen_1 = true;
+                verify_attr_PENROSE_SUBSTANCE_PROGRAM(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("program", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_68<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[68], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "artifact_kind" => {
+                seen_0 = true;
+                verify_attr_PIPELINE_ARTIFACT_ARTIFACT_KIND(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "payload" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("artifact_kind", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_69<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[69], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "frontend" => {
+                seen_0 = true;
+                verify_attr_FRONTEND(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "options" => {
+                seen_2 = true;
+                verify_attr_PIPELINE_OPTIONS(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("frontend", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("options", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_70<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[70], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "options" => {
+                seen_1 = true;
+                verify_attr_PIPELINE_OPTIONS(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "stack" => {
+                seen_2 = true;
+                verify_attr_LAYER_STACK(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("options", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("stack", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_71<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[71], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut seen_3 = false;
+    let mut seen_4 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "engine" => {
+                seen_0 = true;
+                verify_attr_ALGORITHM(key, value, errors);
+            }
+            "engine_version" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_2 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "options" => {
+                seen_3 = true;
+                verify_attr_LAYOUT_OPTIONS(key, value, errors);
+            }
+            "pipeline_options" => {
+                seen_4 = true;
+                verify_attr_PIPELINE_OPTIONS(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    crate::verify::check_algorithm_options(op, &OPS[71], errors);
+    if !seen_0 {
+        crate::verify::missing_required_attribute("engine", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("engine_version", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_3 {
+        crate::verify::missing_required_attribute("options", errors);
+    }
+    if !seen_4 {
+        crate::verify::missing_required_attribute("pipeline_options", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_72<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[72], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "options" => {
+                seen_1 = true;
+                verify_attr_PIPELINE_OPTIONS(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "rule" => {
+                seen_2 = true;
+                verify_attr_LOWERING_RULE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("options", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("rule", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_73<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[73], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "options" => {
+                seen_1 = true;
+                verify_attr_PIPELINE_OPTIONS(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("options", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_74<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[74], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut seen_3 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "frontend" => {
+                seen_0 = true;
+                verify_attr_FRONTEND(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "options" => {
+                seen_2 = true;
+                verify_attr_PIPELINE_OPTIONS(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "rule" => {
+                seen_3 = true;
+                verify_attr_LOWERING_RULE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("frontend", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("options", errors);
+    }
+    if !seen_3 {
+        crate::verify::missing_required_attribute("rule", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_75<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[75], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "options" => {
+                seen_1 = true;
+                verify_attr_PIPELINE_OPTIONS(key, value, errors);
+            }
+            "package_kind" => {
+                seen_2 = true;
+                verify_attr_PACKAGE_KIND(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("options", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("package_kind", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_76<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[76], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut seen_3 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "fidelity" => {
+                verify_attr_FIDELITY(key, value, errors);
+            }
+            "format" => {
+                seen_0 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "options" => {
+                seen_2 = true;
+                verify_attr_PIPELINE_OPTIONS(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "renderer" => {
+                seen_3 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("format", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("options", errors);
+    }
+    if !seen_3 {
+        crate::verify::missing_required_attribute("renderer", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_77<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[77], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "stage" => {
+                seen_1 = true;
+                crate::verify::check_opaque_other(key, value, "pipeline_stage", errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("stage", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_78<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[78], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "binding" => {
+                seen_0 = true;
+                verify_attr_BINDING(key, value, errors);
+            }
+            "name" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "target" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("binding", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_79<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[79], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut seen_3 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "canvas" => {
+                seen_0 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "content_strategy" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "design_style" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "generation_mode" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "page_count" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            "primary_language" => {
+                seen_2 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "reading_mode" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "theme" => {
+                verify_attr_THEME(key, value, errors);
+            }
+            "title" => {
+                seen_3 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "typography" => {
+                verify_attr_TYPOGRAPHY(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("canvas", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("page_count", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("primary_language", errors);
+    }
+    if !seen_3 {
+        crate::verify::missing_required_attribute("title", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_80<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[80], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "acquire_via" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "crop_policy" => {
+                verify_attr_CROP_POLICY(key, value, errors);
+            }
+            "dimensions" => {
+                seen_0 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "filename" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "purpose" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "reference" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "status" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "type" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("dimensions", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("filename", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_81<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[81], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "audience_move" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "composition" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "content" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "core_message" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "data_class" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "fact_ids" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "hyperlinks" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "images" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "index" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            "motion_suggestion" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "page_role" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "relationships" => {
+                verify_attr_RELATIONSHIPS(key, value, errors);
+            }
+            "speaker_notes" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "title" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "visualization" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("index", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_82<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[82], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut seen_3 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "mode" => {
+                seen_0 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "spacing_anchors" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "theme" => {
+                seen_1 = true;
+                verify_attr_THEME(key, value, errors);
+            }
+            "tone" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "typography" => {
+                seen_2 = true;
+                verify_attr_TYPOGRAPHY(key, value, errors);
+            }
+            "visual_style" => {
+                seen_3 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("mode", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("theme", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("typography", errors);
+    }
+    if !seen_3 {
+        crate::verify::missing_required_attribute("visual_style", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_83<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[83], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "architecture" => {
+                seen_0 = true;
+                verify_attr_PLANTUML_ARCHITECTURE(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("architecture", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_84<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[84], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "extension" => {
+                seen_0 = true;
+                verify_attr_PLANTUML_EXTENSION(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("extension", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_85<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[85], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "metadata" => {
+                seen_0 = true;
+                verify_attr_PLANTUML_METADATA(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("metadata", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_86<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[86], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "note" => {
+                seen_0 = true;
+                verify_attr_PLANTUML_NOTE(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("note", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_87<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[87], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "canvas" => {
+                seen_0 = true;
+                verify_attr_CANVAS(key, value, errors);
+            }
+            "slide_height_emu" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            "slide_width_emu" => {
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            "structure_mode" => {
+                seen_1 = true;
+                verify_attr_STRUCTURE_MODE(key, value, errors);
+            }
+            "theme" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("canvas", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("structure_mode", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_88<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[88], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "hyperlink" => {
+                seen_0 = true;
+                verify_attr_HYPERLINK(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "target" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "text" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("hyperlink", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_89<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[89], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "master_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "name" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "master_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_90<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[90], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "name" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_91<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[91], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut seen_3 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "media_kind" => {
+                seen_1 = true;
+                verify_attr_MEDIA_KIND(key, value, errors);
+            }
+            "narration" => {
+                verify_attr_MOTION(key, value, errors);
+            }
+            "poster" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "slide_id" => {
+                seen_2 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "source" => {
+                seen_3 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "timing" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("media_kind", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("slide_id", errors);
+    }
+    if !seen_3 {
+        crate::verify::missing_required_attribute("source", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "slide_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_92<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[92], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "motion" => {
+                seen_0 = true;
+                verify_attr_MOTION(key, value, errors);
+            }
+            "slide_id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("motion", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("slide_id", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "slide_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_93<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[93], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "data_ref" => {
+                verify_attr_NATIVE_DATA_REF(key, value, errors);
+            }
+            "fallback_hash" => {
+                verify_attr_FALLBACK_HASH(key, value, errors);
+            }
+            "fidelity" => {
+                verify_attr_FIDELITY(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "kind" => {
+                seen_1 = true;
+                verify_attr_PPTX_NATIVE_OBJECT_KIND(key, value, errors);
+            }
+            "replace_with_opt_in" => {
+                if !matches!(value, crate::model::Attr::Bool(_)) {
+                    crate::verify::attr_kind_error(key, "bool", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("kind", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_94<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[94], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "content" => {
+                seen_0 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "slide_id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("content", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("slide_id", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "slide_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_95<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[95], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "binding" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "bounds" => {
+                seen_0 = true;
+                verify_attr_BOX(key, value, errors);
+            }
+            "carrier" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "kind" => {
+                seen_2 = true;
+                verify_attr_PPTX_PLACEHOLDER_KIND(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("bounds", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("kind", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_96<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[96], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "hyperlinks" => {
+                verify_attr_HYPERLINK(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "index" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Int(_)) {
+                    crate::verify::attr_kind_error(key, "i64", value, errors);
+                }
+            }
+            "layer" => {
+                verify_attr_LAYER(key, value, errors);
+            }
+            "layout" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "master" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "motion" => {
+                verify_attr_MOTION(key, value, errors);
+            }
+            "notes_ref" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "page_role" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "structure_mode" => {
+                verify_attr_STRUCTURE_MODE(key, value, errors);
+            }
+            "transition" => {
+                verify_attr_TRANSITION(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("index", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_97<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[97], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "color_roles" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "font_plan" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "theme" => {
+                seen_1 = true;
+                verify_attr_THEME(key, value, errors);
+            }
+            "typography" => {
+                verify_attr_TYPOGRAPHY(key, value, errors);
+            }
+            "upgrade" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("theme", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_98<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[98], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "payload" => {
+                verify_attr_MOTION(key, value, errors);
+            }
+            "slide_id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "transition" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("slide_id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("transition", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "slide_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_99<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[99], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "expression" => {
+                seen_0 = true;
+                verify_attr_EXPRESSION(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "inputs" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "name" => {
+                seen_2 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "payload" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "result" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("expression", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_100<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[100], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "connection" => {
+                verify_attr_CONNECTION(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "interface_def" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "kind" => {
+                seen_1 = true;
+                verify_attr_SYSML_CONNECTION_KIND(key, value, errors);
+            }
+            "payload" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "source_port" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "target_port" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("kind", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_101<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[101], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "expression" => {
+                seen_0 = true;
+                verify_attr_EXPRESSION(key, value, errors);
+            }
+            "id" => {
+                seen_1 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "name" => {
+                seen_2 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "payload" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "range" => {
+                verify_attr_RANGE(key, value, errors);
+            }
+            "unit" => {
+                verify_attr_UNIT_MEASURE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("expression", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_102<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[102], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "body" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "doc" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "expression" => {
+                verify_attr_EXPRESSION(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "is_abstract" => {
+                if !matches!(value, crate::model::Attr::Bool(_)) {
+                    crate::verify::attr_kind_error(key, "bool", value, errors);
+                }
+            }
+            "is_variadic" => {
+                if !matches!(value, crate::model::Attr::Bool(_)) {
+                    crate::verify::attr_kind_error(key, "bool", value, errors);
+                }
+            }
+            "kind" => {
+                seen_1 = true;
+                verify_attr_SYSML_DEFINITION_KIND(key, value, errors);
+            }
+            "multiplicity" => {
+                verify_attr_MULTIPLICITY(key, value, errors);
+            }
+            "name" => {
+                seen_2 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "qualified_name" => {
+                crate::verify::check_opaque_other(key, value, "qualified_name", errors);
+            }
+            "redefines" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "specializes" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "subsets" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "unit" => {
+                verify_attr_UNIT_MEASURE(key, value, errors);
+            }
+            "value_type" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "visibility" => {
+                verify_attr_VISIBILITY(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("kind", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_103<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[103], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "direction" => {
+                verify_attr_DIRECTION(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "kind" => {
+                seen_1 = true;
+                verify_attr_SYSML_FEATURE_KIND(key, value, errors);
+            }
+            "multiplicity" => {
+                verify_attr_MULTIPLICITY(key, value, errors);
+            }
+            "name" => {
+                seen_2 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "owner_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "payload" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "type_ref" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "visibility" => {
+                verify_attr_VISIBILITY(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("kind", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "owner_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_104<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[104], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "doc" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "imports" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "name" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "qualified_name" => {
+                crate::verify::check_opaque_other(key, value, "qualified_name", errors);
+            }
+            "visibility" => {
+                verify_attr_VISIBILITY(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_105<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[105], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "direction" => {
+                verify_attr_DIRECTION(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "is_conjugated" => {
+                if !matches!(value, crate::model::Attr::Bool(_)) {
+                    crate::verify::attr_kind_error(key, "bool", value, errors);
+                }
+            }
+            "multiplicity" => {
+                verify_attr_MULTIPLICITY(key, value, errors);
+            }
+            "name" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "owner_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "payload" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "type_ref" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "owner_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_106<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[106], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "constraint" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "name" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "payload" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "rationale" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "relationships" => {
+                verify_attr_RELATIONSHIPS(key, value, errors);
+            }
+            "req_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "risk" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "text" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "verify_method" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "req_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_107<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[107], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "do_action" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "entry" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "exit" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "kind" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "name" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "owner_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "payload" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "state_machine" => {
+                verify_attr_STATE_MACHINE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "owner_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_108<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[108], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "effect" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "guard" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "state_machine" => {
+                verify_attr_STATE_MACHINE(key, value, errors);
+            }
+            "trigger" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_109<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[109], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    let mut id_ref_0: Option<&'a str> = None;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "default_value" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "direction" => {
+                verify_attr_DIRECTION(key, value, errors);
+            }
+            "expression" => {
+                verify_attr_EXPRESSION(key, value, errors);
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "kind" => {
+                seen_1 = true;
+                verify_attr_SYSML_USAGE_KIND(key, value, errors);
+            }
+            "multiplicity" => {
+                verify_attr_MULTIPLICITY(key, value, errors);
+            }
+            "name" => {
+                seen_2 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "owner_id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    id_ref_0 = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "payload" => {
+                verify_attr_PAYLOAD(key, value, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "range" => {
+                verify_attr_RANGE(key, value, errors);
+            }
+            "redefines" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "subsets" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "type_ref" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "unit" => {
+                verify_attr_UNIT_MEASURE(key, value, errors);
+            }
+            "visibility" => {
+                verify_attr_VISIBILITY(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+            _ => {
+                crate::verify::unknown_attribute(key, errors);
+                crate::verify::check_unknown_id_reference(op, key, value, errors);
+            }
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("kind", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    if let Some(own) = own_id
+        && let Some(reference) = id_ref_0
+        && reference == own
+    {
+        crate::verify::self_reference_error(&op.name, "owner_id", own, errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_110<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[110], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    let mut seen_1 = false;
+    let mut seen_2 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "exposes" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "frame" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "id" => {
+                seen_0 = true;
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "metadata" => {
+                verify_attr_METADATA(key, value, errors);
+            }
+            "name" => {
+                seen_1 = true;
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "projection" => {
+                if !matches!(value, crate::model::Attr::Str(_)) {
+                    crate::verify::attr_kind_error(key, "str", value, errors);
+                }
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "view" => {
+                verify_attr_VIEW(key, value, errors);
+            }
+            "view_kind" => {
+                seen_2 = true;
+                verify_attr_SYSML_VIEW_VIEW_KIND(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("id", errors);
+    }
+    if !seen_1 {
+        crate::verify::missing_required_attribute("name", errors);
+    }
+    if !seen_2 {
+        crate::verify::missing_required_attribute("view_kind", errors);
+    }
+    own_id
+}
+#[rustfmt::skip]
+#[allow(non_snake_case)]
+fn verify_op_111<'a, 'b>(op: &'a crate::model::Operation, scope: &crate::verify::Scope<'b>, errors: &mut Vec<crate::verify::VerifyError>) -> Option<&'a str> {
+    crate::verify::verify_op_structure(op, scope, &OPS[111], errors);
+    let mut own_id: Option<&'a str> = None;
+    let mut seen_0 = false;
+    for (key, value) in &op.attrs {
+        match key.as_str() {
+            "id" => {
+                if let crate::model::Attr::Str(s) = value {
+                    own_id = Some(s.as_str());
+                }
+                crate::verify::unknown_attribute(key, errors);
+            }
+            "provenance" => {
+                verify_attr_PROVENANCE(key, value, errors);
+            }
+            "source" => {
+                seen_0 = true;
+                verify_attr_TEXTUSM_SOURCE(key, value, errors);
+            }
+            _ if key.starts_with("discardable.") => {}
+            _ => crate::verify::unknown_attribute(key, errors),
+        }
+    }
+    if !seen_0 {
+        crate::verify::missing_required_attribute("source", errors);
+    }
+    own_id
+}
+
+#[rustfmt::skip]
+fn op_schema_index(name: &str) -> Option<usize> {
+    match name {
+        "d2.class" => Some(0),
+        "d2.image" => Some(1),
+        "d2.metadata" => Some(2),
+        "d2.sequence" => Some(3),
+        "d2.sql_table" => Some(4),
+        "diagram.board" => Some(5),
+        "diagram.chart" => Some(6),
+        "diagram.cluster" => Some(7),
+        "diagram.document" => Some(8),
+        "diagram.edge" => Some(9),
+        "diagram.formula" => Some(10),
+        "diagram.node" => Some(11),
+        "diagram.page" => Some(12),
+        "diagram.table" => Some(13),
+        "diagram.text" => Some(14),
+        "diagram.ui" => Some(15),
+        "draw.chart" => Some(16),
+        "draw.connector" => Some(17),
+        "draw.formula" => Some(18),
+        "draw.group" => Some(19),
+        "draw.image" => Some(20),
+        "draw.media" => Some(21),
+        "draw.metadata" => Some(22),
+        "draw.page" => Some(23),
+        "draw.path" => Some(24),
+        "draw.scene" => Some(25),
+        "draw.shape" => Some(26),
+        "draw.table" => Some(27),
+        "draw.text" => Some(28),
+        "layer.group" => Some(29),
+        "layer.item" => Some(30),
+        "layer.order" => Some(31),
+        "layer.ref" => Some(32),
+        "layer.stack" => Some(33),
+        "layout.cluster" => Some(34),
+        "layout.diagnostic" => Some(35),
+        "layout.edge" => Some(36),
+        "layout.graph" => Some(37),
+        "layout.node" => Some(38),
+        "layout.page" => Some(39),
+        "mermaid.architecture" => Some(40),
+        "mermaid.gitgraph" => Some(41),
+        "mermaid.note" => Some(42),
+        "mermaid.packet" => Some(43),
+        "mermaid.requirement" => Some(44),
+        "mermaid.source" => Some(45),
+        "opm.link" => Some(46),
+        "opm.opd" => Some(47),
+        "opm.opl" => Some(48),
+        "opm.state" => Some(49),
+        "opm.thing" => Some(50),
+        "paperdraw.artist" => Some(51),
+        "paperdraw.figure" => Some(52),
+        "paperdraw.install" => Some(53),
+        "paperdraw.latex_source" => Some(54),
+        "paperdraw.plan" => Some(55),
+        "paperdraw.preference" => Some(56),
+        "paperdraw.proofread" => Some(57),
+        "paperdraw.reference" => Some(58),
+        "paperdraw.table" => Some(59),
+        "penrose.domain" => Some(60),
+        "penrose.label" => Some(61),
+        "penrose.optimize" => Some(62),
+        "penrose.render" => Some(63),
+        "penrose.shape" => Some(64),
+        "penrose.style" => Some(65),
+        "penrose.style_rule" => Some(66),
+        "penrose.substance" => Some(67),
+        "pipeline.artifact" => Some(68),
+        "pipeline.document" => Some(69),
+        "pipeline.layerize" => Some(70),
+        "pipeline.layout" => Some(71),
+        "pipeline.lower" => Some(72),
+        "pipeline.materialize" => Some(73),
+        "pipeline.normalize" => Some(74),
+        "pipeline.package" => Some(75),
+        "pipeline.render" => Some(76),
+        "pipeline.stage" => Some(77),
+        "plan.binding" => Some(78),
+        "plan.deck" => Some(79),
+        "plan.resource" => Some(80),
+        "plan.slide" => Some(81),
+        "plan.theme" => Some(82),
+        "plantuml.architecture" => Some(83),
+        "plantuml.extension" => Some(84),
+        "plantuml.metadata" => Some(85),
+        "plantuml.note" => Some(86),
+        "pptx.deck" => Some(87),
+        "pptx.hyperlink" => Some(88),
+        "pptx.layout" => Some(89),
+        "pptx.master" => Some(90),
+        "pptx.media" => Some(91),
+        "pptx.motion" => Some(92),
+        "pptx.native_object" => Some(93),
+        "pptx.notes" => Some(94),
+        "pptx.placeholder" => Some(95),
+        "pptx.slide" => Some(96),
+        "pptx.theme" => Some(97),
+        "pptx.transition" => Some(98),
+        "sysml.calculation" => Some(99),
+        "sysml.connection" => Some(100),
+        "sysml.constraint" => Some(101),
+        "sysml.definition" => Some(102),
+        "sysml.feature" => Some(103),
+        "sysml.package" => Some(104),
+        "sysml.port" => Some(105),
+        "sysml.requirement" => Some(106),
+        "sysml.state" => Some(107),
+        "sysml.transition" => Some(108),
+        "sysml.usage" => Some(109),
+        "sysml.view" => Some(110),
+        "textusm.source" => Some(111),
+        _ => None,
+    }
 }
 
 #[rustfmt::skip]
@@ -12037,8 +25781,7 @@ pub static OP_VERIFIERS: &[OpVerifier] = &[
 
 #[rustfmt::skip]
 pub fn op_schema(name: &str) -> Option<(&'static OpInfo, OpVerifier)> {
-    let id = OpKindId::from_name(name)?;
-    let index = id.as_u16() as usize - 1;
+    let index = op_schema_index(name)?;
     Some((&OPS[index], OP_VERIFIERS[index]))
 }
 

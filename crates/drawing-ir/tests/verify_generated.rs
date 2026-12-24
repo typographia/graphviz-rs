@@ -1,0 +1,149 @@
+use drawing_ir::{
+    Attr, Module, Operation, Type, verify_at_boundary, verify_module, verify_with_scratch,
+    verify::VerifyScratch,
+};
+
+fn errors(module: &Module) -> Vec<String> {
+    verify_at_boundary(module)
+        .expect_err("module must be rejected")
+        .into_iter()
+        .map(|error| error.message)
+        .collect()
+}
+
+fn has_error(module: &Module, expected: &str) {
+    let messages = errors(module);
+    assert!(
+        messages.iter().any(|message| message.contains(expected)),
+        "expected '{expected}' in {messages:?}"
+    );
+}
+
+fn text_with_lines(lines: Attr) -> Module {
+    Module::new(vec![
+        Operation::new("draw.text")
+            .with_attr("id", Attr::str("t"))
+            .with_attr(
+                "text_layout",
+                Attr::dict([("lines", lines)]),
+            )
+            .with_result(0, Type::new("draw.text")),
+    ])
+}
+
+#[test]
+fn generated_list_inner_verifiers_check_nested_structs() {
+    let valid = text_with_lines(Attr::Array(vec![Attr::dict([(
+        "runs",
+        Attr::Array(vec![Attr::dict([("text", Attr::str("hi"))])]),
+    )])]));
+    verify_module(&valid).expect("nested text_line/text_run verify");
+
+    has_error(
+        &text_with_lines(Attr::Array(vec![Attr::str("bad")])),
+        "attribute 'text_layout' key 'lines' element 0 expects a dictionary with keys of text_line",
+    );
+    has_error(
+        &text_with_lines(Attr::Array(vec![Attr::dict([(
+            "runs",
+            Attr::Array(vec![Attr::str("bad")]),
+        )])])),
+        "attribute 'lines' key 'runs' element 0 expects a dictionary with keys of text_run",
+    );
+    has_error(
+        &text_with_lines(Attr::Array(vec![Attr::dict([(
+            "runs",
+            Attr::Array(vec![Attr::dict([("x", Attr::str("bad"))])]),
+        )])])),
+        "attribute 'runs' key 'x' expects f64, got Str(\"bad\")",
+    );
+    has_error(
+        &text_with_lines(Attr::Array(vec![Attr::dict([(
+            "runs",
+            Attr::Array(vec![Attr::dict([("bogus", Attr::int(1))])]),
+        )])])),
+        "attribute 'runs' has undeclared key 'bogus'",
+    );
+}
+
+#[test]
+fn generated_required_key_and_enum_diagnostics_survive() {
+    let missing = Module::new(vec![
+        Operation::new("pipeline.normalize")
+            .with_attr("id", Attr::str("n"))
+            .with_attr("frontend", Attr::dict([("id", Attr::str("dot"))]))
+            .with_attr(
+                "rule",
+                Attr::dict([
+                    ("name", Attr::str("dot-to-diagram")),
+                    ("source", Attr::str("dot")),
+                    ("target", Attr::str("diagram")),
+                ]),
+            )
+            .with_attr("options", Attr::dict([]))
+            .with_result(0, Type::new("pipeline.artifact")),
+    ]);
+    has_error(
+        &missing,
+        "attribute 'options' is missing required key 'deterministic' of pipeline_options",
+    );
+
+    let bad_enum = Module::new(vec![
+        Operation::new("diagram.cluster")
+            .with_attr("id", Attr::str("c"))
+            .with_attr(
+                "layout_options",
+                Attr::dict([("profile", Attr::str("night"))]),
+            )
+            .with_result(0, Type::new("diagram.cluster")),
+    ]);
+    has_error(
+        &bad_enum,
+        "attribute 'layout_options' key 'profile' value 'night' is not a declared profile (declared: graphviz, d2)",
+    );
+}
+
+#[test]
+fn layout_metadata_blob_head_checks_unknown_metadata_too() {
+    let diagnostic = Module::new(vec![
+        Operation::new("layout.diagnostic")
+            .with_attr("level", Attr::str("warning"))
+            .with_attr("message", Attr::str("x"))
+            .with_attr(
+                "metadata",
+                Attr::dict([("graphviz_layout_state", Attr::str("blob"))]),
+            )
+            .with_result(0, Type::new("layout.diagnostic")),
+    ]);
+    has_error(
+        &diagnostic,
+        "layout op metadata must not carry engine-private blob 'graphviz_layout_state'",
+    );
+    has_error(&diagnostic, "unknown attribute 'metadata'");
+}
+
+#[test]
+fn scratch_reuse_covers_sparse_value_ids_and_errors() {
+    let high = (1 << 20) + 9;
+    let page = Operation::new("diagram.page")
+        .with_attr("id", Attr::str("p"))
+        .with_result(high, Type::new("diagram.page"));
+    let laid_out = Operation::new("layout.page")
+        .with_attr("id", Attr::str("lp"))
+        .with_operand(high, Type::new("diagram.page"))
+        .with_result(0, Type::new("layout.page"));
+    let valid = Module::new(vec![page.clone(), laid_out.clone()]);
+    let mut scratch = VerifyScratch::default();
+    for _ in 0..3 {
+        verify_with_scratch(&valid, &mut scratch).expect("sparse scope verifies");
+    }
+
+    let bad = Module::new(vec![laid_out.clone()]);
+    let first = verify_with_scratch(&bad, &mut scratch).expect_err("undefined sparse use");
+    let second = verify_with_scratch(&bad, &mut scratch).expect_err("deterministic error");
+    assert_eq!(
+        first.iter().map(|error| &error.message).collect::<Vec<_>>(),
+        second.iter().map(|error| &error.message).collect::<Vec<_>>()
+    );
+    verify_at_boundary(&valid).expect("scratch state does not leak across calls");
+}
