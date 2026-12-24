@@ -1,5 +1,6 @@
 //! Structural + TableGen-schema verifier for Drawing IR.
 
+use crate::ir::{ContainerView, StorageModule};
 use crate::model::{Attr, Module, Operation, Type, ValueId};
 use crate::schema_gen::{self, OpInfo, PortInfo, Shape};
 use std::cell::RefCell;
@@ -46,6 +47,36 @@ pub fn verify_with_scratch(
     }
 }
 
+/// Verify chunk-backed storage at a trust boundary without decoding the
+/// owned `Module` (and its `BTreeMap<String, Attr>` tree).  Revision logs with
+/// element patches fall back to the decoded model verifier so patched state is
+/// checked identically.
+pub fn verify_storage_at_boundary(module: &StorageModule) -> Result<(), Vec<VerifyError>> {
+    VERIFY_SCRATCH.with(|scratch| verify_storage_with_scratch(module, &mut scratch.borrow_mut()))
+}
+
+/// Verify chunk-backed storage with caller-owned reusable scratch.
+pub fn verify_storage_with_scratch(
+    module: &StorageModule,
+    scratch: &mut VerifyScratch,
+) -> Result<(), Vec<VerifyError>> {
+    chunks::verify_storage(module, scratch)
+}
+
+/// Verify a borrowed chunk container directly at a trust boundary.
+pub fn verify_container_at_boundary(container: &ContainerView<'_>) -> Result<(), Vec<VerifyError>> {
+    VERIFY_SCRATCH
+        .with(|scratch| verify_container_with_scratch(container, &mut scratch.borrow_mut()))
+}
+
+/// Verify a borrowed chunk container with caller-owned reusable scratch.
+pub fn verify_container_with_scratch(
+    container: &ContainerView<'_>,
+    scratch: &mut VerifyScratch,
+) -> Result<(), Vec<VerifyError>> {
+    chunks::verify_container(container, scratch)
+}
+
 /// Backwards-compatible name for [`verify_at_boundary`].
 pub fn verify_module(module: &Module) -> Result<(), Vec<VerifyError>> {
     verify_at_boundary(module)
@@ -81,10 +112,10 @@ struct ScopeSlot {
 #[derive(Clone, Copy)]
 struct IdentityRecord {
     hash: u64,
-    op_start: usize,
-    op_len: usize,
-    id_start: usize,
-    id_len: usize,
+    op_start: u32,
+    op_len: u32,
+    id_start: u32,
+    id_len: u32,
 }
 
 /// Reusable verifier scratch: dense SSA tables, borrowed-name arena, block
@@ -101,6 +132,11 @@ pub struct VerifyScratch {
     introduced: Vec<ValueId>,
     identity_arena: Vec<u8>,
     identities: Vec<IdentityRecord>,
+    identity_table: Vec<u32>,
+    last_op_start: u32,
+    last_op_len: u32,
+    last_op_hash: u64,
+    has_last_op: bool,
 }
 
 impl VerifyScratch {
@@ -119,9 +155,10 @@ impl VerifyScratch {
         self.introduced.clear();
         self.identity_arena.clear();
         self.identities.clear();
+        self.has_last_op = false;
     }
 
-    #[inline]
+    #[inline(always)]
     fn mark_defined(&mut self, id: ValueId) -> bool {
         let index = id as usize;
         if index < DENSE_ID_LIMIT {
@@ -143,7 +180,12 @@ impl VerifyScratch {
 
     #[inline]
     fn scope_insert(&mut self, id: ValueId, ty: &Type) {
-        let bytes = ty.name().as_bytes();
+        self.scope_insert_named(id, ty.name());
+    }
+
+    #[inline(always)]
+    fn scope_insert_named(&mut self, id: ValueId, name: &str) {
+        let bytes = name.as_bytes();
         let offset = self.scope_arena.len() as u32;
         self.scope_arena.extend_from_slice(bytes);
         let len = bytes.len() as u32;
@@ -163,7 +205,7 @@ impl VerifyScratch {
         self.introduced.push(id);
     }
 
-    #[inline]
+    #[inline(always)]
     fn scope_remove(&mut self, id: ValueId) {
         let index = id as usize;
         if index < DENSE_ID_LIMIT {
@@ -184,27 +226,80 @@ impl VerifyScratch {
         }
     }
 
+    #[inline]
     fn push_identity(&mut self, op_name: &str, id: &str) {
-        let op_start = self.identity_arena.len();
-        self.identity_arena.extend_from_slice(op_name.as_bytes());
-        let op_len = self.identity_arena.len() - op_start;
+        let op_bytes = op_name.as_bytes();
+        let (op_start, op_len, op_hash) = if self.has_last_op
+            && &self.identity_arena
+                [self.last_op_start as usize..(self.last_op_start + self.last_op_len) as usize]
+                == op_bytes
+        {
+            (self.last_op_start, self.last_op_len, self.last_op_hash)
+        } else {
+            let start = self.identity_arena.len() as u32;
+            self.identity_arena.extend_from_slice(op_bytes);
+            let len = self.identity_arena.len() - start as usize;
+            let hash = hash_bytes(0xcbf2_9ce4_8422_2325u64, op_bytes);
+            self.last_op_start = start;
+            self.last_op_len = len as u32;
+            self.last_op_hash = hash;
+            self.has_last_op = true;
+            (start, len as u32, hash)
+        };
         let id_start = self.identity_arena.len();
         self.identity_arena.extend_from_slice(id.as_bytes());
         let id_len = self.identity_arena.len() - id_start;
-        let hash = hash_identity(
-            &self.identity_arena[op_start..op_start + op_len],
-            &self.identity_arena[id_start..id_start + id_len],
-        );
+        let hash = hash_bytes(op_hash ^ 0xff, id.as_bytes());
         self.identities.push(IdentityRecord {
             hash,
             op_start,
             op_len,
-            id_start,
-            id_len,
+            id_start: id_start as u32,
+            id_len: id_len as u32,
         });
     }
 
     fn check_identities(&mut self, mark: usize, arena_mark: usize, errors: &mut Vec<VerifyError>) {
+        let count = self.identities.len() - mark;
+        if count < 2 {
+            self.identities.truncate(mark);
+            self.identity_arena.truncate(arena_mark);
+            self.has_last_op = false;
+            return;
+        }
+        let needed = (count * 2).next_power_of_two().max(4);
+        if self.identity_table.len() < needed {
+            self.identity_table.resize(needed, 0);
+        }
+        let identities = &self.identities;
+        let table = &mut self.identity_table[..needed];
+        table.fill(0);
+        let mut hash_collision = false;
+        for offset in 0..count {
+            let hash = identities[mark + offset].hash;
+            let mut slot = (hash as usize) & (needed - 1);
+            loop {
+                let entry = table[slot];
+                if entry == 0 {
+                    table[slot] = (offset as u32) + 1;
+                    break;
+                }
+                if identities[mark + (entry as usize - 1)].hash == hash {
+                    hash_collision = true;
+                    break;
+                }
+                slot = (slot + 1) & (needed - 1);
+            }
+            if hash_collision {
+                break;
+            }
+        }
+        if !hash_collision {
+            self.identities.truncate(mark);
+            self.identity_arena.truncate(arena_mark);
+            self.has_last_op = false;
+            return;
+        }
         let arena = &self.identity_arena;
         let slice = &mut self.identities[mark..];
         slice.sort_unstable_by_key(|record| record.hash);
@@ -233,32 +328,38 @@ impl VerifyScratch {
         }
         self.identities.truncate(mark);
         self.identity_arena.truncate(arena_mark);
+        self.has_last_op = false;
     }
 }
 
-fn hash_identity(op_name: &[u8], id: &[u8]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for &byte in op_name {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+#[inline]
+fn hash_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    const PRIME: u64 = 0x9e37_79b9_7f4a_7c15;
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_le_bytes(*chunk);
+        hash ^= word.wrapping_mul(PRIME);
+        hash = hash.rotate_left(27).wrapping_mul(0x0000_0100_0000_01b3);
     }
-    hash ^= 0xff;
-    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    for &byte in id {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    if !remainder.is_empty() {
+        let mut tail = [0u8; 8];
+        tail[..remainder.len()].copy_from_slice(remainder);
+        hash ^= u64::from_le_bytes(tail).wrapping_mul(PRIME);
+        hash = hash.rotate_left(27).wrapping_mul(0x0000_0100_0000_01b3);
     }
-    hash
+    hash ^ (bytes.len() as u64).wrapping_mul(PRIME)
 }
 
 #[inline]
 fn identity_op<'a>(arena: &'a [u8], record: &IdentityRecord) -> &'a [u8] {
-    &arena[record.op_start..record.op_start + record.op_len]
+    let start = record.op_start as usize;
+    &arena[start..start + record.op_len as usize]
 }
 
 #[inline]
 fn identity_id<'a>(arena: &'a [u8], record: &IdentityRecord) -> &'a [u8] {
-    &arena[record.id_start..record.id_start + record.id_len]
+    let start = record.id_start as usize;
+    &arena[start..start + record.id_len as usize]
 }
 
 fn compare_identity(arena: &[u8], left: &IdentityRecord, right: &IdentityRecord) -> Ordering {
@@ -416,7 +517,12 @@ pub(crate) fn verify_op_structure(
 }
 
 #[inline]
-pub(crate) fn attr_kind_error(key: &str, kind: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
+pub(crate) fn attr_kind_error<T: std::fmt::Debug + ?Sized>(
+    key: &str,
+    kind: &str,
+    value: &T,
+    errors: &mut Vec<VerifyError>,
+) {
     errors.push(err(&format!(
         "attribute '{key}' expects {kind}, got {value:?}"
     )));
@@ -428,11 +534,11 @@ pub(crate) fn non_finite_attr_error(key: &str, errors: &mut Vec<VerifyError>) {
 }
 
 #[inline]
-pub(crate) fn key_kind_error(
+pub(crate) fn key_kind_error<T: std::fmt::Debug + ?Sized>(
     attr: &str,
     key: &str,
     kind: &str,
-    value: &Attr,
+    value: &T,
     errors: &mut Vec<VerifyError>,
 ) {
     errors.push(err(&format!(
@@ -459,10 +565,10 @@ pub(crate) fn enum_attr_bad_value(
 }
 
 #[inline]
-pub(crate) fn enum_attr_bad_type(
+pub(crate) fn enum_attr_bad_type<T: std::fmt::Debug + ?Sized>(
     attr: &str,
     type_name: &str,
-    value: &Attr,
+    value: &T,
     errors: &mut Vec<VerifyError>,
 ) {
     errors.push(err(&format!(
@@ -485,11 +591,11 @@ pub(crate) fn key_enum_bad_value(
 }
 
 #[inline]
-pub(crate) fn key_enum_bad_type(
+pub(crate) fn key_enum_bad_type<T: std::fmt::Debug + ?Sized>(
     attr: &str,
     key: &str,
     type_name: &str,
-    value: &Attr,
+    value: &T,
     errors: &mut Vec<VerifyError>,
 ) {
     errors.push(err(&format!(
@@ -498,11 +604,11 @@ pub(crate) fn key_enum_bad_type(
 }
 
 #[inline]
-pub(crate) fn struct_type_error(
+pub(crate) fn struct_type_error<T: std::fmt::Debug + ?Sized>(
     attr: &str,
     type_name: &str,
     declared: &str,
-    value: &Attr,
+    value: &T,
     errors: &mut Vec<VerifyError>,
 ) {
     errors.push(err(&format!(
@@ -999,3 +1105,6 @@ pub(crate) fn report_non_finite(key: &str, value: &Attr, errors: &mut Vec<Verify
         _ => {}
     }
 }
+
+#[path = "verify_chunks.rs"]
+pub(crate) mod chunks;

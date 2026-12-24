@@ -91,7 +91,7 @@ pub enum ColumnType {
 }
 
 impl ColumnType {
-    pub fn width(self) -> usize {
+    pub const fn width(self) -> usize {
         match self {
             ColumnType::U8 | ColumnType::Bool => 1,
             ColumnType::U16 => 2,
@@ -1485,20 +1485,20 @@ pub struct StorageModule {
     cached_model: Option<ModelModule>,
 }
 
-const ATTR_UNIT: u8 = 1;
-const ATTR_BOOL: u8 = 2;
-const ATTR_INT: u8 = 3;
-const ATTR_FLOAT: u8 = 4;
-const ATTR_STR: u8 = 5;
-const ATTR_BYTES: u8 = 6;
-const ATTR_TYPE: u8 = 7;
-const ATTR_ARRAY: u8 = 8;
-const ATTR_DICT: u8 = 9;
-const ATTR_F64_ARRAY: u8 = 10;
-const ATTR_I64_ARRAY: u8 = 11;
-const ATTR_U32_ARRAY: u8 = 12;
-const ATTR_BOOL_ARRAY: u8 = 13;
-const ATTR_F64_MATRIX: u8 = 14;
+pub(crate) const ATTR_UNIT: u8 = 1;
+pub(crate) const ATTR_BOOL: u8 = 2;
+pub(crate) const ATTR_INT: u8 = 3;
+pub(crate) const ATTR_FLOAT: u8 = 4;
+pub(crate) const ATTR_STR: u8 = 5;
+pub(crate) const ATTR_BYTES: u8 = 6;
+pub(crate) const ATTR_TYPE: u8 = 7;
+pub(crate) const ATTR_ARRAY: u8 = 8;
+pub(crate) const ATTR_DICT: u8 = 9;
+pub(crate) const ATTR_F64_ARRAY: u8 = 10;
+pub(crate) const ATTR_I64_ARRAY: u8 = 11;
+pub(crate) const ATTR_U32_ARRAY: u8 = 12;
+pub(crate) const ATTR_BOOL_ARRAY: u8 = 13;
+pub(crate) const ATTR_F64_MATRIX: u8 = 14;
 
 #[derive(Clone, Debug, Default)]
 struct OpRec {
@@ -1540,7 +1540,7 @@ fn pack_range(start: usize, len: usize) -> u64 {
     u64::from(start as u32) | (u64::from(len as u32) << 32)
 }
 
-fn unpack_range(bits: u64) -> (usize, usize) {
+pub(crate) fn unpack_range(bits: u64) -> (usize, usize) {
     ((bits & 0xffff_ffff) as usize, (bits >> 32) as usize)
 }
 
@@ -2077,6 +2077,12 @@ impl StorageModule {
         }
         Ok(model)
     }
+
+    /// Verify the live chunk revision directly at a trust boundary without
+    /// materializing the owned `Module` attribute tree.
+    pub fn verify_at_boundary(&self) -> Result<(), Vec<crate::verify::VerifyError>> {
+        crate::verify::verify_storage_at_boundary(self)
+    }
 }
 
 fn patch_storage_error(error: crate::op_storage::StorageError) -> ChunkError {
@@ -2086,7 +2092,7 @@ fn patch_storage_error(error: crate::op_storage::StorageError) -> ChunkError {
     }
 }
 
-fn manifest_max_id(manifest: Manifest) -> u32 {
+pub(crate) fn manifest_max_id(manifest: Manifest) -> u32 {
     [
         manifest.ops,
         manifest.operands,
@@ -2550,11 +2556,12 @@ pub fn encode_container(module: &StorageModule) -> Vec<u8> {
 }
 
 /// Borrowed container view: chunk bytes stay in the caller's buffer; only the
-/// symbol index is materialized.
+/// symbol index and validated symbol slices are materialized.
 #[derive(Clone, Debug)]
 pub struct ContainerView<'a> {
     chunks: Vec<ChunkRef<'a>>,
     symbols: BorrowedSymbols<'a>,
+    resolved_symbols: Vec<&'a str>,
     owned_symbols: OnceCell<SymbolTable>,
     manifest: Manifest,
     base: usize,
@@ -2627,6 +2634,7 @@ impl<'a> ContainerView<'a> {
             .ok_or(ChunkError::ContainerTooShort)?;
         let borrowed = BorrowedSymbols { offsets, blob };
         let mut previous = 0usize;
+        let mut resolved_symbols = Vec::with_capacity(symbol_count);
         for index in 0..symbol_count {
             let start = borrowed
                 .offset(index)
@@ -2639,7 +2647,9 @@ impl<'a> ContainerView<'a> {
             if end < start || end > blob.len() {
                 return Err(ChunkError::ContainerTooShort);
             }
-            std::str::from_utf8(&blob[start..end]).map_err(|_| ChunkError::NonUtf8ColumnName)?;
+            let text = std::str::from_utf8(&blob[start..end])
+                .map_err(|_| ChunkError::NonUtf8ColumnName)?;
+            resolved_symbols.push(text);
         }
         let manifest = Manifest {
             ops: ChunkId(manifest_ids[0]),
@@ -2654,6 +2664,7 @@ impl<'a> ContainerView<'a> {
         Ok(ContainerView {
             chunks,
             symbols: borrowed,
+            resolved_symbols,
             owned_symbols: OnceCell::new(),
             manifest,
             base: 0,
@@ -2679,7 +2690,11 @@ impl<'a> ContainerView<'a> {
 
     /// Zero-copy symbol lookup into the borrowed container bytes.
     pub fn resolve_symbol(&self, id: SymbolId) -> Option<&'a str> {
-        self.symbols.resolve_str(id)
+        self.resolved_symbols.get(id.0 as usize).copied()
+    }
+
+    pub(crate) fn resolved_symbol_slices(&self) -> &[&'a str] {
+        &self.resolved_symbols
     }
 
     pub fn manifest(&self) -> Manifest {
@@ -2713,6 +2728,11 @@ impl<'a> ContainerView<'a> {
             }
         }
         Ok(model)
+    }
+
+    /// Verify this borrowed chunk container directly at a trust boundary.
+    pub fn verify_at_boundary(&self) -> Result<(), Vec<crate::verify::VerifyError>> {
+        crate::verify::verify_container_at_boundary(self)
     }
 }
 

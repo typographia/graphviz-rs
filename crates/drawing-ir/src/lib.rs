@@ -139,8 +139,9 @@ pub use tween::{
     tween_layout_chunks, tween_layouts,
 };
 pub use verify::{
-    VerifyError, VerifyScratch, debug_assert_valid, verify_at_boundary, verify_module,
-    verify_with_scratch,
+    VerifyError, VerifyScratch, debug_assert_valid, verify_at_boundary,
+    verify_container_at_boundary, verify_container_with_scratch, verify_module,
+    verify_storage_at_boundary, verify_storage_with_scratch, verify_with_scratch,
 };
 
 pub const FORMAT_VERSION: u32 = bitcode::FORMAT_VERSION;
