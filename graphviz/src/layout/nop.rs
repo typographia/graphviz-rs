@@ -4,10 +4,17 @@ use crate::common::rng::Lcg48;
 use crate::common::shape::collect_unrecognized_ports;
 use crate::layout::LayoutFailure;
 use crate::layout::neato::state::{self, UserPos};
-pub(crate) fn nop(
+pub(crate) struct NopPrep {
+    pre: Vec<(crate::layout::DiagLevel, String)>,
+    port_warnings: Vec<String>,
+    bad_pos: Vec<(String, String)>,
+    no_pos: Option<(String, String)>,
+    node_len: usize,
+}
+pub(crate) fn nop_prepare(
     g: &mut Graph,
     diag: &mut crate::layout::Diagnostics,
-) -> Result<(), LayoutFailure> {
+) -> Result<NopPrep, LayoutFailure> {
     crate::common::shape::text::note_graph_label_metrics(g);
     let (ndim, _odim, _edge_type) = state::neato_init_graph(g);
     g.layout.ndim = ndim;
@@ -63,19 +70,33 @@ pub(crate) fn nop(
             break;
         }
     }
-    if no_pos.is_some() || !bad_pos.is_empty() {
-        g.layout.pos_attr.assign_filled(node_len, None);
+    Ok(NopPrep {
+        pre,
+        port_warnings,
+        bad_pos,
+        no_pos,
+        node_len,
+    })
+}
+pub(crate) fn nop_layout_phase(
+    g: &mut Graph,
+    diag: &mut crate::layout::Diagnostics,
+    prep: &mut NopPrep,
+) -> Result<(), LayoutFailure> {
+    if prep.no_pos.is_some() || !prep.bad_pos.is_empty() {
+        g.layout.pos_attr.assign_filled(prep.node_len, None);
         return Err(LayoutFailure::Nop(Box::new(
             crate::layout::NopDiagnostics {
-                bad_pos,
-                port_warnings,
-                no_pos,
-                pre,
+                bad_pos: std::mem::take(&mut prep.bad_pos),
+                port_warnings: std::mem::take(&mut prep.port_warnings),
+                no_pos: prep.no_pos.take(),
+                pre: std::mem::take(&mut prep.pre),
             },
         )));
     }
+    let mut pre = std::mem::take(&mut prep.pre);
     pre.extend(
-        port_warnings
+        prep.port_warnings
             .iter()
             .map(|text| (crate::layout::DiagLevel::Warn, format!("{text}\n"))),
     );
@@ -87,7 +108,18 @@ pub(crate) fn nop(
             diag.record(crate::layout::DiagLevel::Warn, text);
         }
     }
+    Ok(())
+}
+pub(crate) fn nop_publish_phase(g: &mut Graph, diag: &mut crate::layout::Diagnostics) {
     nop_init_edges(g, diag);
+}
+pub(crate) fn nop(
+    g: &mut Graph,
+    diag: &mut crate::layout::Diagnostics,
+) -> Result<(), LayoutFailure> {
+    let mut prep = nop_prepare(g, diag)?;
+    nop_layout_phase(g, diag, &mut prep)?;
+    nop_publish_phase(g, diag);
     Ok(())
 }
 fn nop_init_edges(g: &mut Graph, diag: &mut crate::layout::Diagnostics) {

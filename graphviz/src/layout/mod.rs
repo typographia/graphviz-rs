@@ -15,6 +15,8 @@ pub(crate) mod schedule;
 // still gated by their features in gvc.rs.
 pub mod neato;
 pub mod nop;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod nop_schedule;
 #[cfg(feature = "layout-osage")]
 pub(crate) mod osage;
 #[cfg(feature = "layout-patchwork")]

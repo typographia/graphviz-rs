@@ -2,6 +2,7 @@
 use crate::cgraph::model::{Bezier, Graph};
 use crate::common::shape::PolyInfo;
 use crate::common::shape::Port;
+use crate::common::spline::EndShape;
 use crate::layout::neato::adjust::Expand;
 use crate::layout::support::attrs::late_double_edge;
 use crate::layout::support::pathplan::{self, PEdge, PPoly, RouteScratch};
@@ -315,6 +316,57 @@ pub(crate) fn edge_arrow_flags(g: &Graph, ei: usize, directed: bool) -> (u32, u3
         crate::common::warn_stderr(w);
     }
     flags
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct RouteStyle {
+    pub sflag: u32,
+    pub eflag: u32,
+    pub penwidth: f64,
+    pub arrowsize: f64,
+}
+
+impl RouteStyle {
+    pub(crate) fn from_edge(g: &Graph, ei: usize, directed: bool) -> Self {
+        let (sflag, eflag) = edge_arrow_flags(g, ei, directed);
+        RouteStyle {
+            sflag,
+            eflag,
+            penwidth: late_double_edge(g, ei, "penwidth", 1.0, 0.0),
+            arrowsize: late_double_edge(g, ei, "arrowsize", 1.0, 0.0),
+        }
+    }
+}
+
+pub(crate) fn clip_install_routed(
+    pts: &[Pt],
+    tail_shape: &EndShape<'_>,
+    head_shape: &EndShape<'_>,
+    tail_coord: Pt,
+    head_coord: Pt,
+    tail_port: &Port,
+    head_port: &Port,
+    style: RouteStyle,
+    bb: &mut (Pt, Pt),
+    ortho: bool,
+) -> Bezier {
+    crate::common::spline::clip_and_install(
+        pts,
+        tail_shape,
+        head_shape,
+        tail_coord,
+        head_coord,
+        tail_port,
+        head_port,
+        style.sflag,
+        style.eflag,
+        style.penwidth,
+        style.penwidth,
+        style.arrowsize,
+        style.arrowsize,
+        bb,
+        ortho,
+    )
 }
 
 #[allow(

@@ -7,6 +7,8 @@ pub(crate) mod grid;
 pub(crate) mod init;
 pub(crate) mod layout;
 pub(crate) mod post;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod schedule;
 pub(crate) mod tlayout;
 pub(crate) mod xlayout;
 use crate::cgraph::model::{Graph, NodeId};
@@ -213,12 +215,65 @@ impl ProcessStreams {
         crate::common::rng::store_process_streams(&self.drand48, &self.rand);
     }
 }
-pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+pub(crate) struct FdpPrep {
+    pub st: Fdp,
+    pub streams: ProcessStreams,
+    pub body_ok: bool,
+}
+pub(crate) fn fdp_prepare(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<FdpPrep, LayoutFailure> {
     let mut st = Fdp::new(ctx.fdp_parms.clone());
     let mut streams = ProcessStreams::take();
-    let r = fdp_layout_inner(g, ctx, &mut st, &mut streams);
-    streams.store();
-    g.layout.has_clust_edge = st.has_clust_edge.is_some();
+    cshadow::replay(&g.parse_events);
+    let (root_label, root_label_pos, has_labels, sink) = root_graph_label(g);
+    st.root_label = root_label;
+    st.root_label_pos = root_label_pos;
+    st.has_labels = has_labels | g.layout.has_labels;
+    drain(sink, ctx);
+    let _psi = crate::layout::neato::state::get_inputscale(g, ctx.psinputscale);
+    if let Err(err) = layout::fdp_init_graph(g, ctx, &mut st, &mut streams) {
+        streams.store();
+        return Err(err);
+    }
+    Ok(FdpPrep {
+        st,
+        streams,
+        body_ok: true,
+    })
+}
+pub(crate) fn fdp_layout_phase(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    prep: &mut FdpPrep,
+) -> Result<(), LayoutFailure> {
+    if !layout::fdp_layout_body(g, ctx, &mut prep.st, &mut prep.streams)? {
+        prep.body_ok = false;
+        return Ok(());
+    }
+    layout::neato_set_aspect_fdp(g, &mut prep.st)?;
+    if prep.st.edge_type != crate::common::spline::EDGETYPE_NONE {
+        layout::fdp_splines(g, ctx, &mut prep.st, &mut prep.streams)?;
+    }
+    Ok(())
+}
+pub(crate) fn fdp_postprocess_phase(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    prep: &mut FdpPrep,
+) -> Result<Option<crate::layout::neato::postproc::PostState>, LayoutFailure> {
+    if !prep.body_ok {
+        return Ok(None);
+    }
+    post::gv_postprocess_phase(g, ctx, &mut prep.st).map(Some)
+}
+pub(crate) fn fdp_publish_phase(
+    g: &mut Graph,
+    prep: &FdpPrep,
+    post: Option<&crate::layout::neato::postproc::PostState>,
+) {
+    if let Some(post) = post {
+        post::fdp_attach(g, &prep.st, post);
+    }
+    g.layout.has_clust_edge = prep.st.has_clust_edge.is_some();
     let edges: Vec<(usize, usize, String)> = g
         .subgraph(&[])
         .edges
@@ -227,42 +282,31 @@ pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailur
     g.layout.clust_compound.assign_vec(
         edges
             .iter()
-            .map_collect(|k| st.pending_compound.contains(k)),
+            .map_collect(|k| prep.st.pending_compound.contains(k)),
     );
     let n = g.iter_nodes().map(|(id, _)| id).max().unwrap_or(0) + 1;
     if g.layout.clust_node.len() < n {
         g.layout.clust_node.resize(n, false);
     }
-    for (i, cn) in st.clust_node.iter().enumerate() {
+    for (i, cn) in prep.st.clust_node.iter().enumerate() {
         if let Some(slot) = g.layout.clust_node.get_mut(i) {
             *slot = *cn;
         }
     }
-    r
 }
-fn fdp_layout_inner(
-    g: &mut Graph,
-    ctx: &mut LayoutCtx,
-    st: &mut Fdp,
-    streams: &mut ProcessStreams,
-) -> Result<(), LayoutFailure> {
-    cshadow::replay(&g.parse_events);
-    let (root_label, root_label_pos, has_labels, sink) = root_graph_label(g);
-    st.root_label = root_label;
-    st.root_label_pos = root_label_pos;
-    st.has_labels = has_labels | g.layout.has_labels;
-    drain(sink, ctx);
-    let _psi = crate::layout::neato::state::get_inputscale(g, ctx.psinputscale);
-    layout::fdp_init_graph(g, ctx, st, streams)?;
-    if !layout::fdp_layout_body(g, ctx, st, streams)? {
-        return Ok(());
+pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let mut prep = fdp_prepare(g, ctx)?;
+    let result = (|| {
+        fdp_layout_phase(g, ctx, &mut prep)?;
+        let post = fdp_postprocess_phase(g, ctx, &mut prep)?;
+        fdp_publish_phase(g, &prep, post.as_ref());
+        Ok(())
+    })();
+    prep.streams.store();
+    if result.is_err() {
+        fdp_publish_phase(g, &prep, None);
     }
-    layout::neato_set_aspect_fdp(g, st)?;
-    if st.edge_type != crate::common::spline::EDGETYPE_NONE {
-        layout::fdp_splines(g, ctx, st, streams)?;
-    }
-    post::gv_postprocess_fdp(g, ctx, st)?;
-    Ok(())
+    result
 }
 pub(crate) fn root_graph_label(
     g: &Graph,

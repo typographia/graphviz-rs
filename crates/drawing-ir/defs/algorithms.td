@@ -63,7 +63,10 @@ def FdpAlgorithm : Algorithm<"fdp", "force", [],
      (opt "splines", "str", "true")],
     ["clusters"],
     ["force", "curve_routing"],
-    "layout-fdp", 1> {
+    "layout-fdp", 1, 0, [(schedPass "fdp.prepare"),
+                       (schedPass "fdp.layout"),
+                       (schedPass "fdp.postproc"),
+                       (schedPass "fdp.publish")]> {
   let summary = "Fruchterman-Reingold force-directed layout; graphviz fdp engine";
 }
 
@@ -93,7 +96,10 @@ def TwopiAlgorithm : Algorithm<"twopi", "radial", [],
      (opt "overlap", "str", "true")],
     [],
     ["radial", "curve_routing"],
-    "layout-twopi", 1> {
+    "layout-twopi", 1, 0, [(schedPass "twopi.prepare"),
+                          (schedPass "twopi.layout"),
+                          (schedPass "twopi.postproc"),
+                          (schedPass "twopi.publish")]> {
   let summary = "radial layout around a root node; graphviz twopi engine";
 }
 
@@ -103,7 +109,10 @@ def CircoAlgorithm : Algorithm<"circo", "circular", [],
      (opt "overlap", "str", "true")],
     [],
     ["circular"],
-    "layout-circo", 1> {
+    "layout-circo", 1, 0, [(schedPass "circo.prepare"),
+                          (schedPass "circo.layout"),
+                          (schedPass "circo.postproc"),
+                          (schedPass "circo.publish")]> {
   let summary = "circular layout for biconnected components; graphviz circo engine";
 }
 
@@ -115,7 +124,10 @@ def OsageAlgorithm : Algorithm<"osage", "packing", [],
      (opt "overlap_scaling", "f64", "-4.0")],
     ["clusters"],
     ["packing"],
-    "layout-osage", 1> {
+    "layout-osage", 1, 0, [(schedPass "osage.prepare"),
+                          (schedPass "osage.layout"),
+                          (schedPass "osage.postproc"),
+                          (schedPass "osage.publish")]> {
   let summary = "recursive cluster layout packed into a grid; graphviz osage engine";
 }
 
@@ -123,7 +135,10 @@ def PatchworkAlgorithm : Algorithm<"patchwork", "treemap", [],
     [(opt "profile", "profile", "graphviz")],
     [],
     ["treemap"],
-    "layout-patchwork", 1> {
+    "layout-patchwork", 1, 0, [(schedPass "patchwork.prepare"),
+                             (schedPass "patchwork.layout"),
+                             (schedPass "patchwork.postproc"),
+                             (schedPass "patchwork.publish")]> {
   let summary = "squarified treemap of disconnected components; graphviz patchwork engine";
 }
 
@@ -132,7 +147,9 @@ def Nop1Algorithm : Algorithm<"nop1", "routing", ["nop"],
      (opt "splines", "str", "spline")],
     [],
     ["routing"],
-    "core", 1> {
+    "core", 1, 0, [(schedPass "nop.prepare"),
+                   (schedPass "nop.layout"),
+                   (schedPass "nop.publish")]> {
   let summary = "no placement; routes edges through the given coordinates";
 }
 
@@ -140,7 +157,9 @@ def Nop2Algorithm : Algorithm<"nop2", "routing", [],
     [(opt "profile", "profile", "graphviz")],
     [],
     ["routing"],
-    "core", 1> {
+    "core", 1, 0, [(schedPass "nop.prepare"),
+                   (schedPass "nop.layout"),
+                   (schedPass "nop.publish")]> {
   let summary = "no placement and no routing; checks positions only";
 }
 
@@ -574,7 +593,9 @@ def LayeredAlgorithm : Algorithm<"layered", "layered", [],
      (opt "edge_routing", "edge_routing", "orthogonal")],
     ["clusters", "ports", "edge_labels"],
     ["layered"],
-    "layout-layered", 0> {
+    "layout-layered", 0, 0, [(schedPass "layered.prepare"),
+                            (schedPass "layered.layout"),
+                            (schedPass "layered.apply")]> {
   let summary = "ELK-style layered layout: direction and spacing on the dot pipeline, port_constraints free/fixed_side/fixed_order/fixed_pos with declared ordered ports, edge_routing spline/orthogonal";
 }
 

@@ -8,11 +8,11 @@ use crate::layout::neato::state::Scope;
 use crate::layout::support::pathplan::{PPoly, RouteScratch, make_polyline as pp_make_polyline};
 type Pt = (f64, f64);
 const ALL_SIDES: u8 = shape::SIDE_BOTTOM | shape::SIDE_RIGHT | shape::SIDE_TOP | shape::SIDE_LEFT;
-use crate::layout::support::attrs::{late_double_edge, late_double_graph};
+use crate::layout::support::attrs::late_double_graph;
 use crate::layout::support::router::{
-    ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouterDriver, RouterMode, chain_of,
-    edge_arrow_flags as member_arrow_flags, edge_key, make_obstacle as shared_obstacle,
-    path_between, route_edge_chain,
+    ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode, chain_of,
+    clip_install_routed, edge_key, make_obstacle as shared_obstacle, path_between,
+    route_edge_chain,
 };
 #[derive(Clone)]
 pub struct NodeShapeInfo {
@@ -553,12 +553,10 @@ pub(crate) fn make_spline(
         Ok(spline_pts) => {
             let e = &g.edges[ei];
             let (tp, hp) = &tables.ports[ei];
-            let (sflag, eflag) = member_arrow_flags(g, ei, directed);
+            let style = RouteStyle::from_edge(g, ei, directed);
             let tail_shape = tables.nodes[e.tail].end_shape(0);
             let head_shape = tables.nodes[e.head].end_shape(0);
-            let penwidth = late_double_edge(g, ei, "penwidth", 1.0, 0.0);
-            let arrowsize = late_double_edge(g, ei, "arrowsize", 1.0, 0.0);
-            let bez = crate::common::spline::clip_and_install(
+            let bez = clip_install_routed(
                 &spline_pts,
                 &tail_shape,
                 &head_shape,
@@ -566,12 +564,7 @@ pub(crate) fn make_spline(
                 coords[e.head],
                 tp,
                 hp,
-                sflag,
-                eflag,
-                penwidth,
-                penwidth,
-                arrowsize,
-                arrowsize,
+                style,
                 bb,
                 false,
             );
@@ -615,12 +608,10 @@ fn make_poly_line(
     let spl = pp_make_polyline(path);
     let e = &g.edges[ei];
     let (tp, hp) = &tables.ports[ei];
-    let (sflag, eflag) = member_arrow_flags(g, ei, directed);
+    let style = RouteStyle::from_edge(g, ei, directed);
     let tail_shape = tables.nodes[e.tail].end_shape(0);
     let head_shape = tables.nodes[e.head].end_shape(0);
-    let penwidth = late_double_edge(g, ei, "penwidth", 1.0, 0.0);
-    let arrowsize = late_double_edge(g, ei, "arrowsize", 1.0, 0.0);
-    let bez = crate::common::spline::clip_and_install(
+    let bez = clip_install_routed(
         &spl,
         &tail_shape,
         &head_shape,
@@ -628,12 +619,7 @@ fn make_poly_line(
         coords[e.head],
         tp,
         hp,
-        sflag,
-        eflag,
-        penwidth,
-        penwidth,
-        arrowsize,
-        arrowsize,
+        style,
         bb,
         false,
     );
@@ -660,12 +646,10 @@ fn install_ortho_spline(
 ) {
     let e = &g.edges[ei];
     let (tp, hp) = &tables.ports[ei];
-    let (sflag, eflag) = member_arrow_flags(g, ei, directed);
+    let style = RouteStyle::from_edge(g, ei, directed);
     let tail_shape = tables.nodes[e.tail].end_shape(0);
     let head_shape = tables.nodes[e.head].end_shape(0);
-    let penwidth = late_double_edge(g, ei, "penwidth", 1.0, 0.0);
-    let arrowsize = late_double_edge(g, ei, "arrowsize", 1.0, 0.0);
-    let bez = crate::common::spline::clip_and_install(
+    let bez = clip_install_routed(
         ps,
         &tail_shape,
         &head_shape,
@@ -673,12 +657,7 @@ fn install_ortho_spline(
         coords[e.head],
         tp,
         hp,
-        sflag,
-        eflag,
-        penwidth,
-        penwidth,
-        arrowsize,
-        arrowsize,
+        style,
         bb,
         true,
     );
@@ -769,7 +748,7 @@ fn route_simple_edge(
     let (tp, hp) = &tables.ports[task.edge];
     let tail_shape = tables.nodes[task.tail].end_shape(0);
     let head_shape = tables.nodes[task.head].end_shape(0);
-    let bez = crate::common::spline::clip_and_install(
+    let bez = clip_install_routed(
         &spline_pts,
         &tail_shape,
         &head_shape,
@@ -777,12 +756,12 @@ fn route_simple_edge(
         coords[task.head],
         tp,
         hp,
-        task.sflag,
-        task.eflag,
-        task.penwidth,
-        task.penwidth,
-        task.arrowsize,
-        task.arrowsize,
+        RouteStyle {
+            sflag: task.sflag,
+            eflag: task.eflag,
+            penwidth: task.penwidth,
+            arrowsize: task.arrowsize,
+        },
         &mut bb,
         false,
     );
@@ -1068,7 +1047,7 @@ fn spline_edges_obstacle(
             .iter()
             .map(|&ei| {
                 let e = &g.edges[ei];
-                let (sflag, eflag) = member_arrow_flags(g, ei, directed);
+                let style = RouteStyle::from_edge(g, ei, directed);
                 SimpleEdgeTask {
                     edge: ei,
                     path: paths[ei].as_ref().expect("vconfig ran"),
@@ -1076,10 +1055,10 @@ fn spline_edges_obstacle(
                     head: e.head,
                     tail_name: &g.node(e.tail).name,
                     head_name: &g.node(e.head).name,
-                    sflag,
-                    eflag,
-                    penwidth: late_double_edge(g, ei, "penwidth", 1.0, 0.0),
-                    arrowsize: late_double_edge(g, ei, "arrowsize", 1.0, 0.0),
+                    sflag: style.sflag,
+                    eflag: style.eflag,
+                    penwidth: style.penwidth,
+                    arrowsize: style.arrowsize,
                 }
             })
             .collect();
@@ -1277,12 +1256,10 @@ pub(crate) fn self_arcs(
         let m = members[i];
         let e = &g.edges[m];
         let (tp, hp) = &tables.ports[m];
-        let (sflag, eflag) = member_arrow_flags(g, m, directed);
+        let style = RouteStyle::from_edge(g, m, directed);
         let tail_shape = tables.nodes[e.tail].end_shape(0);
         let head_shape = tables.nodes[e.head].end_shape(0);
-        let penwidth = late_double_edge(g, m, "penwidth", 1.0, 0.0);
-        let arrowsize = late_double_edge(g, m, "arrowsize", 1.0, 0.0);
-        let bez = spline::clip_and_install(
+        let bez = clip_install_routed(
             &pts,
             &tail_shape,
             &head_shape,
@@ -1290,12 +1267,7 @@ pub(crate) fn self_arcs(
             coords[e.head],
             tp,
             hp,
-            sflag,
-            eflag,
-            penwidth,
-            penwidth,
-            arrowsize,
-            arrowsize,
+            style,
             bb,
             false,
         );
@@ -1342,12 +1314,10 @@ fn clip_member(
     let e = &g.edges[ei];
     let (tail, head) = (e.tail, e.head);
     let (tp, hp) = &tables.ports[ei];
-    let (sflag, eflag) = member_arrow_flags(g, ei, directed);
+    let style = RouteStyle::from_edge(g, ei, directed);
     let tail_shape = tables.nodes[tail].end_shape(0);
     let head_shape = tables.nodes[head].end_shape(0);
-    let penwidth = late_double_edge(g, ei, "penwidth", 1.0, 0.0);
-    let arrowsize = late_double_edge(g, ei, "arrowsize", 1.0, 0.0);
-    spline::clip_and_install(
+    clip_install_routed(
         pts,
         &tail_shape,
         &head_shape,
@@ -1355,12 +1325,7 @@ fn clip_member(
         coords[head],
         tp,
         hp,
-        sflag,
-        eflag,
-        penwidth,
-        penwidth,
-        arrowsize,
-        arrowsize,
+        style,
         bb,
         false,
     )

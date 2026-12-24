@@ -342,6 +342,141 @@ pub(crate) fn publish_state(
     state
 }
 
+pub(crate) fn post_state_to_layout_state(
+    problem: &LayoutProblem,
+    cgraph: &Graph,
+    post: &crate::layout::neato::postproc::PostState,
+    cluster_paths: &[Vec<usize>],
+    edge_slots: &[Option<usize>],
+) -> LayoutState {
+    let mut state = LayoutState::for_problem(problem);
+    let mut node_lookup: BTreeMap<String, usize> = BTreeMap::new();
+    for (idx, (_, node)) in cgraph.iter_nodes().enumerate() {
+        node_lookup.insert(node.name.clone(), idx);
+    }
+    for (ni, node) in problem.nodes.iter().enumerate() {
+        let Some(&node_id) = node_lookup.get(&node.id) else {
+            continue;
+        };
+        let Some(row) = post.nodes.get(node_id) else {
+            continue;
+        };
+        let (x, y, w, h) = if row.lw + row.rw > 0.0 && row.ht > 0.0 {
+            let x0 = row.coord.0 - row.lw;
+            let x1 = row.coord.0 + row.rw;
+            let y0 = row.coord.1 - row.ht / 2.0;
+            let y1 = row.coord.1 + row.ht / 2.0;
+            (
+                (x0 + x1) / 2.0,
+                (y0 + y1) / 2.0,
+                (x1 - x0).abs(),
+                (y1 - y0).abs(),
+            )
+        } else {
+            let width = row.width_in * 72.0;
+            let height = row.height_in * 72.0;
+            if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 {
+                (row.coord.0, row.coord.1, width, height)
+            } else {
+                finite_position_from_node(cgraph, node_id, node.width, node.height)
+            }
+        };
+        state.node_x[ni] = x;
+        state.node_y[ni] = y;
+        state.node_width[ni] = w;
+        state.node_height[ni] = h;
+        state.node_xlabel_pos[ni] = row
+            .xlabel
+            .as_ref()
+            .filter(|l| l.set)
+            .map(|l| Point::new(l.pos.0, l.pos.1));
+    }
+    for (ei, _edge) in problem.edges.iter().enumerate() {
+        let Some(Some(edge_idx)) = edge_slots.get(ei).copied() else {
+            continue;
+        };
+        let Some(row) = post.edges.get(edge_idx) else {
+            continue;
+        };
+        let points = row
+            .spl
+            .as_ref()
+            .map(|list| bezier_points(list, ((0.0, 0.0), (0.0, 0.0))))
+            .unwrap_or_default();
+        let start = state.points.len();
+        state.points.extend(points);
+        state.edge_points[ei] = drawing_ir::CsrRange::new(start, state.points.len() - start);
+        state.edge_label_pos[ei] = row.label.as_ref().map(|l| Point::new(l.pos.0, l.pos.1));
+        state.edge_head_label_pos[ei] = row
+            .head_label
+            .as_ref()
+            .map(|l| Point::new(l.pos.0, l.pos.1));
+        state.edge_tail_label_pos[ei] = row
+            .tail_label
+            .as_ref()
+            .map(|l| Point::new(l.pos.0, l.pos.1));
+        state.edge_xlabel_pos[ei] = row
+            .xlabel
+            .as_ref()
+            .filter(|l| l.set)
+            .map(|l| Point::new(l.pos.0, l.pos.1));
+    }
+    let mut post_index_by_path: BTreeMap<Vec<usize>, usize> = BTreeMap::new();
+    for (idx, path) in cluster_paths.iter().enumerate() {
+        post_index_by_path.insert(path.clone(), idx);
+    }
+    let mut path_by_id: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (ci, cluster) in problem.clusters.iter().enumerate() {
+        let parent_path = cluster
+            .parent
+            .and_then(|p| path_by_id.get(&p.to_string()))
+            .cloned()
+            .unwrap_or_default();
+        let name = format!("cluster_{}", sanitize(&cluster.id));
+        let mut path = parent_path;
+        if let Some(sub) = cgraph
+            .subgraph(&path)
+            .subgraphs
+            .iter()
+            .position(|s| s.name == name)
+        {
+            path.push(sub);
+        }
+        path_by_id.insert(ci.to_string(), path.clone());
+        let geom = post_index_by_path
+            .get(&path)
+            .and_then(|idx| post.graphs.get(idx + 1));
+        if let Some(geom) = geom {
+            let ((x0, y0), (x1, y1)) = geom.bb;
+            state.cluster_x[ci] = x0;
+            state.cluster_y[ci] = y0;
+            state.cluster_width[ci] = (x1 - x0).abs();
+            state.cluster_height[ci] = (y1 - y0).abs();
+            state.cluster_placed[ci] = true;
+            state.cluster_path[ci] = Some(
+                path.iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join("."),
+            );
+            state.cluster_label_pos[ci] = geom.label.as_ref().map(|l| Point::new(l.pos.0, l.pos.1));
+            state.cluster_label_size[ci] = geom.label.as_ref().map(|l| LayoutSize {
+                width: l.dimen.0,
+                height: l.dimen.1,
+            });
+        }
+    }
+    let bb = post
+        .graphs
+        .first()
+        .map(|g| g.bb)
+        .unwrap_or(((0.0, 0.0), (0.0, 0.0)));
+    let graph_size = graph_size_from_bb(bb, &state, !problem.nodes.is_empty());
+    state.graph_width = graph_size.x;
+    state.graph_height = graph_size.y;
+    state
+}
+
 fn graph_size_from_bb(bb: ((f64, f64), (f64, f64)), state: &LayoutState, has_nodes: bool) -> Point {
     let mut graph_size = Point::new((bb.1.0 - bb.0.0).abs(), (bb.1.1 - bb.0.1).abs());
     if !(graph_size.x.is_finite() && graph_size.y.is_finite()) {

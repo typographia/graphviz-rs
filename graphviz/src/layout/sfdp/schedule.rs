@@ -1,20 +1,14 @@
 //! SFDP layout-level schedule (T-065).
-//!
-//! Mirrors the shared four-phase layout shape:
-//! `sfdp.prepare -> sfdp.layout -> sfdp.postproc -> sfdp.publish`.
-//! The atomic `sfdp_layout` path remains byte-equivalent and uses the same
-//! phase helpers.
-
 use crate::cgraph::model::Graph;
 use crate::layout::neato::postproc::PostState;
-use crate::layout::schedule::{ScopeHasher, module_anchor_children, with_module_anchor};
+use crate::layout::schedule::{FourPhaseEngine, run_four_phase};
 use crate::layout::sfdp::{
     SfdpPrep, sfdp_layout_core, sfdp_postprocess_phase, sfdp_prepare, sfdp_publish_phase,
 };
 use crate::layout::{LayoutCtx, LayoutFailure};
-use drawing_ir::pass::{
-    Anchor, AnchorKind, ExecutionScope, LayoutPass, PassContext, PassError, PassManager, Schedule,
-};
+use drawing_ir::layout_bridge::LayoutEngineOptions;
+use drawing_ir::layout_problem::{LayoutProblem, LayoutState};
+use drawing_ir::pass::Schedule;
 
 #[allow(dead_code, reason = "exercised by the sfdp schedule equivalence gate")]
 pub fn sfdp_layout_schedule() -> Schedule {
@@ -22,187 +16,108 @@ pub fn sfdp_layout_schedule() -> Schedule {
         .expect("sfdp layout schedule is declared in algorithms.td")
 }
 
-struct SfdpScheduleScope<'a> {
+struct SfdpPhases<'a> {
     graph: &'a mut Graph,
     ctx: &'a mut LayoutCtx,
-    data: Option<SfdpPrep>,
-    post: Option<PostState>,
-    failure: Option<LayoutFailure>,
+    edge_slots: &'a [Option<usize>],
 }
 
-fn scope_hash(scope: &SfdpScheduleScope<'_>) -> u64 {
-    let mut hash = ScopeHasher::new(b"sfdp-layout");
-    hash.u64(scope.graph.iter_nodes().count() as u64);
-    hash.u64(scope.graph.edges.len() as u64);
-    hash.bool(scope.data.is_some());
-    hash.bool(scope.post.is_some());
-    hash.finish()
-}
+impl FourPhaseEngine for SfdpPhases<'_> {
+    type Prep = SfdpPrep;
+    type Post = PostState;
+    const NAME: &'static str = "sfdp";
 
-impl ExecutionScope for SfdpScheduleScope<'_> {
-    fn content_hash(&self) -> u64 {
-        scope_hash(self)
+    fn prepare(&mut self) -> Result<SfdpPrep, LayoutFailure> {
+        Ok(sfdp_prepare(self.graph, self.ctx))
     }
 
-    fn anchor_children(&self, kind: AnchorKind) -> Vec<Anchor> {
-        module_anchor_children(kind)
+    fn layout(&mut self, prep: &mut SfdpPrep) -> Result<(), LayoutFailure> {
+        sfdp_layout_core(self.graph, self.ctx, prep)
     }
 
-    fn with_anchor(
+    fn postproc(&mut self, prep: &mut SfdpPrep) -> Result<PostState, LayoutFailure> {
+        sfdp_postprocess_phase(self.graph, self.ctx, prep)
+    }
+
+    fn publish(
         &mut self,
-        anchor: &Anchor,
-        f: &mut dyn FnMut(&mut Self) -> Result<(), PassError>,
-    ) -> Result<bool, PassError> {
-        with_module_anchor(self, anchor, f)
-    }
-}
-
-fn record_failure(
-    scope: &mut SfdpScheduleScope<'_>,
-    pass: &str,
-    failure: LayoutFailure,
-) -> Result<(), PassError> {
-    crate::layout::schedule::record_failure(&mut scope.failure, pass, failure)
-}
-
-struct PreparePass;
-
-impl LayoutPass<SfdpScheduleScope<'_>> for PreparePass {
-    fn name(&self) -> &str {
-        "sfdp.prepare"
-    }
-
-    fn run(
-        &mut self,
-        scope: &mut SfdpScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
-    ) -> Result<(), PassError> {
-        let data = {
-            let SfdpScheduleScope { graph, ctx, .. } = scope;
-            sfdp_prepare(graph, ctx)
-        };
-        scope.data = Some(data);
-        Ok(())
-    }
-}
-
-struct LayoutPhase;
-
-impl LayoutPass<SfdpScheduleScope<'_>> for LayoutPhase {
-    fn name(&self) -> &str {
-        "sfdp.layout"
-    }
-
-    fn run(
-        &mut self,
-        scope: &mut SfdpScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
-    ) -> Result<(), PassError> {
-        let result = {
-            let SfdpScheduleScope {
-                graph, ctx, data, ..
-            } = scope;
-            let Some(data) = data.as_mut() else {
-                return Err(PassError::Failed {
-                    pass: "sfdp.layout".to_string(),
-                    message: "sfdp.prepare did not run".to_string(),
-                });
-            };
-            sfdp_layout_core(graph, ctx, data)
-        };
-        if let Err(failure) = result {
-            return record_failure(scope, "sfdp.layout", failure);
+        prep: &mut SfdpPrep,
+        post: &PostState,
+        problem: Option<&LayoutProblem>,
+        state: Option<&mut LayoutState>,
+    ) -> Result<(), LayoutFailure> {
+        sfdp_publish_phase(self.graph, prep, post);
+        if let (Some(problem), Some(state)) = (problem, state) {
+            *state = crate::layout::adapter::post_state_to_layout_state(
+                problem,
+                self.graph,
+                post,
+                &[],
+                self.edge_slots,
+            );
         }
         Ok(())
     }
-}
 
-struct PostprocPhase;
-
-impl LayoutPass<SfdpScheduleScope<'_>> for PostprocPhase {
-    fn name(&self) -> &str {
-        "sfdp.postproc"
-    }
-
-    fn run(
-        &mut self,
-        scope: &mut SfdpScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
-    ) -> Result<(), PassError> {
-        let result = {
-            let SfdpScheduleScope {
-                graph, ctx, data, ..
-            } = scope;
-            let Some(data) = data.as_ref() else {
-                return Err(PassError::Failed {
-                    pass: "sfdp.postproc".to_string(),
-                    message: "sfdp.prepare did not run".to_string(),
-                });
-            };
-            sfdp_postprocess_phase(graph, ctx, data)
-        };
-        match result {
-            Ok(post) => {
-                scope.post = Some(post);
-                Ok(())
-            }
-            Err(failure) => record_failure(scope, "sfdp.postproc", failure),
-        }
-    }
-}
-
-struct PublishPhase;
-
-impl LayoutPass<SfdpScheduleScope<'_>> for PublishPhase {
-    fn name(&self) -> &str {
-        "sfdp.publish"
-    }
-
-    fn run(
-        &mut self,
-        scope: &mut SfdpScheduleScope<'_>,
-        _ctx: &mut PassContext<'_>,
-    ) -> Result<(), PassError> {
-        let Some(data) = scope.data.as_ref() else {
-            return Err(PassError::Failed {
-                pass: "sfdp.publish".to_string(),
-                message: "sfdp.prepare did not run".to_string(),
-            });
-        };
-        let Some(post) = scope.post.as_ref() else {
-            return Err(PassError::Failed {
-                pass: "sfdp.publish".to_string(),
-                message: "sfdp.postproc did not run".to_string(),
-            });
-        };
-        sfdp_publish_phase(scope.graph, data, post);
-        Ok(())
+    fn counts(&self) -> (usize, usize) {
+        (self.graph.iter_nodes().count(), self.graph.edges.len())
     }
 }
 
 /// Scheduled equivalent of [`crate::layout::sfdp::sfdp_layout`].
 #[allow(dead_code, reason = "exercised by the sfdp schedule equivalence gate")]
 pub fn sfdp_layout_via_schedule(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    let mut manager: PassManager<SfdpScheduleScope<'_>> = PassManager::new();
-    manager.register_layout(PreparePass);
-    manager.register_layout(LayoutPhase);
-    manager.register_layout(PostprocPhase);
-    manager.register_layout(PublishPhase);
-    let mut scope = SfdpScheduleScope {
+    let schedule = sfdp_layout_schedule();
+    let mut phases = SfdpPhases {
         graph: g,
         ctx,
-        data: None,
-        post: None,
-        failure: None,
+        edge_slots: &[],
     };
-    let result = manager.run(&mut scope, &sfdp_layout_schedule());
-    if let Some(failure) = scope.failure.take() {
-        return Err(failure);
+    run_four_phase(&mut phases, &schedule, None, None)
+}
+
+#[cfg(feature = "layout-sfdp")]
+#[allow(
+    dead_code,
+    reason = "exercised by the LayoutProblem/LayoutState phase equivalence gate"
+)]
+pub(crate) fn sfdp_layout_state_via_schedule(
+    problem: &LayoutProblem,
+    options: &LayoutEngineOptions,
+    previous: Option<&LayoutState>,
+) -> Result<LayoutState, LayoutFailure> {
+    let (mut graph, edge_slots) = crate::layout::adapter::prepare_cgraph(
+        crate::gvc::Engine::Sfdp,
+        problem,
+        options,
+        previous,
+    );
+    graph.layout.charset = crate::common::shape::html::find_charset(&graph);
+    let mut ctx = LayoutCtx::default();
+    ctx.concentrate = crate::common::map_bool(
+        graph
+            .attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
+            .unwrap_or_default(),
+    );
+    if crate::layout::profile::effective_engine(&graph, crate::gvc::Engine::Sfdp)?
+        != crate::gvc::Engine::Sfdp
+    {
+        crate::gvc::layout(&mut graph, crate::gvc::Engine::Sfdp)?;
+        return Ok(crate::layout::adapter::publish_state(
+            &graph,
+            problem,
+            &edge_slots,
+        ));
     }
-    result.map_err(|error| LayoutFailure::Aborted {
-        message: error.to_string().into(),
-        anchor: "layout/sfdp/schedule",
-    })
+    let mut state = LayoutState::for_problem(problem);
+    let schedule = sfdp_layout_schedule();
+    let mut phases = SfdpPhases {
+        graph: &mut graph,
+        ctx: &mut ctx,
+        edge_slots: &edge_slots,
+    };
+    run_four_phase(&mut phases, &schedule, Some(problem), Some(&mut state))?;
+    Ok(state)
 }
 
 #[cfg(test)]
@@ -252,12 +167,10 @@ mod tests {
             let mut atomic_ctx = ctx_for(&atomic_g);
             crate::layout::sfdp::sfdp_layout(&mut atomic_g, &mut atomic_ctx)
                 .unwrap_or_else(|e| panic!("{name}: atomic sfdp failed: {e:?}"));
-
             let mut sched_g = parse(source);
             let mut sched_ctx = ctx_for(&sched_g);
             sfdp_layout_via_schedule(&mut sched_g, &mut sched_ctx)
                 .unwrap_or_else(|e| panic!("{name}: scheduled sfdp failed: {e:?}"));
-
             assert_eq!(
                 atomic_g.layout, sched_g.layout,
                 "{name}: sfdp layout rows differ between atomic and scheduled paths"
@@ -285,5 +198,61 @@ mod tests {
                 "sfdp.publish"
             ]
         );
+    }
+
+    #[cfg(feature = "layout-sfdp")]
+    #[test]
+    fn direct_state_publish_matches_graphviz_algorithm_state() {
+        use crate::gvc::Engine;
+        use crate::layout_algorithm::GraphvizAlgorithm;
+        use drawing_ir::layout_engine::LayoutAlgorithm;
+        use drawing_ir::layout_problem::{
+            LayoutEndpoint, LayoutLabel, LayoutProblem, ProblemEdge, ProblemNode,
+        };
+
+        fn node(id: &str, width: f64, height: f64) -> ProblemNode {
+            ProblemNode {
+                id: id.into(),
+                width,
+                height,
+                label: Some(LayoutLabel {
+                    text: id.into(),
+                    width: 20.0,
+                    height: 12.0,
+                }),
+                ..ProblemNode::default()
+            }
+        }
+        fn edge(id: &str, source: u32, target: u32) -> ProblemEdge {
+            ProblemEdge {
+                id: id.into(),
+                source: LayoutEndpoint::Node(source),
+                target: LayoutEndpoint::Node(target),
+                ..ProblemEdge::default()
+            }
+        }
+
+        let problem = LayoutProblem {
+            nodes: vec![
+                node("a", 72.0, 36.0),
+                node("b", 90.0, 40.0),
+                node("c", 60.0, 30.0),
+            ],
+            edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
+            ..LayoutProblem::default()
+        };
+        let mut options = LayoutEngineOptions::default();
+        options.engine_specific.insert(
+            "start".into(),
+            drawing_ir::layout_bridge::EngineValue::Int(1),
+        );
+        let algorithm = GraphvizAlgorithm::new(Engine::Sfdp);
+        let mut expected = LayoutState::for_problem(&problem);
+        algorithm
+            .layout(&problem, &options, &mut expected, None)
+            .unwrap_or_else(|e| panic!("algorithm failed: {e:?}"));
+        let direct = sfdp_layout_state_via_schedule(&problem, &options, None)
+            .unwrap_or_else(|e| panic!("direct state failed: {e:?}"));
+        assert_eq!(expected, direct, "LayoutState mismatch");
     }
 }
