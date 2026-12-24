@@ -84,6 +84,7 @@ pub(crate) struct GraphLabel {
     pub ranker: Option<String>,
     pub acyclicer: Option<String>,
     pub rankalign: Option<String>,
+    pub tie_keep_first: bool,
     pub nodesep: Option<f64>,
     pub edgesep: Option<f64>,
     pub ranksep: Option<f64>,

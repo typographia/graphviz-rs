@@ -29,6 +29,7 @@ struct Options {
     ranker: String,
     acyclicer: String,
     rankalign: String,
+    tie_keep_first: bool,
     nodesep: f64,
     edgesep: f64,
     ranksep: f64,
@@ -120,6 +121,9 @@ fn parse_options(g: &Graph) -> Result<Options, LayoutFailure> {
             mapped.to_string()
         }
     };
+    let tie_keep_first = g
+        .attr(&[], AttrCat::Graph, "tie_keep_first")
+        .is_some_and(crate::common::map_bool);
     let nodesep = parse_num_graph(g, "nodesep", 50.0, true)?;
     let edgesep = parse_num_graph(g, "edgesep", 20.0, true)?;
     let ranksep = parse_num_graph(g, "ranksep", 50.0, true)?;
@@ -131,6 +135,7 @@ fn parse_options(g: &Graph) -> Result<Options, LayoutFailure> {
         ranker,
         acyclicer,
         rankalign,
+        tie_keep_first,
         nodesep,
         edgesep,
         ranksep,
@@ -303,6 +308,7 @@ pub(crate) fn dagre_solve(
     graph.graph.ranker = Some(options.ranker.clone());
     graph.graph.acyclicer = Some(options.acyclicer.clone());
     graph.graph.rankalign = Some(options.rankalign.clone());
+    graph.graph.tie_keep_first = options.tie_keep_first;
     graph.graph.nodesep = Some(options.nodesep);
     graph.graph.edgesep = Some(options.edgesep);
     graph.graph.ranksep = Some(options.ranksep);

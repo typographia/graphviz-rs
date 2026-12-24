@@ -71,8 +71,8 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
   --out crates/drawing-ir/src/schema_gen.rs --check
 ```
 
-当前生成规模：**112 ops / 109 named types / 183 named attrs**，schema hash
-`0x26940600`（改写 `.td` 后 hash 与生成物都会更新）。
+当前生成规模：**112 ops / 109 named types / 186 named attrs**，schema hash
+`0xa921b889`（改写 `.td` 后 hash 与生成物都会更新）。
 
 ## 3. 方言与 lowering 契约
 
@@ -110,11 +110,7 @@ diagram.node/diagram.edge
 ```
 
 所有 op 的 operand/result/region/attr 约束通过生成的 `schema_gen::OpInfo` 供
-verifier 校验；生成器还从 `.td` 直接生成 per-op `verify_op_N` 与 per-attr-type
-enum/struct verifier（生成 `match` 的属性/键/枚举分派、`list<...>` 元素检查、
-必需键单遍跟踪、自引用与 layout metadata blob 检查），手写 `verify.rs` 只保留
-端口/区域/算法选项与诊断格式；`verify_at_boundary` 复用 `VerifyScratch`
-（dense SSA 代际表与作用域/标识符 arena），热路径零分配。verifier 是 fail-closed 的：
+verifier 校验。verifier 是 fail-closed 的：
 
 - **按位置的端口约束**：第 i 个实际类型必须满足第 i 个 schema 端口，而不是
   落在所有端口的并集里；

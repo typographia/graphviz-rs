@@ -182,8 +182,10 @@ pub fn render_svg_str(module: &Module) -> Result<String, SvgRenderError> {
             },
         ));
     }
-    svg_attrs.push(("width".into(), canvas.width_str.clone()));
-    svg_attrs.push(("height".into(), canvas.height_str.clone()));
+    if !(canvas.width_str == "0" && canvas.height_str == "0") {
+        svg_attrs.push(("width".into(), canvas.width_str.clone()));
+        svg_attrs.push(("height".into(), canvas.height_str.clone()));
+    }
     svg_attrs.push(("viewBox".into(), canvas.viewbox.clone()));
 
     let mut body = String::new();
@@ -463,12 +465,12 @@ fn parse_canvas_attr(op: &Operation, id: &str) -> Result<Option<Canvas>, SvgRend
     if !width.is_finite() || !height.is_finite() {
         return Err(err_attr(op, id, "canvas", "non-finite canvas dimension"));
     }
-    if width <= 0.0 || height <= 0.0 {
+    if width < 0.0 || height < 0.0 {
         return Err(err_attr(
             op,
             id,
             "canvas",
-            "canvas width and height must be positive",
+            "canvas width and height must be non-negative",
         ));
     }
     let width_str = format_number(width, op, id, "canvas.width")?;
@@ -503,12 +505,12 @@ fn parse_viewbox(s: &str, op: &Operation, id: &str) -> Result<String, SvgRenderE
     for (i, part) in parts.iter().enumerate() {
         nums[i] = number_from_str(part, op, id, "canvas.viewBox", "viewBox")?;
     }
-    if nums[2] <= 0.0 || nums[3] <= 0.0 {
+    if nums[2] < 0.0 || nums[3] < 0.0 {
         return Err(err_attr(
             op,
             id,
             "canvas.viewBox",
-            "viewBox width and height must be positive",
+            "viewBox width and height must be non-negative",
         ));
     }
     Ok(format!(
@@ -641,6 +643,225 @@ fn require_geom_bbox(
         ));
     }
     Ok(Bbox { x, y, w, h })
+}
+
+fn marker_number(
+    op: &Operation,
+    id: &str,
+    map: &BTreeMap<String, Attr>,
+    key: &str,
+) -> Result<Option<f64>, SvgRenderError> {
+    let Some(value) = map.get(key) else {
+        return Ok(None);
+    };
+    let n = attr_number(value)
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| err_attr(op, id, &format!("markers.{key}"), "expected finite number"))?;
+    Ok(Some(n))
+}
+
+fn marker_definition(
+    op: &Operation,
+    id: &str,
+    marker_id: &str,
+    spec: &BTreeMap<String, Attr>,
+) -> Result<String, SvgRenderError> {
+    let width = marker_number(op, id, spec, "width")?.unwrap_or(0.0);
+    let height = marker_number(op, id, spec, "height")?.unwrap_or(0.0);
+    let ref_x = marker_number(op, id, spec, "ref_x")?.unwrap_or(width / 2.0);
+    let ref_y = marker_number(op, id, spec, "ref_y")?.unwrap_or(height / 2.0);
+    let view_box = match spec.get("view_box") {
+        Some(Attr::Str(s)) => s.clone(),
+        Some(_) => return Err(err_attr(op, id, "markers.view_box", "expected string")),
+        None => format!(
+            "0 0 {} {}",
+            format_finite_unchecked(width),
+            format_finite_unchecked(height)
+        ),
+    };
+    let orient = match spec.get("orient") {
+        Some(Attr::Str(s)) => s.clone(),
+        Some(_) => return Err(err_attr(op, id, "markers.orient", "expected string")),
+        None => "auto".to_string(),
+    };
+    let units = match spec.get("marker_units") {
+        Some(Attr::Str(s)) => s.clone(),
+        Some(_) => return Err(err_attr(op, id, "markers.marker_units", "expected string")),
+        None => "userSpaceOnUse".to_string(),
+    };
+    let fill = match spec.get("fill") {
+        Some(Attr::Str(s)) => s.clone(),
+        Some(_) => return Err(err_attr(op, id, "markers.fill", "expected string")),
+        None => "#000000".to_string(),
+    };
+    let shape = match spec.get("shape") {
+        Some(Attr::Str(s)) => s.as_str(),
+        Some(_) => return Err(err_attr(op, id, "markers.shape", "expected string")),
+        None => "polygon",
+    };
+    let mut body = String::new();
+    if let Some(Attr::Str(raw)) = spec.get("body") {
+        body.push_str(raw);
+        if !raw.trim_end().ends_with('>') {
+            body.push_str(" />");
+        }
+        return Ok(format!(
+            "<marker id=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" refX=\"{}\" refY=\"{}\" viewBox=\"{}\" orient=\"{}\" markerUnits=\"{}\">{} </marker>",
+            escape_attr(marker_id),
+            format_finite_unchecked(width),
+            format_finite_unchecked(height),
+            format_finite_unchecked(ref_x),
+            format_finite_unchecked(ref_y),
+            escape_attr(&view_box),
+            escape_attr(&orient),
+            escape_attr(&units),
+            body,
+        ));
+    }
+    match shape {
+        "circle" => {
+            let cx = marker_number(op, id, spec, "cx")?.unwrap_or(width / 2.0);
+            let cy = marker_number(op, id, spec, "cy")?.unwrap_or(height / 2.0);
+            let r = marker_number(op, id, spec, "r")?.unwrap_or(width.min(height) / 2.0);
+            body.push_str(&format!(
+                "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\"",
+                format_finite_unchecked(cx),
+                format_finite_unchecked(cy),
+                format_finite_unchecked(r),
+                escape_attr(&fill),
+            ));
+        }
+        _ => {
+            let points = match spec.get("points") {
+                Some(value) => parse_points_attr(value, op, id, "markers.points")?,
+                None => return Err(err_attr(op, id, "markers.points", "missing marker points")),
+            };
+            body.push_str(&format!(
+                "<polygon points=\"{}\" fill=\"{}\"",
+                points_attr_string(&points),
+                escape_attr(&fill),
+            ));
+        }
+    }
+    if let Some(Attr::Str(stroke)) = spec.get("stroke") {
+        body.push_str(&format!(" stroke=\"{}\"", escape_attr(stroke)));
+    }
+    if let Some(sw) = marker_number(op, id, spec, "stroke_width")? {
+        body.push_str(&format!(" stroke-width=\"{}\"", format_finite_unchecked(sw)));
+    }
+    if let Some(Attr::Str(dash)) = spec.get("stroke_dasharray") {
+        body.push_str(&format!(
+            " stroke-dasharray=\"{}\"",
+            escape_attr(dash)
+        ));
+    }
+    body.push_str(" />");
+    Ok(format!(
+        "<marker id=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" refX=\"{}\" refY=\"{}\" viewBox=\"{}\" orient=\"{}\" markerUnits=\"{}\">{} </marker>",
+        escape_attr(marker_id),
+        format_finite_unchecked(width),
+        format_finite_unchecked(height),
+        format_finite_unchecked(ref_x),
+        format_finite_unchecked(ref_y),
+        escape_attr(&view_box),
+        escape_attr(&orient),
+        escape_attr(&units),
+        body,
+    ))
+}
+
+fn mask_definition(
+    op: &Operation,
+    id: &str,
+    mask_id: &str,
+    mask: &BTreeMap<String, Attr>,
+) -> Result<String, SvgRenderError> {
+    let x = match mask.get("x") {
+        Some(v) => attr_number(v)
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| err_attr(op, id, "mask.x", "expected finite number"))?,
+        None => 0.0,
+    };
+    let y = match mask.get("y") {
+        Some(v) => attr_number(v)
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| err_attr(op, id, "mask.y", "expected finite number"))?,
+        None => 0.0,
+    };
+    let width = match mask.get("width") {
+        Some(v) => attr_number(v)
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| err_attr(op, id, "mask.width", "expected finite number"))?,
+        None => return Err(err_attr(op, id, "mask.width", "missing width")),
+    };
+    let height = match mask.get("height") {
+        Some(v) => attr_number(v)
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| err_attr(op, id, "mask.height", "expected finite number"))?,
+        None => return Err(err_attr(op, id, "mask.height", "missing height")),
+    };
+    let mut out = format!(
+        "<mask id=\"{}\" maskUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"white\"></rect>",
+        escape_attr(mask_id),
+        format_finite_unchecked(x),
+        format_finite_unchecked(y),
+        format_finite_unchecked(width),
+        format_finite_unchecked(height),
+        format_finite_unchecked(x),
+        format_finite_unchecked(y),
+        format_finite_unchecked(width),
+        format_finite_unchecked(height),
+    );
+    if let Some(rects) = mask.get("rects") {
+        let Attr::Array(items) = rects else {
+            return Err(err_attr(op, id, "mask.rects", "expected list"));
+        };
+        for item in items {
+            let (rx, ry, rw, rh) = match item {
+                Attr::Array(vals) if vals.len() >= 4 => {
+                    let num = |idx: usize| -> Result<f64, SvgRenderError> {
+                        attr_number(&vals[idx]).filter(|n| n.is_finite()).ok_or_else(|| {
+                            err_attr(op, id, "mask.rects", "rect entries must be finite numbers")
+                        })
+                    };
+                    (num(0)?, num(1)?, num(2)?, num(3)?)
+                }
+                Attr::Dict(map) => {
+                    let num = |key: &str| -> Result<f64, SvgRenderError> {
+                        map.get(key)
+                            .and_then(attr_number)
+                            .filter(|n| n.is_finite())
+                            .ok_or_else(|| {
+                                err_attr(
+                                    op,
+                                    id,
+                                    &format!("mask.rects.{key}"),
+                                    "expected finite number",
+                                )
+                            })
+                    };
+                    (num("x")?, num("y")?, num("width")?, num("height")?)
+                }
+                _ => {
+                    return Err(err_attr(
+                        op,
+                        id,
+                        "mask.rects",
+                        "rect must be [x, y, w, h] or {x, y, width, height}",
+                    ));
+                }
+            };
+            out.push_str(&format!(
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"black\"></rect>",
+                format_finite_unchecked(rx),
+                format_finite_unchecked(ry),
+                format_finite_unchecked(rw),
+                format_finite_unchecked(rh),
+            ));
+        }
+    }
+    out.push_str("</mask>");
+    Ok(out)
 }
 
 fn parse_points_attr(
@@ -1972,16 +2193,17 @@ impl Renderer {
                 push_attr(&mut attrs, "y", format_finite_unchecked(b.y));
                 push_attr(&mut attrs, "width", format_finite_unchecked(b.w));
                 push_attr(&mut attrs, "height", format_finite_unchecked(b.h));
-                if matches!(
+                let is_round = matches!(
                     token.as_str(),
                     "roundrect" | "roundrectangle" | "rounded" | "roundedrect"
-                ) {
+                );
+                let explicit_rx = geom
+                    .get("rx")
+                    .or_else(|| geom.get("radius"))
+                    .or_else(|| geom.get("corner_radius"));
+                if is_round || explicit_rx.is_some() {
                     let default_r = (b.w.min(b.h) * 0.1).max(0.0);
-                    let rx = match geom
-                        .get("rx")
-                        .or_else(|| geom.get("radius"))
-                        .or_else(|| geom.get("corner_radius"))
-                    {
+                    let rx = match explicit_rx {
                         Some(v) => {
                             let n = attr_number(v).filter(|n| n.is_finite()).ok_or_else(|| {
                                 err_geom(op, &raw_id, "geometry.rx must be a finite number")
@@ -2252,6 +2474,36 @@ impl Renderer {
         }
         let stroke = self.stroke_attrs(op, &raw_id, op.attrs.get("stroke"), false)?;
         attrs.extend(stroke);
+        if let Some(markers_attr) = op.attrs.get("markers") {
+            let Attr::Dict(markers) = markers_attr else {
+                return Err(err_attr(op, &raw_id, "markers", "expected dictionary"));
+            };
+            for (key, suffix) in [("start", "marker-start"), ("end", "marker-end")] {
+                if let Some(value) = markers.get(key) {
+                    let Attr::Dict(spec) = value else {
+                        return Err(err_attr(
+                            op,
+                            &raw_id,
+                            &format!("markers.{key}"),
+                            "expected dictionary",
+                        ));
+                    };
+                    let marker_id = self.ids.fresh(&format!("{elem_id}-{suffix}"));
+                    let def = marker_definition(op, &raw_id, &marker_id, spec)?;
+                    self.defs.push(def);
+                    push_attr(&mut attrs, suffix, format!("url(#{marker_id})"));
+                }
+            }
+        }
+        if let Some(mask_attr) = op.attrs.get("mask") {
+            let Attr::Dict(mask) = mask_attr else {
+                return Err(err_attr(op, &raw_id, "mask", "expected dictionary"));
+            };
+            let mask_id = self.ids.fresh(&format!("{elem_id}-mask"));
+            let def = mask_definition(op, &raw_id, &mask_id, mask)?;
+            self.defs.push(def);
+            push_attr(&mut attrs, "mask", format!("url(#{mask_id})"));
+        }
         if let Some(t) = transform_string(op, &raw_id)? {
             push_attr(&mut attrs, "transform", t);
         }

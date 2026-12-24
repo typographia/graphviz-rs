@@ -80,6 +80,16 @@ impl ModuleBuilder {
     }
 }
 
+fn stroke_dict(color: &str, width: f64, extra: &[(&str, &str)]) -> Attr {
+    let mut map = BTreeMap::new();
+    map.insert("color".to_string(), Attr::str(color));
+    map.insert("width".to_string(), Attr::float(width));
+    for (key, value) in extra {
+        map.insert((*key).to_string(), Attr::str(*value));
+    }
+    Attr::Dict(map)
+}
+
 /// DrawIR scene builder shared by frontend materializers.
 pub(crate) struct DrawBuilder {
     pub(crate) next: ValueId,
@@ -128,6 +138,34 @@ impl DrawBuilder {
         stroke: &str,
         stroke_width: f64,
     ) -> ValueId {
+        self.shape_typed_styled(
+            id,
+            shape,
+            x,
+            y,
+            width,
+            height,
+            fill,
+            stroke,
+            stroke_width,
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn shape_typed_styled(
+        &mut self,
+        id: String,
+        shape: &str,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        fill: &str,
+        stroke: &str,
+        stroke_width: f64,
+        stroke_extra: &[(&str, &str)],
+    ) -> ValueId {
         let mut op = Operation::new("draw.shape")
             .with_attr("id", Attr::str(id))
             .with_attr(
@@ -140,13 +178,7 @@ impl DrawBuilder {
                     ("height", Attr::float(height)),
                 ]),
             )
-            .with_attr(
-                "stroke",
-                Attr::dict([
-                    ("color", Attr::str(stroke)),
-                    ("width", Attr::float(stroke_width)),
-                ]),
-            );
+            .with_attr("stroke", stroke_dict(stroke, stroke_width, stroke_extra));
         if fill != "none" {
             op = op.with_attr(
                 "fill",
@@ -156,20 +188,56 @@ impl DrawBuilder {
         self.push(op, "draw.shape")
     }
 
-    pub(crate) fn path(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn shape_geometry_styled(
+        &mut self,
+        id: String,
+        geometry: BTreeMap<String, Attr>,
+        fill: &str,
+        stroke: &str,
+        stroke_width: f64,
+        stroke_extra: &[(&str, &str)],
+    ) -> ValueId {
+        let mut op = Operation::new("draw.shape")
+            .with_attr("id", Attr::str(id))
+            .with_attr("geometry", Attr::Dict(geometry))
+            .with_attr("stroke", stroke_dict(stroke, stroke_width, stroke_extra));
+        if fill != "none" {
+            op = op.with_attr(
+                "fill",
+                Attr::dict([("kind", Attr::str("solid")), ("color", Attr::str(fill))]),
+            );
+        }
+        self.push(op, "draw.shape")
+    }
+
+    pub(crate) fn path_styled(
         &mut self,
         id: String,
         segments: &[PathSegment],
         stroke: &str,
         width: f64,
+        stroke_extra: &[(&str, &str)],
     ) -> ValueId {
-        let op = Operation::new("draw.path")
+        self.path_styled_marked(id, segments, stroke, width, stroke_extra, None)
+    }
+
+    pub(crate) fn path_styled_marked(
+        &mut self,
+        id: String,
+        segments: &[PathSegment],
+        stroke: &str,
+        width: f64,
+        stroke_extra: &[(&str, &str)],
+        markers: Option<Attr>,
+    ) -> ValueId {
+        let mut op = Operation::new("draw.path")
             .with_attr("id", Attr::str(id))
             .with_attr("d", drawing_ir::path::encode(segments))
-            .with_attr(
-                "stroke",
-                Attr::dict([("color", Attr::str(stroke)), ("width", Attr::float(width))]),
-            );
+            .with_attr("stroke", stroke_dict(stroke, width, stroke_extra));
+        if let Some(markers) = markers {
+            op = op.with_attr("markers", markers);
+        }
         self.push(op, "draw.path")
     }
 
@@ -185,6 +253,23 @@ impl DrawBuilder {
         color: &str,
         family: Option<&str>,
         bold: bool,
+    ) -> Option<ValueId> {
+        self.text_styled_italic(id, x, y, lines, anchor, size, color, family, bold, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn text_styled_italic(
+        &mut self,
+        id: String,
+        x: f64,
+        y: f64,
+        lines: &[String],
+        anchor: &str,
+        size: f64,
+        color: &str,
+        family: Option<&str>,
+        bold: bool,
+        italic: bool,
     ) -> Option<ValueId> {
         if lines.is_empty() {
             return None;
@@ -210,6 +295,9 @@ impl DrawBuilder {
         }
         if bold {
             layout.push(("weight".to_string(), Attr::str("bold")));
+        }
+        if italic {
+            layout.push(("font-style".to_string(), Attr::str("italic")));
         }
         let op = Operation::new("draw.text")
             .with_attr("id", Attr::str(id))

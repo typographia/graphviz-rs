@@ -8,6 +8,18 @@ use crate::cgraph::model::{AttrCat, Edge as CEdge, Graph, GraphKind};
 use crate::gvc::Engine;
 use std::collections::BTreeMap;
 
+fn spacing_in_points(engine: Engine) -> bool {
+    #[cfg(feature = "layout-dagre")]
+    {
+        engine == Engine::Dagre
+    }
+    #[cfg(not(feature = "layout-dagre"))]
+    {
+        let _ = engine;
+        false
+    }
+}
+
 fn is_tala_engine(engine: Engine) -> bool {
     #[cfg(feature = "layout-tala")]
     {
@@ -56,7 +68,14 @@ pub(crate) fn prepare_cgraph(
         graph.set_local_graph_attr(&[], "notranslate", "true", false);
     }
     graph.set_local_graph_attr(&[], "rankdir", options.rankdir.as_str(), false);
-    let opt_value = |v: f64| format!("{}", v / 72.0);
+    let points = spacing_in_points(engine);
+    let opt_value = |v: f64| {
+        if points {
+            format!("{v}")
+        } else {
+            format!("{}", v / 72.0)
+        }
+    };
     graph.set_local_graph_attr(&[], "nodesep", &opt_value(options.nodesep), false);
     graph.set_local_graph_attr(&[], "edgesep", &opt_value(options.edgesep), false);
     graph.set_local_graph_attr(&[], "ranksep", &opt_value(options.ranksep), false);
@@ -156,6 +175,12 @@ pub(crate) fn prepare_cgraph(
         let mut attrs = crate::cgraph::model::AttrList::default();
         if let Some(label) = &edge.label {
             attrs.set("label", &label.text);
+            if label.width > 0.0 || label.height > 0.0 {
+                attrs.set("width", &format!("{}", label.width));
+                attrs.set("height", &format!("{}", label.height));
+                attrs.set("labelpos", "c");
+                attrs.set("labeloffset", "0");
+            }
         }
         if let Some(port) = &edge.source_port {
             attrs.set("tailport", port);

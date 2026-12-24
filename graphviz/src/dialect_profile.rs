@@ -51,6 +51,16 @@ impl DialectProfile {
                 background: "#ffffff",
                 node_shape: "rect",
                 text_bold: false,
+                emit_background: false,
+                margin: 0.0,
+                edge_width: 1.0,
+                edge_label_size: 10.0,
+                edge_label_color: "#111111",
+                edge_label_bold: false,
+                edge_label_italic: false,
+                shape_linejoin: None,
+                edge_linecap: None,
+                edge_linejoin: None,
             },
             DialectProfile::D2 => DialectTheme {
                 font_family: "Source Sans Pro",
@@ -63,6 +73,16 @@ impl DialectProfile {
                 background: "#FFFFFF",
                 node_shape: "rect",
                 text_bold: true,
+                emit_background: true,
+                margin: 1.0,
+                edge_width: 2.0,
+                edge_label_size: 16.0,
+                edge_label_color: "#676C7E",
+                edge_label_bold: false,
+                edge_label_italic: true,
+                shape_linejoin: Some("round"),
+                edge_linecap: Some("round"),
+                edge_linejoin: Some("round"),
             },
             DialectProfile::Mermaid => DialectTheme {
                 font_family: "trebuchet ms",
@@ -75,10 +95,20 @@ impl DialectProfile {
                 background: "#FFFFFF",
                 node_shape: "rect",
                 text_bold: false,
+                emit_background: true,
+                margin: 0.0,
+                edge_width: 2.0,
+                edge_label_size: 16.0,
+                edge_label_color: "#333333",
+                edge_label_bold: false,
+                edge_label_italic: false,
+                shape_linejoin: None,
+                edge_linecap: None,
+                edge_linejoin: None,
             },
             DialectProfile::PlantUml => DialectTheme {
                 font_family: "sans-serif",
-                font_size: 12.0,
+                font_size: 14.0,
                 fill: "#F1F1F1",
                 stroke: "#181818",
                 stroke_width: 0.5,
@@ -87,6 +117,16 @@ impl DialectProfile {
                 background: "#FFFFFF",
                 node_shape: "rect",
                 text_bold: false,
+                emit_background: false,
+                margin: 0.0,
+                edge_width: 1.0,
+                edge_label_size: 14.0,
+                edge_label_color: "#000000",
+                edge_label_bold: false,
+                edge_label_italic: false,
+                shape_linejoin: None,
+                edge_linecap: None,
+                edge_linejoin: None,
             },
         }
     }
@@ -146,8 +186,12 @@ impl DialectProfile {
                 _ => None,
             },
             DialectProfile::D2 => match token.as_str() {
+                "rectangle" | "square" => Some("rect"),
                 "oval" => Some("ellipse"),
-                "stored_data" | "sql-table" => Some("rect"),
+                "cylinder" | "queue" | "database" => Some("rect"),
+                "stored_data" | "sql-table" | "sql_table" => Some("rect"),
+                "class" | "code" | "text" => Some("rect"),
+                "parallelogram" => Some("rect"),
                 _ => None,
             },
             DialectProfile::PlantUml => match token.as_str() {
@@ -188,6 +232,16 @@ pub struct DialectTheme {
     pub background: &'static str,
     pub node_shape: &'static str,
     pub text_bold: bool,
+    pub emit_background: bool,
+    pub margin: f64,
+    pub edge_width: f64,
+    pub edge_label_size: f64,
+    pub edge_label_color: &'static str,
+    pub edge_label_bold: bool,
+    pub edge_label_italic: bool,
+    pub shape_linejoin: Option<&'static str>,
+    pub edge_linecap: Option<&'static str>,
+    pub edge_linejoin: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -352,7 +406,191 @@ fn table_for_dejavu(family: &str, bold: bool, italic: bool) -> FontTable {
     }
 }
 
+struct D2FontTable {
+    advances: &'static [u16; LATIN_LEN],
+    xmin: &'static [i16; LATIN_LEN],
+    xmax: &'static [i16; LATIN_LEN],
+    fallback_advance: u16,
+    fallback_bbox: (i16, i16),
+    upem: u16,
+    ascent: u16,
+    descent: u16,
+}
+
+fn d2_font_table(family: &str, bold: bool, italic: bool) -> D2FontTable {
+    let lower = family.trim().to_ascii_lowercase();
+    let code = lower.contains("code") || lower.contains("mono") || lower.contains("courier");
+    match (code, bold, italic) {
+        (false, false, false) => D2FontTable {
+            advances: &SOURCE_SANS_REGULAR_D2_ADVANCE,
+            xmin: &SOURCE_SANS_REGULAR_XMIN,
+            xmax: &SOURCE_SANS_REGULAR_XMAX,
+            fallback_advance: SOURCE_SANS_REGULAR_D2_FALLBACK_ADVANCE,
+            fallback_bbox: SOURCE_SANS_REGULAR_FALLBACK,
+            upem: SOURCE_SANS_REGULAR_UPEM,
+            ascent: SOURCE_SANS_REGULAR_ASCENT,
+            descent: SOURCE_SANS_REGULAR_DESCENT,
+        },
+        (false, true, _) => D2FontTable {
+            advances: &SOURCE_SANS_BOLD_D2_ADVANCE,
+            xmin: &SOURCE_SANS_BOLD_XMIN,
+            xmax: &SOURCE_SANS_BOLD_XMAX,
+            fallback_advance: SOURCE_SANS_BOLD_D2_FALLBACK_ADVANCE,
+            fallback_bbox: SOURCE_SANS_BOLD_FALLBACK,
+            upem: SOURCE_SANS_BOLD_UPEM,
+            ascent: SOURCE_SANS_BOLD_ASCENT,
+            descent: SOURCE_SANS_BOLD_DESCENT,
+        },
+        (false, false, true) => D2FontTable {
+            advances: &SOURCE_SANS_ITALIC_D2_ADVANCE,
+            xmin: &SOURCE_SANS_ITALIC_XMIN,
+            xmax: &SOURCE_SANS_ITALIC_XMAX,
+            fallback_advance: SOURCE_SANS_ITALIC_D2_FALLBACK_ADVANCE,
+            fallback_bbox: SOURCE_SANS_ITALIC_FALLBACK,
+            upem: SOURCE_SANS_ITALIC_UPEM,
+            ascent: SOURCE_SANS_ITALIC_ASCENT,
+            descent: SOURCE_SANS_ITALIC_DESCENT,
+        },
+        (true, false, false) => D2FontTable {
+            advances: &SOURCE_CODE_REGULAR_D2_ADVANCE,
+            xmin: &SOURCE_CODE_REGULAR_XMIN,
+            xmax: &SOURCE_CODE_REGULAR_XMAX,
+            fallback_advance: SOURCE_CODE_REGULAR_D2_FALLBACK_ADVANCE,
+            fallback_bbox: SOURCE_CODE_REGULAR_FALLBACK,
+            upem: SOURCE_CODE_REGULAR_UPEM,
+            ascent: SOURCE_CODE_REGULAR_ASCENT,
+            descent: SOURCE_CODE_REGULAR_DESCENT,
+        },
+        (true, true, _) => D2FontTable {
+            advances: &SOURCE_CODE_BOLD_D2_ADVANCE,
+            xmin: &SOURCE_CODE_BOLD_XMIN,
+            xmax: &SOURCE_CODE_BOLD_XMAX,
+            fallback_advance: SOURCE_CODE_BOLD_D2_FALLBACK_ADVANCE,
+            fallback_bbox: SOURCE_CODE_BOLD_FALLBACK,
+            upem: SOURCE_CODE_BOLD_UPEM,
+            ascent: SOURCE_CODE_BOLD_ASCENT,
+            descent: SOURCE_CODE_BOLD_DESCENT,
+        },
+        (true, false, true) => D2FontTable {
+            advances: &SOURCE_CODE_ITALIC_D2_ADVANCE,
+            xmin: &SOURCE_CODE_ITALIC_XMIN,
+            xmax: &SOURCE_CODE_ITALIC_XMAX,
+            fallback_advance: SOURCE_CODE_ITALIC_D2_FALLBACK_ADVANCE,
+            fallback_bbox: SOURCE_CODE_ITALIC_FALLBACK,
+            upem: SOURCE_CODE_ITALIC_UPEM,
+            ascent: SOURCE_CODE_ITALIC_ASCENT,
+            descent: SOURCE_CODE_ITALIC_DESCENT,
+        },
+    }
+}
+
+fn d2_scale_funit(funit: i32, scale_26_6: i32, upem: i32) -> i32 {
+    let prod = scale_26_6 as i64 * funit as i64;
+    let fupe = upem as i64;
+    let y = if prod >= 0 { prod + fupe / 2 } else { prod - fupe / 2 };
+    (y / fupe) as i32
+}
+
+fn d2_union(bounds: &mut Option<(f64, f64, f64, f64)>, rect: (f64, f64, f64, f64)) {
+    match bounds {
+        Some(b) => {
+            b.0 = b.0.min(rect.0);
+            b.1 = b.1.min(rect.1);
+            b.2 = b.2.max(rect.2);
+            b.3 = b.3.max(rect.3);
+        }
+        None => *bounds = Some(rect),
+    }
+}
+
 impl DialectTextMetrics {
+    /// D2 Go-emulation text measurement: Int26_6 glyph frame bounds with
+    /// integer ceil, matching the D2 profile layout sizing semantics.
+    pub fn measure_d2_go(
+        &self,
+        text: &str,
+        family: &str,
+        size: i32,
+        bold: bool,
+        italic: bool,
+    ) -> (i32, i32) {
+        if text.is_empty() {
+            return (0, 0);
+        }
+        let table = d2_font_table(family, bold, italic);
+        let upem = table.upem as i32;
+        let scale_26_6 = (0.5 + size as f64 * 72.0 * 64.0 / 72.0) as i32;
+        let asc_raw = (scale_26_6 as f64 * table.ascent as f64 / upem as f64).ceil() as i32;
+        let desc_raw = (scale_26_6 as f64 * table.descent as f64 / upem as f64).ceil() as i32;
+        let ascent = asc_raw as f64 / 64.0;
+        let descent = desc_raw as f64 / 64.0;
+        let line_height = scale_26_6 as f64 / 64.0;
+        let space_adv = d2_scale_funit(table.advances[0] as i32, scale_26_6, upem) as f64 / 64.0;
+        let tab_width = space_adv * 4.0;
+
+        let mut pen_x = 0.0f64;
+        let mut pen_y = 0.0f64;
+        let mut bounds: Option<(f64, f64, f64, f64)> = None;
+        for ch in text.chars() {
+            match ch {
+                '\n' => {
+                    pen_x = 0.0;
+                    pen_y -= line_height;
+                    continue;
+                }
+                '\r' => {
+                    pen_x = 0.0;
+                    continue;
+                }
+                '\t' => {
+                    if tab_width > 0.0 {
+                        let mut rem = pen_x % tab_width;
+                        rem %= rem + tab_width;
+                        if rem == 0.0 {
+                            rem = tab_width;
+                        }
+                        pen_x += rem;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            let cp = ch as u32;
+            let (adv_units, bx_min_units, bx_max_units) =
+                if (LATIN_BASE..LATIN_BASE + LATIN_LEN as u32).contains(&cp) {
+                    let i = (cp - LATIN_BASE) as usize;
+                    (
+                        table.advances[i] as i32,
+                        table.xmin[i] as i32,
+                        table.xmax[i] as i32,
+                    )
+                } else {
+                    (
+                        table.fallback_advance as i32,
+                        table.fallback_bbox.0 as i32,
+                        table.fallback_bbox.1 as i32,
+                    )
+                };
+            let advance = d2_scale_funit(adv_units, scale_26_6, upem) as f64 / 64.0;
+            let bx_min = d2_scale_funit(bx_min_units, scale_26_6, upem);
+            let bx_max = d2_scale_funit(bx_max_units, scale_26_6, upem);
+            let x0 = pen_x + (bx_min >> 6) as f64;
+            let x1 = pen_x + ((bx_max + 63) >> 6) as f64;
+            let y0 = pen_y - descent;
+            let y1 = pen_y + ascent;
+            if (x1 - x0) * (y1 - y0) != 0.0 {
+                d2_union(&mut bounds, (x0, y0, x1, y1));
+            } else {
+                d2_union(&mut bounds, (0.0, 0.0, 0.0, 0.0));
+            }
+            pen_x += advance;
+        }
+        let Some((x0, y0, x1, y1)) = bounds else {
+            return (0, 0);
+        };
+        (((x1 - x0).ceil()) as i32, ((y1 - y0).ceil()) as i32)
+    }
+
     pub fn measure_with_family(
         &self,
         text: &str,
