@@ -26,9 +26,9 @@ const GRAPH: &str = r#"graph routing {
 }
 "#;
 
-fn render_with_threads(threads: usize) -> Vec<u8> {
+fn run_dot_with_threads(args: &[&str], graph: &str, threads: usize) -> Vec<u8> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
-        .args(["-Kneato", "-Tplain"])
+        .args(args)
         .env("DATAPAR_THREADS", threads.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -39,7 +39,7 @@ fn render_with_threads(threads: usize) -> Vec<u8> {
         .stdin
         .as_mut()
         .expect("stdin")
-        .write_all(GRAPH.as_bytes())
+        .write_all(graph.as_bytes())
         .expect("write graph");
     let output = child.wait_with_output().expect("wait dot");
     assert!(
@@ -47,21 +47,86 @@ fn render_with_threads(threads: usize) -> Vec<u8> {
         "dot failed at {threads} threads: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains("edge "),
-        "graph must route edges"
-    );
     output.stdout
+}
+
+fn svg_graph() -> String {
+    let mut source =
+        String::from("digraph svg_parity {\n  node [style=filled, fillcolor=\"red:blue\"];\n");
+    for i in 0..120 {
+        source.push_str(&format!("  n{i} [label=\"node {i}\"];\n"));
+        if i > 0 {
+            source.push_str(&format!("  n{} -> n{i};\n", i - 1));
+        }
+    }
+    source.push_str("}\n");
+    source
+}
+
+#[cfg(feature = "layout-tala")]
+fn tala_component_graph() -> String {
+    let mut source = String::from("digraph tala_components {\n");
+    for c in 0..8 {
+        for i in 0..4 {
+            let n = c * 4 + i;
+            source.push_str(&format!("  n{n} [label=\"c{c}-{i}\"];\n"));
+        }
+        for i in 0..3 {
+            let n = c * 4 + i;
+            source.push_str(&format!("  n{n} -> n{};\n", n + 1));
+        }
+    }
+    source.push_str("}\n");
+    source
 }
 
 #[test]
 fn neato_spline_routing_output_is_identical_at_1_2_4_threads() {
-    let reference = render_with_threads(1);
+    let reference = run_dot_with_threads(&["-Kneato", "-Tplain"], GRAPH, 1);
+    assert!(
+        String::from_utf8_lossy(&reference).contains("edge "),
+        "graph must route edges"
+    );
     for threads in [2, 4] {
         assert_eq!(
-            render_with_threads(threads),
+            run_dot_with_threads(&["-Kneato", "-Tplain"], GRAPH, threads),
             reference,
             "thread count {threads} changed rendered output"
+        );
+    }
+}
+
+#[test]
+fn svg_emission_and_layout_chunk_output_is_identical_at_1_2_4_threads() {
+    let graph = svg_graph();
+    let reference = run_dot_with_threads(&["-Kdot", "-Tsvg"], &graph, 1);
+    assert!(
+        String::from_utf8_lossy(&reference).contains("<linearGradient"),
+        "graph must emit gradients"
+    );
+    for threads in [2, 4] {
+        assert_eq!(
+            run_dot_with_threads(&["-Kdot", "-Tsvg"], &graph, threads),
+            reference,
+            "thread count {threads} changed SVG output"
+        );
+    }
+}
+
+#[cfg(feature = "layout-tala")]
+#[test]
+fn tala_component_layout_output_is_identical_at_1_2_4_threads() {
+    let graph = tala_component_graph();
+    let reference = run_dot_with_threads(&["-Ktala", "-Tplain"], &graph, 1);
+    assert!(
+        String::from_utf8_lossy(&reference).contains("node "),
+        "graph must lay out nodes"
+    );
+    for threads in [2, 4] {
+        assert_eq!(
+            run_dot_with_threads(&["-Ktala", "-Tplain"], &graph, threads),
+            reference,
+            "thread count {threads} changed TALA component layout output"
         );
     }
 }

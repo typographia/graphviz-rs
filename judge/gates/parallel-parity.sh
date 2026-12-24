@@ -26,7 +26,7 @@ fi
 run_once() {
     local threads="$1"
     DATAPAR_THREADS="$threads" cargo run -q -p graphviz-rs \
-        --example datapar_parity --features datapar
+        --example datapar_parity --features datapar,layout-tala
 }
 
 REFERENCE="$(run_once 1)"

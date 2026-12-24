@@ -139,189 +139,301 @@ pub struct LayoutChunk {
     chunks: Vec<Chunk>,
 }
 
+#[derive(Clone, Copy)]
+enum LayoutChunkJob {
+    StringIndex,
+    StringBytes,
+    Graph,
+    Nodes,
+    Ports,
+    Edges,
+    Points,
+    Clusters,
+}
+
+const LAYOUT_CHUNK_JOBS: [LayoutChunkJob; CHUNK_COUNT] = [
+    LayoutChunkJob::StringIndex,
+    LayoutChunkJob::StringBytes,
+    LayoutChunkJob::Graph,
+    LayoutChunkJob::Nodes,
+    LayoutChunkJob::Ports,
+    LayoutChunkJob::Edges,
+    LayoutChunkJob::Points,
+    LayoutChunkJob::Clusters,
+];
+
+fn encode_string_index_chunk(values: &[&str]) -> Result<Chunk, LayoutChunkError> {
+    let mut string_index = ChunkBuilder::new(ChunkKind::Extension, STRING_INDEX_COLUMNS);
+    let mut byte_offset = 0u32;
+    for value in values {
+        let len = u32::try_from(value.len()).map_err(|_| LayoutChunkError::BadGeometry)?;
+        string_index.begin_row()?;
+        string_index.set_u32("start", byte_offset)?;
+        string_index.set_u32("len", len)?;
+        string_index.end_row()?;
+        byte_offset = byte_offset
+            .checked_add(len)
+            .ok_or(LayoutChunkError::BadGeometry)?;
+    }
+    Ok(string_index.finish()?)
+}
+
+fn encode_string_bytes_chunk(values: &[&str]) -> Result<Chunk, LayoutChunkError> {
+    let mut blob = Vec::new();
+    for value in values {
+        blob.extend_from_slice(value.as_bytes());
+    }
+    let mut string_bytes = ChunkBuilder::new(ChunkKind::Extension, BYTE_COLUMNS);
+    string_bytes.append_u8_rows("byte", &blob)?;
+    Ok(string_bytes.finish()?)
+}
+
+fn encode_graph_chunk(result: &LayoutResult) -> Result<Chunk, LayoutChunkError> {
+    let mut graph = ChunkBuilder::new(ChunkKind::Layout, GRAPH_COLUMNS);
+    graph.begin_row()?;
+    graph.set_f64("width", result.graph_size.x)?;
+    graph.set_f64("height", result.graph_size.y)?;
+    graph.end_row()?;
+    Ok(graph.finish()?)
+}
+
+fn encode_nodes_chunk(result: &LayoutResult, node_ids: &[u32]) -> Result<Chunk, LayoutChunkError> {
+    let mut nodes = ChunkBuilder::new(ChunkKind::Layout, NODE_COLUMNS);
+    let mut port_rows = 0u32;
+    for (index, node) in result.nodes.iter().enumerate() {
+        nodes.begin_row()?;
+        nodes.set_u32("id", node_ids[index])?;
+        nodes.set_f64("x", node.x)?;
+        nodes.set_f64("y", node.y)?;
+        nodes.set_f64("width", node.width)?;
+        nodes.set_f64("height", node.height)?;
+        match node.xlabel_pos {
+            Some(point) => {
+                nodes.set_bool("has_xlabel", true)?;
+                nodes.set_f64("xlabel_x", point.x)?;
+                nodes.set_f64("xlabel_y", point.y)?;
+            }
+            None => {
+                nodes.set_bool("has_xlabel", false)?;
+                nodes.set_f64("xlabel_x", 0.0)?;
+                nodes.set_f64("xlabel_y", 0.0)?;
+            }
+        }
+        nodes.set_u32("port_start", port_rows)?;
+        nodes.set_u32("port_count", node.ports.len() as u32)?;
+        nodes.end_row()?;
+        port_rows += node.ports.len() as u32;
+    }
+    Ok(nodes.finish()?)
+}
+
+fn encode_ports_chunk(port_rows: &[(u32, bool, u32)]) -> Result<Chunk, LayoutChunkError> {
+    let mut ports = ChunkBuilder::new(ChunkKind::Layout, PORT_COLUMNS);
+    for &(name, has_compass, compass) in port_rows {
+        ports.begin_row()?;
+        ports.set_u32("name", name)?;
+        ports.set_bool("has_compass", has_compass)?;
+        ports.set_u32("compass", compass)?;
+        ports.end_row()?;
+    }
+    Ok(ports.finish()?)
+}
+
+fn encode_edges_chunk(
+    result: &LayoutResult,
+    edge_ids: &[u32],
+    source_ports: &[u32],
+    target_ports: &[u32],
+) -> Result<Chunk, LayoutChunkError> {
+    let mut edges = ChunkBuilder::new(ChunkKind::Layout, EDGE_COLUMNS);
+    let mut point_rows = 0usize;
+    for (index, edge) in result.edges.iter().enumerate() {
+        edges.begin_row()?;
+        edges.set_u32("id", edge_ids[index])?;
+        edges.set_u32(
+            "point_start",
+            u32::try_from(point_rows).map_err(|_| LayoutChunkError::BadGeometry)?,
+        )?;
+        edges.set_u32("point_count", edge.points.len() as u32)?;
+        set_optional_point(
+            &mut edges,
+            "has_label",
+            "label_x",
+            "label_y",
+            edge.label_pos,
+        )?;
+        set_optional_point(
+            &mut edges,
+            "has_head_label",
+            "head_x",
+            "head_y",
+            edge.head_label_pos,
+        )?;
+        set_optional_point(
+            &mut edges,
+            "has_tail_label",
+            "tail_x",
+            "tail_y",
+            edge.tail_label_pos,
+        )?;
+        set_optional_point(
+            &mut edges,
+            "has_xlabel",
+            "xlabel_x",
+            "xlabel_y",
+            edge.xlabel_pos,
+        )?;
+        edges.set_u8("routing", spline_to_u8(edge.routing_kind))?;
+        edges.set_u32("source_port", source_ports[index])?;
+        edges.set_u32("target_port", target_ports[index])?;
+        edges.end_row()?;
+        point_rows += edge.points.len();
+    }
+    Ok(edges.finish()?)
+}
+
+fn encode_points_chunk(result: &LayoutResult) -> Result<Chunk, LayoutChunkError> {
+    let total_points: usize = result.edges.iter().map(|edge| edge.points.len()).sum();
+    let mut all_points: Vec<(f64, f64)> = Vec::with_capacity(total_points);
+    for edge in &result.edges {
+        for point in &edge.points {
+            all_points.push((point.x, point.y));
+        }
+    }
+    let mut points = ChunkBuilder::new(ChunkKind::Layout, POINT_COLUMNS);
+    points.append_f64_row_pairs("x", "y", all_points)?;
+    Ok(points.finish()?)
+}
+
+fn encode_clusters_chunk(
+    result: &LayoutResult,
+    cluster_ids: &[u32],
+    cluster_paths: &[Option<u32>],
+) -> Result<Chunk, LayoutChunkError> {
+    let mut clusters = ChunkBuilder::new(ChunkKind::Layout, CLUSTER_COLUMNS);
+    for (index, cluster) in result.clusters.iter().enumerate() {
+        clusters.begin_row()?;
+        clusters.set_u32("id", cluster_ids[index])?;
+        match cluster_paths[index] {
+            Some(path) => {
+                clusters.set_bool("has_path", true)?;
+                clusters.set_u32("path", path)?;
+            }
+            None => {
+                clusters.set_bool("has_path", false)?;
+                clusters.set_u32("path", 0)?;
+            }
+        }
+        clusters.set_f64("x", cluster.x)?;
+        clusters.set_f64("y", cluster.y)?;
+        clusters.set_f64("width", cluster.width)?;
+        clusters.set_f64("height", cluster.height)?;
+        set_optional_point(
+            &mut clusters,
+            "has_label",
+            "label_x",
+            "label_y",
+            cluster.label_pos,
+        )?;
+        match cluster.label_size {
+            Some(size) => {
+                clusters.set_bool("has_label_size", true)?;
+                clusters.set_f64("label_width", size.width)?;
+                clusters.set_f64("label_height", size.height)?;
+            }
+            None => {
+                clusters.set_bool("has_label_size", false)?;
+                clusters.set_f64("label_width", 0.0)?;
+                clusters.set_f64("label_height", 0.0)?;
+            }
+        }
+        clusters.end_row()?;
+    }
+    Ok(clusters.finish()?)
+}
+
 impl LayoutChunk {
     /// Encode a completed layout result.
     pub fn encode(result: &LayoutResult) -> Result<LayoutChunk, LayoutChunkError> {
+        Self::encode_with_threads(result, None)
+    }
+
+    fn encode_with_threads(
+        result: &LayoutResult,
+        threads: Option<usize>,
+    ) -> Result<LayoutChunk, LayoutChunkError> {
         let mut strings = StringTable::default();
-
-        let mut nodes = ChunkBuilder::new(ChunkKind::Layout, NODE_COLUMNS);
-        let mut ports = ChunkBuilder::new(ChunkKind::Layout, PORT_COLUMNS);
-        let mut port_rows = 0u32;
+        let mut node_ids = Vec::with_capacity(result.nodes.len());
+        let mut port_rows: Vec<(u32, bool, u32)> = Vec::new();
         for node in &result.nodes {
-            nodes.begin_row()?;
-            nodes.set_u32("id", strings.intern(&node.id))?;
-            nodes.set_f64("x", node.x)?;
-            nodes.set_f64("y", node.y)?;
-            nodes.set_f64("width", node.width)?;
-            nodes.set_f64("height", node.height)?;
-            match node.xlabel_pos {
-                Some(point) => {
-                    nodes.set_bool("has_xlabel", true)?;
-                    nodes.set_f64("xlabel_x", point.x)?;
-                    nodes.set_f64("xlabel_y", point.y)?;
-                }
-                None => {
-                    nodes.set_bool("has_xlabel", false)?;
-                    nodes.set_f64("xlabel_x", 0.0)?;
-                    nodes.set_f64("xlabel_y", 0.0)?;
-                }
-            }
-            nodes.set_u32("port_start", port_rows)?;
-            nodes.set_u32("port_count", node.ports.len() as u32)?;
-            nodes.end_row()?;
+            node_ids.push(strings.intern(&node.id));
             for port in &node.ports {
-                ports.begin_row()?;
-                ports.set_u32("name", strings.intern(&port.name))?;
-                match &port.compass {
-                    Some(compass) => {
-                        ports.set_bool("has_compass", true)?;
-                        ports.set_u32("compass", strings.intern(compass))?;
-                    }
-                    None => {
-                        ports.set_bool("has_compass", false)?;
-                        ports.set_u32("compass", 0)?;
-                    }
-                }
-                ports.end_row()?;
-                port_rows += 1;
+                let name = strings.intern(&port.name);
+                let (has_compass, compass) = match &port.compass {
+                    Some(compass) => (true, strings.intern(compass)),
+                    None => (false, 0),
+                };
+                port_rows.push((name, has_compass, compass));
             }
         }
-
-        let mut edges = ChunkBuilder::new(ChunkKind::Layout, EDGE_COLUMNS);
-        let mut all_points: Vec<(f64, f64)> = Vec::new();
+        let mut edge_ids = Vec::with_capacity(result.edges.len());
+        let mut source_ports = Vec::with_capacity(result.edges.len());
+        let mut target_ports = Vec::with_capacity(result.edges.len());
         for edge in &result.edges {
-            edges.begin_row()?;
-            edges.set_u32("id", strings.intern(&edge.id))?;
-            edges.set_u32(
-                "point_start",
-                u32::try_from(all_points.len()).map_err(|_| LayoutChunkError::BadGeometry)?,
-            )?;
-            edges.set_u32("point_count", edge.points.len() as u32)?;
-            set_optional_point(
-                &mut edges,
-                "has_label",
-                "label_x",
-                "label_y",
-                edge.label_pos,
-            )?;
-            set_optional_point(
-                &mut edges,
-                "has_head_label",
-                "head_x",
-                "head_y",
-                edge.head_label_pos,
-            )?;
-            set_optional_point(
-                &mut edges,
-                "has_tail_label",
-                "tail_x",
-                "tail_y",
-                edge.tail_label_pos,
-            )?;
-            set_optional_point(
-                &mut edges,
-                "has_xlabel",
-                "xlabel_x",
-                "xlabel_y",
-                edge.xlabel_pos,
-            )?;
-            edges.set_u8("routing", spline_to_u8(edge.routing_kind))?;
-            edges.set_u32(
-                "source_port",
-                match &edge.source_port {
-                    Some(port) => strings.intern(port),
-                    None => NO_STRING,
-                },
-            )?;
-            edges.set_u32(
-                "target_port",
-                match &edge.target_port {
-                    Some(port) => strings.intern(port),
-                    None => NO_STRING,
-                },
-            )?;
-            edges.end_row()?;
-            all_points.reserve(edge.points.len());
-            for point in &edge.points {
-                all_points.push((point.x, point.y));
-            }
+            edge_ids.push(strings.intern(&edge.id));
+            source_ports.push(match &edge.source_port {
+                Some(port) => strings.intern(port),
+                None => NO_STRING,
+            });
+            target_ports.push(match &edge.target_port {
+                Some(port) => strings.intern(port),
+                None => NO_STRING,
+            });
         }
-        let mut points = ChunkBuilder::new(ChunkKind::Layout, POINT_COLUMNS);
-        points.append_f64_row_pairs("x", "y", all_points)?;
-
-        let mut clusters = ChunkBuilder::new(ChunkKind::Layout, CLUSTER_COLUMNS);
+        let mut cluster_ids = Vec::with_capacity(result.clusters.len());
+        let mut cluster_paths = Vec::with_capacity(result.clusters.len());
         for cluster in &result.clusters {
-            clusters.begin_row()?;
-            clusters.set_u32("id", strings.intern(&cluster.id))?;
-            match &cluster.path {
-                Some(path) => {
-                    clusters.set_bool("has_path", true)?;
-                    clusters.set_u32("path", strings.intern(path))?;
+            cluster_ids.push(strings.intern(&cluster.id));
+            cluster_paths.push(cluster.path.as_deref().map(|path| strings.intern(path)));
+        }
+        let run = |job: LayoutChunkJob| -> Result<Chunk, LayoutChunkError> {
+            match job {
+                LayoutChunkJob::StringIndex => encode_string_index_chunk(&strings.values),
+                LayoutChunkJob::StringBytes => encode_string_bytes_chunk(&strings.values),
+                LayoutChunkJob::Graph => encode_graph_chunk(result),
+                LayoutChunkJob::Nodes => encode_nodes_chunk(result, &node_ids),
+                LayoutChunkJob::Ports => encode_ports_chunk(&port_rows),
+                LayoutChunkJob::Edges => {
+                    encode_edges_chunk(result, &edge_ids, &source_ports, &target_ports)
                 }
-                None => {
-                    clusters.set_bool("has_path", false)?;
-                    clusters.set_u32("path", 0)?;
+                LayoutChunkJob::Points => encode_points_chunk(result),
+                LayoutChunkJob::Clusters => {
+                    encode_clusters_chunk(result, &cluster_ids, &cluster_paths)
                 }
             }
-            clusters.set_f64("x", cluster.x)?;
-            clusters.set_f64("y", cluster.y)?;
-            clusters.set_f64("width", cluster.width)?;
-            clusters.set_f64("height", cluster.height)?;
-            set_optional_point(
-                &mut clusters,
-                "has_label",
-                "label_x",
-                "label_y",
-                cluster.label_pos,
-            )?;
-            match cluster.label_size {
-                Some(size) => {
-                    clusters.set_bool("has_label_size", true)?;
-                    clusters.set_f64("label_width", size.width)?;
-                    clusters.set_f64("label_height", size.height)?;
-                }
-                None => {
-                    clusters.set_bool("has_label_size", false)?;
-                    clusters.set_f64("label_width", 0.0)?;
-                    clusters.set_f64("label_height", 0.0)?;
-                }
+        };
+        let mut chunks = Vec::with_capacity(CHUNK_COUNT);
+        #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+        {
+            let results = match threads {
+                Some(threads) => crate::datapar::par_map_exact_with_threads(
+                    &LAYOUT_CHUNK_JOBS,
+                    threads,
+                    |_, &job| run(job),
+                ),
+                None => crate::datapar::par_map_exact(&LAYOUT_CHUNK_JOBS, |_, &job| run(job)),
+            };
+            for result in results {
+                chunks.push(result?);
             }
-            clusters.end_row()?;
         }
-
-        let mut graph = ChunkBuilder::new(ChunkKind::Layout, GRAPH_COLUMNS);
-        graph.begin_row()?;
-        graph.set_f64("width", result.graph_size.x)?;
-        graph.set_f64("height", result.graph_size.y)?;
-        graph.end_row()?;
-
-        let mut string_index = ChunkBuilder::new(ChunkKind::Extension, STRING_INDEX_COLUMNS);
-        let mut blob = Vec::new();
-        let mut byte_offset = 0u32;
-        for value in &strings.values {
-            let len = u32::try_from(value.len()).map_err(|_| LayoutChunkError::BadGeometry)?;
-            string_index.begin_row()?;
-            string_index.set_u32("start", byte_offset)?;
-            string_index.set_u32("len", len)?;
-            string_index.end_row()?;
-            blob.extend_from_slice(value.as_bytes());
-            byte_offset = byte_offset
-                .checked_add(len)
-                .ok_or(LayoutChunkError::BadGeometry)?;
+        #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
+        {
+            let _ = threads;
+            for &job in &LAYOUT_CHUNK_JOBS {
+                chunks.push(run(job)?);
+            }
         }
-        let mut string_bytes = ChunkBuilder::new(ChunkKind::Extension, BYTE_COLUMNS);
-        string_bytes.append_u8_rows("byte", &blob)?;
-
-        let chunks = vec![
-            string_index.finish()?,
-            string_bytes.finish()?,
-            graph.finish()?,
-            nodes.finish()?,
-            ports.finish()?,
-            edges.finish()?,
-            points.finish()?,
-            clusters.finish()?,
-        ];
         Ok(LayoutChunk { chunks })
     }
 
@@ -700,6 +812,20 @@ mod tests {
         assert_eq!(first.decode().unwrap(), result);
         let restored = LayoutChunk::from_chunks(first.chunks().to_vec()).unwrap();
         assert_eq!(restored.decode().unwrap(), result);
+    }
+
+    #[test]
+    fn layout_chunk_encoding_is_identical_at_1_2_4_threads() {
+        let result = rich_result();
+        let reference = LayoutChunk::encode_with_threads(&result, Some(1)).unwrap();
+        assert_eq!(reference.decode().unwrap(), result);
+        for threads in [2usize, 4] {
+            let parallel = LayoutChunk::encode_with_threads(&result, Some(threads)).unwrap();
+            assert!(
+                parallel.equivalent(&reference),
+                "thread count {threads} changed layout chunk bytes"
+            );
+        }
     }
 
     #[test]

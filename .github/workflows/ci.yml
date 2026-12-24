@@ -59,6 +59,8 @@ jobs:
         run: cargo test -p drawing-ir-opt
       - name: datapar suite
         run: cargo test -p graphviz-rs --features datapar
+      - name: datapar determinism (layout-tala)
+        run: cargo test -p graphviz-rs --features datapar,layout-tala --test datapar_determinism
       - name: parallel parity gate (1/2/4 threads)
         run: bash judge/gates/parallel-parity.sh
       - name: feature split matrix

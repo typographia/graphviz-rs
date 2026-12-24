@@ -11,6 +11,7 @@ use crate::common::xlabel;
 use crate::layout_storage::LayoutView;
 use crate::render::fmt::{fmt_f_into, fmt_g};
 use std::io;
+use std::sync::Arc;
 pub const DEFAULT_COLOR: &str = "black";
 pub const DEFAULT_FILL: &str = "lightgrey";
 pub const PENWIDTH_NORMAL: f64 = 1.0;
@@ -314,6 +315,7 @@ impl RichResult {
             out.extend_from_slice(b"\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n");
         }
         let multi = self.layers.len() > 1;
+        let mut gradients = GradientIds::default();
         for layer in &self.layers {
             if multi {
                 out.extend_from_slice(b"<g id=\"");
@@ -321,7 +323,7 @@ impl RichResult {
                 out.extend_from_slice(b"\" class=\"layer\">\n");
             }
             let idx = (layer.num > 1).then_some(layer.id.as_str());
-            self.write_page(out, &layer.graph_id, &layer.prims, idx);
+            self.write_page(out, &layer.graph_id, &layer.prims, idx, &mut gradients);
             if multi {
                 out.extend_from_slice(b"</g>\n");
             }
@@ -334,6 +336,7 @@ impl RichResult {
         graph_id: &str,
         prims: &[Prim],
         layer_idx: Option<&str>,
+        gradients: &mut GradientIds,
     ) {
         out.extend_from_slice(b"<g id=\"");
         escape_xml(out, graph_id, false, true, true);
@@ -385,20 +388,30 @@ impl RichResult {
             }
             out.extend_from_slice(b">\n");
         }
-        let mut st = SvgState {
-            obj_id: Some(graph_id.to_string()),
+        let graph_map_present = self.graph_map.is_some();
+        let base_state = SvgState {
+            obj_id: Some(Arc::from(graph_id)),
             rotation: self.page.rotation,
-            layer_idx: layer_idx.map(str::to_string),
+            layer_idx: layer_idx.map(Arc::from),
+            gradients: *gradients,
             ..SvgState::default()
         };
-        for prim in prims {
-            if matches!(prim, Prim::CloseGraphAnchor) {
-                if self.graph_map.is_some() {
-                    out.extend_from_slice(b"</a>\n</g>\n");
-                }
-                continue;
+        #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+        {
+            let (buffers, final_gradients) =
+                render_prims_parallel(prims, base_state, graph_map_present);
+            for buf in buffers {
+                out.extend_from_slice(&buf);
             }
-            write_prim(out, prim, &mut st);
+            *gradients = final_gradients;
+        }
+        #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
+        {
+            let mut st = base_state;
+            for prim in prims {
+                write_page_prim(out, prim, &mut st, graph_map_present);
+            }
+            *gradients = st.gradients;
         }
         out.extend_from_slice(b"</g>\n");
     }
@@ -470,37 +483,130 @@ fn grstyle(out: &mut Vec<u8>, style: &Style, filled: bool, obj_id: Option<&str>,
     }
     out.push(b'"');
 }
-thread_local! {
-static GRAD_IDS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) }; }
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Default)]
+struct GradientIds {
+    linear: u64,
+    radial: u64,
+}
+#[derive(Clone, Default)]
 struct SvgState {
-    obj_id: Option<String>,
-    obj_stack: Vec<Option<String>>,
+    obj_id: Option<Arc<str>>,
+    obj_stack: Vec<Option<Arc<str>>>,
     rotation: i32,
-    layer_idx: Option<String>,
+    layer_idx: Option<Arc<str>>,
+    gradients: GradientIds,
 }
 impl SvgState {
     fn next_linear(&mut self) -> u64 {
-        GRAD_IDS.with(|c| {
-            let v = c.get();
-            c.set((v.0 + 1, v.1));
-            v.0
-        })
+        let id = self.gradients.linear;
+        self.gradients.linear += 1;
+        id
     }
     fn next_radial(&mut self) -> u64 {
-        GRAD_IDS.with(|c| {
-            let v = c.get();
-            c.set((v.0, v.1 + 1));
-            v.1
-        })
+        let id = self.gradients.radial;
+        self.gradients.radial += 1;
+        id
     }
     fn enter(&mut self, id: &str) {
         self.obj_stack.push(self.obj_id.take());
-        self.obj_id = Some(id.to_string());
+        self.obj_id = Some(Arc::from(id));
     }
     fn leave(&mut self) {
         self.obj_id = self.obj_stack.pop().flatten();
     }
+}
+fn write_page_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState, graph_map: bool) {
+    if matches!(prim, Prim::CloseGraphAnchor) {
+        if graph_map {
+            out.extend_from_slice(b"</a>\n</g>\n");
+        }
+        return;
+    }
+    write_prim(out, prim, st);
+}
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+fn simulate_prim(prim: &Prim, st: &mut SvgState) {
+    match prim {
+        Prim::PushObjId => st.obj_stack.push(st.obj_id.take()),
+        Prim::PopObjId => st.obj_id = st.obj_stack.pop().flatten(),
+        Prim::Ellipse { style, filled, .. }
+        | Prim::Polygon { style, filled, .. }
+        | Prim::Path { style, filled, .. } => {
+            if let Some(g) = gradient_of(style, *filled) {
+                if g.radial {
+                    let _ = st.next_radial();
+                } else {
+                    let _ = st.next_linear();
+                }
+            }
+        }
+        Prim::Group { id, children, .. } => {
+            st.enter(id);
+            for child in children {
+                simulate_prim(child, st);
+            }
+            st.leave();
+        }
+        Prim::Anchor { children, .. } => {
+            for child in children {
+                simulate_prim(child, st);
+            }
+        }
+        Prim::Channel {
+            visible, children, ..
+        } => {
+            if matches!(*visible, Some(false)) {
+                return;
+            }
+            for child in children {
+                simulate_prim(child, st);
+            }
+        }
+        _ => {}
+    }
+}
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+struct SvgChunk {
+    start: usize,
+    end: usize,
+    state: SvgState,
+}
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+fn render_prims_parallel(
+    prims: &[Prim],
+    base: SvgState,
+    graph_map: bool,
+) -> (Vec<Vec<u8>>, GradientIds) {
+    if prims.is_empty() {
+        return (Vec::new(), base.gradients);
+    }
+    const PAR_CHUNKS: usize = 64;
+    let chunk_size = prims.len().div_ceil(PAR_CHUNKS).max(1);
+    let chunk_count = prims.len().div_ceil(chunk_size);
+    let mut chunks = Vec::with_capacity(chunk_count);
+    let mut st = base;
+    for chunk in 0..chunk_count {
+        let start = chunk * chunk_size;
+        let end = (start + chunk_size).min(prims.len());
+        chunks.push(SvgChunk {
+            start,
+            end,
+            state: st.clone(),
+        });
+        for prim in &prims[start..end] {
+            simulate_prim(prim, &mut st);
+        }
+    }
+    let final_gradients = st.gradients;
+    let rendered = crate::common::datapar::par_map_exact(&chunks, |_, chunk| {
+        let mut st = chunk.state.clone();
+        let mut buf = Vec::new();
+        for prim in &prims[chunk.start..chunk.end] {
+            write_page_prim(&mut buf, prim, &mut st, graph_map);
+        }
+        buf
+    });
+    (rendered, final_gradients)
 }
 fn print_obj_id(out: &mut Vec<u8>, obj_id: Option<&str>) {
     if let Some(id) = obj_id {
@@ -542,6 +648,12 @@ fn print_stop(out: &mut Vec<u8>, offset: f64, color: &Paint) {
 fn gradient_points(a: &[Pt], angle: f64) -> (Pt, Pt) {
     drawing_ir::emit::linear_gradient_endpoints(a, angle)
 }
+fn gradient_of(style: &Style, filled: bool) -> Option<&Gradient> {
+    if !filled {
+        return None;
+    }
+    style.gradient.as_ref()
+}
 fn write_grad_defs(
     out: &mut Vec<u8>,
     style: &Style,
@@ -550,10 +662,7 @@ fn write_grad_defs(
     st: &mut SvgState,
     pts: &[Pt],
 ) -> Option<u64> {
-    let g = style.gradient.as_ref()?;
-    if !filled {
-        return None;
-    }
+    let g = gradient_of(style, filled)?;
     if g.radial {
         Some(write_rgrad_defs(out, g, &style.fill, obj_id, st))
     } else {
