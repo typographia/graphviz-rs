@@ -92,8 +92,8 @@ pub use layout_problem::{
     PlacedNode, Point, ProblemCluster, ProblemEdge, ProblemNode, SplineKind,
 };
 pub use layout_state::{
-    LayoutStateChunk, LayoutStateData, LayoutStateView, StateAnchor, StateBezier, StateBox, StateChannel,
-    StateCluster, StateNodeGeom, StatePoint, StatePolygon, StateSpline,
+    LayoutStateChunk, LayoutStateData, LayoutStateView, StateAnchor, StateBezier, StateBox,
+    StateChannel, StateCluster, StateNodeGeom, StatePoint, StatePolygon, StateSpline,
 };
 pub use model::{Attr, Module, Operation, Region, Span, Type, ValueId};
 pub use op_storage::{

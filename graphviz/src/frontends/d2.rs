@@ -3193,11 +3193,11 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
     }
     let engine = crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::D2)
         .ok_or_else(|| {
-        FrontendError::new(
-            FRONTEND_ID,
-            "no layout engine compiled into this build for D2 lowering",
-        )
-    })?;
+            FrontendError::new(
+                FRONTEND_ID,
+                "no layout engine compiled into this build for D2 lowering",
+            )
+        })?;
     crate::ir_lowering::lower_diagram_module(
         module,
         engine,
@@ -3433,9 +3433,7 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
             .cloned()
             .unwrap_or_default();
         let body_map = body_dict(cluster.op);
-        let key = body_map
-            .and_then(|m| attr_str(m.get("key")))
-            .unwrap_or(&id);
+        let key = body_map.and_then(|m| attr_str(m.get("key"))).unwrap_or(&id);
         let mut name = format!("cluster_{}", sanitize_name(key));
         if facade
             .graph()
@@ -3444,11 +3442,7 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
             .iter()
             .any(|g| g.name == name)
         {
-            name = format!(
-                "cluster_{}_{}",
-                sanitize_name(key),
-                sanitize_name(&id)
-            );
+            name = format!("cluster_{}_{}", sanitize_name(key), sanitize_name(&id));
         }
         let path = facade.open_cluster_at(&id, &parent_path, &name, false);
         if let Some(label) = attr_str(cluster.op.attrs.get("label")) {
@@ -3460,9 +3454,11 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
             for (k, v) in style {
                 if let Some(s) = attr_str(Some(v)) {
                     match k.as_str() {
-                        "fill" => facade
-                            .graph_mut()
-                            .set_local_graph_attr(&path, "fillcolor", s, false),
+                        "fill" => {
+                            facade
+                                .graph_mut()
+                                .set_local_graph_attr(&path, "fillcolor", s, false)
+                        }
                         "stroke" => facade
                             .graph_mut()
                             .set_local_graph_attr(&path, "color", s, false),
@@ -3541,12 +3537,8 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
     let value_ids = view.value_ids(module);
     for (idx, edge_view) in view.edges.iter().enumerate() {
         let op = edge_view.op;
-        let source = view
-            .edge_endpoint_id(op, 0, &value_ids)
-            .unwrap_or_default();
-        let target = view
-            .edge_endpoint_id(op, 1, &value_ids)
-            .unwrap_or_default();
+        let source = view.edge_endpoint_id(op, 0, &value_ids).unwrap_or_default();
+        let target = view.edge_endpoint_id(op, 1, &value_ids).unwrap_or_default();
         let (Some(tail), Some(head)) = (facade.node_id(&source), facade.node_id(&target)) else {
             continue;
         };

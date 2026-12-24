@@ -26,7 +26,10 @@ impl ScopeHasher {
         self.bytes(&value.to_le_bytes());
     }
 
-    #[cfg_attr(not(feature = "layout-dot"), allow(dead_code, reason = "used by dot schedule hash"))]
+    #[cfg_attr(
+        not(feature = "layout-dot"),
+        allow(dead_code, reason = "used by dot schedule hash")
+    )]
     pub(crate) fn i32(&mut self, value: i32) {
         self.bytes(&value.to_le_bytes());
     }

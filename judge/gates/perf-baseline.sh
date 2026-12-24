@@ -78,7 +78,7 @@ if [ "$SKIP_WASM" = 0 ]; then
     WASM_RAW_SIZE="$(stat -c %s "$WASM_FILE")"
     if command -v wasm-opt >/dev/null 2>&1; then
       WASM_OPT_FILE="$TMP/graphviz_rs_web.opt.wasm"
-      wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int \
+      wasm-opt -Oz --converge --enable-bulk-memory --enable-nontrapping-float-to-int \
         "$WASM_FILE" -o "$WASM_OPT_FILE"
       WASM_FILE="$WASM_OPT_FILE"
     fi

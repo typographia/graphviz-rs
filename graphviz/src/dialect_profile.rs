@@ -98,15 +98,39 @@ impl DialectProfile {
     pub fn engine(self) -> Option<Engine> {
         let names: &[&str] = match self {
             DialectProfile::Graphviz => &[
-                "dot", "neato", "fdp", "sfdp", "twopi", "circo", "osage", "patchwork",
-                "layered", "elk-layered",
+                "dot",
+                "neato",
+                "fdp",
+                "sfdp",
+                "twopi",
+                "circo",
+                "osage",
+                "patchwork",
+                "layered",
+                "elk-layered",
             ],
             DialectProfile::D2 | DialectProfile::Mermaid => &[
-                "dagre", "tala", "layered", "elk-layered", "dot", "neato", "fdp", "sfdp",
-                "twopi", "circo", "osage", "patchwork",
+                "dagre",
+                "tala",
+                "layered",
+                "elk-layered",
+                "dot",
+                "neato",
+                "fdp",
+                "sfdp",
+                "twopi",
+                "circo",
+                "osage",
+                "patchwork",
             ],
             DialectProfile::PlantUml => &[
-                "dot", "dagre", "tala", "layered", "elk-layered", "neato", "fdp",
+                "dot",
+                "dagre",
+                "tala",
+                "layered",
+                "elk-layered",
+                "neato",
+                "fdp",
             ],
         };
         names.iter().find_map(|name| Engine::parse(name))
@@ -179,21 +203,66 @@ struct FontTable {
 }
 
 fn ft(advances: &'static [u16; LATIN_LEN], upem: u16, ascent: u16, descent: u16) -> FontTable {
-    FontTable { advances, upem, ascent, descent }
+    FontTable {
+        advances,
+        upem,
+        ascent,
+        descent,
+    }
 }
 
 fn table_for_source(family: &str, bold: bool, italic: bool) -> FontTable {
     let lower = family.trim().to_ascii_lowercase();
     let code = lower.contains("code") || lower.contains("mono") || lower.contains("courier");
     match (code, bold, italic) {
-        (false, false, false) => ft(&SOURCE_SANS_REGULAR, SOURCE_SANS_REGULAR_UPEM, SOURCE_SANS_REGULAR_ASCENT, SOURCE_SANS_REGULAR_DESCENT),
-        (false, true, false) => ft(&SOURCE_SANS_BOLD, SOURCE_SANS_BOLD_UPEM, SOURCE_SANS_BOLD_ASCENT, SOURCE_SANS_BOLD_DESCENT),
-        (false, false, true) => ft(&SOURCE_SANS_ITALIC, SOURCE_SANS_ITALIC_UPEM, SOURCE_SANS_ITALIC_ASCENT, SOURCE_SANS_ITALIC_DESCENT),
-        (false, true, true) => ft(&SOURCE_SANS_BOLD, SOURCE_SANS_BOLD_UPEM, SOURCE_SANS_BOLD_ASCENT, SOURCE_SANS_BOLD_DESCENT),
-        (true, false, false) => ft(&SOURCE_CODE_REGULAR, SOURCE_CODE_REGULAR_UPEM, SOURCE_CODE_REGULAR_ASCENT, SOURCE_CODE_REGULAR_DESCENT),
-        (true, true, false) => ft(&SOURCE_CODE_BOLD, SOURCE_CODE_BOLD_UPEM, SOURCE_CODE_BOLD_ASCENT, SOURCE_CODE_BOLD_DESCENT),
-        (true, false, true) => ft(&SOURCE_CODE_ITALIC, SOURCE_CODE_ITALIC_UPEM, SOURCE_CODE_ITALIC_ASCENT, SOURCE_CODE_ITALIC_DESCENT),
-        (true, true, true) => ft(&SOURCE_CODE_BOLD, SOURCE_CODE_BOLD_UPEM, SOURCE_CODE_BOLD_ASCENT, SOURCE_CODE_BOLD_DESCENT),
+        (false, false, false) => ft(
+            &SOURCE_SANS_REGULAR,
+            SOURCE_SANS_REGULAR_UPEM,
+            SOURCE_SANS_REGULAR_ASCENT,
+            SOURCE_SANS_REGULAR_DESCENT,
+        ),
+        (false, true, false) => ft(
+            &SOURCE_SANS_BOLD,
+            SOURCE_SANS_BOLD_UPEM,
+            SOURCE_SANS_BOLD_ASCENT,
+            SOURCE_SANS_BOLD_DESCENT,
+        ),
+        (false, false, true) => ft(
+            &SOURCE_SANS_ITALIC,
+            SOURCE_SANS_ITALIC_UPEM,
+            SOURCE_SANS_ITALIC_ASCENT,
+            SOURCE_SANS_ITALIC_DESCENT,
+        ),
+        (false, true, true) => ft(
+            &SOURCE_SANS_BOLD,
+            SOURCE_SANS_BOLD_UPEM,
+            SOURCE_SANS_BOLD_ASCENT,
+            SOURCE_SANS_BOLD_DESCENT,
+        ),
+        (true, false, false) => ft(
+            &SOURCE_CODE_REGULAR,
+            SOURCE_CODE_REGULAR_UPEM,
+            SOURCE_CODE_REGULAR_ASCENT,
+            SOURCE_CODE_REGULAR_DESCENT,
+        ),
+        (true, true, false) => ft(
+            &SOURCE_CODE_BOLD,
+            SOURCE_CODE_BOLD_UPEM,
+            SOURCE_CODE_BOLD_ASCENT,
+            SOURCE_CODE_BOLD_DESCENT,
+        ),
+        (true, false, true) => ft(
+            &SOURCE_CODE_ITALIC,
+            SOURCE_CODE_ITALIC_UPEM,
+            SOURCE_CODE_ITALIC_ASCENT,
+            SOURCE_CODE_ITALIC_DESCENT,
+        ),
+        (true, true, true) => ft(
+            &SOURCE_CODE_BOLD,
+            SOURCE_CODE_BOLD_UPEM,
+            SOURCE_CODE_BOLD_ASCENT,
+            SOURCE_CODE_BOLD_DESCENT,
+        ),
     }
 }
 
@@ -202,19 +271,84 @@ fn table_for_dejavu(family: &str, bold: bool, italic: bool) -> FontTable {
     let serif = lower.contains("serif") && !lower.contains("sans") && !lower.contains("mono");
     let mono = lower.contains("mono") || lower == "courier";
     match (serif, mono, bold, italic) {
-        (false, false, false, false) => ft(&DEJAVU_SANS_REGULAR, DEJAVU_SANS_REGULAR_UPEM, DEJAVU_SANS_REGULAR_ASCENT, DEJAVU_SANS_REGULAR_DESCENT),
-        (false, false, true, false) => ft(&DEJAVU_SANS_BOLD, DEJAVU_SANS_BOLD_UPEM, DEJAVU_SANS_BOLD_ASCENT, DEJAVU_SANS_BOLD_DESCENT),
-        (false, false, false, true) => ft(&DEJAVU_SANS_ITALIC, DEJAVU_SANS_ITALIC_UPEM, DEJAVU_SANS_ITALIC_ASCENT, DEJAVU_SANS_ITALIC_DESCENT),
-        (false, false, true, true) => ft(&DEJAVU_SANS_BOLD_ITALIC, DEJAVU_SANS_BOLD_ITALIC_UPEM, DEJAVU_SANS_BOLD_ITALIC_ASCENT, DEJAVU_SANS_BOLD_ITALIC_DESCENT),
-        (true, false, false, false) => ft(&DEJAVU_SERIF_REGULAR, DEJAVU_SERIF_REGULAR_UPEM, DEJAVU_SERIF_REGULAR_ASCENT, DEJAVU_SERIF_REGULAR_DESCENT),
-        (true, false, true, false) => ft(&DEJAVU_SERIF_BOLD, DEJAVU_SERIF_BOLD_UPEM, DEJAVU_SERIF_BOLD_ASCENT, DEJAVU_SERIF_BOLD_DESCENT),
-        (true, false, false, true) => ft(&DEJAVU_SERIF_ITALIC, DEJAVU_SERIF_ITALIC_UPEM, DEJAVU_SERIF_ITALIC_ASCENT, DEJAVU_SERIF_ITALIC_DESCENT),
-        (true, false, true, true) => ft(&DEJAVU_SERIF_BOLD_ITALIC, DEJAVU_SERIF_BOLD_ITALIC_UPEM, DEJAVU_SERIF_BOLD_ITALIC_ASCENT, DEJAVU_SERIF_BOLD_ITALIC_DESCENT),
-        (false, true, false, false) => ft(&DEJAVU_MONO_REGULAR, DEJAVU_MONO_REGULAR_UPEM, DEJAVU_MONO_REGULAR_ASCENT, DEJAVU_MONO_REGULAR_DESCENT),
-        (false, true, true, false) => ft(&DEJAVU_MONO_BOLD, DEJAVU_MONO_BOLD_UPEM, DEJAVU_MONO_BOLD_ASCENT, DEJAVU_MONO_BOLD_DESCENT),
-        (false, true, false, true) => ft(&DEJAVU_MONO_ITALIC, DEJAVU_MONO_ITALIC_UPEM, DEJAVU_MONO_ITALIC_ASCENT, DEJAVU_MONO_ITALIC_DESCENT),
-        (false, true, true, true) => ft(&DEJAVU_MONO_BOLD_ITALIC, DEJAVU_MONO_BOLD_ITALIC_UPEM, DEJAVU_MONO_BOLD_ITALIC_ASCENT, DEJAVU_MONO_BOLD_ITALIC_DESCENT),
-        _ => ft(&DEJAVU_SANS_REGULAR, DEJAVU_SANS_REGULAR_UPEM, DEJAVU_SANS_REGULAR_ASCENT, DEJAVU_SANS_REGULAR_DESCENT),
+        (false, false, false, false) => ft(
+            &DEJAVU_SANS_REGULAR,
+            DEJAVU_SANS_REGULAR_UPEM,
+            DEJAVU_SANS_REGULAR_ASCENT,
+            DEJAVU_SANS_REGULAR_DESCENT,
+        ),
+        (false, false, true, false) => ft(
+            &DEJAVU_SANS_BOLD,
+            DEJAVU_SANS_BOLD_UPEM,
+            DEJAVU_SANS_BOLD_ASCENT,
+            DEJAVU_SANS_BOLD_DESCENT,
+        ),
+        (false, false, false, true) => ft(
+            &DEJAVU_SANS_ITALIC,
+            DEJAVU_SANS_ITALIC_UPEM,
+            DEJAVU_SANS_ITALIC_ASCENT,
+            DEJAVU_SANS_ITALIC_DESCENT,
+        ),
+        (false, false, true, true) => ft(
+            &DEJAVU_SANS_BOLD_ITALIC,
+            DEJAVU_SANS_BOLD_ITALIC_UPEM,
+            DEJAVU_SANS_BOLD_ITALIC_ASCENT,
+            DEJAVU_SANS_BOLD_ITALIC_DESCENT,
+        ),
+        (true, false, false, false) => ft(
+            &DEJAVU_SERIF_REGULAR,
+            DEJAVU_SERIF_REGULAR_UPEM,
+            DEJAVU_SERIF_REGULAR_ASCENT,
+            DEJAVU_SERIF_REGULAR_DESCENT,
+        ),
+        (true, false, true, false) => ft(
+            &DEJAVU_SERIF_BOLD,
+            DEJAVU_SERIF_BOLD_UPEM,
+            DEJAVU_SERIF_BOLD_ASCENT,
+            DEJAVU_SERIF_BOLD_DESCENT,
+        ),
+        (true, false, false, true) => ft(
+            &DEJAVU_SERIF_ITALIC,
+            DEJAVU_SERIF_ITALIC_UPEM,
+            DEJAVU_SERIF_ITALIC_ASCENT,
+            DEJAVU_SERIF_ITALIC_DESCENT,
+        ),
+        (true, false, true, true) => ft(
+            &DEJAVU_SERIF_BOLD_ITALIC,
+            DEJAVU_SERIF_BOLD_ITALIC_UPEM,
+            DEJAVU_SERIF_BOLD_ITALIC_ASCENT,
+            DEJAVU_SERIF_BOLD_ITALIC_DESCENT,
+        ),
+        (false, true, false, false) => ft(
+            &DEJAVU_MONO_REGULAR,
+            DEJAVU_MONO_REGULAR_UPEM,
+            DEJAVU_MONO_REGULAR_ASCENT,
+            DEJAVU_MONO_REGULAR_DESCENT,
+        ),
+        (false, true, true, false) => ft(
+            &DEJAVU_MONO_BOLD,
+            DEJAVU_MONO_BOLD_UPEM,
+            DEJAVU_MONO_BOLD_ASCENT,
+            DEJAVU_MONO_BOLD_DESCENT,
+        ),
+        (false, true, false, true) => ft(
+            &DEJAVU_MONO_ITALIC,
+            DEJAVU_MONO_ITALIC_UPEM,
+            DEJAVU_MONO_ITALIC_ASCENT,
+            DEJAVU_MONO_ITALIC_DESCENT,
+        ),
+        (false, true, true, true) => ft(
+            &DEJAVU_MONO_BOLD_ITALIC,
+            DEJAVU_MONO_BOLD_ITALIC_UPEM,
+            DEJAVU_MONO_BOLD_ITALIC_ASCENT,
+            DEJAVU_MONO_BOLD_ITALIC_DESCENT,
+        ),
+        _ => ft(
+            &DEJAVU_SANS_REGULAR,
+            DEJAVU_SANS_REGULAR_UPEM,
+            DEJAVU_SANS_REGULAR_ASCENT,
+            DEJAVU_SANS_REGULAR_DESCENT,
+        ),
     }
 }
 
@@ -283,20 +417,36 @@ mod tests {
 
     #[test]
     fn dejavu_advance_tables_match_profile_fonts() {
-        let sans = DialectProfile::PlantUml
-            .metrics()
-            .measure_with_family("foo1", "SansSerif", 12.0, false, false);
+        let sans = DialectProfile::PlantUml.metrics().measure_with_family(
+            "foo1",
+            "SansSerif",
+            12.0,
+            false,
+            false,
+        );
         assert_eq!(sans.width, 26.54296875);
-        let bold_w = DialectProfile::PlantUml
-            .metrics()
-            .measure_with_family("W", "SansSerif", 12.0, true, false);
-        let plain_w = DialectProfile::PlantUml
-            .metrics()
-            .measure_with_family("W", "SansSerif", 12.0, false, false);
+        let bold_w = DialectProfile::PlantUml.metrics().measure_with_family(
+            "W",
+            "SansSerif",
+            12.0,
+            true,
+            false,
+        );
+        let plain_w = DialectProfile::PlantUml.metrics().measure_with_family(
+            "W",
+            "SansSerif",
+            12.0,
+            false,
+            false,
+        );
         assert_ne!(bold_w.width, plain_w.width);
-        let mono = DialectProfile::PlantUml
-            .metrics()
-            .measure_with_family("E\u{a0}=\u{a0}mc^2", "Monospaced", 14.0, false, false);
+        let mono = DialectProfile::PlantUml.metrics().measure_with_family(
+            "E\u{a0}=\u{a0}mc^2",
+            "Monospaced",
+            14.0,
+            false,
+            false,
+        );
         assert_eq!(mono.width, 67.4296875);
         assert_eq!(mono.height, 16.296875);
         assert_eq!(mono.ascent, 12.9951171875);
@@ -309,10 +459,12 @@ mod tests {
         let bold = metrics.measure_with_family("Hello", "Source Sans Pro", 16.0, true, false);
         assert!(regular.width > 0.0 && regular.height > 0.0);
         assert_ne!(regular.width, bold.width);
-        assert!(metrics
-            .measure_with_family("x = 1", "Source Code Pro", 14.0, false, false)
-            .width
-            .is_finite());
+        assert!(
+            metrics
+                .measure_with_family("x = 1", "Source Code Pro", 14.0, false, false)
+                .width
+                .is_finite()
+        );
     }
 
     #[test]

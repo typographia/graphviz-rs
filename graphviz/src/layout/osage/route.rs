@@ -52,14 +52,10 @@ fn spline_edges(
     resolve_ports(st);
     let walk = out_edge_walk(st);
     let flat: Vec<usize> = walk.iter().flatten().copied().collect();
-    let equiv = RouterDriver::new(RouterMode::Osage).equivalent_edges(
-        st.edge.len(),
-        flat,
-        |i| {
-            let e = &st.edge[i];
-            edge_key(e.tail, e.head, e.tail_port.p, e.head_port.p)
-        },
-    );
+    let equiv = RouterDriver::new(RouterMode::Osage).equivalent_edges(st.edge.len(), flat, |i| {
+        let e = &st.edge[i];
+        edge_key(e.tail, e.head, e.tail_port.p, e.head_port.p)
+    });
     for i in 0..st.edge.len() {
         st.edge[i].count = equiv.count[i];
         st.edge[i].to_virt = equiv.to_virt[i];

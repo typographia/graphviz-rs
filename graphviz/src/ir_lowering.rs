@@ -235,11 +235,11 @@ fn op_style<'a>(op: &'a Operation, key: &str) -> Option<&'a Attr> {
     style.get(key)
 }
 
-fn style_color(op: &Operation, key: &str) -> Option<String> {
+fn style_color_cow<'a>(op: &'a Operation, key: &str) -> Option<std::borrow::Cow<'a, str>> {
     op_style(op, key).and_then(|value| match value {
-        Attr::Str(text) if !text.is_empty() => Some(text.clone()),
-        Attr::Float(n) if n.is_finite() => Some(format_f64(*n)),
-        Attr::Int(n) => Some(n.to_string()),
+        Attr::Str(text) if !text.is_empty() => Some(std::borrow::Cow::Borrowed(text.as_str())),
+        Attr::Float(n) if n.is_finite() => Some(std::borrow::Cow::Owned(format_f64(*n))),
+        Attr::Int(n) => Some(std::borrow::Cow::Owned(n.to_string())),
         _ => None,
     })
 }
@@ -813,15 +813,25 @@ fn materialize_non_graph(
         let height = extent.height + 8.0;
         let x = 8.0;
         let y = cursor_y;
-        content_frame(builder, index, x, y, width, height, &lines, metrics, font, &theme);
+        content_frame(
+            builder, index, x, y, width, height, &lines, metrics, font, &theme,
+        );
         max_right = max_right.max(x + width);
         cursor_y += height + 8.0;
         index += 1;
         emitted = true;
     }
     emitted.then_some(ContentLayout {
-        width: if let Some((w, _)) = exact_canvas { w } else { max_right + 8.0 },
-        height: if let Some((_, h)) = exact_canvas { h } else { (cursor_y + 8.0).max(1.0) },
+        width: if let Some((w, _)) = exact_canvas {
+            w
+        } else {
+            max_right + 8.0
+        },
+        height: if let Some((_, h)) = exact_canvas {
+            h
+        } else {
+            (cursor_y + 8.0).max(1.0)
+        },
         exact_canvas,
     })
 }
@@ -933,12 +943,10 @@ pub fn materialize_diagram_draw_with_profile(
         let op = cluster_ops.get(&cluster.id).copied();
         let label = op.and_then(|op| attr_str_opt(op, "label"));
         let y = cluster.y + graph_dy;
-        let fill = op
-            .and_then(|op| style_color(op, "fill"))
-            .unwrap_or_else(|| theme.fill.to_string());
-        let stroke = op
-            .and_then(|op| style_color(op, "stroke"))
-            .unwrap_or_else(|| theme.stroke.to_string());
+        let fill = op.and_then(|op| style_color_cow(op, "fill"));
+        let fill = fill.as_deref().unwrap_or(theme.fill);
+        let stroke = op.and_then(|op| style_color_cow(op, "stroke"));
+        let stroke = stroke.as_deref().unwrap_or(theme.stroke);
         builder.shape_typed(
             format!("cluster-shape:{}", cluster.id),
             "rect",
@@ -946,8 +954,8 @@ pub fn materialize_diagram_draw_with_profile(
             y,
             cluster.width.max(1.0),
             cluster.height.max(1.0),
-            &fill,
-            &stroke,
+            fill,
+            stroke,
             1.0,
         );
         max_x = max_x.max(cluster.x + cluster.width);
@@ -977,7 +985,7 @@ pub fn materialize_diagram_draw_with_profile(
     for node in &layout.nodes {
         let op = node_ops.get(&node.id).copied();
         let lines = op.map(label_lines).unwrap_or_default();
-        let geom = op.and_then(|op| attr_dict(op, "geometry")).cloned();
+        let geom = op.and_then(|op| attr_dict(op, "geometry"));
         let raw_shape = op
             .and_then(|op| attr_str_opt(op, "shape"))
             .or_else(|| {
@@ -995,9 +1003,10 @@ pub fn materialize_diagram_draw_with_profile(
             .and_then(|op| style_str(op, "font-family"))
             .unwrap_or(theme.font_family);
         let text_bold = op.map_or(theme.text_bold, |op| style_bold(op, theme.text_bold));
-        let text_color = op
-            .and_then(|op| style_color(op, "font-color").or_else(|| style_color(op, "color")))
-            .unwrap_or_else(|| theme.text_color.to_string());
+        let text_color = op.and_then(|op| {
+            style_color_cow(op, "font-color").or_else(|| style_color_cow(op, "color"))
+        });
+        let text_color = text_color.as_deref().unwrap_or(theme.text_color);
         let text_font = FontSpec::new(font_family, font_size, text_bold, false)
             .map_err(|err| DiagramLoweringError::Draw(err.to_string()))?;
 
@@ -1038,7 +1047,7 @@ pub fn materialize_diagram_draw_with_profile(
                     &lines,
                     "middle",
                     font_size,
-                    &text_color,
+                    text_color,
                     Some(font_family),
                     text_bold,
                 );
@@ -1080,12 +1089,10 @@ pub fn materialize_diagram_draw_with_profile(
         };
         node_boxes.insert(node.id.clone(), (x, y, width, height));
         let shape = profile.node_shape(raw_shape);
-        let fill = op
-            .and_then(|op| style_color(op, "fill"))
-            .unwrap_or_else(|| theme.fill.to_string());
-        let stroke = op
-            .and_then(|op| style_color(op, "stroke"))
-            .unwrap_or_else(|| theme.stroke.to_string());
+        let fill = op.and_then(|op| style_color_cow(op, "fill"));
+        let fill = fill.as_deref().unwrap_or(theme.fill);
+        let stroke = op.and_then(|op| style_color_cow(op, "stroke"));
+        let stroke = stroke.as_deref().unwrap_or(theme.stroke);
         let stroke_width = op
             .and_then(|op| style_f64(op, "stroke-width"))
             .filter(|v| v.is_finite() && *v > 0.0)
@@ -1100,8 +1107,8 @@ pub fn materialize_diagram_draw_with_profile(
                 &mut builder,
                 format!("node-shape:{}", node.id),
                 geom,
-                &fill,
-                &stroke,
+                fill,
+                stroke,
                 stroke_width,
                 shape,
             );
@@ -1113,8 +1120,8 @@ pub fn materialize_diagram_draw_with_profile(
                 y,
                 width,
                 height,
-                &fill,
-                &stroke,
+                fill,
+                stroke,
                 stroke_width,
             );
         }
@@ -1130,7 +1137,7 @@ pub fn materialize_diagram_draw_with_profile(
                 &lines,
                 "middle",
                 font_size,
-                &text_color,
+                text_color,
                 Some(font_family),
                 text_bold,
             );
@@ -1163,13 +1170,12 @@ pub fn materialize_diagram_draw_with_profile(
         if points.len() < 2 {
             continue;
         }
-        let stroke = op
-            .and_then(|op| style_color(op, "stroke"))
-            .unwrap_or_else(|| theme.edge_color.to_string());
+        let stroke = op.and_then(|op| style_color_cow(op, "stroke"));
+        let stroke = stroke.as_deref().unwrap_or(theme.edge_color);
         builder.path(
             format!("edge-path:{}", edge.id),
             &line_segments(&points),
-            &stroke,
+            stroke,
             theme.stroke_width,
         );
         if let Some(op) = op

@@ -10,8 +10,8 @@ type Pt = (f64, f64);
 const ALL_SIDES: u8 = shape::SIDE_BOTTOM | shape::SIDE_RIGHT | shape::SIDE_TOP | shape::SIDE_LEFT;
 use crate::layout::support::attrs::{late_double_edge, late_double_graph};
 use crate::layout::support::router::{
-    ObstacleShape, RouterDriver, RouterMode, chain_of, edge_key,
-    make_obstacle as shared_obstacle, path_between,
+    ObstacleShape, RouterDriver, RouterMode, chain_of, edge_key, make_obstacle as shared_obstacle,
+    path_between,
 };
 #[derive(Clone)]
 pub struct NodeShapeInfo {
@@ -1430,15 +1430,11 @@ fn equiv_edges(
     for &n in &nodes {
         walk.extend(scope.out_edges(g, n));
     }
-    let equiv = RouterDriver::new(RouterMode::Neato).equivalent_edges(
-        g.edges.len(),
-        walk,
-        |ei| {
-            let e = &g.edges[ei];
-            let (tp, hp) = &tables.ports[ei];
-            edge_key(e.tail, e.head, tp.p, hp.p)
-        },
-    );
+    let equiv = RouterDriver::new(RouterMode::Neato).equivalent_edges(g.edges.len(), walk, |ei| {
+        let e = &g.edges[ei];
+        let (tp, hp) = &tables.ports[ei];
+        edge_key(e.tail, e.head, tp.p, hp.p)
+    });
     (equiv.count, equiv.to_virt, equiv.leader_of)
 }
 fn no_clip(g: &Graph, i: usize, name: &str) -> bool {
@@ -1453,7 +1449,9 @@ fn no_clip(g: &Graph, i: usize, name: &str) -> bool {
 #[cfg(test)]
 mod equiv_tests {
     use crate::layout::neato::splines::Pt;
-    use crate::layout::support::router::{EdgeKey, canonical_same_node, cmp_edge_keys as cmp_items};
+    use crate::layout::support::router::{
+        EdgeKey, canonical_same_node, cmp_edge_keys as cmp_items,
+    };
     use std::cmp::Ordering;
     #[test]
     fn negative_zero_compares_equal() {

@@ -588,7 +588,9 @@ fn union_keys<T>(before: &BTreeMap<String, T>, after: &BTreeMap<String, T>) -> V
 impl TweenFrame {
     /// Encode the interpolated frame as a deterministic [`LayoutChunk`].
     pub fn to_layout_chunk(&self) -> Result<LayoutChunk, TweenChunkError> {
-        self.to_layout_result().to_layout_chunk().map_err(Into::into)
+        self.to_layout_result()
+            .to_layout_chunk()
+            .map_err(Into::into)
     }
 }
 

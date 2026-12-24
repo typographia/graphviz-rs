@@ -216,6 +216,4 @@ impl DrawBuilder {
             .with_attr("text_layout", Attr::Dict(layout.into_iter().collect()));
         Some(self.push(op, "draw.text"))
     }
-
-
 }

@@ -3052,11 +3052,10 @@ pub(crate) fn from_graph_post_nop_with_layout(
         edges[i].head_port = port_of(&nodes[e.head], headport);
     }
     const P_SIN: f64 = 72.0;
-    let mut pos: Vec<(f64, f64)> =
-        (0..nodes.len()).map_collect(|i| match layout.pos_attr(i) {
-            Some([x, y]) => (x / P_SIN, y / P_SIN),
-            None => (0.0, 0.0),
-        });
+    let mut pos: Vec<(f64, f64)> = (0..nodes.len()).map_collect(|i| match layout.pos_attr(i) {
+        Some([x, y]) => (x / P_SIN, y / P_SIN),
+        None => (0.0, 0.0),
+    });
     let user_spl: Vec<Option<Vec<spline::Bezier>>> = (0..layout.user_splines_len())
         .map(|i| {
             layout.user_spline(i).map(|spl| {
@@ -3487,16 +3486,7 @@ pub(crate) fn from_graph_post_dot_with_layout(
         if layout.edge_xlabel_pos(ei).is_none() && layout.edge_xlabel_anchor(ei).is_none() {
             e.xlabel = None;
         }
-        if let Some(spl) = layout.spline(ei) {
-            let spl = spl.as_spline();
-            e.spl = spl.list.iter().map_collect(|b| spline::Bezier {
-                list: b.list.clone(),
-                sflag: b.sflag,
-                eflag: b.eflag,
-                sp: b.sp,
-                ep: b.ep,
-            });
-        }
+        layout.spline_into(ei, &mut e.spl);
         if let Some(pos) = layout.edge_label_pos(ei)
             && let Some(l) = e.label.as_mut()
         {
@@ -8353,7 +8343,17 @@ fn emit_prefixed(
             }
             let title = edge_title(graph, ge);
             let comment = edge_comment(graph, ge);
-            emit_edge(&mut out, graph, layout, edges, ei, ei + 1, title, comment, &pfx);
+            emit_edge(
+                &mut out,
+                graph,
+                layout,
+                edges,
+                ei,
+                ei + 1,
+                title,
+                comment,
+                &pfx,
+            );
         }
     }
     out
@@ -8474,8 +8474,13 @@ fn apply_layout_node_anchors(layout: &LayoutView<'_>, nodes: &mut [NodeRt]) {
 fn apply_layout_edge_anchors(graph: &Graph, layout: &LayoutView<'_>, edges: &mut [EdgeRt]) {
     let _ = graph;
     for (ei, e) in edges.iter_mut().enumerate() {
-        // Prefer the layout-published spline, but fall back to the scaffold's
-        // routed geometry so percent anchors also resolve on dot/nop paths.
+        let has_anchor = layout.edge_label_anchor(ei).is_some()
+            || layout.edge_xlabel_anchor(ei).is_some()
+            || layout.head_label_anchor(ei).is_some()
+            || layout.tail_label_anchor(ei).is_some();
+        if !has_anchor {
+            continue;
+        }
         let fallback = (!e.spl.is_empty()).then(|| crate::cgraph::model::Spline {
             list: e.spl.clone(),
             bb: Default::default(),

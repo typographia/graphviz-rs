@@ -48,7 +48,6 @@ impl GraphvizAlgorithm {
     pub fn engine(&self) -> Engine {
         self.engine
     }
-
 }
 
 impl LayoutAlgorithm for GraphvizAlgorithm {

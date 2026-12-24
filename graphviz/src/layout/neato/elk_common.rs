@@ -648,11 +648,7 @@ mod tests {
 
     #[test]
     fn shelf_pack_wraps_rows_and_offsets_component_bounds() {
-        let sizes = vec![
-            V2::new(10.0, 4.0),
-            V2::new(10.0, 4.0),
-            V2::new(10.0, 4.0),
-        ];
+        let sizes = vec![V2::new(10.0, 4.0), V2::new(10.0, 4.0), V2::new(10.0, 4.0)];
         let pos = shelf_pack_positions(&sizes, &[0, 1, 2], 24.0, 2.0, V2::new(1.0, 1.0));
         assert_eq!(pos[0], V2::new(1.0, 1.0));
         assert_eq!(pos[1], V2::new(13.0, 1.0));

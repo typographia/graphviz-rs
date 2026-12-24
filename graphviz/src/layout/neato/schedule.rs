@@ -557,10 +557,7 @@ mod tests {
                 "diamond",
                 r#"digraph G { a -> b; a -> c; b -> d; c -> d; }"#,
             ),
-            (
-                "labels",
-                r#"digraph G { a -> b [label="edge"]; b -> c; }"#,
-            ),
+            ("labels", r#"digraph G { a -> b [label="edge"]; b -> c; }"#),
             (
                 "cluster",
                 r#"digraph G { subgraph cluster_a { label="A"; a -> b; } c -> a; }"#,

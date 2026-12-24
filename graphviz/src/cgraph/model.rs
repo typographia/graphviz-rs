@@ -122,11 +122,7 @@ impl<'a> Iterator for AttrIter<'a> {
                 print: d.print,
                 html: d.html,
             }),
-            AttrIterInner::Chunked {
-                attrs,
-                base,
-                over,
-            } => {
+            AttrIterInner::Chunked { attrs, base, over } => {
                 let attrs: &'a ChunkedAttrs = attrs;
                 let base_value = if *base < attrs.base_len {
                     attrs
@@ -241,9 +237,9 @@ impl AttrList {
     }
     pub fn contains(&self, name: &str) -> bool {
         match self.backing.as_ref() {
-            AttrBacking::Owned(defs) => defs
-                .binary_search_by(|d| d.name.as_str().cmp(name))
-                .is_ok(),
+            AttrBacking::Owned(defs) => {
+                defs.binary_search_by(|d| d.name.as_str().cmp(name)).is_ok()
+            }
             AttrBacking::Chunked(c) => {
                 if c.overlay_pos(name).is_ok() {
                     return true;
@@ -803,12 +799,7 @@ impl Graph {
     /// Append a named subgraph without reusing an existing sibling of the
     /// same name.  Storage reconstruction uses this to restore exact recorded
     /// subgraph trees.
-    pub fn append_subgraph_html(
-        &mut self,
-        parent: &[usize],
-        name: &str,
-        name_html: bool,
-    ) -> usize {
+    pub fn append_subgraph_html(&mut self, parent: &[usize], name: &str, name_html: bool) -> usize {
         self.create_subgraph(parent, Some(name), name_html)
     }
 
@@ -1231,9 +1222,7 @@ impl Graph {
                 }
                 self.attr_def(path, cat, name).map(|d| d.defval)
             }
-            AttrCat::Node | AttrCat::Edge => {
-                self.attr_def(path, cat, name).map(|d| d.defval)
-            }
+            AttrCat::Node | AttrCat::Edge => self.attr_def(path, cat, name).map(|d| d.defval),
         }
     }
     pub fn copy_own_attrs(&mut self, from: &[usize], to: &[usize]) {

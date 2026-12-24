@@ -443,7 +443,8 @@ fn graph_init_at(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx, path: &[usiz
     let points = |x: f64| c_round(x * crate::common::shape::POINTS_PER_INCH);
     let quantum = crate::layout::support::attrs::late_double_graph_at(g, path, "quantum", 0.0, 0.0);
     let dpi = {
-        let resolution = crate::layout::support::attrs::late_double_graph_at(g, path, "resolution", 0.0, 0.0);
+        let resolution =
+            crate::layout::support::attrs::late_double_graph_at(g, path, "resolution", 0.0, 0.0);
         crate::layout::support::attrs::late_double_graph_at(g, path, "dpi", resolution, 0.0)
     };
     let rankdir = match g.attr(path, AttrCat::Graph, "rankdir") {
@@ -452,7 +453,9 @@ fn graph_init_at(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx, path: &[usiz
         Some("RL") => 3,
         _ => 0,
     };
-    let nodesep = points(crate::layout::support::attrs::late_double_graph_at(g, path, "nodesep", 0.25, 0.02));
+    let nodesep = points(crate::layout::support::attrs::late_double_graph_at(
+        g, path, "nodesep", 0.25, 0.02,
+    ));
     let ranksep_xf = match g.attr(path, AttrCat::Graph, "ranksep") {
         Some(p) if !p.is_empty() => {
             let mut xf = match crate::common::strconv::c_strtod(p) {

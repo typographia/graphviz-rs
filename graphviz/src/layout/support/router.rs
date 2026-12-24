@@ -378,9 +378,15 @@ pub(crate) fn chain_of(leader: usize, to_virt: &[Option<usize>]) -> Vec<usize> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RouterMode {
     Neato,
-    #[cfg_attr(not(any(feature = "layout-osage", feature = "layout-twopi")), allow(dead_code, reason = "mode selected by optional router engines"))]
+    #[cfg_attr(
+        not(any(feature = "layout-osage", feature = "layout-twopi")),
+        allow(dead_code, reason = "mode selected by optional router engines")
+    )]
     Osage,
-    #[cfg_attr(not(any(feature = "layout-osage", feature = "layout-twopi")), allow(dead_code, reason = "mode selected by optional router engines"))]
+    #[cfg_attr(
+        not(any(feature = "layout-osage", feature = "layout-twopi")),
+        allow(dead_code, reason = "mode selected by optional router engines")
+    )]
     Twopi,
 }
 
@@ -574,14 +580,11 @@ mod tests {
             (0, 1, (0.0, 0.0), (1.0, 1.0)),
             (2, 2, (5.0, 0.0), (0.0, 0.0)),
         ];
-        let equiv = RouterDriver::new(RouterMode::Neato).equivalent_edges(
-            keys.len(),
-            0..keys.len(),
-            |i| {
+        let equiv =
+            RouterDriver::new(RouterMode::Neato).equivalent_edges(keys.len(), 0..keys.len(), |i| {
                 let (t, h, tp, hp) = keys[i];
                 edge_key(t, h, tp, hp)
-            },
-        );
+            });
         assert_eq!(equiv.count, [3, 0, 2, 0, 0]);
         assert_eq!(equiv.to_virt[0], Some(3));
         assert_eq!(equiv.to_virt[3], Some(1));

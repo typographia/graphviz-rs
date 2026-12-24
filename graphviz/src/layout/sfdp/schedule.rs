@@ -7,10 +7,10 @@
 
 use crate::cgraph::model::Graph;
 use crate::layout::neato::postproc::PostState;
+use crate::layout::schedule::{ScopeHasher, module_anchor_children, with_module_anchor};
 use crate::layout::sfdp::{
     SfdpPrep, sfdp_layout_core, sfdp_postprocess_phase, sfdp_prepare, sfdp_publish_phase,
 };
-use crate::layout::schedule::{ScopeHasher, module_anchor_children, with_module_anchor};
 use crate::layout::{LayoutCtx, LayoutFailure};
 use drawing_ir::pass::{
     Anchor, AnchorKind, ExecutionScope, LayoutPass, PassContext, PassError, PassManager, Schedule,

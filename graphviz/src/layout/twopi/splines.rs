@@ -238,10 +238,8 @@ fn spline_edges1(
         resolve_ports(g, i, rows);
     }
     let walk = super::per_tail_edge_walk(g);
-    let equiv = RouterDriver::new(RouterMode::Twopi).equivalent_edges(
-        rows.edges.len(),
-        walk,
-        |i| {
+    let equiv =
+        RouterDriver::new(RouterMode::Twopi).equivalent_edges(rows.edges.len(), walk, |i| {
             let e = &g.edges[i];
             edge_key(
                 e.tail,
@@ -249,8 +247,7 @@ fn spline_edges1(
                 rows.edges[i].tail_port.p,
                 rows.edges[i].head_port.p,
             )
-        },
-    );
+        });
     spline_edges_(
         g,
         rows,

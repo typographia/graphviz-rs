@@ -145,7 +145,10 @@ fn run_dot_layout_schedule_with(
 }
 
 #[cfg(feature = "layout-dot")]
-#[allow(dead_code, reason = "exercised by the LayoutProblem/LayoutState phase equivalence gate")]
+#[allow(
+    dead_code,
+    reason = "exercised by the LayoutProblem/LayoutState phase equivalence gate"
+)]
 pub(crate) fn dot_layout_state_via_schedule(
     problem: &LayoutProblem,
     options: &LayoutEngineOptions,
@@ -470,11 +473,11 @@ mod tests {
     fn direct_state_publish_matches_graphviz_algorithm_state() {
         use crate::gvc::Engine;
         use crate::layout_algorithm::GraphvizAlgorithm;
+        use drawing_ir::CsrRange;
         use drawing_ir::layout_engine::LayoutAlgorithm;
         use drawing_ir::layout_problem::{
             LayoutEndpoint, LayoutLabel, LayoutPort, ProblemCluster, ProblemEdge, ProblemNode,
         };
-        use drawing_ir::CsrRange;
 
         fn node(id: &str, width: f64, height: f64) -> ProblemNode {
             ProblemNode {
@@ -500,7 +503,11 @@ mod tests {
 
         let mut problems = Vec::new();
         problems.push(LayoutProblem {
-            nodes: vec![node("a", 72.0, 36.0), node("b", 90.0, 40.0), node("c", 60.0, 30.0)],
+            nodes: vec![
+                node("a", 72.0, 36.0),
+                node("b", 90.0, 40.0),
+                node("c", 60.0, 30.0),
+            ],
             edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
             ..LayoutProblem::default()
         });

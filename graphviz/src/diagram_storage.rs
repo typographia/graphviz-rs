@@ -364,8 +364,12 @@ pub fn graph_from_diagram_chunk(chunk: &Arc<DiagramChunk>) -> Result<Graph, Diag
         return Err(DiagramChunkError::InvalidParent(-1));
     }
     let root_kind = kind_from_u8(root_record.kind)?;
-    let mut facade =
-        GraphFacade::new_with_html(root_kind, root_record.name, root_record.name_html, root_record.strict);
+    let mut facade = GraphFacade::new_with_html(
+        root_kind,
+        root_record.name,
+        root_record.name_html,
+        root_record.strict,
+    );
 
     let node_count = chunk.node_count()?;
     for index in 0..node_count {

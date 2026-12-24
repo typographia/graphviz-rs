@@ -459,9 +459,14 @@ fn first_figure_lowering_preserves_nodes_edges_and_svg_labels() {
         "3 nodes + plan card"
     );
     assert_eq!(count_ops(children, "draw.path"), 2);
-    assert!(children.iter().filter(|op| op.name == "draw.path").all(|op| {
-        matches!(op.attrs.get("id"), Some(Attr::Str(id)) if id.starts_with("edge-path:"))
-    }));
+    assert!(
+        children
+            .iter()
+            .filter(|op| op.name == "draw.path")
+            .all(|op| {
+                matches!(op.attrs.get("id"), Some(Attr::Str(id)) if id.starts_with("edge-path:"))
+            })
+    );
     let svg = render_paperdraw_svg(&module).expect("first figure svg");
     assert!(svg.contains("Input Embedding"));
     assert!(svg.contains("Multi-Head Attention"));

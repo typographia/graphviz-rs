@@ -4247,8 +4247,12 @@ fn point_pair_bbox(points: &Attr) -> Option<(f64, f64, f64, f64)> {
         max_x = max_x.max(x);
         max_y = max_y.max(y);
     }
-    (min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite())
-        .then_some((min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0)))
+    (min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite()).then_some((
+        min_x,
+        min_y,
+        (max_x - min_x).max(1.0),
+        (max_y - min_y).max(1.0),
+    ))
 }
 
 fn shared_placement_centers(
@@ -4314,13 +4318,14 @@ fn shared_placement_centers(
         .with_region(inner_ops)
         .with_result(0, Type::new("diagram.document"));
     let module = Module::new(vec![document]);
-    let engine = crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::Graphviz)
-        .ok_or_else(|| {
-            FrontendError::new(
-                FRONTEND_ID,
-                "no layout engine compiled into this build for Penrose placement",
-            )
-        })?;
+    let engine =
+        crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::Graphviz)
+            .ok_or_else(|| {
+                FrontendError::new(
+                    FRONTEND_ID,
+                    "no layout engine compiled into this build for Penrose placement",
+                )
+            })?;
     let lowered = crate::ir_lowering::lower_diagram_module(
         &module,
         engine,
@@ -4704,13 +4709,7 @@ fn lower_penrose_module(module: &Module) -> Result<Module, FrontendError> {
             });
         }
     }
-    shared_placement_centers(
-        &mut objects,
-        &calls,
-        canvas_w,
-        canvas_h,
-        &label_metrics,
-    )?;
+    shared_placement_centers(&mut objects, &calls, canvas_w, canvas_h, &label_metrics)?;
 
     let mut pending: Vec<PendingDraw> = Vec::new();
     let mut next_shape = 0usize;
@@ -5021,13 +5020,14 @@ fn lower_penrose_module(module: &Module) -> Result<Module, FrontendError> {
         style_op,
         &label_metrics,
     )?;
-    let engine = crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::Graphviz)
-        .ok_or_else(|| {
-            FrontendError::new(
-                FRONTEND_ID,
-                "no layout engine compiled into this build for Penrose lowering",
-            )
-        })?;
+    let engine =
+        crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::Graphviz)
+            .ok_or_else(|| {
+                FrontendError::new(
+                    FRONTEND_ID,
+                    "no layout engine compiled into this build for Penrose lowering",
+                )
+            })?;
     crate::ir_lowering::lower_diagram_module(
         &diagram,
         engine,

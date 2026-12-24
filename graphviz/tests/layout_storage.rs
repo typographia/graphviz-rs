@@ -171,30 +171,40 @@ fn layout_state_chunk_view_reads_the_published_columns() {
     assert_eq!(view.geometry_published(), graph.layout.geometry_published);
     assert_eq!(view.bb().x0, graph.layout.bb.0.0);
     assert_eq!(view.bb().y1, graph.layout.bb.1.1);
-    assert_eq!(view.root_label_pos().map(|p| (p.x, p.y)), graph.layout.root_label_pos);
-    assert_eq!(view.root_label_dimen().map(|p| (p.x, p.y)), graph.layout.root_label_dimen);
+    assert_eq!(
+        view.root_label_pos().map(|p| (p.x, p.y)),
+        graph.layout.root_label_pos
+    );
+    assert_eq!(
+        view.root_label_dimen().map(|p| (p.x, p.y)),
+        graph.layout.root_label_dimen
+    );
     for i in 0..graph.iter_nodes().count() {
         assert_eq!(
             view.pos(i as u32).map(|p| (p.x, p.y)),
             graph.layout.pos.get(i).copied().flatten()
         );
-        assert_eq!(view.pos_attr(i as u32), graph.layout.pos_attr.get(i).copied().flatten());
         assert_eq!(
-            view.node_geom(i as u32).map(|g| {
-                (
-                    (g.bb.x0, g.bb.y0, g.bb.x1, g.bb.y1),
-                    g.ht,
-                    g.lw,
-                    g.rw,
-                )
-            }),
-            graph.layout.node_geom.get(i).copied().flatten().map(|g| {
-                ((g.bb.0.0, g.bb.0.1, g.bb.1.0, g.bb.1.1), g.ht, g.lw, g.rw)
-            })
+            view.pos_attr(i as u32),
+            graph.layout.pos_attr.get(i).copied().flatten()
+        );
+        assert_eq!(
+            view.node_geom(i as u32)
+                .map(|g| { ((g.bb.x0, g.bb.y0, g.bb.x1, g.bb.y1), g.ht, g.lw, g.rw,) }),
+            graph
+                .layout
+                .node_geom
+                .get(i)
+                .copied()
+                .flatten()
+                .map(|g| { ((g.bb.0.0, g.bb.0.1, g.bb.1.0, g.bb.1.1), g.ht, g.lw, g.rw) })
         );
     }
     for i in 0..graph.edges.len() {
-        assert_eq!(view.spline_has(i as u32), graph.layout.splines.get(i).is_some_and(|s| s.is_some()));
+        assert_eq!(
+            view.spline_has(i as u32),
+            graph.layout.splines.get(i).is_some_and(|s| s.is_some())
+        );
         let direct = graph.layout.splines.get(i).and_then(|s| s.as_ref());
         let decoded = view.spline(i as u32).map(|s| {
             let mut state = drawing_ir::layout_state::LayoutStateData::default();

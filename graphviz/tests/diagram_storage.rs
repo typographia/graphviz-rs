@@ -240,5 +240,9 @@ fn chunk_facade_streams_rows_and_isolates_overlay_writes() {
         .collect();
     assert_eq!(after.len(), before.len() + 1);
     assert!(after.windows(2).all(|w| w[0].0 < w[1].0));
-    assert!(after.iter().any(|(name, val, _, _)| name == "extra" && val == "v"));
+    assert!(
+        after
+            .iter()
+            .any(|(name, val, _, _)| name == "extra" && val == "v")
+    );
 }

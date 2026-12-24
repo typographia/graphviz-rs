@@ -1549,11 +1549,7 @@ impl TGraph {
                 max.x = max.x.max(p.x + s.x);
                 max.y = max.y.max(p.y + s.y);
             }
-            bounds.push(crate::layout::neato::elk_common::ComponentBox {
-                min,
-                max,
-                priority,
-            });
+            bounds.push(crate::layout::neato::elk_common::ComponentBox { min, max, priority });
         }
         let offsets = crate::layout::neato::elk_common::shelf_pack_component_offsets(
             &bounds,

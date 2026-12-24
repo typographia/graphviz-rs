@@ -2214,15 +2214,14 @@ pub fn lower_paperdraw_to_diagram(module: &Module) -> Result<Module, FrontendErr
 /// through the shared `diagram -> layout -> draw` pipeline.
 pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError> {
     let diagram = lower_paperdraw_to_diagram(module)?;
-    let engine = crate::ir_lowering::layout_engine_for(
-        crate::dialect_profile::DialectProfile::Graphviz,
-    )
-    .ok_or_else(|| {
-        FrontendError::new(
-            FRONTEND_ID,
-            "no layout engine compiled into this build for PaperDraw lowering",
-        )
-    })?;
+    let engine =
+        crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::Graphviz)
+            .ok_or_else(|| {
+                FrontendError::new(
+                    FRONTEND_ID,
+                    "no layout engine compiled into this build for PaperDraw lowering",
+                )
+            })?;
     crate::ir_lowering::lower_diagram_module(
         &diagram,
         engine,

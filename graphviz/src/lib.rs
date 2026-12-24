@@ -9,8 +9,8 @@ pub mod cdt;
 pub mod cgraph;
 pub mod cli;
 pub mod common;
-pub mod dialect_profile;
 pub mod diagram_storage;
+pub mod dialect_profile;
 pub use common::text_metrics::GraphvizTextMetrics;
 pub mod dot_syntax;
 #[rustfmt::skip]
@@ -23,8 +23,8 @@ mod mermaid_syntax_gen;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-edgepaint"))]
 pub mod edgepaint;
 pub mod frontends;
-mod gts;
 pub mod graph_view;
+mod gts;
 pub mod gvc;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-gvmap"))]
 pub mod gvmap;

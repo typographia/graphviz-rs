@@ -1066,7 +1066,10 @@ fn extended_constructs_parse() {
 #[test]
 fn plantuml_text_profile_layouts_math_latex_def_and_creole() {
     let cases = [
-        ("@startlatex\nE = mc^2\n@endlatex", "width=\"74\" height=\"21\""),
+        (
+            "@startlatex\nE = mc^2\n@endlatex",
+            "width=\"74\" height=\"21\"",
+        ),
         (
             "@startmath\nf(x) = x^2 + 1\n@endmath",
             "width=\"125\" height=\"21\"",
@@ -1086,9 +1089,8 @@ fn plantuml_text_profile_layouts_math_latex_def_and_creole() {
     }
     let math = parse_and_render_svg("@startmath\nE = mc^2\n@endmath").expect("math");
     assert!(math.contains("font-family=\"monospace\""));
-    let creole =
-        parse_and_render_svg("@startcreole\n= Title\n* bullet 1\n* bullet 2\n@endcreole")
-            .expect("creole");
+    let creole = parse_and_render_svg("@startcreole\n= Title\n* bullet 1\n* bullet 2\n@endcreole")
+        .expect("creole");
     assert!(creole.contains("font-family=\"Serif\""));
     assert_eq!(
         creole.matches("<ellipse").count(),
