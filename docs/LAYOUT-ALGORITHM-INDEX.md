@@ -45,8 +45,11 @@ graphviz-rs 移植所对应的参考版本。
 生成器把声明生成为 `schema_gen::AlgorithmScheduleEntry` 表，`drawing_ir::pass::algorithm_layout_schedule(name)`
 返回可执行的 `pass::Schedule`，`expand_layout_entry(pass)` 对声明的 `layout(<engine>{…})` 展开为布局级子调度表，
 未声明的算法原样作为单个原子 pass。当前声明：`dot`（prepare → rank[includes=acyclic] → order → position →
-route → postproc → publish）、`neato`、`sfdp`、`dagre`、`elk.layered`、`tala`、`grid`、`near`、`sequence`、`sequence2`
-（均声明 prepare → layout → postproc → publish 四阶段）；其余算法保持原子 pass。
+route → postproc → publish）；`neato`、`sfdp`、`dagre`、`elk.layered`、`tala`、`grid`、`near`、`sequence`、`sequence2`、
+`forceatlas2`、`linlog`、`pivot-mds`、`maxent-stress`、`radial-tree`、`strip-treemap`、`fm3`、`tree`、`d2.ports`、
+`elk.force`、`elk.stress`、`elk.radial`、`elk.mrtree`、`elk.box`、`elk.fixed`、`elk.random`、
+`elk.spore-overlap`、`elk.spore-compaction`、`elk.rectangle-packing`（均声明 prepare → layout → postproc → publish 四阶段）；
+其余算法（`fdp`、`twopi`、`circo`、`osage`、`patchwork`、`nop1`、`nop2`、`layered`）保持原子 pass。
 调度表由 `drawing_ir/tests/schedule_declarations.rs`、`graphviz/tests/dot_schedule_equivalence.rs` 与
 `graphviz/src/layout/neato/schedule.rs` 的原子/调度等价测试覆盖。
 

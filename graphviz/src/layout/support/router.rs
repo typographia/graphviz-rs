@@ -1,6 +1,7 @@
 //! Shared geometry for the neato-family edge routers (neato, osage, twopi).
 use crate::cgraph::model::{Bezier, Graph};
 use crate::common::shape::PolyInfo;
+use crate::common::shape::Port;
 use crate::layout::neato::adjust::Expand;
 use crate::layout::support::attrs::late_double_edge;
 use crate::layout::support::pathplan::{self, PEdge, PPoly, RouteScratch};
@@ -285,6 +286,83 @@ pub(crate) fn path_between(
     )
 }
 
+pub(crate) struct PathEndpoints {
+    pub tail_coord: Pt,
+    pub tail_port: Pt,
+    pub tail_lim: i32,
+    pub head_coord: Pt,
+    pub head_port: Pt,
+    pub head_lim: i32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct OrthoEdgeSpec {
+    pub tail: usize,
+    pub head: usize,
+    pub tail_point: Pt,
+    pub head_point: Pt,
+}
+
+pub(crate) fn edge_arrow_flags(g: &Graph, ei: usize, directed: bool) -> (u32, u32) {
+    let e = &g.edges[ei];
+    let (flags, warn) = crate::common::spline::arrow_flags_warned(
+        directed,
+        e.attrs.get("dir").filter(|v| !v.is_empty()),
+        e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
+        e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
+    );
+    if let Some(w) = warn.as_deref() {
+        crate::common::warn_stderr(w);
+    }
+    flags
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared chain router threads the engine adapter state without repacking"
+)]
+pub(crate) fn route_edge_chain(
+    g: &Graph,
+    ports: &[(Port, Port)],
+    nodesep: f64,
+    coords: &[Pt],
+    ei: usize,
+    chain: &[usize],
+    path: &[Pt],
+    limits: &[i32],
+    router: &mut Option<crate::layout::neato::multispline::Router>,
+    obstacles: &[PPoly],
+    edge_type: u16,
+    concentrate: bool,
+    warn: &mut dyn FnMut(String),
+    finish: &mut dyn FnMut(usize, &[Pt], bool),
+) -> bool {
+    let boundary_port = ports[ei].0.side != 0 || ports[ei].1.side != 0;
+    if path.len() == 2 && !boundary_port {
+        crate::layout::neato::multispline::route_straight_chain(
+            chain, g, ports, nodesep, coords, edge_type, concentrate, finish,
+        );
+        true
+    } else {
+        let rtr = router.get_or_insert_with(|| crate::layout::neato::multispline::mk_router(obstacles));
+        crate::layout::neato::multispline::make_multi_spline(
+            g,
+            ports,
+            nodesep,
+            coords,
+            ei,
+            chain,
+            path,
+            limits,
+            rtr,
+            edge_type == crate::common::spline::EDGETYPE_PLINE,
+            concentrate,
+            warn,
+            finish,
+        )
+    }
+}
+
 pub(crate) fn canonical_same_node(tp: Pt, hp: Pt) -> (Pt, Pt) {
     if tp.0 < hp.0 {
         (tp, hp)
@@ -456,6 +534,63 @@ impl RouterDriver {
             vconfig,
             warning,
         }
+    }
+
+    pub(crate) fn plan_paths(
+        &self,
+        conf: &pathplan::VConfig,
+        n_edges: usize,
+        walk: impl IntoIterator<Item = usize>,
+        mut endpoints: impl FnMut(usize) -> PathEndpoints,
+    ) -> Vec<Option<Vec<Pt>>> {
+        let mut paths: Vec<Option<Vec<Pt>>> = (0..n_edges).map(|_| None).collect();
+        for ei in walk {
+            let endpoints = endpoints(ei);
+            paths[ei] = Some(path_between(
+                conf,
+                endpoints.tail_coord,
+                endpoints.tail_port,
+                endpoints.tail_lim,
+                endpoints.head_coord,
+                endpoints.head_port,
+                endpoints.head_lim,
+            ));
+        }
+        paths
+    }
+
+    pub(crate) fn ortho_routes(
+        &self,
+        coords: &[Pt],
+        sizes: &[(f64, f64)],
+        n_edges: usize,
+        walk: &[usize],
+        mut edge: impl FnMut(usize) -> OrthoEdgeSpec,
+    ) -> Option<crate::layout::support::ortho::OrthoRoutes> {
+        let mut tails = vec![0usize; n_edges];
+        let mut heads = vec![0usize; n_edges];
+        let mut tail_pt = vec![(0.0, 0.0); n_edges];
+        let mut head_pt = vec![(0.0, 0.0); n_edges];
+        for &ei in walk {
+            let spec = edge(ei);
+            if ei >= n_edges {
+                continue;
+            }
+            tails[ei] = spec.tail;
+            heads[ei] = spec.head;
+            tail_pt[ei] = spec.tail_point;
+            head_pt[ei] = spec.head_point;
+        }
+        let input = crate::layout::support::ortho::OrthoInput {
+            coords,
+            sizes,
+            tails: &tails,
+            heads: &heads,
+            tail_pt: &tail_pt,
+            head_pt: &head_pt,
+            edges: walk,
+        };
+        crate::layout::support::ortho::ortho_routes(&input)
     }
 
     pub(crate) fn equivalent_edges(

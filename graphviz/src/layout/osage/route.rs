@@ -12,11 +12,10 @@ use crate::layout::support::attrs::late_double_edge;
 use crate::layout::support::cycles::{bend, cycle_centroid_from};
 use crate::layout::support::pathplan::{self, PPoly};
 use crate::layout::support::router::{
-    ObstacleShape, RouterDriver, RouterMode, edge_key, make_obstacle as shared_obstacle,
-    path_between,
+    ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouterDriver, RouterMode, edge_arrow_flags,
+    edge_key, make_obstacle as shared_obstacle,
 };
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
-const POLYID_NONE: i32 = pathplan::POLYID_NONE;
 pub(crate) fn spline_edges0(
     g: &mut Graph,
     st: &mut Osage,
@@ -100,9 +99,10 @@ fn spline_edges_(
     let mut obs: Vec<PPoly> = Vec::new();
     let mut legal = false;
     let mut vconfig = None;
+    let driver = RouterDriver::new(RouterMode::Osage);
     if edgetype >= EDGETYPE_PLINE {
         let is_ortho = edgetype == EDGETYPE_ORTHO;
-        let plan = RouterDriver::new(RouterMode::Osage).plan_obstacles(
+        let plan = driver.plan_obstacles(
             st.node.len(),
             0..st.node.len(),
             is_ortho,
@@ -128,43 +128,45 @@ fn spline_edges_(
         let coords: Vec<Pt> = (0..st.node.len()).map_collect(|id| st.node[id].coord);
         let sizes: Vec<(f64, f64)> =
             (0..st.node.len()).map_collect(|id| (nd_xsize(st, id), nd_ysize(st, id)));
-        let tails: Vec<usize> = (0..st.edge.len()).map_collect(|i| st.edge[i].tail);
-        let heads: Vec<usize> = (0..st.edge.len()).map_collect(|i| st.edge[i].head);
-        let tail_pt: Vec<Pt> = (0..st.edge.len()).map_collect(|i| {
-            let tail = st.edge[i].tail;
-            (
-                st.node[tail].coord.0 + st.edge[i].tail_port.p.0,
-                st.node[tail].coord.1 + st.edge[i].tail_port.p.1,
-            )
-        });
-        let head_pt: Vec<Pt> = (0..st.edge.len()).map_collect(|i| {
-            let head = st.edge[i].head;
-            (
-                st.node[head].coord.0 + st.edge[i].head_port.p.0,
-                st.node[head].coord.1 + st.edge[i].head_port.p.1,
-            )
-        });
         let edges: Vec<usize> = out_edge_walk(st).into_iter().flatten_collect();
-        let input = crate::layout::support::ortho::OrthoInput {
-            coords: &coords,
-            sizes: &sizes,
-            tails: &tails,
-            heads: &heads,
-            tail_pt: &tail_pt,
-            head_pt: &head_pt,
-            edges: &edges,
-        };
-        if let Some(routes) = crate::layout::support::ortho::ortho_routes(&input) {
+        let routes = driver.ortho_routes(&coords, &sizes, st.edge.len(), &edges, |i| {
+            let tail = st.edge[i].tail;
+            let head = st.edge[i].head;
+            OrthoEdgeSpec {
+                tail,
+                head,
+                tail_point: (
+                    st.node[tail].coord.0 + st.edge[i].tail_port.p.0,
+                    st.node[tail].coord.1 + st.edge[i].tail_port.p.1,
+                ),
+                head_point: (
+                    st.node[head].coord.0 + st.edge[i].head_port.p.0,
+                    st.node[head].coord.1 + st.edge[i].head_port.p.1,
+                ),
+            }
+        });
+        if let Some(routes) = routes {
             use_edges = true;
             ortho = Some(routes);
         }
     }
     let _ = use_edges;
     if let Some(conf) = &vconfig {
-        for tail_list in out_edge_walk(st).iter() {
-            for &i in tail_list {
-                st.edge[i].path = Some(get_path(st, i, conf, true));
+        let walk: Vec<usize> = out_edge_walk(st).into_iter().flatten_collect();
+        let paths = driver.plan_paths(conf, st.edge.len(), walk, |i| {
+            let tail = st.edge[i].tail;
+            let head = st.edge[i].head;
+            PathEndpoints {
+                tail_coord: st.node[tail].coord,
+                tail_port: st.edge[i].tail_port.p,
+                tail_lim: st.node[tail].lim,
+                head_coord: st.node[head].coord,
+                head_port: st.edge[i].head_port.p,
+                head_lim: st.node[head].lim,
             }
+        });
+        for (i, path) in paths.into_iter().enumerate() {
+            st.edge[i].path = path;
         }
     }
     if let Some(routes) = ortho {
@@ -222,15 +224,7 @@ fn install_ortho_spline(
 ) -> Result<(), LayoutFailure> {
     let (tail, head) = (st.edge[i].tail, st.edge[i].head);
     let digraph = g.kind == crate::cgraph::model::GraphKind::Digraph;
-    let ((sflag, eflag), arrow_warn) = spline::arrow_flags_warned(
-        digraph,
-        g.edges[i].attrs.get("dir").filter(|v| !v.is_empty()),
-        g.edges[i].attrs.get("arrowhead").filter(|v| !v.is_empty()),
-        g.edges[i].attrs.get("arrowtail").filter(|v| !v.is_empty()),
-    );
-    if let Some(w) = arrow_warn.as_deref() {
-        crate::common::warn_stderr(w);
-    }
+    let (sflag, eflag) = edge_arrow_flags(g, i, digraph);
     let tail_row = &st.node[tail];
     let head_row = &st.node[head];
     let tdims = node_dims(g, tail, tail_row);
@@ -267,23 +261,6 @@ fn install_ortho_spline(
         bb: ((0.0, 0.0), (0.0, 0.0)),
     });
     Ok(())
-}
-fn get_path(st: &Osage, i: usize, conf: &pathplan::VConfig, chk_pts: bool) -> Vec<Pt> {
-    let (tail, head) = (st.edge[i].tail, st.edge[i].head);
-    let (pp, qp) = if chk_pts {
-        (st.node[tail].lim, st.node[head].lim)
-    } else {
-        (POLYID_NONE, POLYID_NONE)
-    };
-    path_between(
-        conf,
-        st.node[tail].coord,
-        st.edge[i].tail_port.p,
-        pp,
-        st.node[head].coord,
-        st.edge[i].head_port.p,
-        qp,
-    )
 }
 fn make_polyline_edge(
     g: &mut Graph,
@@ -593,15 +570,7 @@ fn install_spline(
 ) -> Result<(), LayoutFailure> {
     let (tail, head) = (st.edge[i].tail, st.edge[i].head);
     let digraph = g.kind == crate::cgraph::model::GraphKind::Digraph;
-    let ((sflag, eflag), arrow_warn) = spline::arrow_flags_warned(
-        digraph,
-        g.edges[i].attrs.get("dir").filter(|v| !v.is_empty()),
-        g.edges[i].attrs.get("arrowhead").filter(|v| !v.is_empty()),
-        g.edges[i].attrs.get("arrowtail").filter(|v| !v.is_empty()),
-    );
-    if let Some(w) = arrow_warn.as_deref() {
-        crate::common::warn_stderr(w);
-    }
+    let (sflag, eflag) = edge_arrow_flags(g, i, digraph);
     let tail_row = &st.node[tail];
     let head_row = &st.node[head];
     let tdims = node_dims(g, tail, tail_row);

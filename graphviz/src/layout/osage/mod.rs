@@ -62,12 +62,7 @@ pub(crate) struct EdgeRow {
 }
 pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut st = Osage::new(g);
-    let mut init_sink: neato_post::DiagSink = Vec::new();
-    let mut root_label_state = PostState {
-        graphs: vec![GraphPost::default()],
-        ..PostState::default()
-    };
-    neato_post::do_graph_label(g, &mut root_label_state, &mut init_sink);
+    let (root_label, mut init_sink) = neato_post::root_graph_label(g);
     let (ratio_kind, ratio) = set_ratio(g);
     st.graphs[0].ratio_kind = ratio_kind;
     st.graphs[0].ratio = ratio;
@@ -79,9 +74,9 @@ pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
             ctx.diagnostics.record(level, text);
         }
     }
-    st.graphs[0].label = root_label_state.graphs[0].label.take();
-    st.graphs[0].label_pos = root_label_state.graphs[0].label_pos;
-    st.has_labels |= root_label_state.has_labels;
+    st.graphs[0].label = root_label.label;
+    st.graphs[0].label_pos = root_label.label_pos;
+    st.has_labels |= root_label.has_labels_bit;
     cluster_init_graph(g, &mut st, ctx)?;
     mk_clusters(g, &mut st, ctx)?;
     layout(g, &mut st, 0, 0, ctx)?;
@@ -950,35 +945,14 @@ fn build_post_state(g: &Graph, st: &Osage, state_gvsplines: bool) -> PostState {
         et: st.graphs[0].edge_type,
         has_labels: st.has_labels,
         edge_labels_done: false,
-        force: {
-            if g.attr_def(&[], AttrCat::Graph, "forcelabels").is_none() {
-                true
-            } else {
-                crate::common::map_bool(
-                    g.attr(&[], AttrCat::Graph, "forcelabels")
-                        .unwrap_or_default(),
-                )
-            }
-        },
+        force: neato_post::force_labels(g),
     }
 }
 fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), LayoutFailure> {
     use crate::cgraph::model::{ClusterGeom, NodeGeom, PolyEmit, Spline};
     let n_nodes = st.node.len();
     let n_edges = st.edge.len();
-    g.layout.pos.assign_filled(n_nodes, None);
-    g.layout.node_geom.assign_filled(n_nodes, None);
-    g.layout.polygon.assign_filled(n_nodes, None);
-    g.layout.record_rects.assign_filled(n_nodes, None);
-    g.layout.node_xlabel_pos.assign_filled(n_nodes, None);
-    g.layout.splines.assign_filled(n_edges, None);
-    g.layout.edge_label_pos.assign_filled(n_edges, None);
-    g.layout.head_label_pos.assign_filled(n_edges, None);
-    g.layout.tail_label_pos.assign_filled(n_edges, None);
-    g.layout.edge_label_set.assign_filled(n_edges, false);
-    g.layout.head_label_set.assign_filled(n_edges, false);
-    g.layout.tail_label_set.assign_filled(n_edges, false);
-    g.layout.edge_xlabel_pos.assign_filled(n_edges, None);
+    neato_post::reset_post_layout_rows(g, n_nodes, n_edges);
     g.layout.bb = post.graphs[0].bb;
     g.layout.has_labels = post.has_labels;
     g.layout
@@ -1125,18 +1099,8 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
                 bb: ((0.0, 0.0), (0.0, 0.0)),
             });
         }
-        g.layout.edge_label_pos[e] = post.edges[e].label.as_ref().map(|l| l.pos);
-        g.layout.head_label_pos[e] = post.edges[e].head_label.as_ref().map(|l| l.pos);
-        g.layout.tail_label_pos[e] = post.edges[e].tail_label.as_ref().map(|l| l.pos);
-        g.layout.edge_label_set[e] = post.edges[e].label.as_ref().is_some_and(|l| l.set);
-        g.layout.head_label_set[e] = post.edges[e].head_label.as_ref().is_some_and(|l| l.set);
-        g.layout.tail_label_set[e] = post.edges[e].tail_label.as_ref().is_some_and(|l| l.set);
-        g.layout.edge_xlabel_pos[e] = post.edges[e]
-            .xlabel
-            .as_ref()
-            .filter(|l| l.set)
-            .map(|l| l.pos);
     }
+    neato_post::publish_post_edge_labels(g, post);
     Ok(())
 }
 pub(crate) struct Osage {

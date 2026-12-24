@@ -23,6 +23,8 @@ use crate::layout::neato::engine::{
 use crate::layout::neato::state;
 use crate::layout::schedule::{ScopeHasher, module_anchor_children, with_module_anchor};
 use crate::layout::{LayoutCtx, LayoutFailure};
+use drawing_ir::layout_bridge::LayoutEngineOptions;
+use drawing_ir::layout_problem::{LayoutProblem, LayoutState};
 use drawing_ir::pass::{
     Anchor, AnchorKind, ExecutionScope, LayoutPass, PassContext, PassError, PassManager, Schedule,
 };
@@ -49,6 +51,9 @@ struct NeatoScheduleScope<'a> {
     data: Option<NeatoLayoutData>,
     post: Option<NeatoPostState>,
     failure: Option<LayoutFailure>,
+    problem: Option<&'a LayoutProblem>,
+    layout_state: Option<&'a mut LayoutState>,
+    edge_slots: &'a [Option<usize>],
 }
 
 fn scope_hash(scope: &NeatoScheduleScope<'_>) -> u64 {
@@ -200,6 +205,29 @@ impl LayoutPass<NeatoScheduleScope<'_>> for NamedPhasePass {
                 }
             }
             Phase::Publish => {
+                if scope.problem.is_some() && scope.layout_state.is_some() {
+                    let Some(data) = scope.data.as_ref() else {
+                        return Err(PassError::Failed {
+                            pass: pass_name,
+                            message: "neato.prepare did not run".to_string(),
+                        });
+                    };
+                    let Some(post) = scope.post.as_ref() else {
+                        return Err(PassError::Failed {
+                            pass: pass_name,
+                            message: "neato.postproc did not run".to_string(),
+                        });
+                    };
+                    let state = crate::layout::adapter::neato_post_to_layout_state(
+                        scope.problem.expect("checked"),
+                        scope.graph,
+                        &data.router_tables,
+                        post,
+                        scope.edge_slots,
+                    );
+                    *scope.layout_state.as_deref_mut().expect("checked") = state;
+                    return Ok(());
+                }
                 let Some(data) = scope.data.as_ref() else {
                     return Err(PassError::Failed {
                         pass: pass_name,
@@ -242,6 +270,36 @@ fn run_schedule_with(
     overlap_default: Option<&'static str>,
     force_notranslate: bool,
 ) -> Result<(), LayoutFailure> {
+    run_schedule_with_state(
+        g,
+        ctx,
+        schedule,
+        prefix,
+        forced_mode,
+        overlap_default,
+        force_notranslate,
+        None,
+        None,
+        &[],
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared schedule driver accepts optional LayoutProblem/LayoutState publication"
+)]
+fn run_schedule_with_state(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    schedule: &Schedule,
+    prefix: &str,
+    forced_mode: Option<i32>,
+    overlap_default: Option<&'static str>,
+    force_notranslate: bool,
+    problem: Option<&LayoutProblem>,
+    layout_state: Option<&mut LayoutState>,
+    edge_slots: &[Option<usize>],
+) -> Result<(), LayoutFailure> {
     let streams = ProcessStreams::take();
     let mut manager: PassManager<NeatoScheduleScope<'_>> = PassManager::new();
     register_phase_passes(&mut manager, prefix);
@@ -255,6 +313,9 @@ fn run_schedule_with(
         data: None,
         post: None,
         failure: None,
+        problem,
+        layout_state,
+        edge_slots,
     };
     let result = manager.run(&mut scope, schedule);
     scope.streams.store();
@@ -270,6 +331,53 @@ fn run_schedule_with(
 pub fn neato_layout_via_schedule(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let schedule = neato_layout_schedule();
     run_schedule_with(g, ctx, &schedule, "neato", None, None, false)
+}
+
+#[cfg(feature = "layout-neato")]
+#[allow(dead_code, reason = "exercised by the LayoutProblem/LayoutState phase equivalence gate")]
+pub(crate) fn neato_layout_state_via_schedule(
+    problem: &LayoutProblem,
+    options: &LayoutEngineOptions,
+    previous: Option<&LayoutState>,
+) -> Result<LayoutState, LayoutFailure> {
+    let (mut graph, edge_slots) = crate::layout::adapter::prepare_cgraph(
+        crate::gvc::Engine::Neato,
+        problem,
+        options,
+        previous,
+    );
+    graph.layout.charset = crate::common::shape::html::find_charset(&graph);
+    let mut ctx = LayoutCtx::default();
+    ctx.concentrate = crate::common::map_bool(
+        graph
+            .attr(&[], AttrCat::Graph, "concentrate")
+            .unwrap_or_default(),
+    );
+    if crate::layout::profile::effective_engine(&graph, crate::gvc::Engine::Neato)?
+        != crate::gvc::Engine::Neato
+    {
+        crate::gvc::layout(&mut graph, crate::gvc::Engine::Neato)?;
+        return Ok(crate::layout::adapter::publish_state(
+            &graph,
+            problem,
+            &edge_slots,
+        ));
+    }
+    let mut state = LayoutState::for_problem(problem);
+    let schedule = neato_layout_schedule();
+    run_schedule_with_state(
+        &mut graph,
+        &mut ctx,
+        &schedule,
+        "neato",
+        None,
+        None,
+        false,
+        Some(problem),
+        Some(&mut state),
+        &edge_slots,
+    )?;
+    Ok(state)
 }
 
 fn overlap_default_from_attr(g: &Graph) -> Option<&'static str> {
@@ -453,6 +561,375 @@ pub(crate) fn near_layout_via_schedule(
         Some("true"),
         false,
     )
+}
+
+fn run_scaffold_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    engine: &str,
+    prefix: &str,
+    forced_mode: Option<i32>,
+    overlap_default: Option<&'static str>,
+    force_notranslate: bool,
+) -> Result<(), LayoutFailure> {
+    let schedule = drawing_ir::pass::algorithm_layout_schedule(engine)
+        .unwrap_or_else(|| panic!("{engine} layout schedule is declared in algorithms.td"));
+    run_schedule_with(
+        g,
+        ctx,
+        &schedule,
+        prefix,
+        forced_mode,
+        overlap_default,
+        force_notranslate,
+    )
+}
+
+#[cfg(feature = "layout-force")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn forceatlas2_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let overlap = crate::layout::neato::engine::prevent_overlap_default(g);
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "forceatlas2",
+        "forceatlas2",
+        Some(state::MODE_FORCEATLAS2),
+        Some(overlap),
+        false,
+    )
+}
+
+#[cfg(feature = "layout-force")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn linlog_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let overlap = crate::layout::neato::engine::prevent_overlap_default(g);
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "linlog",
+        "linlog",
+        Some(state::MODE_LINLOG),
+        Some(overlap),
+        false,
+    )
+}
+
+#[cfg(feature = "layout-tree")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn tree_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let overlap_default = overlap_default_from_attr(g);
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "tree",
+        "tree",
+        Some(state::MODE_TREE),
+        overlap_default,
+        false,
+    )
+}
+
+#[cfg(feature = "layout-tree-extra")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn radial_tree_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let overlap_default = overlap_default_from_attr(g);
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "radial-tree",
+        "radial_tree",
+        Some(state::MODE_RADIAL_TREE),
+        overlap_default,
+        false,
+    )
+}
+
+#[cfg(feature = "layout-treemap-extra")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn strip_treemap_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let nlist: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
+    let (cells, _w, _h) =
+        crate::layout::neato::strip_treemap::compute_cells(g, &nlist)?;
+    for name in ["width", "height", "fixedsize"] {
+        g.declare_attr(&[], AttrCat::Node, name);
+    }
+    for (&id, cell) in nlist.iter().zip(cells.iter()) {
+        let w = cell.x1 - cell.x0;
+        let h = cell.y1 - cell.y0;
+        g.set_node_attr(id, "width", &format!("{w:.9}"));
+        g.set_node_attr(id, "height", &format!("{h:.9}"));
+        g.set_node_attr(id, "fixedsize", "true");
+    }
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "strip-treemap",
+        "strip_treemap",
+        Some(state::MODE_STRIP_TREEMAP),
+        Some("true"),
+        false,
+    )
+}
+
+#[cfg(feature = "layout-stress-extra")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn pivot_mds_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let overlap = crate::layout::neato::engine::prevent_overlap_default(g);
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "pivot-mds",
+        "pivot_mds",
+        Some(state::MODE_PIVOT_MDS),
+        Some(overlap),
+        false,
+    )
+}
+
+#[cfg(feature = "layout-stress-extra")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn maxent_stress_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let overlap = crate::layout::neato::engine::prevent_overlap_default(g);
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "maxent-stress",
+        "maxent_stress",
+        Some(state::MODE_MAXENT_STRESS),
+        Some(overlap),
+        false,
+    )
+}
+
+#[cfg(feature = "layout-fm3")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn fm3_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let overlap = crate::layout::neato::engine::prevent_overlap_default(g);
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "fm3",
+        "fm3",
+        Some(state::MODE_FM3),
+        Some(overlap),
+        false,
+    )
+}
+
+#[cfg(feature = "layout-elk-graph")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn elk_force_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "elk.force",
+        "elk_force",
+        Some(state::MODE_ELK_FORCE),
+        Some("true"),
+        false,
+    )
+}
+
+#[cfg(feature = "layout-elk-graph")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn elk_stress_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "elk.stress",
+        "elk_stress",
+        Some(state::MODE_ELK_STRESS),
+        Some("true"),
+        false,
+    )
+}
+
+#[cfg(feature = "layout-elk-graph")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn elk_radial_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "elk.radial",
+        "elk_radial",
+        Some(state::MODE_ELK_RADIAL),
+        Some("true"),
+        false,
+    )
+}
+
+#[cfg(feature = "layout-elk-graph")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn elk_mrtree_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    run_scaffold_via_schedule(
+        g,
+        ctx,
+        "elk.mrtree",
+        "elk_mrtree",
+        Some(state::MODE_ELK_MRTREE),
+        Some("true"),
+        false,
+    )
+}
+
+#[cfg(feature = "layout-elk-pack")]
+fn elk_pack_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    engine: &str,
+    prefix: &str,
+    mode: i32,
+) -> Result<(), LayoutFailure> {
+    let overlap_default = overlap_default_from_attr(g);
+    run_scaffold_via_schedule(g, ctx, engine, prefix, Some(mode), overlap_default, false)
+}
+
+#[cfg(feature = "layout-elk-pack")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn elk_box_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    elk_pack_via_schedule(g, ctx, "elk.box", "elk_box", state::MODE_ELK_BOX)
+}
+
+#[cfg(feature = "layout-elk-pack")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn elk_fixed_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    elk_pack_via_schedule(g, ctx, "elk.fixed", "elk_fixed", state::MODE_ELK_FIXED)
+}
+
+#[cfg(feature = "layout-elk-pack")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn elk_random_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    elk_pack_via_schedule(g, ctx, "elk.random", "elk_random", state::MODE_ELK_RANDOM)
+}
+
+#[cfg(feature = "layout-elk-pack")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn elk_spore_overlap_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    elk_pack_via_schedule(
+        g,
+        ctx,
+        "elk.spore-overlap",
+        "elk_spore_overlap",
+        state::MODE_ELK_SPORE_OVERLAP,
+    )
+}
+
+#[cfg(feature = "layout-elk-pack")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn elk_spore_compaction_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    elk_pack_via_schedule(
+        g,
+        ctx,
+        "elk.spore-compaction",
+        "elk_spore_compaction",
+        state::MODE_ELK_SPORE_COMPACTION,
+    )
+}
+
+#[cfg(feature = "layout-elk-pack")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn elk_rectangle_packing_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    elk_pack_via_schedule(
+        g,
+        ctx,
+        "elk.rectangle-packing",
+        "elk_rectangle_packing",
+        state::MODE_ELK_RECTANGLE_PACKING,
+    )
+}
+
+#[cfg(feature = "layout-d2-ports")]
+#[allow(dead_code, reason = "exercised by the schedule equivalence gate")]
+pub(crate) fn d2_ports_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let ends: Vec<(String, String)> = g
+        .edges
+        .iter()
+        .map(|e| {
+            (
+                e.attrs.get("tailport").unwrap_or("").to_string(),
+                e.attrs.get("headport").unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    let has_any = ends.iter().any(|(t, h)| !t.is_empty() || !h.is_empty());
+    let saved_port_ends = if has_any {
+        for ei in 0..g.edges.len() {
+            g.set_edge_attr(&[], ei, "tailport", "");
+            g.set_edge_attr(&[], ei, "headport", "");
+        }
+        ctx.port_ends.replace(ends)
+    } else {
+        ctx.port_ends.take()
+    };
+    let r = run_scaffold_via_schedule(
+        g,
+        ctx,
+        "d2.ports",
+        "d2_ports",
+        Some(state::MODE_D2_PORTS),
+        Some("true"),
+        false,
+    );
+    ctx.port_ends = saved_port_ends;
+    r
 }
 
 #[cfg(test)]
@@ -652,4 +1129,264 @@ mod tests {
         crate::layout::neato::engine::near_layout,
         near_layout_via_schedule
     );
+    #[cfg(feature = "layout-neato")]
+    #[test]
+    fn direct_state_publish_matches_graphviz_algorithm_state() {
+        use crate::gvc::Engine;
+        use crate::layout_algorithm::GraphvizAlgorithm;
+        use drawing_ir::CsrRange;
+        use drawing_ir::layout_engine::LayoutAlgorithm;
+        use drawing_ir::layout_problem::{
+            LayoutEndpoint, LayoutLabel, LayoutPort, ProblemCluster, ProblemEdge, ProblemNode,
+        };
+
+        fn node(id: &str, width: f64, height: f64) -> ProblemNode {
+            ProblemNode {
+                id: id.into(),
+                width,
+                height,
+                label: Some(LayoutLabel {
+                    text: id.into(),
+                    width: 20.0,
+                    height: 12.0,
+                }),
+                ..ProblemNode::default()
+            }
+        }
+        fn edge(id: &str, source: u32, target: u32) -> ProblemEdge {
+            ProblemEdge {
+                id: id.into(),
+                source: LayoutEndpoint::Node(source),
+                target: LayoutEndpoint::Node(target),
+                ..ProblemEdge::default()
+            }
+        }
+
+        let mut problems = Vec::new();
+        problems.push(LayoutProblem {
+            nodes: vec![
+                node("a", 72.0, 36.0),
+                node("b", 90.0, 40.0),
+                node("c", 60.0, 30.0),
+            ],
+            edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
+            ..LayoutProblem::default()
+        });
+        let mut labelled = LayoutProblem {
+            nodes: vec![node("a", 72.0, 36.0), node("b", 72.0, 36.0)],
+            edges: vec![ProblemEdge {
+                id: "ab".into(),
+                source: LayoutEndpoint::Node(0),
+                target: LayoutEndpoint::Node(1),
+                label: Some(LayoutLabel {
+                    text: "edge".into(),
+                    width: 18.0,
+                    height: 12.0,
+                }),
+                source_port: Some("p".into()),
+                target_port: Some("q".into()),
+                routing_kind: None,
+                name: None,
+            }],
+            ports: vec![
+                LayoutPort {
+                    name: "p".into(),
+                    compass: None,
+                },
+                LayoutPort {
+                    name: "q".into(),
+                    compass: None,
+                },
+            ],
+            ..LayoutProblem::default()
+        };
+        labelled.nodes[0].ports = CsrRange::new(0, 1);
+        labelled.nodes[1].ports = CsrRange::new(1, 1);
+        problems.push(labelled);
+        let mut cyclic = LayoutProblem {
+            nodes: vec![node("a", 72.0, 36.0), node("b", 72.0, 36.0)],
+            edges: vec![
+                edge("ab", 0, 1),
+                edge("ba", 1, 0),
+                edge("self", 0, 0),
+                edge("ab2", 0, 1),
+            ],
+            clusters: vec![ProblemCluster {
+                id: "c0".into(),
+                parent: None,
+                label: Some(LayoutLabel {
+                    text: "cluster".into(),
+                    width: 30.0,
+                    height: 14.0,
+                }),
+            }],
+            ..LayoutProblem::default()
+        };
+        cyclic.nodes[0].parent = Some(0);
+        cyclic.rebuild_indexes();
+        problems.push(cyclic);
+
+        for (i, problem) in problems.iter().enumerate() {
+            let mut options = LayoutEngineOptions::default();
+            options.rankdir = if i == 2 {
+                drawing_ir::layout_bridge::RankDir::Lr
+            } else {
+                drawing_ir::layout_bridge::RankDir::Tb
+            };
+            options.engine_specific.insert(
+                "overlap".into(),
+                drawing_ir::layout_bridge::EngineValue::Str("true".into()),
+            );
+            let algorithm = GraphvizAlgorithm::new(Engine::Neato);
+            let mut expected = LayoutState::for_problem(problem);
+            algorithm
+                .layout(problem, &options, &mut expected, None)
+                .unwrap_or_else(|e| panic!("problem {i}: algorithm failed: {e:?}"));
+            let direct = neato_layout_state_via_schedule(problem, &options, None)
+                .unwrap_or_else(|e| panic!("problem {i}: direct state failed: {e:?}"));
+            assert_eq!(expected, direct, "problem {i}: LayoutState mismatch");
+        }
+    }
+
+    fn tree_fixtures() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("chain", r#"digraph G { a -> b -> c; }"#),
+            ("star", r#"digraph G { a -> b; a -> c; a -> d; }"#),
+        ]
+    }
+
+    family_equivalence_test!(
+        forceatlas2_schedule_matches_atomic_layout,
+        "layout-force",
+        family_fixtures(),
+        crate::layout::neato::engine::forceatlas2_layout,
+        forceatlas2_layout_via_schedule
+    );
+    family_equivalence_test!(
+        linlog_schedule_matches_atomic_layout,
+        "layout-force",
+        family_fixtures(),
+        crate::layout::neato::engine::linlog_layout,
+        linlog_layout_via_schedule
+    );
+    family_equivalence_test!(
+        tree_schedule_matches_atomic_layout,
+        "layout-tree",
+        tree_fixtures(),
+        crate::layout::neato::engine::tree_layout,
+        tree_layout_via_schedule
+    );
+    family_equivalence_test!(
+        radial_tree_schedule_matches_atomic_layout,
+        "layout-tree-extra",
+        tree_fixtures(),
+        crate::layout::neato::engine::radial_tree_layout,
+        radial_tree_layout_via_schedule
+    );
+    family_equivalence_test!(
+        strip_treemap_schedule_matches_atomic_layout,
+        "layout-treemap-extra",
+        family_fixtures(),
+        crate::layout::neato::engine::strip_treemap_layout,
+        strip_treemap_layout_via_schedule
+    );
+    family_equivalence_test!(
+        pivot_mds_schedule_matches_atomic_layout,
+        "layout-stress-extra",
+        family_fixtures(),
+        crate::layout::neato::engine::pivot_mds_layout,
+        pivot_mds_layout_via_schedule
+    );
+    family_equivalence_test!(
+        maxent_stress_schedule_matches_atomic_layout,
+        "layout-stress-extra",
+        family_fixtures(),
+        crate::layout::neato::engine::maxent_stress_layout,
+        maxent_stress_layout_via_schedule
+    );
+    family_equivalence_test!(
+        fm3_schedule_matches_atomic_layout,
+        "layout-fm3",
+        family_fixtures(),
+        crate::layout::neato::engine::fm3_layout,
+        fm3_layout_via_schedule
+    );
+    family_equivalence_test!(
+        elk_force_schedule_matches_atomic_layout,
+        "layout-elk-graph",
+        family_fixtures(),
+        crate::layout::neato::engine::elk_force_layout,
+        elk_force_layout_via_schedule
+    );
+    family_equivalence_test!(
+        elk_stress_schedule_matches_atomic_layout,
+        "layout-elk-graph",
+        family_fixtures(),
+        crate::layout::neato::engine::elk_stress_layout,
+        elk_stress_layout_via_schedule
+    );
+    family_equivalence_test!(
+        elk_radial_schedule_matches_atomic_layout,
+        "layout-elk-graph",
+        family_fixtures(),
+        crate::layout::neato::engine::elk_radial_layout,
+        elk_radial_layout_via_schedule
+    );
+    family_equivalence_test!(
+        elk_mrtree_schedule_matches_atomic_layout,
+        "layout-elk-graph",
+        family_fixtures(),
+        crate::layout::neato::engine::elk_mrtree_layout,
+        elk_mrtree_layout_via_schedule
+    );
+    family_equivalence_test!(
+        elk_box_schedule_matches_atomic_layout,
+        "layout-elk-pack",
+        family_fixtures(),
+        crate::layout::neato::engine::elk_box_layout,
+        elk_box_layout_via_schedule
+    );
+    family_equivalence_test!(
+        elk_fixed_schedule_matches_atomic_layout,
+        "layout-elk-pack",
+        family_fixtures(),
+        crate::layout::neato::engine::elk_fixed_layout,
+        elk_fixed_layout_via_schedule
+    );
+    family_equivalence_test!(
+        elk_random_schedule_matches_atomic_layout,
+        "layout-elk-pack",
+        family_fixtures(),
+        crate::layout::neato::engine::elk_random_layout,
+        elk_random_layout_via_schedule
+    );
+    family_equivalence_test!(
+        elk_spore_overlap_schedule_matches_atomic_layout,
+        "layout-elk-pack",
+        family_fixtures(),
+        crate::layout::neato::engine::elk_spore_overlap_layout,
+        elk_spore_overlap_layout_via_schedule
+    );
+    family_equivalence_test!(
+        elk_spore_compaction_schedule_matches_atomic_layout,
+        "layout-elk-pack",
+        family_fixtures(),
+        crate::layout::neato::engine::elk_spore_compaction_layout,
+        elk_spore_compaction_layout_via_schedule
+    );
+    family_equivalence_test!(
+        elk_rectangle_packing_schedule_matches_atomic_layout,
+        "layout-elk-pack",
+        family_fixtures(),
+        crate::layout::neato::engine::elk_rectangle_packing_layout,
+        elk_rectangle_packing_layout_via_schedule
+    );
+    family_equivalence_test!(
+        d2_ports_schedule_matches_atomic_layout,
+        "layout-d2-ports",
+        family_fixtures(),
+        crate::layout::neato::engine::d2_ports_layout,
+        d2_ports_layout_via_schedule
+    );
+
 }
