@@ -421,7 +421,8 @@ fn d2_class_size(
     for (raw_name, raw_ty, _) in &members {
         let (_, name, ty, _) = d2_split_class_member(raw_name, raw_ty);
         let combined = format!("{name}{ty}");
-        let (w, h) = metrics.measure_d2_go(&combined, "Source Code Pro", class_font_size, false, false);
+        let (w, h) =
+            metrics.measure_d2_go(&combined, "Source Code Pro", class_font_size, false, false);
         max_width = max_width.max(w);
         row_h = row_h.max(h);
     }
@@ -435,8 +436,16 @@ fn d2_class_size(
         2 * 12.max(padded_header_h) + 20
     };
     (
-        if desired_width > 0.0 { desired_width } else { w as f64 },
-        if desired_height > 0.0 { desired_height } else { h as f64 },
+        if desired_width > 0.0 {
+            desired_width
+        } else {
+            w as f64
+        },
+        if desired_height > 0.0 {
+            desired_height
+        } else {
+            h as f64
+        },
     )
 }
 
@@ -461,7 +470,13 @@ fn d2_sql_table_size(
     let (raw_header_w, raw_header_h) = if header_text.is_empty() {
         (0, 0)
     } else {
-        metrics.measure_d2_go(header_text, "Source Sans Pro", header_font_size, true, false)
+        metrics.measure_d2_go(
+            header_text,
+            "Source Sans Pro",
+            header_font_size,
+            true,
+            false,
+        )
     };
     let with_label_padding = desired_width == 0.0 && desired_height == 0.0 && !label.is_empty();
     let pad = if with_label_padding { 5 } else { 0 };
@@ -486,7 +501,8 @@ fn d2_sql_table_size(
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            let (cw, _) = metrics.measure_d2_go(&abbr, "Source Sans Pro", table_font_size, false, false);
+            let (cw, _) =
+                metrics.measure_d2_go(&abbr, "Source Sans Pro", table_font_size, false, false);
             longest_constraint_w = longest_constraint_w.max(cw);
         }
     }
@@ -499,8 +515,16 @@ fn d2_sql_table_size(
     let row_count = columns.len() as i32;
     let h = 12.max(header_h * (row_count + 1));
     (
-        if desired_width > 0.0 { desired_width } else { w as f64 },
-        if desired_height > 0.0 { desired_height } else { h as f64 },
+        if desired_width > 0.0 {
+            desired_width
+        } else {
+            w as f64
+        },
+        if desired_height > 0.0 {
+            desired_height
+        } else {
+            h as f64
+        },
     )
 }
 
@@ -535,8 +559,16 @@ fn d2_node_size(op: &Operation) -> Option<(f64, f64)> {
         return Some(d2_sql_table_size(op, label, desired_width, desired_height));
     }
     if shape == "image" {
-        let w = if desired_width > 0.0 { desired_width } else { 128.0 };
-        let h = if desired_height > 0.0 { desired_height } else { 128.0 };
+        let w = if desired_width > 0.0 {
+            desired_width
+        } else {
+            128.0
+        };
+        let h = if desired_height > 0.0 {
+            desired_height
+        } else {
+            128.0
+        };
         return Some((w, h));
     }
     if label.is_empty() {
@@ -549,8 +581,16 @@ fn d2_node_size(op: &Operation) -> Option<(f64, f64)> {
             return Some((side, side));
         }
         return Some((
-            if desired_width > 0.0 { desired_width } else { 100.0 },
-            if desired_height > 0.0 { desired_height } else { 100.0 },
+            if desired_width > 0.0 {
+                desired_width
+            } else {
+                100.0
+            },
+            if desired_height > 0.0 {
+                desired_height
+            } else {
+                100.0
+            },
         ));
     }
     let (family, size, style_bold, style_italic) = d2_font_from_style(op);
@@ -635,11 +675,10 @@ fn d2_node_size(op: &Operation) -> Option<(f64, f64)> {
 }
 
 fn attr_str_opt_from_opt_metadata<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
-    attr_dict(op, "metadata")
-        .and_then(|map| match map.get(key) {
-            Some(Attr::Str(value)) => Some(value.as_str()),
-            _ => None,
-        })
+    attr_dict(op, "metadata").and_then(|map| match map.get(key) {
+        Some(Attr::Str(value)) => Some(value.as_str()),
+        _ => None,
+    })
 }
 
 fn d2_edge_label_size(op: &Operation) -> Option<(f64, f64)> {
@@ -2593,7 +2632,6 @@ fn d2_text_color<'a>(
     std::borrow::Cow::Borrowed(theme_color)
 }
 
-
 fn d2_chop_precision(v: f64) -> f64 {
     let scaled = (v * 10000.0) as f32;
     let result = (scaled as f64 / 10000.0).round();
@@ -2741,17 +2779,32 @@ fn d2_cloud_path(x: f64, y: f64, w: f64, h: f64) -> String {
     let p = pc.absolute(137.833, 182.833);
     pc.start_at(p);
     pc.c(true, [(0.0, 5.556), (-5.556, 11.111), (-11.111, 11.111)]);
-    pc.c(true, [(-70.833, 6.944), (-126.389, 77.778), (-126.389, 163.889)]);
+    pc.c(
+        true,
+        [(-70.833, 6.944), (-126.389, 77.778), (-126.389, 163.889)],
+    );
     pc.c(true, [(0.0, 91.667), (62.5, 165.278), (141.667, 165.278)]);
     pc.h(true, 537.5);
     pc.c(true, [(84.723, 0.0), (154.167, -79.167), (154.167, -175.0)]);
-    pc.c(true, [(0.0, -91.667), (-63.89, -168.056), (-144.444, -173.611)]);
+    pc.c(
+        true,
+        [(0.0, -91.667), (-63.89, -168.056), (-144.444, -173.611)],
+    );
     pc.c(true, [(-5.556, 0.0), (-11.111, -4.167), (-12.5, -11.111)]);
-    pc.c(true, [(-18.056, -93.055), (-101.39, -162.5), (-198.611, -162.5)]);
+    pc.c(
+        true,
+        [(-18.056, -93.055), (-101.39, -162.5), (-198.611, -162.5)],
+    );
     pc.c(true, [(-63.889, 0.0), (-120.834, 29.167), (-156.944, 75.0)]);
     pc.c(true, [(-4.167, 5.556), (-11.111, 6.945), (-15.278, 5.556)]);
-    pc.c(true, [(-13.889, -5.556), (-29.166, -8.333), (-45.833, -8.333)]);
-    pc.c(false, [(196.167, 71.722), (143.389, 120.333), (137.833, 182.833)]);
+    pc.c(
+        true,
+        [(-13.889, -5.556), (-29.166, -8.333), (-45.833, -8.333)],
+    );
+    pc.c(
+        false,
+        [(196.167, 71.722), (143.389, 120.333), (137.833, 182.833)],
+    );
     pc.z();
     pc.commands
 }
@@ -2870,10 +2923,16 @@ fn d2_cylinder_paths(x: f64, y: f64, w: f64, h: f64) -> Vec<String> {
     let p = outer.absolute(0.0, arc_height);
     outer.start_at(p);
     outer.c(false, [(0.0, 0.0), (w * multiplier, 0.0), (w / 2.0, 0.0)]);
-    outer.c(false, [(w - w * multiplier, 0.0), (w, 0.0), (w, arc_height)]);
+    outer.c(
+        false,
+        [(w - w * multiplier, 0.0), (w, 0.0), (w, arc_height)],
+    );
     outer.v(true, h - arc_height * 2.0);
     outer.c(false, [(w, h), (w - w * multiplier, h), (w / 2.0, h)]);
-    outer.c(false, [(w * multiplier, h), (0.0, h), (0.0, h - arc_height)]);
+    outer.c(
+        false,
+        [(w * multiplier, h), (0.0, h), (0.0, h - arc_height)],
+    );
     outer.v(true, -(h - arc_height * 2.0));
     outer.z();
     let mut inner = D2PathBuilder::new(x, y, 1.0, 1.0);
@@ -3068,23 +3127,34 @@ fn d2_page_paths(x: f64, y: f64, w: f64, h: f64) -> Vec<String> {
     let p = inner.absolute(w - 1.08197, h);
     inner.start_at(p);
     inner.h(false, 1.08196);
-    inner.c(true, [(-0.64918, 0.0), (-1.08196, -0.43287), (-1.08196, -1.08219)]);
+    inner.c(
+        true,
+        [(-0.64918, 0.0), (-1.08196, -0.43287), (-1.08196, -1.08219)],
+    );
     inner.v(false, 1.08219);
-    inner.c(true, [(0.0, -0.64931), (0.43278, -1.08219), (1.08196, -1.08219)]);
+    inner.c(
+        true,
+        [(0.0, -0.64931), (0.43278, -1.08219), (1.08196, -1.08219)],
+    );
     inner.h(true, w - 22.72132);
-    inner.c(true, [(0.64918, 0.0), (1.08196, 0.43287), (1.08196, 1.08219)]);
+    inner.c(
+        true,
+        [(0.64918, 0.0), (1.08196, 0.43287), (1.08196, 1.08219)],
+    );
     inner.v(true, 17.09863);
-    inner.c(true, [(0.0, 1.29863), (0.86557, 2.38082), (2.38032, 2.38082)]);
+    inner.c(
+        true,
+        [(0.0, 1.29863), (0.86557, 2.38082), (2.38032, 2.38082)],
+    );
     inner.h(false, w - 1.08197);
-    inner.c(true, [(0.64918, 0.0), (1.08196, 0.43287), (1.08196, 1.08196)]);
+    inner.c(
+        true,
+        [(0.64918, 0.0), (1.08196, 0.43287), (1.08196, 1.08196)],
+    );
     inner.v(false, h - 1.0822);
     inner.c(
         false,
-        [
-            (w - 1.0, h - 0.43288),
-            (w - 0.43279, h),
-            (w - 1.08197, h),
-        ],
+        [(w - 1.0, h - 0.43288), (w - 0.43279, h), (w - 1.08197, h)],
     );
     inner.z();
     vec![outer.commands, inner.commands]
@@ -3305,13 +3375,7 @@ fn d2_node_label_position(
     pos
 }
 
-fn d2_label_size(
-    label: &str,
-    family: &str,
-    size: f64,
-    bold: bool,
-    italic: bool,
-) -> (f64, f64) {
+fn d2_label_size(label: &str, family: &str, size: f64, bold: bool, italic: bool) -> (f64, f64) {
     if label.is_empty() {
         return (0.0, 0.0);
     }
@@ -3388,9 +3452,7 @@ fn d2_emit_class_or_table(
     let header_color = op
         .and_then(|op| style_color_cow(op, "font-color"))
         .unwrap_or_else(|| stroke_color.clone());
-    let id = op
-        .and_then(|op| attr_str_opt(op, "id"))
-        .unwrap_or("node");
+    let id = op.and_then(|op| attr_str_opt(op, "id")).unwrap_or("node");
     let outline_extra = [("join", "round")];
     if radius > 0.0 {
         let mut geometry = BTreeMap::new();
@@ -3446,7 +3508,13 @@ fn d2_emit_class_or_table(
         let (_, lh) = if label.is_empty() {
             (0, 0)
         } else {
-            metrics.measure_d2_go(label, "Source Code Pro", header_font_size as i32, false, false)
+            metrics.measure_d2_go(
+                label,
+                "Source Code Pro",
+                header_font_size as i32,
+                false,
+                false,
+            )
         };
         let header_height = (2.0 * row_height).max(lh as f64 + 10.0);
         builder.shape_typed_styled(
@@ -3741,8 +3809,6 @@ fn d2_emit_appendix(
     }
 }
 
-
-
 fn d2_parse_color(color: &str) -> Option<(f64, f64, f64)> {
     let color = color.trim();
     if let Some(hex) = color.strip_prefix('#') {
@@ -3846,7 +3912,11 @@ fn d2_darken_color(color: &str) -> String {
         (0.0, 0.0)
     } else {
         let d = max - min;
-        let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+        let s = if l > 0.5 {
+            d / (2.0 - max - min)
+        } else {
+            d / (max + min)
+        };
         let h = if (max - r).abs() < f64::EPSILON {
             let mut h = (g - b) / d;
             if g < b {
@@ -3861,7 +3931,11 @@ fn d2_darken_color(color: &str) -> String {
         (h / 6.0, s)
     };
     let new_l = (l - 0.1).max(0.0);
-    let q = if new_l < 0.5 { new_l * (1.0 + s) } else { new_l + s - new_l * s };
+    let q = if new_l < 0.5 {
+        new_l * (1.0 + s)
+    } else {
+        new_l + s - new_l * s
+    };
     let p = 2.0 * new_l - q;
     let hue = |mut t: f64| -> f64 {
         if t < 0.0 {
@@ -3910,51 +3984,54 @@ fn d2_emit_3d_rect(
     let darker = d2_darken_color(fill);
     let side_d = format!(
         "M {} {} L {} {} L {} {} L {} {} L {} {} L {} {} Z",
-        px, py,
-        px + off, py - off,
-        px + wi + off, py - off,
-        px + wi + off, py + hi - off,
-        px + wi, py + hi,
-        px + wi, py
+        px,
+        py,
+        px + off,
+        py - off,
+        px + wi + off,
+        py - off,
+        px + wi + off,
+        py + hi - off,
+        px + wi,
+        py + hi,
+        px + wi,
+        py
     );
     let mut geometry = BTreeMap::new();
     geometry.insert("shape".to_string(), Attr::str("path"));
     geometry.insert("d".to_string(), Attr::str(side_d));
-    builder.shape_geometry_styled(
-        format!("{id}-3d-side"),
-        geometry,
-        &darker,
-        "none",
-        0.0,
-        &[],
-    );
+    builder.shape_geometry_styled(format!("{id}-3d-side"), geometry, &darker, "none", 0.0, &[]);
     let mut main_geom = BTreeMap::new();
     main_geom.insert("shape".to_string(), Attr::str("rect"));
     main_geom.insert("x".to_string(), Attr::float(px as f64));
     main_geom.insert("y".to_string(), Attr::float(py as f64));
     main_geom.insert("width".to_string(), Attr::float(wi as f64));
     main_geom.insert("height".to_string(), Attr::float(hi as f64));
-    builder.shape_geometry_styled(
-        format!("{id}-3d-main"),
-        main_geom,
-        fill,
-        "none",
-        0.0,
-        &[],
-    );
+    builder.shape_geometry_styled(format!("{id}-3d-main"), main_geom, fill, "none", 0.0, &[]);
     let border_d = format!(
         "M {},{} L {},{} L {},{} L {},{} L {},{} L {},{} L {},{} L {},{} L {},{} M {},{} L {},{}",
-        px, py,
-        px + off, py - off,
-        px + wi + off, py - off,
-        px + wi + off, py + hi - off,
-        px + wi, py + hi,
-        px, py + hi,
-        px, py,
-        px + wi, py,
-        px + wi, py + hi,
-        px + wi, py,
-        px + wi + off, py - off,
+        px,
+        py,
+        px + off,
+        py - off,
+        px + wi + off,
+        py - off,
+        px + wi + off,
+        py + hi - off,
+        px + wi,
+        py + hi,
+        px,
+        py + hi,
+        px,
+        py,
+        px + wi,
+        py,
+        px + wi,
+        py + hi,
+        px + wi,
+        py,
+        px + wi + off,
+        py - off,
     );
     let mut border_geom = BTreeMap::new();
     border_geom.insert("shape".to_string(), Attr::str("path"));
@@ -4009,14 +4086,7 @@ fn d2_emit_3d_hexagon(
     let mut geom = BTreeMap::new();
     geom.insert("shape".to_string(), Attr::str("path"));
     geom.insert("d".to_string(), Attr::str(main_d));
-    builder.shape_geometry_styled(
-        format!("{id}-3d-main"),
-        geom,
-        fill,
-        "none",
-        0.0,
-        &[],
-    );
+    builder.shape_geometry_styled(format!("{id}-3d-main"), geom, fill, "none", 0.0, &[]);
     let side_pts = [
         (sc(wi, 0.25) + off, -y_off),
         (sc(wi, 0.75) + off, -y_off),
@@ -4038,14 +4108,7 @@ fn d2_emit_3d_hexagon(
     let mut geom = BTreeMap::new();
     geom.insert("shape".to_string(), Attr::str("path"));
     geom.insert("d".to_string(), Attr::str(side_d));
-    builder.shape_geometry_styled(
-        format!("{id}-3d-side"),
-        geom,
-        &darker,
-        "none",
-        0.0,
-        &[],
-    );
+    builder.shape_geometry_styled(format!("{id}-3d-side"), geom, &darker, "none", 0.0, &[]);
     let mut border_segments: Vec<String> = Vec::new();
     let abs = |mx: i32, my: i32| (mx + px, my + py);
     let first = abs(sc(wi, 0.25), 0);
@@ -4214,10 +4277,7 @@ fn d2_apply_icon_margin(margin: &mut D2Margin, pos: &str) {
     }
 }
 
-fn d2_label_margin(
-    label: Option<(f64, f64, &'static str)>,
-    link_tooltip: bool,
-) -> D2Margin {
+fn d2_label_margin(label: Option<(f64, f64, &'static str)>, link_tooltip: bool) -> D2Margin {
     let mut margin = D2Margin::default();
     if let Some((lw, lh, pos)) = label {
         match pos {
@@ -4445,7 +4505,13 @@ fn d2_build_plan(
     root_shift: f64,
 ) -> Option<D2Plan> {
     let flip_height = layout.graph_size.y;
-    let flip_y = |y: f64| if flip_height > 0.0 { flip_height - y } else { y };
+    let flip_y = |y: f64| {
+        if flip_height > 0.0 {
+            flip_height - y
+        } else {
+            y
+        }
+    };
     let mut node_parents: BTreeMap<String, String> = BTreeMap::new();
     for (id, op) in node_ops {
         if let Some(parent) = attr_str_opt(op, "parent_id") {
@@ -4504,11 +4570,14 @@ fn d2_build_plan(
                     let pos = op
                         .and_then(|op| d2_node_prop(op, "icon.near"))
                         .and_then(d2_near_to_position)
-                        .unwrap_or(if matches!(shape_key.as_str(), "class" | "sql_table" | "code" | "text") {
-                            "OUTSIDE_TOP_LEFT"
-                        } else {
-                            "INSIDE_MIDDLE_CENTER"
-                        });
+                        .unwrap_or(
+                            if matches!(shape_key.as_str(), "class" | "sql_table" | "code" | "text")
+                            {
+                                "OUTSIDE_TOP_LEFT"
+                            } else {
+                                "INSIDE_MIDDLE_CENTER"
+                            },
+                        );
                     (pos, url.to_string())
                 })
         };
@@ -4633,16 +4702,11 @@ fn d2_build_plan(
             .as_ref()
             .and_then(|(_, dst)| node_infos.get(dst))
             .map(|info| info.rect);
-        let same = endpoints
-            .as_ref()
-            .is_some_and(|(src, dst)| src == dst);
+        let same = endpoints.as_ref().is_some_and(|(src, dst)| src == dst);
         let route = match (src_box, dst_box) {
-            (Some(a), Some(b)) => d2_postprocess_route(
-                &points,
-                (a.x, a.y, a.w, a.h),
-                (b.x, b.y, b.w, b.h),
-                same,
-            ),
+            (Some(a), Some(b)) => {
+                d2_postprocess_route(&points, (a.x, a.y, a.w, a.h), (b.x, b.y, b.w, b.h), same)
+            }
             _ => d2_simplify_route(&points),
         };
         if route.len() < 2 {
@@ -4673,15 +4737,12 @@ fn d2_build_plan(
     let mut cluster_ids: Vec<String> = cluster_ops.keys().cloned().collect();
     cluster_ids.sort_by_key(|id| std::cmp::Reverse(d2_cluster_level(id, cluster_parents)));
     for cluster_id in &cluster_ids {
-        let raw = raw_cluster_boxes
-            .get(cluster_id)
-            .copied()
-            .unwrap_or(D2Box {
-                x: 0.0,
-                y: 0.0,
-                w: 0.0,
-                h: 0.0,
-            });
+        let raw = raw_cluster_boxes.get(cluster_id).copied().unwrap_or(D2Box {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        });
         let info = cluster_infos.get(cluster_id);
         let square = info.is_some_and(|info| {
             matches!(
@@ -4689,12 +4750,8 @@ fn d2_build_plan(
                 "" | "rect" | "rectangle" | "sequence_diagram" | "hierarchy"
             )
         });
-        let has_children = node_parents
-            .values()
-            .any(|parent| parent == cluster_id)
-            || cluster_parents
-                .values()
-                .any(|parent| parent == cluster_id);
+        let has_children = node_parents.values().any(|parent| parent == cluster_id)
+            || cluster_parents.values().any(|parent| parent == cluster_id);
         if !square || !has_children {
             fitted_clusters.insert(cluster_id.clone(), raw);
             continue;
@@ -4765,8 +4822,7 @@ fn d2_build_plan(
             inner_top = inner_top.min(child_box.y - dy - margin.top.max(30.0));
             inner_bottom = inner_bottom.max(child_box.y + child_box.h + margin.bottom.max(30.0));
             inner_left = inner_left.min(child_box.x - margin.left.max(30.0));
-            inner_right =
-                inner_right.max(child_box.x + child_box.w + dx + margin.right.max(30.0));
+            inner_right = inner_right.max(child_box.x + child_box.w + dx + margin.right.max(30.0));
         }
         for edge in &plan_edges {
             if edge.src.is_empty() || edge.dst.is_empty() {
@@ -5355,40 +5411,41 @@ pub fn materialize_diagram_draw_with_profile(
         } else {
             1
         };
-        let (font_size, font_family, text_bold, text_italic, text_color) =
-            if profile == DialectProfile::D2 {
-                let family = d2_font_family_for(op, theme.font_family);
-                let size = d2_font_size_for(op, shape_key, false, d2_level, theme.font_size);
-                let bold = d2_text_bold(op, shape_key, false);
-                let italic = d2_text_italic(op);
-                let color = d2_text_color(op, italic, theme.text_color);
-                (size, family, bold, italic, color)
-            } else {
-                let style_font_size = op.and_then(|op| style_f64(op, "font-size"));
-                let size = style_font_size
-                    .filter(|v| *v > 0.0)
-                    .unwrap_or(theme.font_size);
-                let style_family = op.and_then(|op| style_str(op, "font-family")).or_else(|| {
-                    op.and_then(|op| style_str(op, "font")).and_then(|f| {
-                        if f.eq_ignore_ascii_case("mono") {
-                            Some("Source Code Pro")
-                        } else {
-                            None
-                        }
-                    })
-                });
-                let family = style_family.unwrap_or(theme.font_family);
-                let bold = op.map_or(theme.text_bold, |op| style_bold(op, theme.text_bold));
-                let italic = op.is_some_and(|op| {
+        let (font_size, font_family, text_bold, text_italic, text_color) = if profile
+            == DialectProfile::D2
+        {
+            let family = d2_font_family_for(op, theme.font_family);
+            let size = d2_font_size_for(op, shape_key, false, d2_level, theme.font_size);
+            let bold = d2_text_bold(op, shape_key, false);
+            let italic = d2_text_italic(op);
+            let color = d2_text_color(op, italic, theme.text_color);
+            (size, family, bold, italic, color)
+        } else {
+            let style_font_size = op.and_then(|op| style_f64(op, "font-size"));
+            let size = style_font_size
+                .filter(|v| *v > 0.0)
+                .unwrap_or(theme.font_size);
+            let style_family = op.and_then(|op| style_str(op, "font-family")).or_else(|| {
+                op.and_then(|op| style_str(op, "font")).and_then(|f| {
+                    if f.eq_ignore_ascii_case("mono") {
+                        Some("Source Code Pro")
+                    } else {
+                        None
+                    }
+                })
+            });
+            let family = style_family.unwrap_or(theme.font_family);
+            let bold = op.map_or(theme.text_bold, |op| style_bold(op, theme.text_bold));
+            let italic = op.is_some_and(|op| {
                     matches!(op_style(op, "italic"), Some(Attr::Str(v)) if v.eq_ignore_ascii_case("true"))
                 });
-                let color = op
-                    .and_then(|op| {
-                        style_color_cow(op, "font-color").or_else(|| style_color_cow(op, "color"))
-                    })
-                    .unwrap_or(std::borrow::Cow::Borrowed(theme.text_color));
-                (size, family, bold, italic, color)
-            };
+            let color = op
+                .and_then(|op| {
+                    style_color_cow(op, "font-color").or_else(|| style_color_cow(op, "color"))
+                })
+                .unwrap_or(std::borrow::Cow::Borrowed(theme.text_color));
+            (size, family, bold, italic, color)
+        };
         let text_font = FontSpec::new(font_family, font_size, text_bold, text_italic)
             .map_err(|err| DiagramLoweringError::Draw(err.to_string()))?;
         let node_opacity = if profile == DialectProfile::D2 {
@@ -5441,13 +5498,8 @@ pub fn materialize_diagram_draw_with_profile(
             if !lines.is_empty() {
                 if profile == DialectProfile::D2 {
                     let label_text = op.and_then(|op| attr_str_opt(op, "label")).unwrap_or("");
-                    let (lw, lh) = d2_label_size(
-                        label_text,
-                        font_family,
-                        font_size,
-                        text_bold,
-                        text_italic,
-                    );
+                    let (lw, lh) =
+                        d2_label_size(label_text, font_family, font_size, text_bold, text_italic);
                     let (ltx, lty) = d2_label_top_left(
                         "INSIDE_MIDDLE_CENTER",
                         center_x - width / 2.0,
@@ -5533,17 +5585,9 @@ pub fn materialize_diagram_draw_with_profile(
         };
         node_boxes.insert(node.id.clone(), (x, y, width, height));
         if profile == DialectProfile::D2 && matches!(shape_key, "class" | "sql_table") {
-            let stroke_width = d2_emit_class_or_table(
-                &mut builder,
-                op,
-                shape_key,
-                x,
-                y,
-                width,
-                height,
-                &theme,
-            )
-            .unwrap_or(theme.stroke_width);
+            let stroke_width =
+                d2_emit_class_or_table(&mut builder, op, shape_key, x, y, width, height, &theme)
+                    .unwrap_or(theme.stroke_width);
             node_stroke_widths.insert(node.id.clone(), stroke_width);
             max_x = max_x.max(x + width);
             max_y = max_y.max(y + height);
@@ -5599,10 +5643,7 @@ pub fn materialize_diagram_draw_with_profile(
         let is_image_shape = profile == DialectProfile::D2 && shape_key == "image";
         let is_3d_shape = profile == DialectProfile::D2
             && d2_style_flag(op, "3d")
-            && matches!(
-                shape_key,
-                "" | "rect" | "rectangle" | "square" | "hexagon"
-            );
+            && matches!(shape_key, "" | "rect" | "rectangle" | "square" | "hexagon");
         let d2_shape_paths = if profile == DialectProfile::D2 {
             let three_dee = d2_style_flag(op, "3d");
             if three_dee {
@@ -5699,9 +5740,7 @@ pub fn materialize_diagram_draw_with_profile(
                 );
             }
         } else if is_image_shape {
-            let url = op
-                .and_then(|op| attr_str_opt(op, "icon"))
-                .unwrap_or("");
+            let url = op.and_then(|op| attr_str_opt(op, "icon")).unwrap_or("");
             d2_emit_remote_image(
                 &mut builder,
                 format!("node-shape:{}", node.id),
@@ -5834,13 +5873,8 @@ pub fn materialize_diagram_draw_with_profile(
             if profile == DialectProfile::D2 {
                 let label_text = op.and_then(|op| attr_str_opt(op, "label")).unwrap_or("");
                 let has_icon = op.is_some_and(|op| attr_str_opt(op, "icon").is_some());
-                let (lw, lh) = d2_label_size(
-                    label_text,
-                    font_family,
-                    font_size,
-                    text_bold,
-                    text_italic,
-                );
+                let (lw, lh) =
+                    d2_label_size(label_text, font_family, font_size, text_bold, text_italic);
                 let pos = op
                     .and_then(|op| d2_node_prop(op, "label.near"))
                     .and_then(d2_near_to_position)
@@ -5922,10 +5956,7 @@ pub fn materialize_diagram_draw_with_profile(
                 let (ix, iy) = if outside {
                     (bx - 5.0 - size_f, by - 5.0 - size_f)
                 } else {
-                    (
-                        bx + bw / 2.0 - size_f / 2.0,
-                        by + bh / 2.0 - size_f / 2.0,
-                    )
+                    (bx + bw / 2.0 - size_f / 2.0, by + bh / 2.0 - size_f / 2.0)
                 };
                 d2_emit_remote_image(
                     &mut builder,
@@ -5985,8 +6016,8 @@ pub fn materialize_diagram_draw_with_profile(
         } else {
             1.0
         };
-        let d2_edge_marker_opacity = (profile == DialectProfile::D2 && edge_opacity < 1.0)
-            .then_some(edge_opacity);
+        let d2_edge_marker_opacity =
+            (profile == DialectProfile::D2 && edge_opacity < 1.0).then_some(edge_opacity);
         let edge_extra = theme_stroke_extra(&theme, true, true);
         let mut d2_label_midpoint: Option<Point> = None;
         if profile == DialectProfile::D2 {
@@ -6060,13 +6091,25 @@ pub fn materialize_diagram_draw_with_profile(
             if !src_arrowhead.is_none() {
                 marker_map.insert(
                     "start".to_string(),
-                    d2_marker_attr(false, src_arrowhead, stroke, edge_stroke_width, d2_edge_marker_opacity),
+                    d2_marker_attr(
+                        false,
+                        src_arrowhead,
+                        stroke,
+                        edge_stroke_width,
+                        d2_edge_marker_opacity,
+                    ),
                 );
             }
             if !dst_arrowhead.is_none() {
                 marker_map.insert(
                     "end".to_string(),
-                    d2_marker_attr(true, dst_arrowhead, stroke, edge_stroke_width, d2_edge_marker_opacity),
+                    d2_marker_attr(
+                        true,
+                        dst_arrowhead,
+                        stroke,
+                        edge_stroke_width,
+                        d2_edge_marker_opacity,
+                    ),
                 );
             }
             let markers = (!marker_map.is_empty()).then_some(Attr::Dict(marker_map));
@@ -6125,12 +6168,8 @@ pub fn materialize_diagram_draw_with_profile(
                 if let Some((lw, lh)) = label_dims {
                     let tl_x = (mid.x - lw / 2.0).round();
                     let tl_y = (mid.y - lh / 2.0).round();
-                    d2_edge_icon_mask = Some((
-                        tl_x - 8.0 - 32.0 - 2.0,
-                        tl_y,
-                        lw + 8.0 + 32.0 + 4.0,
-                        lh,
-                    ));
+                    d2_edge_icon_mask =
+                        Some((tl_x - 8.0 - 32.0 - 2.0, tl_y, lw + 8.0 + 32.0 + 4.0, lh));
                 } else if let Some(path_index) = last_d2_path_index
                     && let Some((_, rects)) = d2_mask_cutouts
                         .iter_mut()
@@ -6165,8 +6204,8 @@ pub fn materialize_diagram_draw_with_profile(
                             _ => "Source Sans Pro",
                         }
                     };
-                    let explicit = edge_style_raw(op, "font-color")
-                        .or_else(|| edge_style_raw(op, "color"));
+                    let explicit =
+                        edge_style_raw(op, "font-color").or_else(|| edge_style_raw(op, "color"));
                     let color = if explicit.is_some() {
                         explicit.unwrap().into_owned()
                     } else if label_italic {
@@ -6199,7 +6238,13 @@ pub fn materialize_diagram_draw_with_profile(
                     let label_color = style_color_cow(op, "font-color")
                         .map(|c| c.into_owned())
                         .unwrap_or_else(|| theme.edge_label_color.to_string());
-                    (label_size, label_bold, label_italic, label_family, label_color)
+                    (
+                        label_size,
+                        label_bold,
+                        label_italic,
+                        label_family,
+                        label_color,
+                    )
                 };
             let label_font = FontSpec::new(label_family, label_size, label_bold, false)
                 .map_err(|err| DiagramLoweringError::Draw(err.to_string()))?;
@@ -6267,8 +6312,8 @@ pub fn materialize_diagram_draw_with_profile(
                 (midpoint.x, midpoint.y - extent.height / 2.0 + extent.ascent)
             };
             let (label_underline, label_link) = if profile == DialectProfile::D2 {
-                let edge_props = attr_dict(op, "d2_edge")
-                    .and_then(|map| attr_dict_from(map, "props"));
+                let edge_props =
+                    attr_dict(op, "d2_edge").and_then(|map| attr_dict_from(map, "props"));
                 let link = edge_props
                     .and_then(|props| attr_str_opt_from(props, "link"))
                     .or_else(|| attr_str_opt_from_opt_metadata(op, "URL"))

@@ -1934,10 +1934,7 @@ impl<'a> Lowerer<'a> {
             path.push(segments[0].clone());
             (path, parent_cluster.clone())
         };
-        let explicit_label = entry
-            .label
-            .as_ref()
-            .map(|v| self.substitute(&v.text));
+        let explicit_label = entry.label.as_ref().map(|v| self.substitute(&v.text));
         let default_label = segments
             .last()
             .cloned()

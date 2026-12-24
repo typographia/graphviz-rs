@@ -642,8 +642,9 @@ fn d2_scale_unicode_width(
             let mut cluster: Option<(f64, f64)> = None;
             for &cluster_ch in &chars[start..i] {
                 cells += d2_unicode_cells(cluster_ch);
-                let (x0, x1, _, _) =
-                    d2_char_rect(table, upem, scale_26_6, pen, 0.0, ascent, descent, cluster_ch);
+                let (x0, x1, _, _) = d2_char_rect(
+                    table, upem, scale_26_6, pen, 0.0, ascent, descent, cluster_ch,
+                );
                 cluster = Some(match cluster {
                     Some((cur0, cur1)) => (cur0.min(x0), cur1.max(x1)),
                     None => (x0, x1),
@@ -741,16 +742,7 @@ impl DialectTextMetrics {
         let mut width = x1 - x0;
         if text.len() != text.chars().count() {
             width = d2_scale_unicode_width(
-                width,
-                text,
-                &table,
-                upem,
-                scale_26_6,
-                bold,
-                italic,
-                ascent,
-                descent,
-                tab_width,
+                width, text, &table, upem, scale_26_6, bold, italic, ascent, descent, tab_width,
             );
         }
         (width.ceil() as i32, (y1 - y0).ceil() as i32)

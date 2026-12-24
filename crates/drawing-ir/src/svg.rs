@@ -2444,11 +2444,7 @@ impl Renderer {
                 "true" | "1" | "yes" | "on"
             )
         {
-            if !self
-                .defs
-                .iter()
-                .any(|d| d.contains("id=\"shadow-filter\""))
-            {
+            if !self.defs.iter().any(|d| d.contains("id=\"shadow-filter\"")) {
                 self.defs.push(concat!(
                     "<filter id=\"shadow-filter\" width=\"200%\" height=\"200%\" x=\"-50%\" y=\"-50%\">",
                     "<feGaussianBlur stdDeviation=\"1.7 \" in=\"SourceGraphic\"></feGaussianBlur>",

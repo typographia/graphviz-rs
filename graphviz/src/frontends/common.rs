@@ -331,10 +331,7 @@ impl DrawBuilder {
             .with_attr("id", Attr::str(id))
             .with_attr("text_layout", Attr::Dict(layout.into_iter().collect()));
         if let Some(target) = hyperlink.filter(|t| !t.is_empty()) {
-            op = op.with_attr(
-                "hyperlink",
-                Attr::dict([("target", Attr::str(target))]),
-            );
+            op = op.with_attr("hyperlink", Attr::dict([("target", Attr::str(target))]));
         }
         Some(self.push(op, "draw.text"))
     }
