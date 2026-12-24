@@ -705,43 +705,6 @@ impl Clone for Graph {
 }
 
 impl Graph {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn from_parts(
-        kind: GraphKind,
-        name: String,
-        name_html: bool,
-        strict: bool,
-        seq: u64,
-        attrs: AttrLists,
-        nodes: Dict<NodeId>,
-        edges: Vec<Edge>,
-        subgraphs: Vec<Graph>,
-        parse_events: Vec<ParseEvent>,
-        cmd_graph_attrs: Vec<(String, String)>,
-        anon_seq: u64,
-        graph_seq: u64,
-        node_table: Vec<Node>,
-    ) -> Graph {
-        crate::ir_path::note_graph_constructed();
-        Graph {
-            kind,
-            name,
-            name_html,
-            strict,
-            nodes,
-            edges,
-            subgraphs,
-            seq,
-            attrs,
-            edge_probe: RefCell::new(EdgeProbe::default()),
-            node_table,
-            anon_seq,
-            graph_seq,
-            layout: Layout::default(),
-            parse_events,
-            cmd_graph_attrs,
-        }
-    }
     pub fn has_diagram_chunk(&self) -> bool {
         self.attrs.graph.chunk().is_some()
     }
@@ -835,6 +798,18 @@ impl Graph {
     /// number of components.
     pub fn append_subgraph(&mut self, parent: &[usize], name: &str) -> usize {
         self.create_subgraph(parent, Some(name), false)
+    }
+
+    /// Append a named subgraph without reusing an existing sibling of the
+    /// same name.  Storage reconstruction uses this to restore exact recorded
+    /// subgraph trees.
+    pub fn append_subgraph_html(
+        &mut self,
+        parent: &[usize],
+        name: &str,
+        name_html: bool,
+    ) -> usize {
+        self.create_subgraph(parent, Some(name), name_html)
     }
 
     fn create_subgraph(&mut self, parent: &[usize], name: Option<&str>, name_html: bool) -> usize {

@@ -402,7 +402,14 @@ fn table_and_figure_lower_to_diagram_drawir_and_svg() {
     let children = scene_children(&draw);
     assert!(count_ops(children, "draw.shape") >= 9);
     assert!(count_ops(children, "draw.text") >= 10);
-    assert!(count_ops(children, "draw.connector") >= 1);
+    assert!(
+        count_ops(children, "draw.path") >= 1,
+        "edges lower through the shared edge-path materializer"
+    );
+    assert!(children.iter().any(|op| {
+        op.name == "draw.path"
+            && matches!(op.attrs.get("id"), Some(Attr::Str(id)) if id.starts_with("edge-path:"))
+    }));
     let svg = render_paperdraw_svg(&module).expect("render SVG");
     assert!(svg.contains("<svg"), "missing svg root");
     assert!(svg.contains("</svg>"), "missing svg close");
@@ -451,7 +458,10 @@ fn first_figure_lowering_preserves_nodes_edges_and_svg_labels() {
         3,
         "3 nodes + plan card"
     );
-    assert_eq!(count_ops(children, "draw.connector"), 2);
+    assert_eq!(count_ops(children, "draw.path"), 2);
+    assert!(children.iter().filter(|op| op.name == "draw.path").all(|op| {
+        matches!(op.attrs.get("id"), Some(Attr::Str(id)) if id.starts_with("edge-path:"))
+    }));
     let svg = render_paperdraw_svg(&module).expect("first figure svg");
     assert!(svg.contains("Input Embedding"));
     assert!(svg.contains("Multi-Head Attention"));

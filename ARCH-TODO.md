@@ -127,7 +127,7 @@
 
 - [~] **A-08** 唯一的 `diagram → layout → draw` lowering 实现，前端的 lowering 序列是局部调度表（D-02）；6 个前端弃用网格预览，改走共享 lowering + 真实布局；IR→Graph 三份、SSA emitter 六份、facade 手写分派收敛 — 规模 L
   - 问题：P10。
-  - 验收：`frontends/*` 中不再有固定盒尺寸常量与网格 materializer；新增一个文本前端只需实现 `TextFrontend`（parser → `diagram.*`）；每个前端至少一种图型经真实布局引擎产出 SVG（非 preview）；进展：T-083 facade 分派已表驱动；T-080 共享 lowering 已覆盖 d2/mermaid/plantuml/textusm（paperdraw/penrose 待迁）；T-082 共享 builder/工具已收敛（含共享严格 JSON parser）；T-084 canonical sequence/class/ER 语义已收敛；T-080 paperdraw/penrose 网格待迁；T-081 仍待做。
+  - 验收：`frontends/*` 中不再有固定盒尺寸常量与网格 materializer；新增一个文本前端只需实现 `TextFrontend`（parser → `diagram.*`）；每个前端至少一种图型经真实布局引擎产出 SVG（非 preview）；进展：T-083 facade 分派已表驱动；T-080 共享 lowering 已覆盖 d2/mermaid/plantuml/textusm/paperdraw/penrose，网格 materializer 与固定盒常量已删除；T-081 `DiagramGraphView`/`GraphFacade` 合并 DOT/D2 IR→Graph 与 diagram chunk 重建（保留 DOT/D2 语义与 profile）；T-082 共享 builder/工具已收敛（含共享严格 JSON parser）；T-084 canonical sequence/class/ER 语义已收敛。
   - 依赖：A-04、A-05、A-07。
 
 ## A-09 增量计算
@@ -161,8 +161,8 @@
 ## A-13 像素 parity profile 落地
 
 - [~] **A-13** D2 / Mermaid / PlantUML 的渲染 parity 走共享 phase 库 + `TextMetrics` profile 后端 + 共享 lowering（对接 `docs/CONFORMANCE.md` 里程碑），像素一致率 ratchet 进 CI — 规模 XL
-  - 问题：当前 0%（`docs/CONFORMANCE.md`）；根因是 P10（没有真实布局与度量）。
-  - 验收：`tools/conformance/run.py` 报告的像素一致率只升不降并作为门禁；进展：T-133 conformance parse/pixel ratchet 门禁与基线已进 CI；T-130/T-131/T-132 的像素对齐仍待做（当前 pixel_ok 基线 0）。
+  - 问题：当前 PlantUML 5/274，D2/Mermaid 0（`docs/CONFORMANCE.md`）；根因是 P10（缺少完整布局/主题/SVG 发射）。
+  - 验收：`tools/conformance/run.py` 报告的像素一致率只升不降并作为门禁；进展：T-133 conformance parse/pixel ratchet 门禁与基线已进 CI；共享 `DialectProfile` + 内置 DejaVu/Source 度量表、主题/形状/引擎偏好已接入 lowering；PlantUML latex/math/def/creole/dot 5 例逐像素相等并写入 baseline，D2/Mermaid 仍待完整布局/SVG 语义。
   - 依赖：A-06、A-08、A-10、A-11。
 
 ## A-14 数据并行

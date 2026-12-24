@@ -73,7 +73,8 @@
 //! labels).  Shape targets are instantiated per declared object or per
 //! substance predicate call matching a `where` rule; static/constant
 //! expressions (canvas/const/num/color namespaces) are evaluated and
-//! unresolved coordinates fall back to deterministic grid placement.
+//! unresolved object coordinates are placed by the shared layout engine
+//! (`diagram -> layout -> draw`).
 //! `ensure`/`encourage` strings are recorded on the scene metadata (and in
 //! the Penrose module style blocks + optimize op).
 //!
@@ -4084,7 +4085,14 @@ fn instantiate_shape(
                 _ => None,
             });
             let d = d.unwrap_or_else(|| default_path_data(center));
-            let geometry = dict_pairs(&[("shape", Attr::str("path")), ("d", Attr::str(d))]);
+            let geometry = dict_pairs(&[
+                ("shape", Attr::str("path")),
+                ("d", Attr::str(d)),
+                ("x", Attr::float(center[0] - 40.0)),
+                ("y", Attr::float(center[1] - 40.0)),
+                ("width", Attr::float(80.0)),
+                ("height", Attr::float(80.0)),
+            ]);
             push_pending_shape(pending, next_shape, geometry, fill, stroke, sa.line);
             Some(ShapeOutcome::Center(center))
         }
@@ -4212,6 +4220,292 @@ fn decode_rules(style_op: &Operation) -> Vec<LowerRule> {
         });
     }
     rules
+}
+
+fn point_pair_bbox(points: &Attr) -> Option<(f64, f64, f64, f64)> {
+    let Attr::Array(items) = points else {
+        return None;
+    };
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for item in items {
+        let Attr::Array(pair) = item else {
+            return None;
+        };
+        let x = match pair.first()? {
+            Attr::Float(v) if v.is_finite() => *v,
+            _ => return None,
+        };
+        let y = match pair.get(1)? {
+            Attr::Float(v) if v.is_finite() => *v,
+            _ => return None,
+        };
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    (min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite())
+        .then_some((min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0)))
+}
+
+fn shared_placement_centers(
+    objects: &mut [ObjectInst],
+    calls: &[(String, Vec<String>)],
+    canvas_w: f64,
+    canvas_h: f64,
+    label_metrics: &MemoizedMetrics<GraphvizTextMetrics>,
+) -> Result<(), FrontendError> {
+    if objects.is_empty() {
+        return Ok(());
+    }
+    let mut inner_ops: Vec<Operation> = Vec::new();
+    let mut next: u32 = 1;
+    let mut push_op = |mut op: Operation, ty: &str, next: &mut u32| -> u32 {
+        let id = *next;
+        *next += 1;
+        op.results.push((id, Type::new(ty)));
+        inner_ops.push(op);
+        id
+    };
+    let page_op = Operation::new("diagram.page")
+        .with_attr("id", Attr::str("page:0"))
+        .with_attr("document_id", Attr::str("placement"));
+    let _ = push_op(page_op, "diagram.page", &mut next);
+    let font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
+        .expect("penrose default font spec is valid");
+    let mut obj_values: BTreeMap<String, u32> = BTreeMap::new();
+    for obj in objects.iter() {
+        let extent = measure_label_lines(label_metrics, &font, std::slice::from_ref(&obj.label));
+        let size = dict_pairs(&[
+            ("width", Attr::float((extent.width + 16.0).max(40.0))),
+            ("height", Attr::float((extent.height + 8.0).max(24.0))),
+        ]);
+        let node = Operation::new("diagram.node")
+            .with_attr("page_id", Attr::str("page:0"))
+            .with_attr("id", Attr::str(obj.var.clone()))
+            .with_attr("label", Attr::str(obj.label.clone()))
+            .with_attr("size", size);
+        let vid = push_op(node, "diagram.node", &mut next);
+        obj_values.insert(obj.var.clone(), vid);
+    }
+    for (index, (name, args)) in calls.iter().enumerate() {
+        if args.len() < 2 {
+            continue;
+        }
+        let (Some(&tail), Some(&head)) = (obj_values.get(&args[0]), obj_values.get(&args[1]))
+        else {
+            continue;
+        };
+        let edge = Operation::new("diagram.edge")
+            .with_attr("page_id", Attr::str("page:0"))
+            .with_attr("id", Attr::str(format!("call-{index}")))
+            .with_attr("label", Attr::str(name.clone()))
+            .with_operand(tail, Type::new("diagram.node"))
+            .with_operand(head, Type::new("diagram.node"));
+        let _ = push_op(edge, "diagram.edge", &mut next);
+    }
+    let document = Operation::new("diagram.document")
+        .with_attr("kind", Attr::str("generic"))
+        .with_attr("name", Attr::str("penrose-placement"))
+        .with_attr("source_frontend", Attr::str(FRONTEND_ID))
+        .with_region(inner_ops)
+        .with_result(0, Type::new("diagram.document"));
+    let module = Module::new(vec![document]);
+    let engine = crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::Graphviz)
+        .ok_or_else(|| {
+            FrontendError::new(
+                FRONTEND_ID,
+                "no layout engine compiled into this build for Penrose placement",
+            )
+        })?;
+    let lowered = crate::ir_lowering::lower_diagram_module(
+        &module,
+        engine,
+        &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
+    )
+    .map_err(|err| err.into_frontend_error(FRONTEND_ID))?;
+    let dx = ((canvas_w - lowered.layout.graph_size.x) / 2.0).max(0.0);
+    let dy = ((canvas_h - lowered.layout.graph_size.y) / 2.0).max(0.0);
+    let by_id: BTreeMap<&str, (f64, f64)> = lowered
+        .layout
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), (node.x, node.y)))
+        .collect();
+    for obj in objects.iter_mut() {
+        if let Some(&(x, y)) = by_id.get(obj.var.as_str()) {
+            obj.center = [dx + x, dy + y];
+        } else {
+            obj.center = [canvas_w / 2.0, canvas_h / 2.0];
+        }
+        obj.fields.insert(
+            "center".to_string(),
+            Val::Vec(vec![obj.center[0], obj.center[1]]),
+        );
+    }
+    Ok(())
+}
+
+fn pending_to_diagram_module(
+    pending: Vec<PendingDraw>,
+    canvas_w: f64,
+    canvas_h: f64,
+    metadata: Attr,
+    style_op: &Operation,
+    label_metrics: &MemoizedMetrics<GraphvizTextMetrics>,
+) -> Result<Module, FrontendError> {
+    let mut inner_ops = Vec::with_capacity(pending.len() + 1);
+    let mut next: u32 = 1;
+    let canvas_attr = dict_pairs(&[
+        ("width", Attr::float(canvas_w)),
+        ("height", Attr::float(canvas_h)),
+        ("unit", Attr::str("px")),
+    ]);
+    let page = Operation::new("diagram.page")
+        .with_attr("id", Attr::str("page:0"))
+        .with_attr("document_id", Attr::str("penrose"))
+        .with_attr("canvas", canvas_attr.clone());
+    inner_ops.push(with_result(page, next, "diagram.page"));
+    next += 1;
+    for pending_op in pending {
+        if pending_op.name == "draw.shape" {
+            let Some(Attr::Dict(geometry)) = pending_op.attrs.get("geometry") else {
+                continue;
+            };
+            let mut geometry = geometry.clone();
+            let shape = match geometry.get("shape") {
+                Some(Attr::Str(s)) => s.clone(),
+                _ => "rect".to_string(),
+            };
+            if !geometry.contains_key("x") || !geometry.contains_key("y") {
+                if let Some(points) = geometry.get("points") {
+                    if let Some((x, y, w, h)) = point_pair_bbox(points) {
+                        geometry.insert("x".to_string(), Attr::float(x));
+                        geometry.insert("y".to_string(), Attr::float(y));
+                        geometry.insert("width".to_string(), Attr::float(w));
+                        geometry.insert("height".to_string(), Attr::float(h));
+                    }
+                } else {
+                    geometry.insert("x".to_string(), Attr::float(0.0));
+                    geometry.insert("y".to_string(), Attr::float(0.0));
+                    geometry.insert("width".to_string(), Attr::float(1.0));
+                    geometry.insert("height".to_string(), Attr::float(1.0));
+                }
+            }
+            let mut style = BTreeMap::new();
+            match pending_op.attrs.get("fill") {
+                Some(Attr::Dict(fill)) => match fill.get("kind") {
+                    Some(Attr::Str(kind)) if kind == "none" => {
+                        style.insert("fill".to_string(), Attr::str("none"));
+                    }
+                    _ => {
+                        let color = map_str(fill, "color").unwrap_or("none");
+                        style.insert("fill".to_string(), Attr::str(color));
+                    }
+                },
+                _ => {
+                    style.insert("fill".to_string(), Attr::str("none"));
+                }
+            }
+            match pending_op.attrs.get("stroke") {
+                Some(Attr::Dict(stroke)) => {
+                    let color = map_str(stroke, "color").unwrap_or("none");
+                    style.insert("stroke".to_string(), Attr::str(color));
+                    if let Some(width) = stroke.get("width").and_then(attr_f64) {
+                        style.insert(
+                            "stroke-width".to_string(),
+                            Attr::str(format!("{}", width.max(0.0))),
+                        );
+                    }
+                }
+                _ => {
+                    style.insert("stroke".to_string(), Attr::str("none"));
+                }
+            }
+            let id = match pending_op.attrs.get("id") {
+                Some(Attr::Str(id)) => id.clone(),
+                _ => format!("shape-{}", next),
+            };
+            let mut op = Operation::new("diagram.node")
+                .with_attr("page_id", Attr::str("page:0"))
+                .with_attr("id", Attr::str(format!("penrose:{id}")))
+                .with_attr("shape", Attr::str(shape))
+                .with_attr("geometry", Attr::Dict(geometry))
+                .with_attr("style", Attr::Dict(style));
+            op.span = opt_span(pending_op.line, 1);
+            inner_ops.push(with_result(op, next, "diagram.node"));
+            next += 1;
+        } else if pending_op.name == "draw.text" {
+            let Some(Attr::Dict(layout)) = pending_op.attrs.get("text_layout") else {
+                continue;
+            };
+            let mut lines = Vec::new();
+            if let Some(Attr::Array(items)) = layout.get("lines") {
+                for item in items {
+                    if let Attr::Dict(map) = item
+                        && let Some(Attr::Str(text)) = map.get("text")
+                    {
+                        lines.push(text.clone());
+                    }
+                }
+            }
+            let size = layout.get("size").and_then(attr_f64).unwrap_or(12.0);
+            let x = layout.get("x").and_then(attr_f64).unwrap_or(0.0);
+            let baseline_y = layout.get("y").and_then(attr_f64).unwrap_or(0.0);
+            let color = match layout.get("color") {
+                Some(Attr::Str(color)) => color.clone(),
+                _ => "#111111".to_string(),
+            };
+            let font = FontSpec::new(DEFAULT_FONT_FAMILY, size.max(1.0), false, false)
+                .map_err(|_| FrontendError::new(FRONTEND_ID, "invalid text font size"))?;
+            let extent = measure_label_lines(label_metrics, &font, &lines);
+            let center_y = baseline_y + extent.height / 2.0 - extent.ascent;
+            let geometry = dict_pairs(&[
+                ("shape", Attr::str("text")),
+                ("x", Attr::float(x)),
+                ("y", Attr::float(center_y)),
+                ("width", Attr::float(extent.width.max(1.0))),
+                ("height", Attr::float(extent.height.max(1.0))),
+            ]);
+            let style = dict_pairs(&[
+                ("font-size", Attr::str(format!("{}", size.max(1.0)))),
+                ("font-color", Attr::str(color)),
+            ]);
+            let id = match pending_op.attrs.get("id") {
+                Some(Attr::Str(id)) => id.clone(),
+                _ => format!("text-{}", next),
+            };
+            let mut op = Operation::new("diagram.node")
+                .with_attr("page_id", Attr::str("page:0"))
+                .with_attr("id", Attr::str(format!("penrose:{id}")))
+                .with_attr("shape", Attr::str("text"))
+                .with_attr("label", Attr::str(lines.join("\n")))
+                .with_attr("geometry", geometry)
+                .with_attr("style", style);
+            op.span = opt_span(pending_op.line, 1);
+            inner_ops.push(with_result(op, next, "diagram.node"));
+            next += 1;
+        }
+    }
+    let line = style_op.span.as_ref().map(|s| s.line).unwrap_or(1);
+    let mut document = Operation::new("diagram.document")
+        .with_attr("kind", Attr::str("generic"))
+        .with_attr("name", Attr::str("penrose"))
+        .with_attr("source_frontend", Attr::str(FRONTEND_ID))
+        .with_attr("metadata", metadata)
+        .with_attr("canvas", canvas_attr)
+        .with_region(inner_ops)
+        .with_result(0, Type::new("diagram.document"));
+    document.span = opt_span(line, 1);
+    Ok(Module::new(vec![document]))
+}
+
+fn with_result(mut op: Operation, id: u32, ty: &str) -> Operation {
+    op.results.push((id, Type::new(ty)));
+    op
 }
 
 fn lower_penrose_module(module: &Module) -> Result<Module, FrontendError> {
@@ -4410,22 +4704,13 @@ fn lower_penrose_module(module: &Module) -> Result<Module, FrontendError> {
             });
         }
     }
-    let n = objects.len();
-    if n > 0 {
-        let cols = (n as f64).sqrt().ceil().max(1.0) as usize;
-        let rows = n.div_ceil(cols);
-        let sx = canvas_w / (cols as f64 + 1.0);
-        let sy = canvas_h / (rows as f64 + 1.0);
-        for (idx, obj) in objects.iter_mut().enumerate() {
-            let col = idx % cols;
-            let row = idx / cols;
-            obj.center = [sx * (col as f64 + 1.0), sy * (row as f64 + 1.0)];
-            obj.fields.insert(
-                "center".to_string(),
-                Val::Vec(vec![obj.center[0], obj.center[1]]),
-            );
-        }
-    }
+    shared_placement_centers(
+        &mut objects,
+        &calls,
+        canvas_w,
+        canvas_h,
+        &label_metrics,
+    )?;
 
     let mut pending: Vec<PendingDraw> = Vec::new();
     let mut next_shape = 0usize;
@@ -4709,52 +4994,47 @@ fn lower_penrose_module(module: &Module) -> Result<Module, FrontendError> {
         }
     }
 
-    // Materialize DrawIR module.
-    let mut child_ops = Vec::with_capacity(pending.len());
-    let mut next_id: u32 = 1;
-    for p in pending {
-        let id = next_id;
-        next_id += 1;
-        let mut op = Operation::new(p.name);
-        for (k, v) in p.attrs {
-            op.attrs.insert(k, v);
-        }
-        op.span = opt_span(p.line, 1);
-        op.results.push((id, Type::new(p.name)));
-        child_ops.push(op);
-    }
-    let mut metadata = vec![("frontend".to_string(), Attr::str(FRONTEND_ID))];
+    let mut metadata_entries = vec![("frontend".to_string(), Attr::str(FRONTEND_ID))];
     if let Some(var) = variation_name {
-        metadata.push(("variation".to_string(), Attr::str(var)));
+        metadata_entries.push(("variation".to_string(), Attr::str(var)));
     }
-    metadata.push((
+    metadata_entries.push((
         "constraints".to_string(),
         Attr::Array(constraints.iter().cloned().map(Attr::str).collect()),
     ));
-    metadata.push((
+    metadata_entries.push((
         "objectives".to_string(),
         Attr::Array(objectives.iter().cloned().map(Attr::str).collect()),
     ));
     if !skipped.is_empty() {
-        metadata.push((
+        metadata_entries.push((
             "unsupported_shape_kinds".to_string(),
             Attr::Array(skipped.iter().cloned().map(Attr::str).collect()),
         ));
     }
-    let canvas = dict_pairs(&[
-        ("width", Attr::float(canvas_w)),
-        ("height", Attr::float(canvas_h)),
-        ("unit", Attr::str("px")),
-    ]);
-    let line = style_op.span.as_ref().map(|s| s.line).unwrap_or(1);
-    let scene = Operation::new("draw.scene")
-        .with_attr("id", Attr::str("penrose-render"))
-        .with_attr("canvas", canvas)
-        .with_attr("metadata", dict_attr(metadata))
-        .with_region(child_ops)
-        .with_result(0, Type::new("draw.scene"))
-        .with_span(opt_span(line, 1));
-    Ok(Module::new(vec![scene]))
+    let metadata = dict_attr(metadata_entries);
+    let diagram = pending_to_diagram_module(
+        pending,
+        canvas_w,
+        canvas_h,
+        metadata,
+        style_op,
+        &label_metrics,
+    )?;
+    let engine = crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::Graphviz)
+        .ok_or_else(|| {
+            FrontendError::new(
+                FRONTEND_ID,
+                "no layout engine compiled into this build for Penrose lowering",
+            )
+        })?;
+    crate::ir_lowering::lower_diagram_module(
+        &diagram,
+        engine,
+        &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
+    )
+    .map(|lowered| lowered.draw_module)
+    .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 
 trait OpSpanExt {

@@ -11,6 +11,7 @@ def DiagramDocumentOp : Op<DiagramDialect, "document", [Symbol]> {
                             OptionalAttr<StrAttr>:$name,
                             OptionalAttr<StrAttr>:$source_frontend),
                        arg_provenance.args,
+                       arg_metadata.args,
                        (ins OptionalAttr<CanvasAttr>:$canvas));
   let regions = (region AnyRegion:$body);
   let results = (outs DiagramDocumentType:$result);

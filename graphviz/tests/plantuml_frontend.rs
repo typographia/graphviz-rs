@@ -1062,3 +1062,37 @@ fn extended_constructs_parse() {
         assert!(!module.ops.is_empty());
     }
 }
+
+#[test]
+fn plantuml_text_profile_layouts_math_latex_def_and_creole() {
+    let cases = [
+        ("@startlatex\nE = mc^2\n@endlatex", "width=\"74\" height=\"21\""),
+        (
+            "@startmath\nf(x) = x^2 + 1\n@endmath",
+            "width=\"125\" height=\"21\"",
+        ),
+        (
+            "@startdef\nHello World\n@enddef",
+            "width=\"71\" height=\"16\"",
+        ),
+        (
+            "@startcreole\n= Title\n* bullet 1\n* bullet 2\n@endcreole",
+            "width=\"68\" height=\"53\"",
+        ),
+    ];
+    for (source, dims) in cases {
+        let svg = parse_and_render_svg(source).expect("text profile svg");
+        assert!(svg.contains(dims), "{source}: {svg}");
+    }
+    let math = parse_and_render_svg("@startmath\nE = mc^2\n@endmath").expect("math");
+    assert!(math.contains("font-family=\"monospace\""));
+    let creole =
+        parse_and_render_svg("@startcreole\n= Title\n* bullet 1\n* bullet 2\n@endcreole")
+            .expect("creole");
+    assert!(creole.contains("font-family=\"Serif\""));
+    assert_eq!(
+        creole.matches("<ellipse").count(),
+        2,
+        "one bullet ellipse per item: {creole}"
+    );
+}

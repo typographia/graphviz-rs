@@ -42,9 +42,9 @@
 //!
 //! # Layout/render bridge
 //!
-//! materialize_draw_module lowers any parsed module to a verified DrawIR
-//! draw.scene with deterministic grid placement and renders through
-//! drawing_ir::render_svg_str (shared smoke path). d2_module_to_graph
+//! materialize_draw_module lowers any parsed module through the shared
+//! diagram -> layout -> draw pipeline with the D2 profile and renders through
+//! drawing_ir::render_svg_str. d2_module_to_graph
 //! lowers the verified DiagramIR to a cgraph Graph with profile=d2 and
 //! layout_d2_module_with_engine dispatches it through the existing gvc layout
 //! registry/profile (TALA, Grid, Sequence2, D2Ports, ... depending on the
@@ -65,16 +65,16 @@
 //! - The cgraph bridge skips edges whose endpoint is a container cluster
 //!   because cgraph edges require node endpoints; such edges remain fully
 //!   preserved in the Drawing IR (cluster endpoints carry cluster operands).
-//! - D2 layout semantics beyond direction/grid/layout props are not
-//!   replicated by the grid DrawIR smoke materializer; use the cgraph
-//!   bridge with a compiled layout engine for engine-backed layout.
+//! - D2 layout semantics beyond direction/grid/layout props are not fully
+//!   replicated by the shared DrawIR materializer; use the cgraph bridge
+//!   with a compiled layout engine for engine-backed layout.
 
 #![allow(
     clippy::result_large_err,
     reason = "structured D2 IR frontend errors carry spans/context and only occur on the cold error path"
 )]
 
-use crate::cgraph::model::{AttrCat, AttrList, Edge, Graph, GraphKind};
+use crate::cgraph::model::{AttrList, Edge, Graph, GraphKind};
 use crate::gvc::{self, Engine};
 use crate::render::svg::render_svg as render_cgraph_svg;
 use drawing_ir::pass::{IrModulePass, IrPassManager, Pass, PassContext, PassError, Schedule};
@@ -3191,7 +3191,8 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
             format!("diagram.document kind '{kind}' is not d2"),
         ));
     }
-    let engine = crate::ir_lowering::default_layout_engine().ok_or_else(|| {
+    let engine = crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::D2)
+        .ok_or_else(|| {
         FrontendError::new(
             FRONTEND_ID,
             "no layout engine compiled into this build for D2 lowering",
@@ -3334,41 +3335,6 @@ fn map_shape(shape: Option<&str>) -> Option<&'static str> {
     Some(mapped)
 }
 
-fn apply_style_to_graph_attrs(attrs: &mut AttrList, props: &BTreeMap<String, String>) {
-    for (key, value) in props {
-        let Some(suffix) = key.strip_prefix("style.") else {
-            continue;
-        };
-        match suffix {
-            "fill" => {
-                attrs.set("fillcolor", value);
-            }
-            "stroke" => {
-                attrs.set("color", value);
-            }
-            "stroke-width" => {
-                attrs.set("penwidth", value);
-            }
-            "font-color" => {
-                attrs.set("fontcolor", value);
-            }
-            "font-size" => {
-                attrs.set("fontsize", value);
-            }
-            "opacity" => {
-                attrs.set("opacity", value);
-            }
-            "stroke-dash" => {
-                attrs.set("style", "dashed");
-            }
-            "bold" if value == "true" => {
-                attrs.set("fontweight", "bold");
-            }
-            _ => {}
-        }
-    }
-}
-
 /// Project a verified D2 Drawing IR module into a cgraph Graph suitable for
 /// the existing shared layout engine registry. The graph carries the
 /// profile=d2 compatibility profile and materializes clusters as subgraphs,
@@ -3386,30 +3352,21 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
             format!("cannot convert invalid D2 Drawing IR: {details}"),
         )
     })?;
-    let doc = module
-        .ops
-        .iter()
-        .find(|op| op.name == "diagram.document")
-        .ok_or_else(|| FrontendError::new(FRONTEND_ID, "module has no diagram.document root"))?;
-    if let Some(kind) = attr_str(doc.attrs.get("kind")) {
-        if kind != FRONTEND_ID {
-            return Err(FrontendError::new(
-                FRONTEND_ID,
-                format!("diagram.document kind '{kind}' is not d2"),
-            ));
-        }
+    let view = crate::graph_view::DiagramGraphView::new(module, FRONTEND_ID)?;
+    if let Some(kind) = attr_str(view.document.attrs.get("kind"))
+        && kind != FRONTEND_ID
+    {
+        return Err(FrontendError::new(
+            FRONTEND_ID,
+            format!("diagram.document kind '{kind}' is not d2"),
+        ));
     }
-    let body = doc
-        .regions
-        .first()
-        .map(|r| r.ops.as_slice())
-        .ok_or_else(|| FrontendError::new(FRONTEND_ID, "d2 document has no body region"))?;
-    let mut graph = Graph::new(GraphKind::Digraph, "d2", false);
-    graph.set_local_graph_attr(&[], "profile", LAYOUT_PROFILE, false);
-    // Declare the attribute vocabulary used by the bridge so layout/init
-    // code that checks attr_def (for example edge label measurement) sees
-    // the same definitions a DOT parse would install.
-    for name in [
+    let body = view.body;
+    let mut facade = crate::graph_view::GraphFacade::new(GraphKind::Digraph, "d2", false);
+    facade
+        .graph_mut()
+        .set_local_graph_attr(&[], "profile", LAYOUT_PROFILE, false);
+    facade.declare_node_edge_attrs(&[
         "label",
         "shape",
         "image",
@@ -3429,10 +3386,7 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         "width",
         "height",
         "pos",
-    ] {
-        graph.declare_attr(&[], AttrCat::Node, name);
-        graph.declare_attr(&[], AttrCat::Edge, name);
-    }
+    ]);
 
     if let Some(meta) = body.iter().find(|op| op.name == "d2.metadata") {
         if let Some(Attr::Dict(payload)) = meta.attrs.get("metadata") {
@@ -3443,95 +3397,95 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
                     "up" | "bt" => "BT",
                     _ => "TB",
                 };
-                graph.set_local_graph_attr(&[], "rankdir", rankdir, false);
-                graph.set_local_graph_attr(&[], "direction", direction, false);
+                facade
+                    .graph_mut()
+                    .set_local_graph_attr(&[], "rankdir", rankdir, false);
+                facade
+                    .graph_mut()
+                    .set_local_graph_attr(&[], "direction", direction, false);
             }
             if let Some(layout) = attr_str(payload.get("layout")) {
-                graph.set_local_graph_attr(&[], "layout", layout, false);
+                facade
+                    .graph_mut()
+                    .set_local_graph_attr(&[], "layout", layout, false);
             }
             if let Some(Attr::Dict(root_props)) = payload.get("root_props") {
                 for key in ["grid-rows", "grid-columns", "grid-gap"] {
                     if let Some(value) = attr_str(root_props.get(key)) {
-                        graph.set_local_graph_attr(&[], &key.replace('-', "_"), value, false);
+                        facade.graph_mut().set_local_graph_attr(
+                            &[],
+                            &key.replace('-', "_"),
+                            value,
+                            false,
+                        );
                     }
                 }
             }
         }
     }
 
-    let mut cluster_paths: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for op in body.iter().filter(|op| op.name == "diagram.cluster") {
-        let id = attr_str(op.attrs.get("id"))
-            .unwrap_or("cluster")
-            .to_string();
-        let parent_id = attr_str(op.attrs.get("parent_id"));
-        let parent_path = parent_id
-            .and_then(|pid| cluster_paths.get(pid))
+    for cluster in &view.clusters {
+        let id = cluster.id.clone();
+        let parent_path = cluster
+            .parent_id
+            .as_deref()
+            .and_then(|pid| facade.cluster_path(pid))
             .cloned()
             .unwrap_or_default();
-        let body_map = body_dict(op);
-        let key = body_map.and_then(|m| attr_str(m.get("key"))).unwrap_or(&id);
+        let body_map = body_dict(cluster.op);
+        let key = body_map
+            .and_then(|m| attr_str(m.get("key")))
+            .unwrap_or(&id);
         let mut name = format!("cluster_{}", sanitize_name(key));
-        if graph
+        if facade
+            .graph()
             .subgraph(&parent_path)
             .subgraphs
             .iter()
             .any(|g| g.name == name)
         {
-            name = format!("cluster_{}_{}", sanitize_name(key), sanitize_name(&id));
+            name = format!(
+                "cluster_{}_{}",
+                sanitize_name(key),
+                sanitize_name(&id)
+            );
         }
-        let idx = graph.append_subgraph(&parent_path, &name);
-        let mut path = parent_path;
-        path.push(idx);
-        if let Some(label) = attr_str(op.attrs.get("label")) {
-            graph.set_local_graph_attr(&path, "label", label, false);
+        let path = facade.open_cluster_at(&id, &parent_path, &name, false);
+        if let Some(label) = attr_str(cluster.op.attrs.get("label")) {
+            facade
+                .graph_mut()
+                .set_local_graph_attr(&path, "label", label, false);
         }
-        if let Some(Attr::Dict(style)) = op.attrs.get("style") {
+        if let Some(Attr::Dict(style)) = cluster.op.attrs.get("style") {
             for (k, v) in style {
                 if let Some(s) = attr_str(Some(v)) {
                     match k.as_str() {
-                        "fill" => graph.set_local_graph_attr(&path, "fillcolor", s, false),
-                        "stroke" => graph.set_local_graph_attr(&path, "color", s, false),
+                        "fill" => facade
+                            .graph_mut()
+                            .set_local_graph_attr(&path, "fillcolor", s, false),
+                        "stroke" => facade
+                            .graph_mut()
+                            .set_local_graph_attr(&path, "color", s, false),
                         _ => {}
                     }
                 }
             }
         }
-        cluster_paths.insert(id, path);
     }
 
-    let mut node_ids: BTreeMap<String, usize> = BTreeMap::new();
-    for op in body.iter().filter(|op| op.name == "diagram.node") {
-        let id = attr_str(op.attrs.get("id")).unwrap_or("node").to_string();
-        let parent_id = attr_str(op.attrs.get("parent_id"));
-        let parent_path = parent_id
-            .and_then(|pid| cluster_paths.get(pid))
-            .cloned()
-            .unwrap_or_default();
+    for node_view in &view.nodes {
+        let op = node_view.op;
+        let id = node_view.id.clone();
         let body_map = body_dict(op);
         let key = body_map
             .and_then(|m| attr_str(m.get("key")))
             .unwrap_or(&id)
             .to_string();
         let name = if key.is_empty() { id.clone() } else { key };
-        let node_idx = graph.add_node(&parent_path, &name);
-        node_ids.insert(id, node_idx);
-        let node = graph.node_mut(node_idx);
-        if let Some(label) = attr_str(op.attrs.get("label")) {
-            node.attrs.set("label", label);
-        }
-        if let Some(shape) = map_shape(attr_str(op.attrs.get("shape"))) {
-            node.attrs.set("shape", shape);
-        }
-        if let Some(icon) = attr_str(op.attrs.get("icon")) {
-            node.attrs.set("image", icon);
-        }
-        if let Some(kind) = attr_str(op.attrs.get("element_kind")) {
-            if kind == "actor" {
-                node.attrs.set("sequence-role", "actor");
-            }
-        }
+        let node_idx =
+            facade.add_node_in_cluster(&id, node_view.parent_id.as_deref(), &name, false);
         let mut props = BTreeMap::new();
+        let mut columns_attr = None;
         if let Some(map) = body_map {
             if let Some(Attr::Dict(prop_map)) = map.get("props") {
                 for (k, v) in prop_map {
@@ -3558,23 +3512,42 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
                     })
                     .collect();
                 if !cols.is_empty() {
-                    node.attrs.set("shape", "sql_table");
-                    node.attrs.set("columns", &cols.join(","));
+                    columns_attr = Some(cols.join(","));
                 }
             }
         }
-        apply_style_to_graph_attrs(&mut node.attrs, &props);
+        let node = facade.node_mut(node_idx);
+        if let Some(label) = attr_str(op.attrs.get("label")) {
+            node.attrs.set("label", label);
+        }
+        if let Some(shape) = map_shape(attr_str(op.attrs.get("shape"))) {
+            node.attrs.set("shape", shape);
+        }
+        if let Some(icon) = attr_str(op.attrs.get("icon")) {
+            node.attrs.set("image", icon);
+        }
+        if let Some(kind) = attr_str(op.attrs.get("element_kind")) {
+            if kind == "actor" {
+                node.attrs.set("sequence-role", "actor");
+            }
+        }
+        if let Some(columns) = columns_attr {
+            node.attrs.set("shape", "sql_table");
+            node.attrs.set("columns", &columns);
+        }
+        crate::graph_view::apply_style_props(&mut node.attrs, &props);
     }
 
-    let value_ids = drawing_ir::semantics::value_id_map(module);
-    for (idx, op) in body
-        .iter()
-        .filter(|op| op.name == "diagram.edge")
-        .enumerate()
-    {
-        let source = drawing_ir::semantics::edge_endpoint_id(op, 0, &value_ids).unwrap_or("");
-        let target = drawing_ir::semantics::edge_endpoint_id(op, 1, &value_ids).unwrap_or("");
-        let (Some(&tail), Some(&head)) = (node_ids.get(source), node_ids.get(target)) else {
+    let value_ids = view.value_ids(module);
+    for (idx, edge_view) in view.edges.iter().enumerate() {
+        let op = edge_view.op;
+        let source = view
+            .edge_endpoint_id(op, 0, &value_ids)
+            .unwrap_or_default();
+        let target = view
+            .edge_endpoint_id(op, 1, &value_ids)
+            .unwrap_or_default();
+        let (Some(tail), Some(head)) = (facade.node_id(&source), facade.node_id(&target)) else {
             continue;
         };
         let mut attrs = AttrList::default();
@@ -3610,20 +3583,20 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
                         prop_map.insert(k.clone(), s.to_string());
                     }
                 }
-                apply_style_to_graph_attrs(&mut attrs, &prop_map);
+                crate::graph_view::apply_style_props(&mut attrs, &prop_map);
                 if let Some(color) = prop_map.get("style.stroke") {
                     attrs.set("color", color);
                 }
             }
         }
-        graph.push_edge(Edge {
+        facade.push_edge_root(Edge {
             tail,
             head,
             key: format!("e{idx}"),
             attrs,
         });
     }
-    Ok(graph)
+    Ok(facade.finish())
 }
 
 /// Convert verified D2 IR to its cgraph bridge Graph and dispatch through the

@@ -30,11 +30,10 @@
 //! figures to diagram.node/diagram.edge and tables to diagram.table inside a
 //! diagram.document (kind="paperdraw"). lower_paperdraw_to_draw materializes
 //! a verified draw.scene (plan card, figure rect/text/connectors, table cell
-//! grid), rendered by render_paperdraw_svg via drawing_ir::render_svg.
+//! shared `diagram -> layout -> draw` lowering, rendered by
+//! render_paperdraw_svg via drawing_ir::render_svg.
 
 use super::json::{JVal, JsonParser, Node};
-use crate::common::text_metrics::{DEFAULT_FONT_FAMILY, GraphvizTextMetrics};
-use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics, TextMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
     Type, ValueId, render_svg, verify_at_boundary,
@@ -1748,7 +1747,7 @@ fn resolve_targets(
 // Lowering: paperdraw.* -> DiagramIR
 // ---------------------------------------------------------------------------
 
-use crate::frontends::common::{DrawBuilder, attr_map_str as attr_str};
+use crate::frontends::common::attr_map_str as attr_str;
 fn attr_dict<'a>(
     attrs: &'a BTreeMap<String, Attr>,
     key: &str,
@@ -2211,268 +2210,26 @@ pub fn lower_paperdraw_to_diagram(module: &Module) -> Result<Module, FrontendErr
 // Lowering: paperdraw.* -> DrawIR -> SVG
 // ---------------------------------------------------------------------------
 
-/// Lower a verified paperdraw.* module into a verified DrawIR draw.scene.
+/// Lower a verified paperdraw.* module into a verified DrawIR draw.scene
+/// through the shared `diagram -> layout -> draw` pipeline.
 pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError> {
-    verify_paperdraw_module(module)?;
-    let mut plans = Vec::new();
-    let mut figures = Vec::new();
-    let mut tables = Vec::new();
-    for op in &module.ops {
-        match op.name.as_str() {
-            "paperdraw.plan" => plans.push(collect_plan_card(op)?),
-            "paperdraw.figure" => figures.push(collect_figure_spec(op)?),
-            "paperdraw.table" => tables.push(collect_table_spec(op)?),
-            _ => {}
-        }
-    }
-    if plans.is_empty() && figures.is_empty() && tables.is_empty() {
-        return Err(FrontendError::new(
-            FRONTEND_ID,
-            "PaperDraw module has no plan, figure or table to lower to DrawIR",
-        ));
-    }
-    let margin = 24.0;
-    let gap = 28.0;
-    let mut cursor_y = margin;
-    let mut max_right = 640.0f64;
-    let mut draw = DrawBuilder::new(0);
-    let mut seq = 0usize;
-    let next_id = |prefix: &str, seq: &mut usize| -> String {
-        let id = format!("{prefix}-{}", *seq);
-        *seq += 1;
-        id
-    };
-
-    for card in &plans {
-        let width = 520.0f64;
-        let line_h = 18.0f64;
-        let height = 24.0 + card.lines.len() as f64 * line_h;
-        let x = margin;
-        let y = cursor_y;
-        let shape_id = next_id("pd-plan-shape", &mut seq);
-        draw.shape(shape_id, x, y, width, height, "#f7f7f7", "#333333");
-        let text_id = next_id("pd-plan-text", &mut seq);
-        draw.text(
-            text_id,
-            x + 12.0,
-            y + 22.0,
-            &card.lines,
-            "start",
-            12.0,
-            "#111111",
-        );
-        max_right = max_right.max(x + width);
-        cursor_y += height + gap;
-    }
-
-    for fig in &figures {
-        let n = fig.nodes.len().max(1);
-        let cols = if n <= 4 {
-            n
-        } else {
-            (n as f64).sqrt().ceil() as usize
-        };
-        let rows = n.div_ceil(cols.max(1));
-        let node_w = 150.0f64;
-        let node_h = 48.0f64;
-        let gap_x = 50.0f64;
-        let gap_y = 50.0f64;
-        let base_x = margin;
-        let base_y = cursor_y;
-        let mut centers: BTreeMap<String, (f64, f64)> = BTreeMap::new();
-        for (index, node) in fig.nodes.iter().enumerate() {
-            let col = index % cols.max(1);
-            let row = index / cols.max(1);
-            let x = base_x + col as f64 * (node_w + gap_x);
-            let y = base_y + row as f64 * (node_h + gap_y);
-            let shape_id = next_id("pd-fig-shape", &mut seq);
-            draw.shape(shape_id, x, y, node_w, node_h, "#ffffff", "#333333");
-            let label_lines: Vec<String> = node.label.lines().map(str::to_string).collect();
-            let text_id = next_id("pd-fig-text", &mut seq);
-            draw.text(
-                text_id,
-                x + node_w / 2.0,
-                y + node_h / 2.0 + 4.0,
-                &label_lines,
-                "middle",
-                12.0,
-                "#111111",
-            );
-            centers.insert(node.id.clone(), (x + node_w / 2.0, y + node_h / 2.0));
-        }
-        let fig_w = cols as f64 * node_w + (cols.saturating_sub(1)) as f64 * gap_x;
-        let fig_h = rows as f64 * node_h + (rows.saturating_sub(1)) as f64 * gap_y;
-        for edge in &fig.edges {
-            let (Some(&(x1, y1)), Some(&(x2, y2))) =
-                (centers.get(&edge.from), centers.get(&edge.to))
-            else {
-                continue;
-            };
-            let (x2, y2) = if edge.from == edge.to {
-                (x2, y2 - 6.0)
-            } else {
-                (x2, y2)
-            };
-            let conn_id = next_id("pd-fig-conn", &mut seq);
-            draw.connector(conn_id, x1, y1, x2, y2);
-            if let Some(label) = &edge.label
-                && !label.is_empty()
-            {
-                let text_id = next_id("pd-fig-edge-text", &mut seq);
-                draw.text(
-                    text_id,
-                    (x1 + x2) / 2.0,
-                    (y1 + y2) / 2.0 - 4.0,
-                    std::slice::from_ref(label),
-                    "middle",
-                    10.0,
-                    "#444444",
-                );
-            }
-        }
-        max_right = max_right.max(base_x + fig_w);
-        cursor_y += fig_h + gap;
-    }
-
-    let table_metrics = MemoizedMetrics::new(GraphvizTextMetrics);
-    let table_font = FontSpec::new(DEFAULT_FONT_FAMILY, 12.0, false, false)
-        .expect("paperdraw table font spec is valid");
-    let table_cell_width = |cell: &str| -> f64 {
-        (table_metrics.measure(cell, &table_font).width + 24.0).clamp(80.0, 240.0)
-    };
-
-    for table in &tables {
-        let ncols = table
-            .columns
-            .len()
-            .max(table.rows.iter().map(Vec::len).max().unwrap_or(0))
-            .max(1);
-        let mut col_w = vec![120.0f64; ncols];
-        for (idx, cell) in table.columns.iter().enumerate() {
-            if idx < ncols {
-                let needed = table_cell_width(cell);
-                if needed > col_w[idx] {
-                    col_w[idx] = needed;
-                }
-            }
-        }
-        for row in &table.rows {
-            for (idx, cell) in row.iter().enumerate() {
-                if idx < ncols {
-                    let needed = table_cell_width(cell);
-                    if needed > col_w[idx] {
-                        col_w[idx] = needed;
-                    }
-                }
-            }
-        }
-        let total_w: f64 = col_w.iter().sum();
-        let row_h = 30.0f64;
-        if let Some(caption) = &table.caption {
-            let text_id = next_id("pd-table-caption", &mut seq);
-            draw.text(
-                text_id,
-                margin,
-                cursor_y + 14.0,
-                std::slice::from_ref(caption),
-                "start",
-                12.0,
-                "#111111",
-            );
-            cursor_y += 22.0;
-        }
-        let table_top = cursor_y;
-        let mut visual_rows: Vec<(Vec<String>, bool)> = Vec::new();
-        if !table.columns.is_empty() {
-            visual_rows.push((table.columns.clone(), true));
-        }
-        for row in &table.rows {
-            let mut padded = row.clone();
-            padded.resize(ncols, String::new());
-            visual_rows.push((padded, false));
-        }
-        for (r, (cells, header)) in visual_rows.iter().enumerate() {
-            let y = table_top + r as f64 * row_h;
-            let mut x = margin;
-            for c in 0..ncols {
-                let w = col_w[c];
-                let shape_id = next_id("pd-table-cell", &mut seq);
-                let fill = if *header { "#eef2f7" } else { "#ffffff" };
-                draw.shape(shape_id, x, y, w, row_h, fill, "#333333");
-                let cell = cells.get(c).cloned().unwrap_or_default();
-                if !cell.is_empty() {
-                    let text_id = next_id("pd-table-text", &mut seq);
-                    draw.text(
-                        text_id,
-                        x + w / 2.0,
-                        y + row_h / 2.0 + 4.0,
-                        &[cell],
-                        "middle",
-                        12.0,
-                        "#111111",
-                    );
-                }
-                x += w;
-            }
-        }
-        let table_h = visual_rows.len() as f64 * row_h;
-        if let Some(notes) = &table.notes {
-            let text_id = next_id("pd-table-notes", &mut seq);
-            draw.text(
-                text_id,
-                margin,
-                table_top + table_h + 16.0,
-                std::slice::from_ref(notes),
-                "start",
-                10.0,
-                "#444444",
-            );
-            cursor_y = table_top + table_h + 22.0;
-        } else {
-            cursor_y = table_top + table_h;
-        }
-        max_right = max_right.max(margin + total_w);
-        cursor_y += gap;
-    }
-
-    if draw.children.is_empty() {
-        return Err(FrontendError::new(
-            FRONTEND_ID,
-            "PaperDraw module produced no DrawIR primitives",
-        ));
-    }
-    let width = (max_right + margin).max(640.0);
-    let height = (cursor_y - gap + margin).max(240.0);
-    let scene_id = draw.next;
-    let mut scene = Operation::new("draw.scene")
-        .with_attr("id", Attr::str("paperdraw-scene"))
-        .with_attr(
-            "canvas",
-            Attr::dict([
-                ("width", Attr::float(width)),
-                ("height", Attr::float(height)),
-                ("unit", Attr::str("px")),
-                (
-                    "viewBox",
-                    Attr::str(format!("0 0 {} {}", format_num(width), format_num(height))),
-                ),
-            ]),
-        )
-        .with_region(draw.children);
-    scene.results.push((scene_id, Type::new("draw.scene")));
-    let scene_module = Module::new(vec![scene]);
-    verify_at_boundary(&scene_module).map_err(|errors| {
-        let details = errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
+    let diagram = lower_paperdraw_to_diagram(module)?;
+    let engine = crate::ir_lowering::layout_engine_for(
+        crate::dialect_profile::DialectProfile::Graphviz,
+    )
+    .ok_or_else(|| {
         FrontendError::new(
             FRONTEND_ID,
-            format!("lower_paperdraw_to_draw produced invalid DrawIR: {details}"),
+            "no layout engine compiled into this build for PaperDraw lowering",
         )
     })?;
-    Ok(scene_module)
+    crate::ir_lowering::lower_diagram_module(
+        &diagram,
+        engine,
+        &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
+    )
+    .map(|lowered| lowered.draw_module)
+    .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 
 /// Alias matching the PlantUML materializer naming.
