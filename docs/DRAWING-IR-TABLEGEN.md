@@ -130,6 +130,13 @@ verifier 校验。verifier 是 fail-closed 的：
 - **op 级 verifier**：声明了 `hasVerifier` 的 op（当前 27 个携带 id 引用的 op）
   会运行额外检查：id 引用不能指向 op 自身；`diagram.edge` 的 operand 与
   `source_id`/`target_id` 两套表示必须指向同一元素。
+- **chunk-backed verifier**：`ir-tblgen` 除 owned `verify_op_N` 外还生成直接
+  读取 `StorageModule`/`ContainerView` 扁平 attr 记录的 `verify_chunk_op_N`
+  与 `verify_chunk_attr_*`（单遍 cursor、直接 `match` 键分派、dense 数组快速
+  有限性检查、metadata blob 与 struct 校验融合）；`verify_storage_at_boundary`
+  与 `verify_container_at_boundary` 复用同一 `VerifyScratch`，容器解析期预校验
+  符号 UTF-8 并暴露零拷贝切片；`tests/verify_chunks.rs` 固定 owned/storage/
+  container 逐错 parity 与 patch 回退。
 
 ### 3.1 公共部分如何抽取
 

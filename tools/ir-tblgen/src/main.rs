@@ -1072,15 +1072,6 @@ fn dag_args(rec: &Map<String, Value>, field: &str) -> Result<Vec<(String, String
     Ok(out)
 }
 
-fn fnv1a_hash(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &byte in bytes {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
-}
-
 fn rstr(s: &str) -> String {
     format!("{:?}", s)
 }
@@ -1381,43 +1372,20 @@ pub type AttrInfo = StorageColumnInfo;
             );
         }
         out.push_str("];\n");
-        let table_len = (a.keys.len() * 2 + 1).next_power_of_two().max(2);
-        let mut table = vec![u16::MAX; table_len];
-        for (index, (name, _, _)) in a.keys.iter().enumerate() {
-            let mut slot = (fnv1a_hash(name.as_bytes()) as usize) & (table_len - 1);
-            while table[slot] != u16::MAX {
-                slot = (slot + 1) & (table_len - 1);
-            }
-            table[slot] = index as u16;
-        }
-        out.push_str("#[rustfmt::skip]\n");
-        let _ = writeln!(out, "static ATTR_KEYS_{id}_HASH: &[u16] = &[");
-        for row in table.chunks(16) {
-            out.push_str("    ");
-            for value in row {
-                if *value == u16::MAX {
-                    out.push_str("u16::MAX, ");
-                } else {
-                    let _ = write!(out, "{value}, ");
-                }
-            }
-            out.push('\n');
-        }
-        out.push_str("];\n#[rustfmt::skip]\n#[allow(non_snake_case)]\n");
+        out.push_str("#[rustfmt::skip]\n#[allow(non_snake_case)]\n");
         let _ = writeln!(
             out,
             "fn lookup_attr_keys_{id}(key: &str) -> Option<&'static KeyInfo> {{"
         );
-        let _ = writeln!(out, "    let mask = ATTR_KEYS_{id}_HASH.len() - 1;");
-        out.push_str("    let mut slot = 0xcbf29ce484222325u64;\n    for &byte in key.as_bytes() {\n        slot ^= u64::from(byte);\n        slot = slot.wrapping_mul(0x100000001b3);\n    }\n");
-        out.push_str("    let mut slot = (slot as usize) & mask;\n    loop {\n");
-        let _ = writeln!(out, "        let index = ATTR_KEYS_{id}_HASH[slot];");
-        out.push_str("        if index == u16::MAX {\n            return None;\n        }\n");
-        let _ = writeln!(
-            out,
-            "        let key_info = &ATTR_KEYS_{id}[usize::from(index)];"
-        );
-        out.push_str("        if key_info.name == key {\n            return Some(key_info);\n        }\n        slot = (slot + 1) & mask;\n    }\n}\n");
+        out.push_str("    match key {\n");
+        for (index, (name, _, _)) in a.keys.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "        {} => Some(&ATTR_KEYS_{id}[{index}]),",
+                rstr(name)
+            );
+        }
+        out.push_str("        _ => None,\n    }\n}\n");
     }
     out.push_str(
         "#[rustfmt::skip]\nfn lookup_no_attr_keys(_: &str) -> Option<&'static KeyInfo> { None }\n",
@@ -1616,43 +1584,20 @@ pub type AttrInfo = StorageColumnInfo;
             "static OP_{id}_REQUIRED_ATTRS: &[&str] = &[{}];",
             required_attrs.join(", ")
         );
-        let table_len = (op.attrs.len() * 2 + 1).next_power_of_two().max(2);
-        let mut table = vec![u16::MAX; table_len];
-        for (index, attr) in op.attrs.iter().enumerate() {
-            let mut slot = (fnv1a_hash(attr.name.as_bytes()) as usize) & (table_len - 1);
-            while table[slot] != u16::MAX {
-                slot = (slot + 1) & (table_len - 1);
-            }
-            table[slot] = index as u16;
-        }
-        out.push_str("#[rustfmt::skip]\n");
-        let _ = writeln!(out, "static OP_{id}_ATTR_HASH: &[u16] = &[");
-        for row in table.chunks(16) {
-            out.push_str("    ");
-            for value in row {
-                if *value == u16::MAX {
-                    out.push_str("u16::MAX, ");
-                } else {
-                    let _ = write!(out, "{value}, ");
-                }
-            }
-            out.push('\n');
-        }
-        out.push_str("];\n#[rustfmt::skip]\n#[allow(non_snake_case)]\n");
+        out.push_str("#[rustfmt::skip]\n#[allow(non_snake_case)]\n");
         let _ = writeln!(
             out,
             "fn lookup_{id}_attr(key: &str) -> Option<&'static StorageColumnInfo> {{"
         );
-        let _ = writeln!(out, "    let mask = OP_{id}_ATTR_HASH.len() - 1;");
-        out.push_str("    let mut slot = 0xcbf29ce484222325u64;\n    for &byte in key.as_bytes() {\n        slot ^= u64::from(byte);\n        slot = slot.wrapping_mul(0x100000001b3);\n    }\n");
-        out.push_str("    let mut slot = (slot as usize) & mask;\n    loop {\n");
-        let _ = writeln!(out, "        let index = OP_{id}_ATTR_HASH[slot];");
-        out.push_str("        if index == u16::MAX {\n            return None;\n        }\n");
-        let _ = writeln!(
-            out,
-            "        let column = &OP_{id}_ATTRS[usize::from(index)];"
-        );
-        out.push_str("        if column.name == key {\n            return Some(column);\n        }\n        slot = (slot + 1) & mask;\n    }\n}\n");
+        out.push_str("    match key {\n");
+        for (index, attr) in op.attrs.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "        {} => Some(&OP_{id}_ATTRS[{index}]),",
+                rstr(&attr.name)
+            );
+        }
+        out.push_str("        _ => None,\n    }\n}\n");
     }
     out.push_str("\n#[rustfmt::skip]\npub static OPS: &[OpInfo] = &[\n");
     for op in &schema.ops {
@@ -2259,6 +2204,404 @@ fn emit_op_verifier(
     out.push_str("    own_id\n}\n");
 }
 
+fn emit_chunk_struct_key_check(
+    out: &mut String,
+    schema: &Schema,
+    attr_index: &std::collections::HashMap<&str, usize>,
+    key: &str,
+    kind: &str,
+) {
+    let key_lit = rstr(key);
+    let indent = "                ";
+    let kind_code = key_kind_name(kind, attr_index, schema);
+    match kind_code {
+        "Str" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_key_str(attr, {key_lit}, item, cursor, errors)?;"
+            );
+        }
+        "Bytes" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_key_bytes(attr, {key_lit}, item, cursor, errors)?;"
+            );
+        }
+        "Bool" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_key_bool(attr, {key_lit}, item, cursor, errors)?;"
+            );
+        }
+        "I64" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_key_i64(attr, {key_lit}, item, cursor, errors)?;"
+            );
+        }
+        "F64" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_key_f64(attr, {key_lit}, item, cursor, errors)?;"
+            );
+        }
+        "List" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::check_key_list(attr, {key_lit}, item, cursor, errors)?;"
+            );
+        }
+        "Dict" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::check_key_dict(attr, {key_lit}, item, cursor, errors)?;"
+            );
+        }
+        "Any" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::check_key_any(attr, {key_lit}, item, cursor, errors)?;"
+            );
+        }
+        "EnumAttr" => {
+            if let Some((_, enum_attr)) = attr_type_by_name(schema, attr_index, kind) {
+                let eid = ident(&enum_attr.name);
+                let name_lit = rstr(&enum_attr.name);
+                let declared = rstr(&enum_attr.values.join(", "));
+                let _ = writeln!(
+                    out,
+                    "{indent}crate::verify::chunks::check_key_enum(attr, {key_lit}, {name_lit}, {declared}, enum_accepts_{eid}, item, cursor, errors)?;"
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "{indent}crate::verify::chunks::skip_children(item, cursor)?;"
+                );
+            }
+        }
+        "ListInner" => {
+            let inner = kind
+                .strip_prefix("list<")
+                .and_then(|value| value.strip_suffix('>'))
+                .unwrap_or("");
+            let inner_lit = rstr(inner);
+            if let Some((_, inner_attr)) = attr_type_by_name(schema, attr_index, inner) {
+                match inner_attr.shape {
+                    Some("Enum") => {
+                        let iid = ident(&inner_attr.name);
+                        let declared = rstr(&inner_attr.values.join(", "));
+                        let _ = writeln!(
+                            out,
+                            "{indent}crate::verify::chunks::check_key_list_enum(attr, {key_lit}, {inner_lit}, {declared}, enum_accepts_{iid}, item, cursor, errors)?;"
+                        );
+                    }
+                    Some("Struct") => {
+                        let iid = ident(&inner_attr.name);
+                        let declared = rstr(&joined_keys(&inner_attr.keys));
+                        let _ = writeln!(
+                            out,
+                            "{indent}crate::verify::chunks::check_key_list_struct(attr, {key_lit}, {inner_lit}, {declared}, item, cursor, errors, verify_chunk_attr_{iid})?;"
+                        );
+                    }
+                    _ => {
+                        let _ = writeln!(
+                            out,
+                            "{indent}crate::verify::chunks::check_key_list_opaque(attr, {key_lit}, {inner_lit}, item, cursor, errors)?;"
+                        );
+                    }
+                }
+            } else {
+                let _ = writeln!(
+                    out,
+                    "{indent}crate::verify::chunks::check_key_list_primitive(attr, {key_lit}, {inner_lit}, item, cursor, errors)?;"
+                );
+            }
+        }
+        _ => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::skip_children(item, cursor)?;"
+            );
+        }
+    }
+}
+
+fn emit_chunk_struct_verifier(
+    out: &mut String,
+    schema: &Schema,
+    attr_index: &std::collections::HashMap<&str, usize>,
+    attr: &AttrType,
+) {
+    let id = ident(&attr.name);
+    let type_name = rstr(&attr.name);
+    let declared = rstr(&joined_keys(&attr.keys));
+    let required_keys: Vec<(usize, &str)> = attr
+        .keys
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, _, required))| *required)
+        .map(|(index, (name, _, _))| (index, name.as_str()))
+        .collect();
+    let _ = writeln!(
+        out,
+        "#[rustfmt::skip]\n#[allow(non_snake_case)]\nfn verify_chunk_attr_{id}<'m, 'a>(attr: &str, value: crate::verify::chunks::Val<'m, 'a>, cursor: &mut u32, check_blobs: bool, errors: &mut Vec<crate::verify::VerifyError>) -> Result<(), crate::ir::ChunkError> {{"
+    );
+    let _ = writeln!(
+        out,
+        "    if !value.is_dict()? {{\n        crate::verify::chunks::struct_type_error(attr, {type_name}, {declared}, value, errors);\n        crate::verify::chunks::skip_children(value, cursor)?;\n        return Ok(());\n    }}"
+    );
+    for index in 0..required_keys.len() {
+        let _ = writeln!(out, "    let mut seen_{index} = false;");
+    }
+    out.push_str("    let mut has_blob = false;\n");
+    out.push_str("    let mut remaining = value.dict_len()?;\n");
+    out.push_str("    while remaining > 0 {\n");
+    out.push_str("        remaining -= 1;\n");
+    out.push_str("        let (key, item) = value.next_dict_entry(cursor)?;\n");
+    out.push_str("        match key {\n");
+    let mut seen_for_key = vec![None; attr.keys.len()];
+    for (slot, (key_index, _)) in required_keys.iter().enumerate() {
+        seen_for_key[*key_index] = Some(slot);
+    }
+    for (key_index, (name, kind, _)) in attr.keys.iter().enumerate() {
+        let key_lit = rstr(name);
+        let _ = writeln!(out, "            {key_lit} => {{");
+        if let Some(slot) = seen_for_key[key_index] {
+            let _ = writeln!(out, "                seen_{slot} = true;");
+        }
+        emit_chunk_struct_key_check(out, schema, attr_index, name, kind);
+        out.push_str("            }\n");
+    }
+    if attr.open {
+        out.push_str("            _ => {\n                if check_blobs && crate::verify::chunks::is_private_blob(key) {\n                    has_blob = true;\n                }\n                crate::verify::chunks::check_open_extra(attr, key, item, cursor, errors)?;\n            }\n");
+    } else {
+        let _ = writeln!(
+            out,
+            "            _ => {{\n                if check_blobs && crate::verify::chunks::is_private_blob(key) {{\n                    has_blob = true;\n                }}\n                crate::verify::undeclared_key_error(attr, key, {type_name}, {declared}, errors);\n                crate::verify::chunks::skip_children(item, cursor)?;\n            }}"
+        );
+    }
+    out.push_str("        }\n    }\n");
+    for (slot, (_, name)) in required_keys.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "    if !seen_{slot} {{\n        crate::verify::missing_required_key(attr, {}, {type_name}, errors);\n    }}",
+            rstr(name)
+        );
+    }
+    out.push_str("    if has_blob {\n        crate::verify::chunks::check_metadata_blobs(value, errors)?;\n    }\n    Ok(())\n}\n");
+}
+
+fn emit_chunk_op_attr_check(
+    out: &mut String,
+    schema: &Schema,
+    attr_index: &std::collections::HashMap<&str, usize>,
+    op: &Op,
+    attr: &AttrPort,
+) {
+    let indent = "                    ";
+    match storage_kind(&attr.kind) {
+        "I64" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;"
+            );
+        }
+        "F64" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_attr_f64(key, value, &mut cursor, errors)?;"
+            );
+        }
+        "Bool" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;"
+            );
+        }
+        "Str" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;"
+            );
+        }
+        "Bytes" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_attr_bytes(key, value, &mut cursor, errors)?;"
+            );
+        }
+        "Unit" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_attr_unit(key, value, &mut cursor, errors)?;"
+            );
+        }
+        "Type" => {
+            let _ = writeln!(
+                out,
+                "{indent}crate::verify::chunks::expect_attr_type(key, value, &mut cursor, errors)?;"
+            );
+        }
+        _ => {
+            if let Some((_, attr_type)) = attr_type_by_name(schema, attr_index, &attr.kind) {
+                match attr_type.shape {
+                    Some("Enum") => {
+                        let id = ident(&attr_type.name);
+                        let name_lit = rstr(&attr_type.name);
+                        let declared = rstr(&attr_type.values.join(", "));
+                        let _ = writeln!(
+                            out,
+                            "{indent}crate::verify::chunks::check_enum_value(key, {name_lit}, {declared}, enum_accepts_{id}, value, &mut cursor, errors)?;"
+                        );
+                    }
+                    Some("Struct") => {
+                        let id = ident(&attr_type.name);
+                        let blobs = op.dialect == "layout" && attr.name == "metadata";
+                        let _ = writeln!(
+                            out,
+                            "{indent}verify_chunk_attr_{id}(key, value, &mut cursor, {blobs}, errors)?;"
+                        );
+                    }
+                    _ => {
+                        let kind_lit = rstr(&attr.kind);
+                        if attr.kind.starts_with("list<") {
+                            let _ = writeln!(
+                                out,
+                                "{indent}crate::verify::chunks::check_opaque_list(key, value, {kind_lit}, &mut cursor, errors)?;"
+                            );
+                        } else {
+                            let _ = writeln!(
+                                out,
+                                "{indent}crate::verify::chunks::check_opaque_other(key, value, {kind_lit}, &mut cursor, errors)?;"
+                            );
+                        }
+                    }
+                }
+            } else {
+                let kind_lit = rstr(&attr.kind);
+                if attr.kind.starts_with("list<") {
+                    let _ = writeln!(
+                        out,
+                        "{indent}crate::verify::chunks::check_opaque_list(key, value, {kind_lit}, &mut cursor, errors)?;"
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "{indent}crate::verify::chunks::check_opaque_other(key, value, {kind_lit}, &mut cursor, errors)?;"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn emit_chunk_op_verifier(
+    out: &mut String,
+    schema: &Schema,
+    attr_index: &std::collections::HashMap<&str, usize>,
+    index: usize,
+    op: &Op,
+) {
+    let _ = writeln!(
+        out,
+        "#[rustfmt::skip]\n#[allow(non_snake_case)]\nfn verify_chunk_op_{index}<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>, record: &OperationRecord, op_name: &'a str, scope: &crate::verify::Scope<'s>, errors: &mut Vec<crate::verify::VerifyError>) -> Result<Option<&'a str>, crate::ir::ChunkError> {{"
+    );
+    let _ = writeln!(
+        out,
+        "    crate::verify::chunks::verify_op_structure(view, record, &OPS[{index}], scope, errors)?;"
+    );
+    out.push_str("    let _ = op_name;\n");
+    out.push_str("    let mut own_id: Option<&'a str> = None;\n");
+    let required: Vec<(usize, &str)> = op
+        .attrs
+        .iter()
+        .enumerate()
+        .filter(|(_, attr)| !attr.optional)
+        .map(|(attr_index, attr)| (attr_index, attr.name.as_str()))
+        .collect();
+    let mut seen_for_attr = vec![None; op.attrs.len()];
+    for (slot, (attr_index, _)) in required.iter().enumerate() {
+        seen_for_attr[*attr_index] = Some(slot);
+        let _ = writeln!(out, "    let mut seen_{slot} = false;");
+    }
+    let id_refs: Vec<(usize, &str)> = if op.has_verifier {
+        op.attrs
+            .iter()
+            .enumerate()
+            .filter(|(_, attr)| attr.name != "id" && attr.name.ends_with("_id"))
+            .map(|(attr_index, attr)| (attr_index, attr.name.as_str()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut id_ref_for_attr = vec![None; op.attrs.len()];
+    for (slot, (attr_index, _)) in id_refs.iter().enumerate() {
+        id_ref_for_attr[*attr_index] = Some(slot);
+        let _ = writeln!(out, "    let mut id_ref_{slot}: Option<&'a str> = None;");
+    }
+    out.push_str("    let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;\n");
+    out.push_str("    let mut cursor = record.attr_start;\n");
+    out.push_str("    while cursor < attr_end {\n        let (key, value) = view.attr_at(&mut cursor)?;\n        match key {\n");
+    let has_id_attr = op.attrs.iter().any(|attr| attr.name == "id");
+    let has_metadata_attr = op.attrs.iter().any(|attr| attr.name == "metadata");
+    if !has_id_attr {
+        out.push_str("            \"id\" => {\n                if let Some(s) = value.as_str()? {\n                    own_id = Some(s);\n                }\n                crate::verify::unknown_attribute(key, errors);\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n");
+    }
+    if op.dialect == "layout" && !has_metadata_attr {
+        out.push_str("            \"metadata\" => {\n                if value.is_dict()? {\n                    crate::verify::chunks::check_metadata_blobs(value, errors)?;\n                }\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n                crate::verify::unknown_attribute(key, errors);\n            }\n");
+    }
+    for (column_index, attr) in op.attrs.iter().enumerate() {
+        let _ = writeln!(out, "            {} => {{", rstr(&attr.name));
+        if let Some(slot) = seen_for_attr[column_index] {
+            let _ = writeln!(out, "                seen_{slot} = true;");
+        }
+        if attr.name == "id" {
+            out.push_str("                if let Some(s) = value.as_str()? {\n                    own_id = Some(s);\n                }\n");
+        }
+        if let Some(slot) = id_ref_for_attr[column_index] {
+            let _ = writeln!(
+                out,
+                "                if let Some(s) = value.as_str()? {{\n                    id_ref_{slot} = Some(s);\n                }}"
+            );
+        }
+        emit_chunk_op_attr_check(out, schema, attr_index, op, attr);
+        out.push_str("            }\n");
+    }
+    if op.has_verifier {
+        out.push_str("            _ if key.starts_with(\"discardable.\") => {\n                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n            _ => {\n                crate::verify::unknown_attribute(key, errors);\n                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n");
+    } else {
+        out.push_str("            _ if key.starts_with(\"discardable.\") => {\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n            _ => {\n                crate::verify::unknown_attribute(key, errors);\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n");
+    }
+    out.push_str("        }\n    }\n    if cursor != attr_end {\n        return Err(crate::ir::ChunkError::BadColumnBlock);\n    }\n");
+    let has_algorithm_options = op
+        .attrs
+        .iter()
+        .any(|a| a.kind == "algorithm" && a.name == "engine")
+        && op.attrs.iter().any(|a| a.name == "options");
+    if has_algorithm_options {
+        out.push_str(
+            "    crate::verify::chunks::check_algorithm_options_record(view, record, errors)?;\n",
+        );
+    }
+    for (slot, (_, name)) in required.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "    if !seen_{slot} {{\n        crate::verify::missing_required_attribute({}, errors);\n    }}",
+            rstr(name)
+        );
+    }
+    if op.has_verifier {
+        for (slot, (_, name)) in id_refs.iter().enumerate() {
+            let name_lit = rstr(name);
+            let _ = writeln!(
+                out,
+                "    if let Some(own) = own_id\n        && let Some(reference) = id_ref_{slot}\n        && reference == own\n    {{\n        crate::verify::self_reference_error(op_name, {name_lit}, own, errors);\n    }}"
+            );
+        }
+    }
+    out.push_str("    Ok(own_id)\n}\n");
+}
+
 fn render_verifier_schema(
     out: &mut String,
     schema: &Schema,
@@ -2348,6 +2691,21 @@ fn render_verifier_schema(
     }
     out.push_str("];\n");
     out.push_str("\n#[rustfmt::skip]\npub fn op_schema(name: &str) -> Option<(&'static OpInfo, OpVerifier)> {\n    let index = op_schema_index(name)?;\n    Some((&OPS[index], OP_VERIFIERS[index]))\n}\n");
+    for index in &fn_structs {
+        emit_chunk_struct_verifier(out, schema, attr_index, &schema.attrs[*index]);
+    }
+    for (index, op) in schema.ops.iter().enumerate() {
+        emit_chunk_op_verifier(out, schema, attr_index, index, op);
+    }
+    out.push_str("\n#[rustfmt::skip]\npub(crate) type ChunkOpVerifier = for<'m, 'a, 's> fn(&'m crate::verify::chunks::ChunkView<'a>, &OperationRecord, &'a str, &crate::verify::Scope<'s>, &mut Vec<crate::verify::VerifyError>) -> Result<Option<&'a str>, crate::ir::ChunkError>;\n");
+    out.push_str(
+        "\n#[rustfmt::skip]\npub(crate) static CHUNK_OP_VERIFIERS: &[ChunkOpVerifier] = &[\n",
+    );
+    for index in 0..schema.ops.len() {
+        let _ = writeln!(out, "    verify_chunk_op_{index},");
+    }
+    out.push_str("];\n");
+    out.push_str("\n#[rustfmt::skip]\npub(crate) fn chunk_op_schema(name: &str) -> Option<(&'static OpInfo, ChunkOpVerifier)> {\n    let index = op_schema_index(name)?;\n    Some((&OPS[index], CHUNK_OP_VERIFIERS[index]))\n}\n");
 }
 
 /// Generated typed-storage column schema per op kind (T-021).

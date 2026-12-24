@@ -147,3 +147,21 @@ fn scratch_reuse_covers_sparse_value_ids_and_errors() {
     );
     verify_at_boundary(&valid).expect("scratch state does not leak across calls");
 }
+
+#[test]
+fn metadata_schema_has_no_declared_blob_keys() {
+    let metadata = drawing_ir::schema_gen::attr_type("metadata").expect("metadata schema");
+    assert_eq!(metadata.shape, drawing_ir::schema_gen::Shape::Struct);
+    assert!(!metadata.open);
+    for key in metadata.keys {
+        let name = key.name;
+        let private = matches!(name, "graphviz_layout_state" | "graphviz_attrs_state")
+            || name.contains("blob")
+            || (name.ends_with("_state")
+                && (name.starts_with("graphviz_") || name.starts_with("engine_")));
+        assert!(
+            !private,
+            "metadata schema declares engine-private blob key {name}"
+        );
+    }
+}
