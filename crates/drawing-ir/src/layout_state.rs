@@ -764,6 +764,663 @@ fn encode_cluster_paths(state: &LayoutStateData) -> Result<(Chunk, Chunk), Chunk
     Ok((meta.finish()?, indices.finish()?))
 }
 
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LayoutStateMeta {
+    pub ndim: usize,
+    pub nop_level: u8,
+    pub geometry_published: bool,
+    pub cluster_label_side: u8,
+    pub has_labels: u8,
+    pub charset: u8,
+    pub state_gvsplines: bool,
+    pub has_clust_edge: bool,
+    pub bb: StateBox,
+    pub root_label_pos: Option<StatePoint>,
+    pub root_label_dimen: Option<StatePoint>,
+    pub root_label_channel: Option<StateChannel>,
+    pub root_label_anchor: Option<StateAnchor>,
+}
+
+pub struct LayoutSplineSink<'a> {
+    beziers: &'a mut ChunkBuilder,
+    points: &'a mut ChunkBuilder,
+    bezier_rows: &'a mut u32,
+    point_rows: &'a mut u32,
+}
+
+impl LayoutSplineSink<'_> {
+    pub fn bezier(
+        &mut self,
+        points: &[(f64, f64)],
+        sflag: u32,
+        eflag: u32,
+        sp: (f64, f64),
+        ep: (f64, f64),
+    ) -> Result<(), LayoutChunkError> {
+        self.beziers.push_row(&[
+            Cell::U32(*self.point_rows),
+            Cell::U32(points.len() as u32),
+            Cell::U32(sflag),
+            Cell::U32(eflag),
+            Cell::F64(sp.0),
+            Cell::F64(sp.1),
+            Cell::F64(ep.0),
+            Cell::F64(ep.1),
+        ])?;
+        *self.bezier_rows += 1;
+        for &(x, y) in points {
+            self.points.push_row(&[Cell::F64(x), Cell::F64(y)])?;
+            *self.point_rows += 1;
+        }
+        Ok(())
+    }
+}
+
+pub struct LayoutBoxSink<'a> {
+    boxes: &'a mut ChunkBuilder,
+    rows: &'a mut u32,
+}
+
+impl LayoutBoxSink<'_> {
+    pub fn rect(
+        &mut self,
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+    ) -> Result<(), LayoutChunkError> {
+        self.boxes.push_row(&[
+            Cell::F64(x0),
+            Cell::F64(y0),
+            Cell::F64(x1),
+            Cell::F64(y1),
+        ])?;
+        *self.rows += 1;
+        Ok(())
+    }
+}
+
+pub struct LayoutPolygonSink<'a> {
+    vertices: &'a mut ChunkBuilder,
+    rows: &'a mut u32,
+}
+
+impl LayoutPolygonSink<'_> {
+    pub fn vertex(&mut self, x: f64, y: f64) -> Result<(), LayoutChunkError> {
+        self.vertices
+            .push_row(&[Cell::F64(x), Cell::F64(y)])?;
+        *self.rows += 1;
+        Ok(())
+    }
+}
+
+pub struct LayoutStateBuilder {
+    meta: ChunkBuilder,
+    meta_set: bool,
+    pos_attr: ChunkBuilder,
+    pos: ChunkBuilder,
+    splines_meta: ChunkBuilder,
+    splines_bezier: ChunkBuilder,
+    splines_points: ChunkBuilder,
+    user_splines_meta: ChunkBuilder,
+    user_splines_bezier: ChunkBuilder,
+    user_splines_points: ChunkBuilder,
+    edge_label_pos: ChunkBuilder,
+    edge_label_set: ChunkBuilder,
+    head_label_set: ChunkBuilder,
+    tail_label_set: ChunkBuilder,
+    head_label_pos: ChunkBuilder,
+    tail_label_pos: ChunkBuilder,
+    node_xlabel_pos: ChunkBuilder,
+    edge_xlabel_pos: ChunkBuilder,
+    clusters: ChunkBuilder,
+    node_geom: ChunkBuilder,
+    record_rect_meta: ChunkBuilder,
+    record_boxes: ChunkBuilder,
+    polygon_meta: ChunkBuilder,
+    polygon_vertices: ChunkBuilder,
+    cluster_path_meta: ChunkBuilder,
+    cluster_path_indices: ChunkBuilder,
+    clust_node: ChunkBuilder,
+    clust_compound: ChunkBuilder,
+    node_channel: ChunkBuilder,
+    edge_channel: ChunkBuilder,
+    node_label_channel: ChunkBuilder,
+    edge_label_channel: ChunkBuilder,
+    cluster_label_channels: ChunkBuilder,
+    node_label_anchor: ChunkBuilder,
+    node_xlabel_anchor: ChunkBuilder,
+    edge_label_anchor: ChunkBuilder,
+    edge_xlabel_anchor: ChunkBuilder,
+    head_label_anchor: ChunkBuilder,
+    tail_label_anchor: ChunkBuilder,
+    cluster_label_anchor: ChunkBuilder,
+    spline_bezier_rows: u32,
+    spline_point_rows: u32,
+    user_bezier_rows: u32,
+    user_point_rows: u32,
+    box_rows: u32,
+    vertex_rows: u32,
+    index_rows: u32,
+}
+
+impl Default for LayoutStateBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LayoutStateBuilder {
+    pub fn new() -> LayoutStateBuilder {
+        let layout = || ChunkBuilder::new(ChunkKind::Layout, POINT_COLUMNS);
+        LayoutStateBuilder {
+            meta: ChunkBuilder::new(ChunkKind::Layout, META_COLUMNS),
+            meta_set: false,
+            pos_attr: ChunkBuilder::new(ChunkKind::Layout, POS_ATTR_COLUMNS),
+            pos: layout(),
+            splines_meta: ChunkBuilder::new(ChunkKind::Layout, SPLINE_META_COLUMNS),
+            splines_bezier: ChunkBuilder::new(ChunkKind::Layout, BEZIER_COLUMNS),
+            splines_points: ChunkBuilder::new(ChunkKind::Layout, STATE_POINT_COLUMNS),
+            user_splines_meta: ChunkBuilder::new(ChunkKind::Layout, SPLINE_META_COLUMNS),
+            user_splines_bezier: ChunkBuilder::new(ChunkKind::Layout, BEZIER_COLUMNS),
+            user_splines_points: ChunkBuilder::new(ChunkKind::Layout, STATE_POINT_COLUMNS),
+            edge_label_pos: layout(),
+            edge_label_set: ChunkBuilder::new(ChunkKind::Layout, BOOL_COLUMNS),
+            head_label_set: ChunkBuilder::new(ChunkKind::Layout, BOOL_COLUMNS),
+            tail_label_set: ChunkBuilder::new(ChunkKind::Layout, BOOL_COLUMNS),
+            head_label_pos: layout(),
+            tail_label_pos: layout(),
+            node_xlabel_pos: layout(),
+            edge_xlabel_pos: layout(),
+            clusters: ChunkBuilder::new(ChunkKind::Layout, CLUSTER_COLUMNS),
+            node_geom: ChunkBuilder::new(ChunkKind::Layout, NODE_GEOM_COLUMNS),
+            record_rect_meta: ChunkBuilder::new(ChunkKind::Layout, RECORD_RECT_META_COLUMNS),
+            record_boxes: ChunkBuilder::new(ChunkKind::Layout, BOX_COLUMNS),
+            polygon_meta: ChunkBuilder::new(ChunkKind::Layout, POLYGON_META_COLUMNS),
+            polygon_vertices: ChunkBuilder::new(ChunkKind::Layout, STATE_POINT_COLUMNS),
+            cluster_path_meta: ChunkBuilder::new(ChunkKind::Layout, CLUSTER_PATH_META_COLUMNS),
+            cluster_path_indices: ChunkBuilder::new(ChunkKind::Layout, INDEX_COLUMNS),
+            clust_node: ChunkBuilder::new(ChunkKind::Layout, BOOL_COLUMNS),
+            clust_compound: ChunkBuilder::new(ChunkKind::Layout, BOOL_COLUMNS),
+            node_channel: ChunkBuilder::new(ChunkKind::Layout, CHANNEL_COLUMNS),
+            edge_channel: ChunkBuilder::new(ChunkKind::Layout, CHANNEL_COLUMNS),
+            node_label_channel: ChunkBuilder::new(ChunkKind::Layout, CHANNEL_COLUMNS),
+            edge_label_channel: ChunkBuilder::new(ChunkKind::Layout, CHANNEL_COLUMNS),
+            cluster_label_channels: ChunkBuilder::new(ChunkKind::Layout, CHANNEL_COLUMNS),
+            node_label_anchor: ChunkBuilder::new(ChunkKind::Layout, ANCHOR_COLUMNS),
+            node_xlabel_anchor: ChunkBuilder::new(ChunkKind::Layout, ANCHOR_COLUMNS),
+            edge_label_anchor: ChunkBuilder::new(ChunkKind::Layout, ANCHOR_COLUMNS),
+            edge_xlabel_anchor: ChunkBuilder::new(ChunkKind::Layout, ANCHOR_COLUMNS),
+            head_label_anchor: ChunkBuilder::new(ChunkKind::Layout, ANCHOR_COLUMNS),
+            tail_label_anchor: ChunkBuilder::new(ChunkKind::Layout, ANCHOR_COLUMNS),
+            cluster_label_anchor: ChunkBuilder::new(ChunkKind::Layout, ANCHOR_COLUMNS),
+            spline_bezier_rows: 0,
+            spline_point_rows: 0,
+            user_bezier_rows: 0,
+            user_point_rows: 0,
+            box_rows: 0,
+            vertex_rows: 0,
+            index_rows: 0,
+        }
+    }
+
+    pub fn set_meta(&mut self, meta: &LayoutStateMeta) -> Result<(), LayoutChunkError> {
+        let (has_root_pos, root_pos_x, root_pos_y) = match meta.root_label_pos {
+            Some(p) => (true, p.x, p.y),
+            None => (false, 0.0, 0.0),
+        };
+        let (has_root_dimen, root_dimen_w, root_dimen_h) = match meta.root_label_dimen {
+            Some(p) => (true, p.x, p.y),
+            None => (false, 0.0, 0.0),
+        };
+        let mut cells = Vec::with_capacity(META_COLUMNS.len());
+        cells.extend_from_slice(&[
+            Cell::U32(meta.ndim as u32),
+            Cell::U8(meta.nop_level),
+            Cell::Bool(meta.geometry_published),
+            Cell::U8(meta.cluster_label_side),
+            Cell::U8(meta.has_labels),
+            Cell::U8(meta.charset),
+            Cell::Bool(meta.state_gvsplines),
+            Cell::Bool(meta.has_clust_edge),
+            Cell::F64(meta.bb.x0),
+            Cell::F64(meta.bb.y0),
+            Cell::F64(meta.bb.x1),
+            Cell::F64(meta.bb.y1),
+            Cell::Bool(has_root_pos),
+            Cell::F64(root_pos_x),
+            Cell::F64(root_pos_y),
+            Cell::Bool(has_root_dimen),
+            Cell::F64(root_dimen_w),
+            Cell::F64(root_dimen_h),
+        ]);
+        cells.extend_from_slice(&channel_cells(meta.root_label_channel));
+        cells.extend_from_slice(&anchor_cells(meta.root_label_anchor));
+        self.meta.push_row(&cells)?;
+        self.meta_set = true;
+        Ok(())
+    }
+
+    pub fn push_pos_attr(&mut self, value: Option<[f64; 2]>) -> Result<(), LayoutChunkError> {
+        let (has, x, y) = match value {
+            Some(p) => (true, p[0], p[1]),
+            None => (false, 0.0, 0.0),
+        };
+        self.pos_attr
+            .push_row(&[Cell::Bool(has), Cell::F64(x), Cell::F64(y)])?;
+        Ok(())
+    }
+
+    pub fn push_pos(&mut self, value: Option<StatePoint>) -> Result<(), LayoutChunkError> {
+        push_optional_state_point(&mut self.pos, value)
+    }
+
+    pub fn push_spline<F>(
+        &mut self,
+        present: bool,
+        bb: StateBox,
+        fill: F,
+    ) -> Result<(), LayoutChunkError>
+    where
+        F: FnOnce(&mut LayoutSplineSink<'_>) -> Result<(), LayoutChunkError>,
+    {
+        let start = self.spline_bezier_rows;
+        if present {
+            let mut sink = LayoutSplineSink {
+                beziers: &mut self.splines_bezier,
+                points: &mut self.splines_points,
+                bezier_rows: &mut self.spline_bezier_rows,
+                point_rows: &mut self.spline_point_rows,
+            };
+            fill(&mut sink)?;
+        }
+        if present {
+            let count = self.spline_bezier_rows - start;
+            self.splines_meta.push_row(&[
+                Cell::Bool(true),
+                Cell::U32(start),
+                Cell::U32(count),
+                Cell::F64(bb.x0),
+                Cell::F64(bb.y0),
+                Cell::F64(bb.x1),
+                Cell::F64(bb.y1),
+            ])?;
+        } else {
+            self.splines_meta.push_row(&[
+                Cell::Bool(false),
+                Cell::U32(start),
+                Cell::U32(0),
+                Cell::F64(0.0),
+                Cell::F64(0.0),
+                Cell::F64(0.0),
+                Cell::F64(0.0),
+            ])?;
+        }
+        Ok(())
+    }
+
+    pub fn push_user_spline<F>(
+        &mut self,
+        present: bool,
+        bb: StateBox,
+        fill: F,
+    ) -> Result<(), LayoutChunkError>
+    where
+        F: FnOnce(&mut LayoutSplineSink<'_>) -> Result<(), LayoutChunkError>,
+    {
+        let start = self.user_bezier_rows;
+        if present {
+            let mut sink = LayoutSplineSink {
+                beziers: &mut self.user_splines_bezier,
+                points: &mut self.user_splines_points,
+                bezier_rows: &mut self.user_bezier_rows,
+                point_rows: &mut self.user_point_rows,
+            };
+            fill(&mut sink)?;
+        }
+        if present {
+            let count = self.user_bezier_rows - start;
+            self.user_splines_meta.push_row(&[
+                Cell::Bool(true),
+                Cell::U32(start),
+                Cell::U32(count),
+                Cell::F64(bb.x0),
+                Cell::F64(bb.y0),
+                Cell::F64(bb.x1),
+                Cell::F64(bb.y1),
+            ])?;
+        } else {
+            self.user_splines_meta.push_row(&[
+                Cell::Bool(false),
+                Cell::U32(start),
+                Cell::U32(0),
+                Cell::F64(0.0),
+                Cell::F64(0.0),
+                Cell::F64(0.0),
+                Cell::F64(0.0),
+            ])?;
+        }
+        Ok(())
+    }
+
+    pub fn push_edge_label_pos(&mut self, value: Option<StatePoint>) -> Result<(), LayoutChunkError> {
+        push_optional_state_point(&mut self.edge_label_pos, value)
+    }
+    pub fn push_edge_label_set(&mut self, value: bool) -> Result<(), LayoutChunkError> {
+        self.edge_label_set.push_row(&[Cell::Bool(value)])?;
+        Ok(())
+    }
+    pub fn push_head_label_set(&mut self, value: bool) -> Result<(), LayoutChunkError> {
+        self.head_label_set.push_row(&[Cell::Bool(value)])?;
+        Ok(())
+    }
+    pub fn push_tail_label_set(&mut self, value: bool) -> Result<(), LayoutChunkError> {
+        self.tail_label_set.push_row(&[Cell::Bool(value)])?;
+        Ok(())
+    }
+    pub fn push_head_label_pos(&mut self, value: Option<StatePoint>) -> Result<(), LayoutChunkError> {
+        push_optional_state_point(&mut self.head_label_pos, value)
+    }
+    pub fn push_tail_label_pos(&mut self, value: Option<StatePoint>) -> Result<(), LayoutChunkError> {
+        push_optional_state_point(&mut self.tail_label_pos, value)
+    }
+    pub fn push_node_xlabel_pos(&mut self, value: Option<StatePoint>) -> Result<(), LayoutChunkError> {
+        push_optional_state_point(&mut self.node_xlabel_pos, value)
+    }
+    pub fn push_edge_xlabel_pos(&mut self, value: Option<StatePoint>) -> Result<(), LayoutChunkError> {
+        push_optional_state_point(&mut self.edge_xlabel_pos, value)
+    }
+
+    pub fn push_cluster(&mut self, cluster: &StateCluster) -> Result<(), LayoutChunkError> {
+        let (has_pos, lx, ly) = match cluster.label_pos {
+            Some(p) => (true, p.x, p.y),
+            None => (false, 0.0, 0.0),
+        };
+        let (has_dimen, lw, lh) = match cluster.label_dimen {
+            Some(p) => (true, p.x, p.y),
+            None => (false, 0.0, 0.0),
+        };
+        self.clusters.push_row(&[
+            Cell::F64(cluster.bb.x0),
+            Cell::F64(cluster.bb.y0),
+            Cell::F64(cluster.bb.x1),
+            Cell::F64(cluster.bb.y1),
+            Cell::Bool(has_pos),
+            Cell::F64(lx),
+            Cell::F64(ly),
+            Cell::Bool(has_dimen),
+            Cell::F64(lw),
+            Cell::F64(lh),
+        ])?;
+        Ok(())
+    }
+
+    pub fn push_node_geom(&mut self, geom: Option<StateNodeGeom>) -> Result<(), LayoutChunkError> {
+        let (has, x0, y0, x1, y1, ht, lw, rw) = match geom {
+            Some(geom) => (
+                true, geom.bb.x0, geom.bb.y0, geom.bb.x1, geom.bb.y1, geom.ht, geom.lw, geom.rw,
+            ),
+            None => (false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        };
+        self.node_geom.push_row(&[
+            Cell::Bool(has),
+            Cell::F64(x0),
+            Cell::F64(y0),
+            Cell::F64(x1),
+            Cell::F64(y1),
+            Cell::F64(ht),
+            Cell::F64(lw),
+            Cell::F64(rw),
+        ])?;
+        Ok(())
+    }
+
+    pub fn push_record_rects<F>(
+        &mut self,
+        present: bool,
+        fill: F,
+    ) -> Result<(), LayoutChunkError>
+    where
+        F: FnOnce(&mut LayoutBoxSink<'_>) -> Result<(), LayoutChunkError>,
+    {
+        let start = self.box_rows;
+        if present {
+            let mut sink = LayoutBoxSink {
+                boxes: &mut self.record_boxes,
+                rows: &mut self.box_rows,
+            };
+            fill(&mut sink)?;
+        }
+        let count = self.box_rows - start;
+        self.record_rect_meta.push_row(&[
+            Cell::Bool(present),
+            Cell::U32(start),
+            Cell::U32(count),
+        ])?;
+        Ok(())
+    }
+
+    pub fn push_polygon<F>(
+        &mut self,
+        present: bool,
+        sides: u32,
+        width: f64,
+        height: f64,
+        fill: F,
+    ) -> Result<(), LayoutChunkError>
+    where
+        F: FnOnce(&mut LayoutPolygonSink<'_>) -> Result<(), LayoutChunkError>,
+    {
+        let start = self.vertex_rows;
+        if present {
+            let mut sink = LayoutPolygonSink {
+                vertices: &mut self.polygon_vertices,
+                rows: &mut self.vertex_rows,
+            };
+            fill(&mut sink)?;
+        }
+        let count = self.vertex_rows - start;
+        if present {
+            self.polygon_meta.push_row(&[
+                Cell::Bool(true),
+                Cell::U32(start),
+                Cell::U32(count),
+                Cell::U32(sides),
+                Cell::F64(width),
+                Cell::F64(height),
+            ])?;
+        } else {
+            self.polygon_meta.push_row(&[
+                Cell::Bool(false),
+                Cell::U32(start),
+                Cell::U32(0),
+                Cell::U32(0),
+                Cell::F64(0.0),
+                Cell::F64(0.0),
+            ])?;
+        }
+        Ok(())
+    }
+
+    pub fn push_cluster_path(&mut self, path: &[usize]) -> Result<(), LayoutChunkError> {
+        let start = self.index_rows;
+        for value in path {
+            self.cluster_path_indices
+                .push_row(&[Cell::U32(*value as u32)])?;
+            self.index_rows += 1;
+        }
+        self.cluster_path_meta.push_row(&[
+            Cell::U32(start),
+            Cell::U32(path.len() as u32),
+        ])?;
+        Ok(())
+    }
+
+    pub fn push_clust_node(&mut self, value: bool) -> Result<(), LayoutChunkError> {
+        self.clust_node.push_row(&[Cell::Bool(value)])?;
+        Ok(())
+    }
+    pub fn push_clust_compound(&mut self, value: bool) -> Result<(), LayoutChunkError> {
+        self.clust_compound.push_row(&[Cell::Bool(value)])?;
+        Ok(())
+    }
+
+    pub fn push_node_channel(&mut self, value: Option<StateChannel>) -> Result<(), LayoutChunkError> {
+        self.node_channel.push_row(&channel_cells(value))?;
+        Ok(())
+    }
+    pub fn push_edge_channel(&mut self, value: Option<StateChannel>) -> Result<(), LayoutChunkError> {
+        self.edge_channel.push_row(&channel_cells(value))?;
+        Ok(())
+    }
+    pub fn push_node_label_channel(
+        &mut self,
+        value: Option<StateChannel>,
+    ) -> Result<(), LayoutChunkError> {
+        self.node_label_channel
+            .push_row(&channel_cells(value))?;
+        Ok(())
+    }
+    pub fn push_edge_label_channel(
+        &mut self,
+        value: Option<StateChannel>,
+    ) -> Result<(), LayoutChunkError> {
+        self.edge_label_channel
+            .push_row(&channel_cells(value))?;
+        Ok(())
+    }
+    pub fn push_cluster_label_channel(
+        &mut self,
+        value: Option<StateChannel>,
+    ) -> Result<(), LayoutChunkError> {
+        self.cluster_label_channels
+            .push_row(&channel_cells(value))?;
+        Ok(())
+    }
+
+    pub fn push_node_label_anchor(
+        &mut self,
+        value: Option<StateAnchor>,
+    ) -> Result<(), LayoutChunkError> {
+        self.node_label_anchor.push_row(&anchor_cells(value))?;
+        Ok(())
+    }
+    pub fn push_node_xlabel_anchor(
+        &mut self,
+        value: Option<StateAnchor>,
+    ) -> Result<(), LayoutChunkError> {
+        self.node_xlabel_anchor.push_row(&anchor_cells(value))?;
+        Ok(())
+    }
+    pub fn push_edge_label_anchor(
+        &mut self,
+        value: Option<StateAnchor>,
+    ) -> Result<(), LayoutChunkError> {
+        self.edge_label_anchor.push_row(&anchor_cells(value))?;
+        Ok(())
+    }
+    pub fn push_edge_xlabel_anchor(
+        &mut self,
+        value: Option<StateAnchor>,
+    ) -> Result<(), LayoutChunkError> {
+        self.edge_xlabel_anchor.push_row(&anchor_cells(value))?;
+        Ok(())
+    }
+    pub fn push_head_label_anchor(
+        &mut self,
+        value: Option<StateAnchor>,
+    ) -> Result<(), LayoutChunkError> {
+        self.head_label_anchor.push_row(&anchor_cells(value))?;
+        Ok(())
+    }
+    pub fn push_tail_label_anchor(
+        &mut self,
+        value: Option<StateAnchor>,
+    ) -> Result<(), LayoutChunkError> {
+        self.tail_label_anchor.push_row(&anchor_cells(value))?;
+        Ok(())
+    }
+    pub fn push_cluster_label_anchor(
+        &mut self,
+        value: Option<StateAnchor>,
+    ) -> Result<(), LayoutChunkError> {
+        self.cluster_label_anchor.push_row(&anchor_cells(value))?;
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<LayoutStateChunk, LayoutChunkError> {
+        if !self.meta_set {
+            return Err(LayoutChunkError::BadGeometry);
+        }
+        let chunks = vec![
+            self.meta.finish()?,
+            self.pos_attr.finish()?,
+            self.pos.finish()?,
+            self.splines_meta.finish()?,
+            self.splines_bezier.finish()?,
+            self.splines_points.finish()?,
+            self.user_splines_meta.finish()?,
+            self.user_splines_bezier.finish()?,
+            self.user_splines_points.finish()?,
+            self.edge_label_pos.finish()?,
+            self.edge_label_set.finish()?,
+            self.head_label_set.finish()?,
+            self.tail_label_set.finish()?,
+            self.head_label_pos.finish()?,
+            self.tail_label_pos.finish()?,
+            self.node_xlabel_pos.finish()?,
+            self.edge_xlabel_pos.finish()?,
+            self.clusters.finish()?,
+            self.node_geom.finish()?,
+            self.record_rect_meta.finish()?,
+            self.record_boxes.finish()?,
+            self.polygon_meta.finish()?,
+            self.polygon_vertices.finish()?,
+            self.cluster_path_meta.finish()?,
+            self.cluster_path_indices.finish()?,
+            self.clust_node.finish()?,
+            self.clust_compound.finish()?,
+            self.node_channel.finish()?,
+            self.edge_channel.finish()?,
+            self.node_label_channel.finish()?,
+            self.edge_label_channel.finish()?,
+            self.cluster_label_channels.finish()?,
+            self.node_label_anchor.finish()?,
+            self.node_xlabel_anchor.finish()?,
+            self.edge_label_anchor.finish()?,
+            self.edge_xlabel_anchor.finish()?,
+            self.head_label_anchor.finish()?,
+            self.tail_label_anchor.finish()?,
+            self.cluster_label_anchor.finish()?,
+        ];
+        if chunks.len() != CHUNK_COUNT {
+            return Err(LayoutChunkError::UnexpectedChunkCount {
+                expected: CHUNK_COUNT,
+                actual: chunks.len(),
+            });
+        }
+        for chunk in &chunks {
+            if chunk.kind() != ChunkKind::Layout {
+                return Err(LayoutChunkError::BadMagic);
+            }
+        }
+        Ok(LayoutStateChunk { chunks })
+    }
+}
+
+fn push_optional_state_point(
+    builder: &mut ChunkBuilder,
+    value: Option<StatePoint>,
+) -> Result<(), LayoutChunkError> {
+    let (has, x, y) = match value {
+        Some(p) => (true, p.x, p.y),
+        None => (false, 0.0, 0.0),
+    };
+    builder.push_row(&[Cell::Bool(has), Cell::F64(x), Cell::F64(y)])?;
+    Ok(())
+}
+
 impl LayoutStateChunk {
     pub fn encode(state: &LayoutStateData) -> Result<LayoutStateChunk, LayoutChunkError> {
         let (splines_meta, splines_bezier, splines_points) = encode_splines(&state.splines)?;
@@ -1163,6 +1820,24 @@ impl<'a> LayoutStateView<'a> {
             .bool_at("geometry_published", 0)
             .unwrap_or(false)
     }
+    pub fn ndim(&self) -> usize {
+        self.meta().u32_at("ndim", 0).unwrap_or(0) as usize
+    }
+    pub fn charset(&self) -> u8 {
+        self.meta().u8_at("charset", 0).unwrap_or(0)
+    }
+    pub fn cluster_label_side(&self) -> u8 {
+        self.meta().u8_at("cluster_label_side", 0).unwrap_or(0)
+    }
+    pub fn has_labels(&self) -> u8 {
+        self.meta().u8_at("has_labels", 0).unwrap_or(0)
+    }
+    pub fn state_gvsplines(&self) -> bool {
+        self.meta().bool_at("state_gvsplines", 0).unwrap_or(false)
+    }
+    pub fn has_clust_edge(&self) -> bool {
+        self.meta().bool_at("has_clust_edge", 0).unwrap_or(false)
+    }
     pub fn bb(&self) -> StateBox {
         StateBox::new(
             self.meta().f64_at("bb_x0", 0).unwrap_or(0.0),
@@ -1277,6 +1952,59 @@ impl<'a> LayoutStateView<'a> {
     }
     pub fn node_geom(&self, row: u32) -> Option<StateNodeGeom> {
         row_node_geom(self.chunk(18), row).ok().flatten()
+    }
+    pub fn record_rects(&self, row: u32) -> Option<Vec<StateBox>> {
+        let meta = self.chunk(19);
+        let boxes = self.chunk(20);
+        if row >= meta.records() || !meta.bool_at("has", row).ok()? {
+            return None;
+        }
+        let start = meta.u32_at("box_start", row).ok()?;
+        let count = meta.u32_at("box_count", row).ok()?;
+        if start as usize + count as usize > boxes.records() as usize {
+            return None;
+        }
+        let mut out = Vec::with_capacity(count as usize);
+        for brow in start..start + count {
+            out.push(StateBox::new(
+                boxes.f64_at("x0", brow).ok()?,
+                boxes.f64_at("y0", brow).ok()?,
+                boxes.f64_at("x1", brow).ok()?,
+                boxes.f64_at("y1", brow).ok()?,
+            ));
+        }
+        Some(out)
+    }
+    pub fn polygon(&self, row: u32) -> Option<StatePolygon> {
+        let meta = self.chunk(21);
+        let verts = self.chunk(22);
+        if row >= meta.records() || !meta.bool_at("has", row).ok()? {
+            return None;
+        }
+        let start = meta.u32_at("vertex_start", row).ok()?;
+        let count = meta.u32_at("vertex_count", row).ok()?;
+        if start as usize + count as usize > verts.records() as usize {
+            return None;
+        }
+        let mut vertices = Vec::with_capacity(count as usize);
+        for prow in start..start + count {
+            vertices.push(StatePoint::new(
+                verts.f64_at("x", prow).ok()?,
+                verts.f64_at("y", prow).ok()?,
+            ));
+        }
+        Some(StatePolygon {
+            vertices,
+            sides: meta.u32_at("sides", row).ok()? as usize,
+            width: meta.f64_at("width", row).ok()?,
+            height: meta.f64_at("height", row).ok()?,
+        })
+    }
+    pub fn clust_node(&self, row: u32) -> bool {
+        view_bool(self.chunk(25), row)
+    }
+    pub fn clust_compound(&self, row: u32) -> bool {
+        view_bool(self.chunk(26), row)
     }
     pub fn cluster_paths_len(&self) -> usize {
         self.chunk(23).records() as usize

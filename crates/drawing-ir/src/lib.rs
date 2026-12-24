@@ -62,7 +62,7 @@ pub use delta::{ElementDelta, ElementGeometry, ElementKind, LayoutDelta};
 pub use delta_chunk::LayoutDeltaChunk;
 pub use dense::{DenseBytes, DenseF64, DenseI64, DenseU32};
 pub use diagram_chunk::{
-    AttrRow, AttrValue, DiagramChunk, DiagramChunkBuilder, DiagramChunkError, DiagramEdge,
+    AttrRow, AttrTableRange, AttrValue, DiagramChunk, DiagramChunkBuilder, DiagramChunkError, DiagramEdge,
     DiagramEvent, DiagramGraph, DiagramHeader, DiagramNode, GraphRecord,
 };
 pub use diff::{
@@ -92,7 +92,8 @@ pub use layout_problem::{
     PlacedNode, Point, ProblemCluster, ProblemEdge, ProblemNode, SplineKind,
 };
 pub use layout_state::{
-    LayoutStateChunk, LayoutStateData, LayoutStateView, StateAnchor, StateBezier, StateBox,
+    LayoutBoxSink, LayoutPolygonSink, LayoutSplineSink, LayoutStateBuilder, LayoutStateChunk,
+    LayoutStateData, LayoutStateMeta, LayoutStateView, StateAnchor, StateBezier, StateBox,
     StateChannel, StateCluster, StateNodeGeom, StatePoint, StatePolygon, StateSpline,
 };
 pub use model::{Attr, Module, Operation, Region, Span, Type, ValueId};

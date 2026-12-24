@@ -833,6 +833,13 @@ impl DiagramChunk {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttrTableRange {
+    pub table: u32,
+    pub start: u32,
+    pub count: u32,
+}
+
 pub struct DiagramChunkBuilder {
     symbols: ChunkBuilder,
     graphs: ChunkBuilder,
@@ -942,6 +949,16 @@ impl DiagramChunkBuilder {
     where
         F: FnOnce(&mut AttrTableWriter<'_>) -> Result<(), DiagramChunkError>,
     {
+        self.add_attr_table_ranged_with(fill).map(|range| range.table)
+    }
+
+    pub fn add_attr_table_ranged_with<F>(
+        &mut self,
+        fill: F,
+    ) -> Result<AttrTableRange, DiagramChunkError>
+    where
+        F: FnOnce(&mut AttrTableWriter<'_>) -> Result<(), DiagramChunkError>,
+    {
         let start = self.attrs.rows();
         {
             let mut writer = AttrTableWriter {
@@ -954,7 +971,11 @@ impl DiagramChunkBuilder {
         let table = self.tables.rows();
         self.tables
             .push_row(&[Cell::U32(start), Cell::U32(count)])?;
-        Ok(table)
+        Ok(AttrTableRange {
+            table,
+            start,
+            count,
+        })
     }
 
     pub fn add_attr_table<'a, I>(&mut self, rows: I) -> Result<u32, DiagramChunkError>
@@ -986,6 +1007,23 @@ impl DiagramChunkBuilder {
             Cell::U32(len),
             Cell::Bool(html),
             Cell::U32(table),
+        ])?;
+        Ok(index)
+    }
+
+    pub fn push_node_with_table(
+        &mut self,
+        name: &str,
+        html: bool,
+        attrs: u32,
+    ) -> Result<u32, DiagramChunkError> {
+        let (start, len) = self.push_string(name)?;
+        let index = self.nodes.rows();
+        self.nodes.push_row(&[
+            Cell::U32(start),
+            Cell::U32(len),
+            Cell::Bool(html),
+            Cell::U32(attrs),
         ])?;
         Ok(index)
     }
@@ -1026,6 +1064,25 @@ impl DiagramChunkBuilder {
             Cell::U32(start),
             Cell::U32(len),
             Cell::U32(table),
+        ])?;
+        Ok(index)
+    }
+
+    pub fn push_edge_with_table(
+        &mut self,
+        tail: u32,
+        head: u32,
+        key: &str,
+        attrs: u32,
+    ) -> Result<u32, DiagramChunkError> {
+        let (start, len) = self.push_string(key)?;
+        let index = self.edges.rows();
+        self.edges.push_row(&[
+            Cell::U32(tail),
+            Cell::U32(head),
+            Cell::U32(start),
+            Cell::U32(len),
+            Cell::U32(attrs),
         ])?;
         Ok(index)
     }

@@ -12,6 +12,8 @@ use graphviz::layout_storage::{layout_from_state, layout_to_state, publish_layou
 fn assert_roundtrip(layout: &Layout) {
     let state = layout_to_state(layout);
     let chunk = LayoutStateChunk::encode(&state).expect("encode state");
+    let published = publish_layout_state_chunk(layout).expect("stream publish");
+    assert!(published.equivalent(&chunk));
     let decoded = chunk.decode().expect("decode state");
     assert_eq!(decoded, state);
     let restored = layout_from_state(&decoded).expect("restore layout");
@@ -179,6 +181,12 @@ fn layout_state_chunk_view_reads_the_published_columns() {
         view.root_label_dimen().map(|p| (p.x, p.y)),
         graph.layout.root_label_dimen
     );
+    assert_eq!(view.ndim(), graph.layout.ndim);
+    assert_eq!(view.charset(), graph.layout.charset as u8);
+    assert_eq!(view.cluster_label_side(), graph.layout.cluster_label_side);
+    assert_eq!(view.has_labels(), graph.layout.has_labels);
+    assert_eq!(view.state_gvsplines(), graph.layout.state_gvsplines);
+    assert_eq!(view.has_clust_edge(), graph.layout.has_clust_edge);
     for i in 0..graph.iter_nodes().count() {
         assert_eq!(
             view.pos(i as u32).map(|p| (p.x, p.y)),
@@ -224,4 +232,36 @@ fn layout_state_chunk_view_reads_the_published_columns() {
         .collect();
     let direct_paths: Vec<Vec<usize>> = graph.layout.cluster_paths.iter().cloned().collect();
     assert_eq!(paths, direct_paths);
+    for i in 0..view.clusters_len() as u32 {
+        assert_eq!(
+            view.cluster(i)
+                .map(|c| (c.bb.x0, c.bb.y0, c.bb.x1, c.bb.y1)),
+            graph
+                .layout
+                .clusters
+                .get(i as usize)
+                .map(|c| (c.bb.0.0, c.bb.0.1, c.bb.1.0, c.bb.1.1))
+        );
+        assert_eq!(
+            view.cluster_paths_len() > 0,
+            !graph.layout.cluster_paths.is_empty()
+        );
+    }
+    let columns = graphviz::layout_storage::LayoutView::from_columns(&graph.layout);
+    let chunk_view = graphviz::layout_storage::LayoutView::from_chunk(view);
+    assert_eq!(columns.ndim(), chunk_view.ndim());
+    assert_eq!(columns.charset(), chunk_view.charset());
+    assert_eq!(
+        columns.cluster_label_side(),
+        chunk_view.cluster_label_side()
+    );
+    assert_eq!(columns.has_labels(), chunk_view.has_labels());
+    assert_eq!(columns.state_gvsplines(), chunk_view.state_gvsplines());
+    assert_eq!(columns.has_clust_edge(), chunk_view.has_clust_edge());
+    for i in 0..graph.iter_nodes().count() {
+        assert_eq!(columns.record_rects(i), chunk_view.record_rects(i));
+        assert_eq!(columns.polygon(i), chunk_view.polygon(i));
+        assert_eq!(columns.clust_node(i), chunk_view.clust_node(i));
+        assert_eq!(columns.clust_compound(i), chunk_view.clust_compound(i));
+    }
 }

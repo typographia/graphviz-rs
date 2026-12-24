@@ -6,8 +6,9 @@ use crate::cgraph::model::{
     Spline,
 };
 use drawing_ir::layout_state::{
-    LayoutStateData, LayoutStateView, StateAnchor, StateBezier, StateBox, StateChannel,
-    StateCluster, StateNodeGeom, StatePoint, StatePolygon, StateSpline,
+    LayoutStateBuilder, LayoutStateData, LayoutStateMeta, LayoutStateView, LayoutSplineSink,
+    StateAnchor, StateBezier, StateBox, StateChannel, StateCluster, StateNodeGeom, StatePoint,
+    StatePolygon, StateSpline,
 };
 
 fn point(p: Pt) -> StatePoint {
@@ -712,6 +713,276 @@ impl<'a> LayoutView<'a> {
                 .map(state_anchor_to_anchor),
         }
     }
+    pub fn ndim(&self) -> usize {
+        match self {
+            LayoutView::Columns(l) => l.ndim,
+            LayoutView::Chunk(c) => c.ndim(),
+        }
+    }
+    pub fn charset(&self) -> Charset {
+        match self {
+            LayoutView::Columns(l) => l.charset,
+            LayoutView::Chunk(c) => match c.charset() {
+                1 => Charset::Latin1,
+                2 => Charset::Big5,
+                _ => Charset::Utf8,
+            },
+        }
+    }
+    pub fn cluster_label_side(&self) -> u8 {
+        match self {
+            LayoutView::Columns(l) => l.cluster_label_side,
+            LayoutView::Chunk(c) => c.cluster_label_side(),
+        }
+    }
+    pub fn has_labels(&self) -> u8 {
+        match self {
+            LayoutView::Columns(l) => l.has_labels,
+            LayoutView::Chunk(c) => c.has_labels(),
+        }
+    }
+    pub fn state_gvsplines(&self) -> bool {
+        match self {
+            LayoutView::Columns(l) => l.state_gvsplines,
+            LayoutView::Chunk(c) => c.state_gvsplines(),
+        }
+    }
+    pub fn has_clust_edge(&self) -> bool {
+        match self {
+            LayoutView::Columns(l) => l.has_clust_edge,
+            LayoutView::Chunk(c) => c.has_clust_edge(),
+        }
+    }
+    pub fn record_rects(&self, index: usize) -> Option<Vec<Boxf>> {
+        match self {
+            LayoutView::Columns(l) => l
+                .record_rects
+                .get(index)
+                .and_then(|rects| rects.as_ref())
+                .map(|list| list.iter().map(|&bb| state_box_to_boxf(boxf(bb))).collect()),
+            LayoutView::Chunk(c) => c.record_rects(index as u32).map(|list| {
+                list.into_iter()
+                    .map(state_box_to_boxf)
+                    .collect()
+            }),
+        }
+    }
+    pub fn polygon(&self, index: usize) -> Option<PolyEmit> {
+        match self {
+            LayoutView::Columns(l) => l.polygon.get(index).cloned().flatten(),
+            LayoutView::Chunk(c) => c.polygon(index as u32).map(|poly| PolyEmit {
+                vertices: poly.vertices.into_iter().map(state_point_to_pt).collect(),
+                sides: poly.sides,
+                width: poly.width,
+                height: poly.height,
+            }),
+        }
+    }
+    pub fn clust_node(&self, index: usize) -> bool {
+        match self {
+            LayoutView::Columns(l) => l.clust_node.get(index).copied().unwrap_or(false),
+            LayoutView::Chunk(c) => c.clust_node(index as u32),
+        }
+    }
+    pub fn clust_compound(&self, index: usize) -> bool {
+        match self {
+            LayoutView::Columns(l) => l.clust_compound.get(index).copied().unwrap_or(false),
+            LayoutView::Chunk(c) => c.clust_compound(index as u32),
+        }
+    }
+}
+
+fn opt_channel(value: Option<RenderChannel>) -> Option<StateChannel> {
+    value.map(channel_to_state)
+}
+
+fn opt_anchor(value: Option<LabelAnchor>) -> Option<StateAnchor> {
+    value.map(anchor_to_state)
+}
+
+fn charset_value(charset: Charset) -> u8 {
+    charset_to_u8(charset)
+}
+
+fn push_spline_column(
+    builder: &mut LayoutStateBuilder,
+    splines: &[Option<Spline>],
+    user: bool,
+) -> Result<(), drawing_ir::layout_chunk::LayoutChunkError> {
+    fn fill(
+        sink: &mut LayoutSplineSink<'_>,
+        list: &[Bezier],
+    ) -> Result<(), drawing_ir::layout_chunk::LayoutChunkError> {
+        for bezier in list {
+            sink.bezier(&bezier.list, bezier.sflag, bezier.eflag, bezier.sp, bezier.ep)?;
+        }
+        Ok(())
+    }
+    let mut index = 0usize;
+    while index < splines.len() {
+        match &splines[index] {
+            Some(spline) => {
+                let bb = boxf(spline.bb);
+                if user {
+                    builder.push_user_spline(true, bb, |sink| fill(sink, &spline.list))?;
+                } else {
+                    builder.push_spline(true, bb, |sink| fill(sink, &spline.list))?;
+                }
+            }
+            None => {
+                if user {
+                    builder.push_user_spline(false, StateBox::default(), |_| Ok(()))?;
+                } else {
+                    builder.push_spline(false, StateBox::default(), |_| Ok(()))?;
+                }
+            }
+        }
+        index += 1;
+    }
+    Ok(())
+}
+
+fn encode_layout_state_chunk(
+    layout: &Layout,
+) -> Result<drawing_ir::layout_state::LayoutStateChunk, drawing_ir::layout_chunk::LayoutChunkError>
+{
+    let mut builder = LayoutStateBuilder::new();
+    builder.set_meta(&LayoutStateMeta {
+        ndim: layout.ndim,
+        nop_level: layout.nop_level,
+        geometry_published: layout.geometry_published,
+        cluster_label_side: layout.cluster_label_side,
+        has_labels: layout.has_labels,
+        charset: charset_value(layout.charset),
+        state_gvsplines: layout.state_gvsplines,
+        has_clust_edge: layout.has_clust_edge,
+        bb: boxf(layout.bb),
+        root_label_pos: layout.root_label_pos.map(point),
+        root_label_dimen: layout.root_label_dimen.map(point),
+        root_label_channel: opt_channel(layout.root_label_channel),
+        root_label_anchor: opt_anchor(layout.root_label_anchor),
+    })?;
+    for value in layout.pos_attr.iter() {
+        builder.push_pos_attr(*value)?;
+    }
+    for value in layout.pos.iter() {
+        builder.push_pos(value.map(point))?;
+    }
+    push_spline_column(&mut builder, &layout.splines, false)?;
+    push_spline_column(&mut builder, &layout.user_splines, true)?;
+    for value in layout.edge_label_pos.iter() {
+        builder.push_edge_label_pos(value.map(point))?;
+    }
+    for &value in layout.edge_label_set.iter() {
+        builder.push_edge_label_set(value)?;
+    }
+    for &value in layout.head_label_set.iter() {
+        builder.push_head_label_set(value)?;
+    }
+    for &value in layout.tail_label_set.iter() {
+        builder.push_tail_label_set(value)?;
+    }
+    for value in layout.head_label_pos.iter() {
+        builder.push_head_label_pos(value.map(point))?;
+    }
+    for value in layout.tail_label_pos.iter() {
+        builder.push_tail_label_pos(value.map(point))?;
+    }
+    for value in layout.node_xlabel_pos.iter() {
+        builder.push_node_xlabel_pos(value.map(point))?;
+    }
+    for value in layout.edge_xlabel_pos.iter() {
+        builder.push_edge_xlabel_pos(value.map(point))?;
+    }
+    for cluster in layout.clusters.iter() {
+        builder.push_cluster(&StateCluster {
+            bb: boxf(cluster.bb),
+            label_pos: cluster.label_pos.map(point),
+            label_dimen: cluster.label_dimen.map(point),
+        })?;
+    }
+    for geom in layout.node_geom.iter() {
+        builder.push_node_geom(geom.map(|geom| StateNodeGeom {
+            bb: boxf(geom.bb),
+            ht: geom.ht,
+            lw: geom.lw,
+            rw: geom.rw,
+        }))?;
+    }
+    for rects in layout.record_rects.iter() {
+        match rects {
+            Some(list) => builder.push_record_rects(true, |sink| {
+                for &((x0, y0), (x1, y1)) in list {
+                    sink.rect(x0, y0, x1, y1)?;
+                }
+                Ok(())
+            })?,
+            None => builder.push_record_rects(false, |_| Ok(()))?,
+        }
+    }
+    for polygon in layout.polygon.iter() {
+        match polygon {
+            Some(poly) => builder.push_polygon(
+                true,
+                poly.sides as u32,
+                poly.width,
+                poly.height,
+                |sink| {
+                    for &(x, y) in &poly.vertices {
+                        sink.vertex(x, y)?;
+                    }
+                    Ok(())
+                },
+            )?,
+            None => builder.push_polygon(false, 0, 0.0, 0.0, |_| Ok(()))?,
+        }
+    }
+    for path in layout.cluster_paths.iter() {
+        builder.push_cluster_path(path)?;
+    }
+    for &value in layout.clust_node.iter() {
+        builder.push_clust_node(value)?;
+    }
+    for &value in layout.clust_compound.iter() {
+        builder.push_clust_compound(value)?;
+    }
+    for value in layout.node_channel.iter() {
+        builder.push_node_channel(opt_channel(*value))?;
+    }
+    for value in layout.edge_channel.iter() {
+        builder.push_edge_channel(opt_channel(*value))?;
+    }
+    for value in layout.node_label_channel.iter() {
+        builder.push_node_label_channel(opt_channel(*value))?;
+    }
+    for value in layout.edge_label_channel.iter() {
+        builder.push_edge_label_channel(opt_channel(*value))?;
+    }
+    for value in layout.cluster_label_channels.iter() {
+        builder.push_cluster_label_channel(opt_channel(*value))?;
+    }
+    for value in layout.node_label_anchor.iter() {
+        builder.push_node_label_anchor(opt_anchor(*value))?;
+    }
+    for value in layout.node_xlabel_anchor.iter() {
+        builder.push_node_xlabel_anchor(opt_anchor(*value))?;
+    }
+    for value in layout.edge_label_anchor.iter() {
+        builder.push_edge_label_anchor(opt_anchor(*value))?;
+    }
+    for value in layout.edge_xlabel_anchor.iter() {
+        builder.push_edge_xlabel_anchor(opt_anchor(*value))?;
+    }
+    for value in layout.head_label_anchor.iter() {
+        builder.push_head_label_anchor(opt_anchor(*value))?;
+    }
+    for value in layout.tail_label_anchor.iter() {
+        builder.push_tail_label_anchor(opt_anchor(*value))?;
+    }
+    for value in layout.cluster_label_anchors.iter() {
+        builder.push_cluster_label_anchor(opt_anchor(*value))?;
+    }
+    builder.finish()
 }
 
 /// Publish the full layout working state as the fixed-column layout chunk
@@ -720,6 +991,5 @@ pub fn publish_layout_state_chunk(
     layout: &Layout,
 ) -> Result<drawing_ir::layout_state::LayoutStateChunk, drawing_ir::layout_chunk::LayoutChunkError>
 {
-    let state = layout_to_state(layout);
-    drawing_ir::layout_state::LayoutStateChunk::encode(&state)
+    encode_layout_state_chunk(layout)
 }
