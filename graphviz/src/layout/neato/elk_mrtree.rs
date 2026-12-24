@@ -1528,7 +1528,6 @@ impl TGraph {
     }
     fn pack_components(&mut self, comps: &mut [TComp]) {
         if comps.len() == 1 {
-            // compute bounds and normalize
             self.compute_graph_bounds(&comps[0]);
             self.normalize_and_apply_padding();
             return;
@@ -1536,12 +1535,7 @@ impl TGraph {
         if comps.is_empty() {
             return;
         }
-        struct Bounds {
-            min: V2,
-            max: V2,
-            priority: i64,
-        }
-        let mut bounds: Vec<Bounds> = Vec::with_capacity(comps.len());
+        let mut bounds = Vec::with_capacity(comps.len());
         for comp in comps.iter() {
             let mut min = V2::new(f64::MAX, f64::MAX);
             let mut max = V2::new(f64::MIN, f64::MIN);
@@ -1555,47 +1549,18 @@ impl TGraph {
                 max.x = max.x.max(p.x + s.x);
                 max.y = max.y.max(p.y + s.y);
             }
-            bounds.push(Bounds { min, max, priority });
+            bounds.push(crate::layout::neato::elk_common::ComponentBox {
+                min,
+                max,
+                priority,
+            });
         }
-        let mut order: Vec<usize> = (0..comps.len()).collect();
-        order.sort_by(|&a, &b| {
-            if bounds[a].priority != bounds[b].priority {
-                return bounds[b].priority.cmp(&bounds[a].priority);
-            }
-            let sa = bounds[a].max.sub(bounds[a].min);
-            let sb = bounds[b].max.sub(bounds[b].min);
-            let aa = sa.x * sa.y;
-            let ab = sb.x * sb.y;
-            if aa < ab {
-                Ordering::Less
-            } else if aa > ab {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        });
-        let aspect = self.aspect_ratio;
-        let spacing = self.spacing;
-        let mut max_row_width = 0.0f64;
-        let mut total_area = 0.0f64;
-        for b in &bounds {
-            let size = b.max.sub(b.min);
-            max_row_width = max_row_width.max(size.x);
-            total_area += size.x * size.y;
-        }
-        max_row_width = max_row_width.max((total_area.sqrt() as f32) as f64 * aspect);
-        let mut x = 0.0;
-        let mut y = 0.0;
-        let mut highest = 0.0;
-        for &ci in &order {
-            let b = &bounds[ci];
-            let size = b.max.sub(b.min);
-            if x + size.x > max_row_width {
-                x = 0.0;
-                y += highest + spacing;
-                highest = 0.0;
-            }
-            let offset = V2::new(x - b.min.x, y - b.min.y);
+        let offsets = crate::layout::neato::elk_common::shelf_pack_component_offsets(
+            &bounds,
+            self.spacing,
+            self.aspect_ratio,
+        );
+        for (ci, &offset) in offsets.iter().enumerate() {
             for &node in &comps[ci].nodes {
                 self.nodes[node].position = self.nodes[node].position.add(offset);
             }
@@ -1604,10 +1569,7 @@ impl TGraph {
                     *bp = bp.add(offset);
                 }
             }
-            highest = highest.max(size.y);
-            x += size.x + spacing;
         }
-        // combine bounds over all components
         let mut all = TComp::default();
         for comp in comps.iter() {
             all.nodes.extend_from_slice(&comp.nodes);

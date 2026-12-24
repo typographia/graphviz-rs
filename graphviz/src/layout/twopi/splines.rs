@@ -6,13 +6,15 @@ use crate::common::selfarc::{SelfArcParams, make_self_edge};
 use crate::common::shape::{self, PolyInfo, text};
 use crate::common::spline::{EndShape, clip_and_install};
 use crate::layout::neato::adjust::Expand;
-use crate::layout::neato::legal::plegal_arrangement;
 use crate::layout::neato::splines::{RouteEdge, RouterState, make_straight_edges};
 use crate::layout::neato::state::{
     EDGETYPE_CURVED, EDGETYPE_NONE, EDGETYPE_ORTHO, EDGETYPE_PLINE, EDGETYPE_SPLINE,
 };
 use crate::layout::support::pathplan::{self, PPoly, RouteScratch};
-use crate::layout::support::router::{ObstacleShape, make_obstacle as shared_obstacle};
+use crate::layout::support::router::{
+    ObstacleShape, RouterDriver, RouterMode, chain_of, edge_key, make_obstacle as shared_obstacle,
+    path_between,
+};
 use crate::layout::{DiagLevel, LayoutFailure};
 type Pt = (f64, f64);
 fn coord_fn(pos: Pt) -> Pt {
@@ -235,72 +237,32 @@ fn spline_edges1(
     for i in super::per_tail_edge_walk(g) {
         resolve_ports(g, i, rows);
     }
-    let mut count: Vec<i32> = vec![0; rows.edges.len()];
-    let mut to_virt: Vec<Option<usize>> = vec![None; rows.edges.len()];
-    let mut keys: Vec<(EquivKey, usize)> = Vec::with_capacity(rows.edges.len());
-    for i in super::per_tail_edge_walk(g) {
-        let key = equiv_key(g, i, rows);
-        match keys.iter().find(|(k, _)| *k == key) {
-            None => {
-                count[i] = 1;
-                keys.push((key, i));
-            }
-            Some((_, l)) => {
-                let l = *l;
-                count[l] += 1;
-                to_virt[i] = to_virt[l];
-                to_virt[l] = Some(i);
-            }
-        }
-    }
-    spline_edges_(g, rows, &margin, et, &count, &to_virt, bb, out, sink)?;
+    let walk = super::per_tail_edge_walk(g);
+    let equiv = RouterDriver::new(RouterMode::Twopi).equivalent_edges(
+        rows.edges.len(),
+        walk,
+        |i| {
+            let e = &g.edges[i];
+            edge_key(
+                e.tail,
+                e.head,
+                rows.edges[i].tail_port.p,
+                rows.edges[i].head_port.p,
+            )
+        },
+    );
+    spline_edges_(
+        g,
+        rows,
+        &margin,
+        et,
+        &equiv.count,
+        &equiv.to_virt,
+        bb,
+        out,
+        sink,
+    )?;
     Ok(())
-}
-#[derive(Clone, PartialEq)]
-struct EquivKey {
-    n1: usize,
-    p1: Pt,
-    n2: usize,
-    p2: Pt,
-}
-fn equiv_key(g: &Graph, i: usize, rows: &Tables) -> EquivKey {
-    let e = &g.edges[i];
-    let (t, h) = (e.tail, e.head);
-    let tp = rows.edges[i].tail_port.p;
-    let hp = rows.edges[i].head_port.p;
-    if t < h {
-        EquivKey {
-            n1: t,
-            p1: tp,
-            n2: h,
-            p2: hp,
-        }
-    } else if t > h {
-        EquivKey {
-            n1: h,
-            p1: hp,
-            n2: t,
-            p2: tp,
-        }
-    } else {
-        let (p1, p2) = if tp.0 < hp.0 {
-            (tp, hp)
-        } else if tp.0 > hp.0 {
-            (hp, tp)
-        } else if tp.1 < hp.1 {
-            (tp, hp)
-        } else if tp.1 > hp.1 {
-            (hp, tp)
-        } else {
-            (tp, tp)
-        };
-        EquivKey {
-            n1: t,
-            p1,
-            n2: t,
-            p2,
-        }
-    }
 }
 fn resolve_ports(g: &Graph, i: usize, rows: &mut Tables) {
     let e = &g.edges[i];
@@ -351,44 +313,37 @@ fn spline_edges_(
     let mut vconfig = None;
     let mut legal = false;
     if et >= EDGETYPE_PLINE {
-        for i in 0..rows.nodes.len() {
-            match make_obstacle(g, i, &rows.nodes[i], margin, et == EDGETYPE_ORTHO) {
-                Some(poly) => {
-                    lim[i] = obs.len() as i32;
-                    obs.push(poly);
-                }
-                None => lim[i] = pathplan::POLYID_NONE,
-            }
+        let is_ortho = et == EDGETYPE_ORTHO;
+        let plan = RouterDriver::new(RouterMode::Twopi).plan_obstacles(
+            rows.nodes.len(),
+            0..rows.nodes.len(),
+            is_ortho,
+            *margin,
+            |i| make_obstacle(g, i, &rows.nodes[i], margin, is_ortho),
+        );
+        if !plan.obs.is_empty()
+            && let Some(warning) = plan.warning
+        {
+            sink.push((DiagLevel::Warn, warning));
         }
-        if !obs.is_empty() {
-            let refs: Vec<&PPoly> = obs.iter().collect_vec();
-            legal = plegal_arrangement(&refs.iter().map_collect(|o| o.ps.as_slice()));
-            if legal {
-                if et != EDGETYPE_ORTHO {
-                    vconfig = pathplan::pobsopen(&refs);
-                }
-            } else if et == EDGETYPE_ORTHO {
-                sink.push((DiagLevel::Warn, "the bounding boxes of some nodes touch - falling back to straight line edges\n".to_string()));
-            } else {
-                sink.push((
-                    DiagLevel::Warn,
-                    format!(
-                        "some nodes with margin ({},{}) touch - falling back to straight line edges\n",
-                        crate::render::fmt::fmt_f(margin.x, 2),
-                        crate::render::fmt::fmt_f(margin.y, 2)
-                    ),
-                ));
-            }
-        }
+        lim = plan.limits;
+        obs = plan.obs;
+        legal = plan.legal;
+        vconfig = plan.vconfig;
     }
-    let paths: Vec<Option<Vec<Pt>>> = if vconfig.is_some() {
-        let cfg = vconfig.as_ref().expect("vconfig");
+    let paths: Vec<Option<Vec<Pt>>> = if let Some(cfg) = &vconfig {
         let mut paths: Vec<Option<Vec<Pt>>> = vec![None; rows.edges.len()];
         for i in super::per_tail_edge_walk(g) {
             let e = &g.edges[i];
-            let p = add_pt(rows.nodes[e.tail].coord, rows.edges[i].tail_port.p);
-            let q = add_pt(rows.nodes[e.head].coord, rows.edges[i].head_port.p);
-            paths[i] = Some(pathplan::pobspath(cfg, p, lim[e.tail], q, lim[e.head]));
+            paths[i] = Some(path_between(
+                cfg,
+                rows.nodes[e.tail].coord,
+                rows.edges[i].tail_port.p,
+                lim[e.tail],
+                rows.nodes[e.head].coord,
+                rows.edges[i].head_port.p,
+                lim[e.head],
+            ));
         }
         paths
     } else {
@@ -660,18 +615,6 @@ fn draw_pass(
     }
     Ok(())
 }
-fn chain_of(leader: usize, to_virt: &[Option<usize>]) -> Vec<usize> {
-    let mut list = vec![leader];
-    let mut cur = leader;
-    while let Some(next) = to_virt[cur] {
-        if next == cur {
-            break;
-        }
-        list.push(next);
-        cur = next;
-    }
-    list
-}
 fn nodesep_of(g: &Graph) -> i64 {
     let v = match g.attr(&[], AttrCat::Graph, "nodesep") {
         Some(s) if !s.is_empty() => crate::common::strconv::c_strtod(s)
@@ -895,9 +838,6 @@ fn end_shape<'a>(_g: &Graph, _id: usize, data: &'a ShapeData<'_>) -> EndShape<'a
         ShapeData::Epsf(dims) => EndShape::Epsf(dims, 0),
         ShapeData::None => EndShape::None,
     }
-}
-fn add_pt(a: Pt, b: Pt) -> Pt {
-    (a.0 + b.0, a.1 + b.1)
 }
 fn make_straight_edge(
     g: &Graph,

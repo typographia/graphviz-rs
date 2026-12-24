@@ -731,21 +731,16 @@ fn recombine(fg: &mut FGraph, components: &[Comp]) {
     if components.len() <= 1 {
         return;
     }
-    struct BoxInfo {
-        min: V2,
-        max: V2,
-        priority: i32,
-    }
-    let mut boxes = Vec::with_capacity(components.len());
+    let mut bounds = Vec::with_capacity(components.len());
     for comp in components {
         let mut min_x = f64::MAX;
         let mut min_y = f64::MAX;
         let mut max_x = f64::MIN;
         let mut max_y = f64::MIN;
-        let mut priority = 0i32;
+        let mut priority = 0i64;
         for &ni in &comp.nodes {
             let node = &fg.nodes[ni];
-            priority += node.priority;
+            priority += node.priority as i64;
             min_x = min_x.min(node.center.x - node.size.x / 2.0);
             min_y = min_y.min(node.center.y - node.size.y / 2.0);
             max_x = max_x.max(node.center.x + node.size.x / 2.0);
@@ -757,47 +752,18 @@ fn recombine(fg: &mut FGraph, components: &[Comp]) {
             max_x = 0.0;
             max_y = 0.0;
         }
-        boxes.push(BoxInfo {
+        bounds.push(crate::layout::neato::elk_common::ComponentBox {
             min: V2::new(min_x, min_y),
             max: V2::new(max_x, max_y),
             priority,
         });
     }
-    let mut order: Vec<usize> = (0..components.len()).collect();
-    order.sort_by(|&a, &b| {
-        let pa = boxes[a].priority;
-        let pb = boxes[b].priority;
-        if pa != pb {
-            return pb.cmp(&pa);
-        }
-        let sa = boxes[a].max.sub(boxes[a].min);
-        let sb = boxes[b].max.sub(boxes[b].min);
-        (sa.x * sa.y)
-            .partial_cmp(&(sb.x * sb.y))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let mut max_row_width = 0.0f64;
-    let mut total_area = 0.0f64;
-    for b in &boxes {
-        let size = b.max.sub(b.min);
-        max_row_width = max_row_width.max(size.x);
-        total_area += size.x * size.y;
-    }
-    let aspect = fg.opts.aspect;
-    max_row_width = max_row_width.max((total_area.sqrt() as f32) as f64 * aspect);
-    let spacing = fg.opts.spacing;
-    let mut x = 0.0f64;
-    let mut y = 0.0f64;
-    let mut highest = 0.0f64;
-    for &ci in &order {
-        let b = &boxes[ci];
-        let size = b.max.sub(b.min);
-        if x + size.x > max_row_width {
-            x = 0.0;
-            y += highest + spacing;
-            highest = 0.0;
-        }
-        let offset = V2::new(x - b.min.x, y - b.min.y);
+    let offsets = crate::layout::neato::elk_common::shelf_pack_component_offsets(
+        &bounds,
+        fg.opts.spacing,
+        fg.opts.aspect,
+    );
+    for (ci, &offset) in offsets.iter().enumerate() {
         for &ni in &components[ci].nodes {
             fg.nodes[ni].center = fg.nodes[ni].center.add(offset);
         }
@@ -809,8 +775,6 @@ fn recombine(fg: &mut FGraph, components: &[Comp]) {
                 fg.labels[li].pos = fg.labels[li].pos.add(offset);
             }
         }
-        highest = highest.max(size.y);
-        x += size.x + spacing;
     }
 }
 

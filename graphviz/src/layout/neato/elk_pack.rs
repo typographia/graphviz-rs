@@ -144,7 +144,6 @@ pub(crate) fn box_layout_with_priorities(
         );
         return Ok(());
     }
-    // placeBoxesSimple
     let mut max_row_width = 0.0f64;
     let mut total_area = 0.0f64;
     for &o in &order {
@@ -166,25 +165,17 @@ pub(crate) fn box_layout_with_priorities(
     total_area += total_area.sqrt() * (padding.bottom + padding.top);
     total_area += total_area.sqrt() * padding.right;
     max_row_width = max_row_width.max((total_area * aspect).sqrt()) + padding.left;
-    let mut x = padding.left;
-    let mut y = padding.top;
-    let mut highest = 0.0f64;
-    let mut broadest = padding.horizontal();
+    let sizes: Vec<V2> = (0..n).map(|i| V2::new(w[i], h[i])).collect();
+    let positions = elk_common::shelf_pack_positions(
+        &sizes,
+        &order,
+        max_row_width,
+        spacing,
+        V2::new(padding.left, padding.top),
+    );
     for &o in &order {
-        let width = w[o];
-        let height = h[o];
-        if x + width > max_row_width {
-            x = padding.left;
-            y += highest + spacing;
-            highest = 0.0;
-            broadest = broadest.max(padding.horizontal() + width);
-        }
-        pos[o] = V2::new(x, y);
-        broadest = broadest.max(x + width + padding.right);
-        highest = highest.max(height);
-        x += width + spacing;
+        pos[o] = positions[o];
     }
-    let _ = broadest;
     let _ = expand;
     Ok(())
 }

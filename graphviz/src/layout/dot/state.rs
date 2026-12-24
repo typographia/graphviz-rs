@@ -384,9 +384,6 @@ pub fn late_int_graph_at(g: &Graph, path: &[usize], name: &str, dflt: i64, min: 
         _ => dflt,
     }
 }
-fn late_double_graph_at(g: &Graph, path: &[usize], name: &str, dflt: f64, min: f64) -> f64 {
-    crate::layout::support::attrs::late_double_graph_at(g, path, name, dflt, min)
-}
 fn getdoubles2ptf_at(g: &Graph, path: &[usize], name: &str) -> (Pt, bool) {
     let Some(p) = g.attr(path, AttrCat::Graph, name) else {
         return ((0.0, 0.0), false);
@@ -444,10 +441,10 @@ pub fn component_init(g: &Graph, st: &mut DotState, path: &[usize]) {
 }
 fn graph_init_at(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx, path: &[usize], is_root: bool) {
     let points = |x: f64| c_round(x * crate::common::shape::POINTS_PER_INCH);
-    let quantum = late_double_graph_at(g, path, "quantum", 0.0, 0.0);
+    let quantum = crate::layout::support::attrs::late_double_graph_at(g, path, "quantum", 0.0, 0.0);
     let dpi = {
-        let resolution = late_double_graph_at(g, path, "resolution", 0.0, 0.0);
-        late_double_graph_at(g, path, "dpi", resolution, 0.0)
+        let resolution = crate::layout::support::attrs::late_double_graph_at(g, path, "resolution", 0.0, 0.0);
+        crate::layout::support::attrs::late_double_graph_at(g, path, "dpi", resolution, 0.0)
     };
     let rankdir = match g.attr(path, AttrCat::Graph, "rankdir") {
         Some("LR") => 1u8,
@@ -455,7 +452,7 @@ fn graph_init_at(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx, path: &[usiz
         Some("RL") => 3,
         _ => 0,
     };
-    let nodesep = points(late_double_graph_at(g, path, "nodesep", 0.25, 0.02));
+    let nodesep = points(crate::layout::support::attrs::late_double_graph_at(g, path, "nodesep", 0.25, 0.02));
     let ranksep_xf = match g.attr(path, AttrCat::Graph, "ranksep") {
         Some(p) if !p.is_empty() => {
             let mut xf = match crate::common::strconv::c_strtod(p) {

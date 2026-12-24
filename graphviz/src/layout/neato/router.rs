@@ -5,13 +5,14 @@ use crate::common::shape::{self, Port, text};
 use crate::common::spline::{self, EndShape};
 use crate::layout::neato::splines::{RouteEdge, RouterState, make_straight_edges};
 use crate::layout::neato::state::Scope;
-use crate::layout::support::pathplan::{
-    PPoly, RouteScratch, make_polyline as pp_make_polyline, pobsopen, pobspath,
-};
+use crate::layout::support::pathplan::{PPoly, RouteScratch, make_polyline as pp_make_polyline};
 type Pt = (f64, f64);
 const ALL_SIDES: u8 = shape::SIDE_BOTTOM | shape::SIDE_RIGHT | shape::SIDE_TOP | shape::SIDE_LEFT;
 use crate::layout::support::attrs::{late_double_edge, late_double_graph};
-use crate::layout::support::router::{ObstacleShape, make_obstacle as shared_obstacle};
+use crate::layout::support::router::{
+    ObstacleShape, RouterDriver, RouterMode, chain_of, edge_key,
+    make_obstacle as shared_obstacle, path_between,
+};
 #[derive(Clone)]
 pub struct NodeShapeInfo {
     pub poly: Option<shape::PolyInfo>,
@@ -520,9 +521,15 @@ pub(crate) fn get_path(
 ) -> Vec<Pt> {
     let e = &g.edges[ei];
     let (tp, hp) = &tables.ports[ei];
-    let p = (coords[e.tail].0 + tp.p.0, coords[e.tail].1 + tp.p.1);
-    let q = (coords[e.head].0 + hp.p.0, coords[e.head].1 + hp.p.1);
-    pobspath(conf, p, lim[e.tail], q, lim[e.head])
+    path_between(
+        conf,
+        coords[e.tail],
+        tp.p,
+        lim[e.tail],
+        coords[e.head],
+        hp.p,
+        lim[e.head],
+    )
 }
 pub(crate) fn make_spline(
     g: &Graph,
@@ -704,37 +711,19 @@ fn spline_edges_obstacle(
     let is_ortho = edge_type == spline::EDGETYPE_ORTHO;
     resolve_ports(g, scope, tables, coords);
     let nodes = scope.nodes(g);
-    let mut obs: Vec<PPoly> = Vec::new();
-    let mut lim: Vec<i32> = vec![-1i32; g.iter_nodes().count()];
-    for &n in &nodes {
-        if let Some(o) = make_obstacle(g, n, &tables.nodes[n], coords[n], margin, is_ortho) {
-            lim[n] = obs.len() as i32;
-            obs.push(o);
-        }
-    }
-    let slices: Vec<&[Pt]> = obs.iter().map_collect(|o| o.ps.as_slice());
-    let legal = crate::layout::neato::legal::plegal_arrangement(&slices);
-    let mut vconfig = None;
-    if legal {
-        if edge_type != spline::EDGETYPE_ORTHO {
-            let refs: Vec<&PPoly> = obs.iter().collect_vec();
-            vconfig = pobsopen(&refs);
-        }
-    } else if is_ortho {
-        diag.record(
-            crate::layout::DiagLevel::Warn,
-            "the bounding boxes of some nodes touch - falling back to straight line edges\n"
-                .to_string(),
-        );
-    } else {
-        diag.record(
-            crate::layout::DiagLevel::Warn,
-            format!(
-                "some nodes with margin ({},{}) touch - falling back to straight line edges\n",
-                crate::render::fmt::fmt_f(margin.x, 2),
-                crate::render::fmt::fmt_f(margin.y, 2)
-            ),
-        );
+    let plan = RouterDriver::new(RouterMode::Neato).plan_obstacles(
+        g.iter_nodes().count(),
+        nodes.iter().copied(),
+        is_ortho,
+        margin,
+        |n| make_obstacle(g, n, &tables.nodes[n], coords[n], margin, is_ortho),
+    );
+    let obs = plan.obs;
+    let lim = plan.limits;
+    let legal = plan.legal;
+    let vconfig = plan.vconfig;
+    if let Some(warning) = plan.warning {
+        diag.record(crate::layout::DiagLevel::Warn, warning);
     }
     let mut use_edges = false;
     if vconfig.is_none() && legal && is_ortho {
@@ -1265,111 +1254,21 @@ fn equiv_edges(
     scope: &Scope,
     tables: &RouterTables,
 ) -> (Vec<i32>, Vec<Option<usize>>, Vec<Option<usize>>) {
-    let n_edges = g.edges.len();
-    let mut count = vec![0i32; n_edges];
-    let mut to_virt: Vec<Option<usize>> = vec![None; n_edges];
-    let mut leader_of: Vec<Option<usize>> = vec![None; n_edges];
-    let mut buckets: crate::common::ordered::OrderedMap<(usize, usize), Vec<(EdgeKey, usize)>> =
-        crate::common::ordered::OrderedMap::new();
     let nodes = scope.nodes(g);
+    let mut walk = Vec::new();
     for &n in &nodes {
-        for ei in scope.out_edges(g, n) {
+        walk.extend(scope.out_edges(g, n));
+    }
+    let equiv = RouterDriver::new(RouterMode::Neato).equivalent_edges(
+        g.edges.len(),
+        walk,
+        |ei| {
             let e = &g.edges[ei];
             let (tp, hp) = &tables.ports[ei];
-            let key = if e.tail < e.head {
-                EdgeKey {
-                    n1: e.tail,
-                    p1: tp.p,
-                    n2: e.head,
-                    p2: hp.p,
-                }
-            } else if e.tail > e.head {
-                EdgeKey {
-                    n1: e.head,
-                    p1: hp.p,
-                    n2: e.tail,
-                    p2: tp.p,
-                }
-            } else {
-                let (p1, p2) = canonical_same_node(tp.p, hp.p);
-                EdgeKey {
-                    n1: e.tail,
-                    p1,
-                    n2: e.tail,
-                    p2,
-                }
-            };
-            let bucket = buckets.entry((key.n1, key.n2)).or_default();
-            match bucket
-                .iter()
-                .find(|(k, _)| cmp_items(k, &key) == std::cmp::Ordering::Equal)
-            {
-                Some(&(_, leader)) => {
-                    count[leader] += 1;
-                    to_virt[ei] = to_virt[leader];
-                    to_virt[leader] = Some(ei);
-                    leader_of[ei] = Some(leader);
-                }
-                None => {
-                    count[ei] = 1;
-                    leader_of[ei] = Some(ei);
-                    bucket.push((key, ei));
-                }
-            }
-        }
-    }
-    (count, to_virt, leader_of)
-}
-#[derive(Clone, Copy)]
-struct EdgeKey {
-    n1: usize,
-    p1: Pt,
-    n2: usize,
-    p2: Pt,
-}
-fn cmp_items(a: &EdgeKey, b: &EdgeKey) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    let f = |x: f64, y: f64| {
-        if x > y {
-            Ordering::Greater
-        } else if x < y {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
-    };
-    if a.n1 != b.n1 {
-        return a.n1.cmp(&b.n1);
-    }
-    if a.n2 != b.n2 {
-        return a.n2.cmp(&b.n2);
-    }
-    f(a.p1.0, b.p1.0)
-        .then(f(a.p1.1, b.p1.1))
-        .then(f(a.p2.0, b.p2.0))
-        .then(f(a.p2.1, b.p2.1))
-}
-fn canonical_same_node(tp: Pt, hp: Pt) -> (Pt, Pt) {
-    if tp.0 < hp.0 {
-        (tp, hp)
-    } else if tp.0 > hp.0 {
-        (hp, tp)
-    } else if tp.1 < hp.1 {
-        (tp, hp)
-    } else if tp.1 > hp.1 {
-        (hp, tp)
-    } else {
-        (tp, tp)
-    }
-}
-fn chain_of(ei: usize, to_virt: &[Option<usize>]) -> Vec<usize> {
-    let mut out = vec![ei];
-    let mut cur = ei;
-    while let Some(next) = to_virt[cur] {
-        out.push(next);
-        cur = next;
-    }
-    out
+            edge_key(e.tail, e.head, tp.p, hp.p)
+        },
+    );
+    (equiv.count, equiv.to_virt, equiv.leader_of)
 }
 fn no_clip(g: &Graph, i: usize, name: &str) -> bool {
     if g.attr_def(&[], AttrCat::Edge, name).is_some() {
@@ -1382,9 +1281,8 @@ fn no_clip(g: &Graph, i: usize, name: &str) -> bool {
 }
 #[cfg(test)]
 mod equiv_tests {
-    use super::canonical_same_node;
-    use super::{EdgeKey, cmp_items};
     use crate::layout::neato::splines::Pt;
+    use crate::layout::support::router::{EdgeKey, canonical_same_node, cmp_edge_keys as cmp_items};
     use std::cmp::Ordering;
     #[test]
     fn negative_zero_compares_equal() {
