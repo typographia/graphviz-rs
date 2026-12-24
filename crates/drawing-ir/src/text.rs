@@ -56,13 +56,13 @@ pub fn validate_generic_module(module: &Module) -> Result<(), String> {
     }
     fn walk(ops: &[Operation]) -> Result<(), String> {
         for op in ops {
-            let columns = crate::schema_gen::op_storage(&op.name)
+            let (info, _) = crate::schema_gen::op_schema(&op.name)
                 .ok_or_else(|| format!("unknown op '{}' (not in generated schema)", op.name))?;
-            for column in columns {
-                if !column.optional && !op.attrs.contains_key(column.name) {
+            for required in info.required_attrs {
+                if !op.attrs.contains_key(*required) {
                     return Err(format!(
                         "op '{}' is missing required attribute '{}'",
-                        op.name, column.name
+                        op.name, required
                     ));
                 }
             }
@@ -70,15 +70,13 @@ pub fn validate_generic_module(module: &Module) -> Result<(), String> {
                 if key.starts_with("discardable.") {
                     continue;
                 }
-                let index = columns
-                    .binary_search_by(|column| column.name.cmp(key.as_str()))
-                    .map_err(|_| {
-                        format!(
-                            "op '{}' has attribute '{}' with no generated storage column",
-                            op.name, key
-                        )
-                    })?;
-                check_primitive(key, value, columns[index].storage)?;
+                let column = (info.attr_lookup)(key).ok_or_else(|| {
+                    format!(
+                        "op '{}' has attribute '{}' with no generated storage column",
+                        op.name, key
+                    )
+                })?;
+                check_primitive(key, value, column.storage)?;
             }
             for region in &op.regions {
                 walk(&region.ops)?;

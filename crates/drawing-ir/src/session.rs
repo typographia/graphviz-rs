@@ -224,6 +224,13 @@ impl Session {
         self.storage.to_container()
     }
 
+    /// Export the current revision in canonical order (T-016): the bytes match
+    /// a fresh one-shot build even while the append-only log still holds old
+    /// revisions and element patches.  The log itself is not rewritten.
+    pub fn to_canonical_container(&self) -> Result<Vec<u8>, ChunkError> {
+        self.storage.to_canonical_container()
+    }
+
     /// True when the append log has grown past `factor` times the live
     /// revision size (callers may pass an explicit policy).
     pub fn should_regenerate(&self, factor: f64) -> bool {
@@ -431,6 +438,29 @@ mod tests {
         assert_eq!(session.to_container(), fresh.to_container());
         assert_eq!(session.fingerprint(), fresh.fingerprint());
         assert_current(&session, &current);
+    }
+
+    #[test]
+    fn canonical_export_matches_one_shot_with_append_log_and_patches() {
+        let base = model(&[("a", 1), ("b", 2), ("c", 3)]);
+        let mut session = Session::from_model(&base).unwrap();
+        let patched = model(&[("a", 7), ("b", 2), ("c", 3)]);
+        session.apply(&patched).unwrap();
+        let added = model(&[("a", 7), ("b", 2), ("c", 3), ("d", 4)]);
+        session.apply(&added).unwrap();
+        let edited = model(&[("a", 7), ("b", 2), ("c", 3), ("d", 9)]);
+        session.apply(&edited).unwrap();
+        let before = session.to_container();
+        let fresh = Session::one_shot(&edited).unwrap().to_container();
+        assert_ne!(before, fresh, "append log is expected to differ");
+        let canonical = session.to_canonical_container().unwrap();
+        assert_eq!(canonical, fresh);
+        assert_eq!(
+            session.to_container(),
+            before,
+            "export must not rewrite the log"
+        );
+        assert!(session.storage().appended_bytes > 0);
     }
 
     #[test]

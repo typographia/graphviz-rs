@@ -679,6 +679,116 @@ fn install_ortho_spline(
         bb: ((0.0, 0.0), (0.0, 0.0)),
     });
 }
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+struct SimpleEdgeTask<'a> {
+    edge: usize,
+    path: &'a [Pt],
+    tail: usize,
+    head: usize,
+    tail_name: &'a str,
+    head_name: &'a str,
+    sflag: u32,
+    eflag: u32,
+    penwidth: f64,
+    arrowsize: f64,
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+struct SimpleEdgeRoute {
+    edge: usize,
+    spline: Option<Spline>,
+    bb: (Pt, Pt),
+    error: Option<String>,
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+fn edge_needs_port_labels(
+    g: &Graph,
+    ei: usize,
+    labelangle_decl: bool,
+    labeldistance_decl: bool,
+) -> bool {
+    let effective = |name: &str, declared: bool| {
+        if !declared {
+            return false;
+        }
+        if g.edges[ei]
+            .attrs
+            .get(name)
+            .is_some_and(|value| !value.is_empty())
+        {
+            return true;
+        }
+        g.attr(&[], AttrCat::Graph, name)
+            .is_some_and(|value| !value.is_empty())
+    };
+    (labelangle_decl && effective("labelangle", true))
+        || (labeldistance_decl && effective("labeldistance", true))
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+fn route_simple_edge(
+    task: &SimpleEdgeTask<'_>,
+    tables: &RouterTables,
+    coords: &[Pt],
+    base_bb: (Pt, Pt),
+    edge_type: u16,
+    obs: &[PPoly],
+) -> SimpleEdgeRoute {
+    let spline_pts = if edge_type == crate::common::spline::EDGETYPE_SPLINE {
+        match crate::layout::support::router::route_plan(
+            task.path,
+            obs.iter(),
+            &mut RouteScratch::default(),
+        ) {
+            Ok(points) => points,
+            Err(()) => {
+                return SimpleEdgeRoute {
+                    edge: task.edge,
+                    spline: None,
+                    bb: base_bb,
+                    error: Some(format!(
+                        "makeSpline: failed to make spline edge ({},{})\n",
+                        task.tail_name, task.head_name
+                    )),
+                };
+            }
+        }
+    } else {
+        pp_make_polyline(task.path)
+    };
+    let mut bb = base_bb;
+    let (tp, hp) = &tables.ports[task.edge];
+    let tail_shape = tables.nodes[task.tail].end_shape(0);
+    let head_shape = tables.nodes[task.head].end_shape(0);
+    let bez = crate::common::spline::clip_and_install(
+        &spline_pts,
+        &tail_shape,
+        &head_shape,
+        coords[task.tail],
+        coords[task.head],
+        tp,
+        hp,
+        task.sflag,
+        task.eflag,
+        task.penwidth,
+        task.penwidth,
+        task.arrowsize,
+        task.arrowsize,
+        &mut bb,
+        false,
+    );
+    SimpleEdgeRoute {
+        edge: task.edge,
+        spline: Some(Spline {
+            list: vec![bez],
+            bb: ((0.0, 0.0), (0.0, 0.0)),
+        }),
+        bb,
+        error: None,
+    }
+}
+
 fn spline_edges_obstacle(
     g: &Graph,
     scope: &Scope,
@@ -827,6 +937,12 @@ fn spline_edges_obstacle(
         );
     };
     let n_edges = g.edges.len();
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    let mut simple_edges: Vec<usize> = Vec::new();
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    let labelangle_decl = g.attr_def(&[], AttrCat::Edge, "labelangle").is_some();
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    let labeldistance_decl = g.attr_def(&[], AttrCat::Edge, "labeldistance").is_some();
     let mut paths: Vec<Option<Vec<Pt>>> = (0..n_edges).map_collect(|_| None);
     for &n in &nodes {
         for ei in scope.out_edges(g, n) {
@@ -865,6 +981,16 @@ fn spline_edges_obstacle(
             }
             let chain = chain_of(ei, &to_virt);
             let boundary_port = tables.ports[ei].0.side != 0 || tables.ports[ei].1.side != 0;
+            #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+            if tail != head
+                && chain.len() == 1
+                && count[ei] == 1
+                && !boundary_port
+                && !edge_needs_port_labels(g, ei, labelangle_decl, labeldistance_decl)
+            {
+                simple_edges.push(ei);
+                continue;
+            }
             if count[ei] > 1 || boundary_port {
                 let handled = {
                     let mut finish = |member: usize, pts: &[Pt], flip: bool| {
@@ -965,6 +1091,51 @@ fn spline_edges_obstacle(
                     );
                 }
             }
+        }
+    }
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    if !simple_edges.is_empty() {
+        let base_bb = *bb;
+        let tasks: Vec<SimpleEdgeTask<'_>> = simple_edges
+            .iter()
+            .map(|&ei| {
+                let e = &g.edges[ei];
+                let (sflag, eflag) = member_arrow_flags(g, ei, directed);
+                SimpleEdgeTask {
+                    edge: ei,
+                    path: paths[ei].as_ref().expect("vconfig ran"),
+                    tail: e.tail,
+                    head: e.head,
+                    tail_name: &g.node(e.tail).name,
+                    head_name: &g.node(e.head).name,
+                    sflag,
+                    eflag,
+                    penwidth: late_double_edge(g, ei, "penwidth", 1.0, 0.0),
+                    arrowsize: late_double_edge(g, ei, "arrowsize", 1.0, 0.0),
+                }
+            })
+            .collect();
+        let tables_ref = &*tables;
+        let coords_ref = &*coords;
+        let obs_ref = &obs;
+        let routes = crate::common::datapar::par_map_exact(&tasks, |_, task| {
+            route_simple_edge(task, tables_ref, coords_ref, base_bb, edge_type, obs_ref)
+        });
+        for route in routes {
+            bb.0.0 = bb.0.0.min(route.bb.0.0);
+            bb.0.1 = bb.0.1.min(route.bb.0.1);
+            bb.1.0 = bb.1.0.max(route.bb.1.0);
+            bb.1.1 = bb.1.1.max(route.bb.1.1);
+            if let Some(message) = route.error {
+                diag.record(crate::layout::DiagLevel::Err, message);
+                continue;
+            }
+            let ei = route.edge;
+            splines.borrow_mut()[ei] = route.spline;
+            head_label_pos.borrow_mut()[ei] = None;
+            tail_label_pos.borrow_mut()[ei] = None;
+            head_label_set.borrow_mut()[ei] = false;
+            tail_label_set.borrow_mut()[ei] = false;
         }
     }
     RouteOutcome {

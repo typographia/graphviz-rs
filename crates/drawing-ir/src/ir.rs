@@ -566,6 +566,71 @@ impl<'a> ChunkRef<'a> {
         ])))
     }
 
+    fn typed_col(&self, column: usize, row: u32, ty: ColumnType) -> Result<&'a [u8], ChunkError> {
+        self.check_row(row)?;
+        let Some(meta) = self.meta.columns.get(column) else {
+            return Err(ChunkError::ColumnUnknown(column.to_string()));
+        };
+        if meta.ty != ty {
+            return Err(ChunkError::ColumnTypeMismatch {
+                column: meta.name.clone(),
+                expected: ty,
+            });
+        }
+        Ok(self.meta.cell(self.payload(), meta, row))
+    }
+
+    pub fn u8_col(&self, column: usize, row: u32) -> Result<u8, ChunkError> {
+        Ok(self.typed_col(column, row, ColumnType::U8)?[0])
+    }
+
+    pub fn u16_col(&self, column: usize, row: u32) -> Result<u16, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::U16)?;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    pub fn u32_col(&self, column: usize, row: u32) -> Result<u32, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::U32)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    pub fn u64_col(&self, column: usize, row: u32) -> Result<u64, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::U64)?;
+        Ok(u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    pub fn i32_col(&self, column: usize, row: u32) -> Result<i32, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::I32)?;
+        Ok(i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    pub fn i64_col(&self, column: usize, row: u32) -> Result<i64, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::I64)?;
+        Ok(i64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    pub fn f64_col(&self, column: usize, row: u32) -> Result<f64, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::F64)?;
+        Ok(f64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    pub fn bool_col(&self, column: usize, row: u32) -> Result<bool, ChunkError> {
+        Ok(self.typed_col(column, row, ColumnType::Bool)?[0] != 0)
+    }
+
+    pub fn symbol_col(&self, column: usize, row: u32) -> Result<SymbolId, ChunkError> {
+        let bytes = self.typed_col(column, row, ColumnType::Symbol)?;
+        Ok(SymbolId(u32::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3],
+        ])))
+    }
+
     /// Borrow a raw byte range from the payload of a byte-valued chunk.
     pub fn raw_bytes(&self, start: usize, len: usize) -> Result<&'a [u8], ChunkError> {
         let end = start.checked_add(len).ok_or(ChunkError::LengthMismatch {
@@ -814,15 +879,22 @@ impl ChunkBuilder {
             .iter()
             .position(|spec| spec.name == column)
             .ok_or_else(|| ChunkError::ColumnUnknown(column.to_string()))?;
-        if !cell.matches(self.spec[index].ty) {
+        self.write_col(index, cell)
+    }
+
+    fn write_col(&mut self, index: usize, cell: Cell) -> Result<(), ChunkError> {
+        let Some(spec) = self.spec.get(index) else {
+            return Err(ChunkError::ColumnUnknown(index.to_string()));
+        };
+        if !cell.matches(spec.ty) {
             return Err(ChunkError::ColumnTypeMismatch {
-                column: column.to_string(),
-                expected: self.spec[index].ty,
+                column: spec.name.to_string(),
+                expected: spec.ty,
             });
         }
         let row = self.row_start.ok_or(ChunkError::BadColumnBlock)?;
         let offset = self.offsets[index];
-        let width = self.spec[index].ty.width();
+        let width = spec.ty.width();
         let mut bytes = [0u8; 8];
         cell.write_into(&mut bytes[..width]);
         self.pool
@@ -834,36 +906,72 @@ impl ChunkBuilder {
         self.write(column, Cell::U8(value))
     }
 
+    pub fn set_u8_col(&mut self, column: usize, value: u8) -> Result<(), ChunkError> {
+        self.write_col(column, Cell::U8(value))
+    }
+
     pub fn set_u16(&mut self, column: &str, value: u16) -> Result<(), ChunkError> {
         self.write(column, Cell::U16(value))
+    }
+
+    pub fn set_u16_col(&mut self, column: usize, value: u16) -> Result<(), ChunkError> {
+        self.write_col(column, Cell::U16(value))
     }
 
     pub fn set_u32(&mut self, column: &str, value: u32) -> Result<(), ChunkError> {
         self.write(column, Cell::U32(value))
     }
 
+    pub fn set_u32_col(&mut self, column: usize, value: u32) -> Result<(), ChunkError> {
+        self.write_col(column, Cell::U32(value))
+    }
+
     pub fn set_u64(&mut self, column: &str, value: u64) -> Result<(), ChunkError> {
         self.write(column, Cell::U64(value))
+    }
+
+    pub fn set_u64_col(&mut self, column: usize, value: u64) -> Result<(), ChunkError> {
+        self.write_col(column, Cell::U64(value))
     }
 
     pub fn set_i32(&mut self, column: &str, value: i32) -> Result<(), ChunkError> {
         self.write(column, Cell::I32(value))
     }
 
+    pub fn set_i32_col(&mut self, column: usize, value: i32) -> Result<(), ChunkError> {
+        self.write_col(column, Cell::I32(value))
+    }
+
     pub fn set_i64(&mut self, column: &str, value: i64) -> Result<(), ChunkError> {
         self.write(column, Cell::I64(value))
+    }
+
+    pub fn set_i64_col(&mut self, column: usize, value: i64) -> Result<(), ChunkError> {
+        self.write_col(column, Cell::I64(value))
     }
 
     pub fn set_f64(&mut self, column: &str, value: f64) -> Result<(), ChunkError> {
         self.write(column, Cell::F64(value))
     }
 
+    pub fn set_f64_col(&mut self, column: usize, value: f64) -> Result<(), ChunkError> {
+        self.write_col(column, Cell::F64(value))
+    }
+
     pub fn set_bool(&mut self, column: &str, value: bool) -> Result<(), ChunkError> {
         self.write(column, Cell::Bool(value))
     }
 
+    pub fn set_bool_col(&mut self, column: usize, value: bool) -> Result<(), ChunkError> {
+        self.write_col(column, Cell::Bool(value))
+    }
+
     pub fn set_symbol(&mut self, column: &str, value: SymbolId) -> Result<(), ChunkError> {
         self.write(column, Cell::Symbol(value))
+    }
+
+    pub fn set_symbol_col(&mut self, column: usize, value: SymbolId) -> Result<(), ChunkError> {
+        self.write_col(column, Cell::Symbol(value))
     }
 
     fn append_single_column(
@@ -1304,7 +1412,7 @@ impl Index {
 // through canonical text, so the round-trip is lossless and does not depend
 // on the printer.
 
-use crate::model::{Attr, Module as ModelModule, Operation, Region, Span, Type, ValueId};
+use crate::model::{Attr, Module as ModelModule, Operation, Region, Span, Type};
 
 /// Pointers to the chunks that make up one encoded module revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1681,24 +1789,26 @@ impl Encoder {
             ChunkBuilder::new(ChunkKind::Element, schema_gen::OPERATION_RECORD_COLUMNS);
         for op in &self.ops {
             build_ops.begin_row()?;
-            build_ops.set_symbol("name", op.name)?;
-            build_ops.set_symbol("span_file", op.span_file)?;
-            build_ops.set_u32("span_line", op.span_line)?;
-            build_ops.set_u32("span_col", op.span_col)?;
-            build_ops.set_bool("has_span", op.has_span)?;
-            build_ops.set_u32("operand_start", op.operand_start)?;
-            build_ops.set_u32("operand_count", op.operand_count)?;
-            build_ops.set_u32("operand_type_start", op.operand_type_start)?;
-            build_ops.set_u32("operand_type_count", op.operand_type_count)?;
-            build_ops.set_u32("result_start", op.result_start)?;
-            build_ops.set_u32("result_count", op.result_count)?;
-            build_ops.set_u32("attr_start", op.attr_start)?;
-            build_ops.set_u32("attr_count", op.attr_count)?;
-            build_ops.set_u32("region_start", op.region_start)?;
-            build_ops.set_u32("region_count", op.region_count)?;
-            build_ops.set_u32("successor_start", op.successor_start)?;
-            build_ops.set_u32("successor_count", op.successor_count)?;
-            build_ops.set_u32("flat_count", op.flat_count)?;
+            build_ops.set_operation_record(&schema_gen::OperationRecord {
+                name: op.name,
+                span_file: op.span_file,
+                span_line: op.span_line,
+                span_col: op.span_col,
+                has_span: op.has_span,
+                operand_start: op.operand_start,
+                operand_count: op.operand_count,
+                operand_type_start: op.operand_type_start,
+                operand_type_count: op.operand_type_count,
+                result_start: op.result_start,
+                result_count: op.result_count,
+                attr_start: op.attr_start,
+                attr_count: op.attr_count,
+                region_start: op.region_start,
+                region_count: op.region_count,
+                successor_start: op.successor_start,
+                successor_count: op.successor_count,
+                flat_count: op.flat_count,
+            })?;
             build_ops.end_row()?;
         }
         let ops = dir.push(build_ops.finish()?);
@@ -1707,7 +1817,7 @@ impl Encoder {
             ChunkBuilder::new(ChunkKind::Element, schema_gen::VALUE_RECORD_COLUMNS);
         for &value in &self.operands {
             build_operands.begin_row()?;
-            build_operands.set_u32("value", value)?;
+            build_operands.set_value_record(&schema_gen::ValueRecord { value })?;
             build_operands.end_row()?;
         }
         let operands = dir.push(build_operands.finish()?);
@@ -1716,7 +1826,7 @@ impl Encoder {
             ChunkBuilder::new(ChunkKind::Element, schema_gen::TYPE_RECORD_COLUMNS);
         for &ty in &self.operand_types {
             build_types.begin_row()?;
-            build_types.set_symbol("type", ty)?;
+            build_types.set_type_record(&schema_gen::TypeRecord { r#type: ty })?;
             build_types.end_row()?;
         }
         let operand_types = dir.push(build_types.finish()?);
@@ -1725,8 +1835,7 @@ impl Encoder {
             ChunkBuilder::new(ChunkKind::Element, schema_gen::RESULT_RECORD_COLUMNS);
         for &(value, ty) in &self.results {
             build_results.begin_row()?;
-            build_results.set_u32("value", value)?;
-            build_results.set_symbol("type", ty)?;
+            build_results.set_result_record(&schema_gen::ResultRecord { value, r#type: ty })?;
             build_results.end_row()?;
         }
         let results = dir.push(build_results.finish()?);
@@ -1735,10 +1844,12 @@ impl Encoder {
             ChunkBuilder::new(ChunkKind::Attribute, schema_gen::ATTRIBUTE_RECORD_COLUMNS);
         for attr in &self.attrs {
             build_attrs.begin_row()?;
-            build_attrs.set_u8("kind", attr.kind)?;
-            build_attrs.set_symbol("key", attr.key)?;
-            build_attrs.set_u64("bits", attr.bits)?;
-            build_attrs.set_u32("child_count", attr.child_count)?;
+            build_attrs.set_attribute_record(&schema_gen::AttributeRecord {
+                kind: attr.kind,
+                key: attr.key,
+                bits: attr.bits,
+                child_count: attr.child_count,
+            })?;
             build_attrs.end_row()?;
         }
         let attrs = dir.push(build_attrs.finish()?);
@@ -1752,8 +1863,10 @@ impl Encoder {
             ChunkBuilder::new(ChunkKind::Element, schema_gen::REGION_RECORD_COLUMNS);
         for region in &self.regions {
             build_regions.begin_row()?;
-            build_regions.set_u32("start", region.start)?;
-            build_regions.set_u32("flat_count", region.flat_count)?;
+            build_regions.set_region_record(&schema_gen::RegionRecord {
+                start: region.start,
+                flat_count: region.flat_count,
+            })?;
             build_regions.end_row()?;
         }
         let regions = dir.push(build_regions.finish()?);
@@ -1762,7 +1875,7 @@ impl Encoder {
             ChunkBuilder::new(ChunkKind::Element, schema_gen::SUCCESSOR_RECORD_COLUMNS);
         for &value in &self.successors {
             build_successors.begin_row()?;
-            build_successors.set_u32("value", value)?;
+            build_successors.set_successor_record(&schema_gen::SuccessorRecord { value })?;
             build_successors.end_row()?;
         }
         let successors = dir.push(build_successors.finish()?);
@@ -2122,65 +2235,53 @@ impl<'a, 's, S: SymbolResolver + ?Sized> Decoder<'a, 's, S> {
     }
 
     fn build_op(&mut self, row: u32) -> Result<Operation, ChunkError> {
-        let mut op = Operation::new(self.symbol(self.ops_chunk.operation_record_name(row)?)?);
-        if self.ops_chunk.operation_record_has_span(row)? {
-            let file_symbol = self.ops_chunk.operation_record_span_file(row)?;
-            let file = if file_symbol == SymbolId::default() {
+        let record = self.ops_chunk.operation_record(row)?;
+        let mut op = Operation::new(self.symbol(record.name)?);
+        if record.has_span {
+            let file = if record.span_file == SymbolId::default() {
                 None
             } else {
-                Some(self.symbol(file_symbol)?)
+                Some(self.symbol(record.span_file)?)
             };
             op.span = Some(Span {
                 file,
-                line: self.ops_chunk.operation_record_span_line(row)?,
-                column: self.ops_chunk.operation_record_span_col(row)?,
+                line: record.span_line,
+                column: record.span_col,
             });
         }
-        let operand_start = self.ops_chunk.operation_record_operand_start(row)?;
-        let operand_count = self.ops_chunk.operation_record_operand_count(row)?;
-        for i in 0..operand_count {
+        for i in 0..record.operand_count {
             op.operands
-                .push(self.operands.value_record_value(operand_start + i)?);
+                .push(self.operands.value_record_value(record.operand_start + i)?);
         }
-        let type_start = self.ops_chunk.operation_record_operand_type_start(row)?;
-        let type_count = self.ops_chunk.operation_record_operand_type_count(row)?;
-        for i in 0..type_count {
-            let symbol = self.operand_types.type_record_type(type_start + i)?;
+        for i in 0..record.operand_type_count {
+            let symbol = self
+                .operand_types
+                .type_record_type(record.operand_type_start + i)?;
             op.operand_types.push(Type::new(self.symbol(symbol)?));
         }
-        let result_start = self.ops_chunk.operation_record_result_start(row)?;
-        let result_count = self.ops_chunk.operation_record_result_count(row)?;
-        for i in 0..result_count {
-            let value: ValueId = self.results.result_record_value(result_start + i)?;
-            let symbol = self.results.result_record_type(result_start + i)?;
-            op.results.push((value, Type::new(self.symbol(symbol)?)));
+        for i in 0..record.result_count {
+            let result = self.results.result_record(record.result_start + i)?;
+            op.results
+                .push((result.value, Type::new(self.symbol(result.r#type)?)));
         }
-        let attr_start = self.ops_chunk.operation_record_attr_start(row)?;
-        let attr_count = self.ops_chunk.operation_record_attr_count(row)?;
-        let mut cursor = attr_start;
-        let attr_end = attr_start + attr_count;
+        let mut cursor = record.attr_start;
+        let attr_end = record.attr_start + record.attr_count;
         while cursor < attr_end {
             let key = self.symbol(self.attrs.attribute_record_key(cursor)?)?;
             let (value, next) = self.decode_attr(cursor)?;
             op.attrs.insert(key, value);
             cursor = next;
         }
-        let successor_start = self.ops_chunk.operation_record_successor_start(row)?;
-        let successor_count = self.ops_chunk.operation_record_successor_count(row)?;
-        for i in 0..successor_count {
+        for i in 0..record.successor_count {
             op.successors.push(
                 self.successors
-                    .successor_record_value(successor_start + i)?,
+                    .successor_record_value(record.successor_start + i)?,
             );
         }
-        let region_start = self.ops_chunk.operation_record_region_start(row)?;
-        let region_count = self.ops_chunk.operation_record_region_count(row)?;
-        for i in 0..region_count {
-            let index = region_start + i;
-            let start = self.regions.region_record_start(index)?;
-            let flat_count = self.regions.region_record_flat_count(index)?;
+        for i in 0..record.region_count {
+            let region = self.regions.region_record(record.region_start + i)?;
             op.regions.push(Region {
-                ops: self.build_region(start, flat_count)?,
+                ops: self.build_region(region.start, region.flat_count)?,
             });
         }
         Ok(op)

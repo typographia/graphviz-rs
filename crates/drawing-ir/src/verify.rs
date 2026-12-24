@@ -2,7 +2,7 @@
 
 use crate::model::{Attr, Module, Operation, Type, ValueId};
 use crate::schema_gen::{
-    self, AttrTypeInfo, KeyInfo, OpInfo, PortInfo, Shape, StorageColumnInfo, StorageKind,
+    self, AttrTypeInfo, KeyInfo, KeyKind, OpInfo, PortInfo, Shape, StorageColumnInfo, StorageKind,
 };
 use std::collections::BTreeMap;
 
@@ -420,14 +420,34 @@ fn check_typed_attr(
 ) {
     if let Some(t) = attr_type {
         match t.shape {
-            Shape::Enum => check_enum(key, value, t, errors),
+            Shape::Enum => verify_enum_info(key, value, t, errors),
             Shape::Struct => check_struct(key, value, t, errors),
-            // plain Attr: no schema beyond the primitive kind below
             Shape::Opaque => check_attr_primitive(key, value, kind, errors),
         }
         return;
     }
     check_attr_primitive(key, value, kind, errors)
+}
+
+#[inline]
+fn value_is_finite(value: &Attr) -> bool {
+    !contains_non_finite(value)
+}
+
+fn report_non_finite_path(key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
+    report_non_finite(key, value, errors);
+}
+
+fn check_struct(key: &str, value: &Attr, t: &AttrTypeInfo, errors: &mut Vec<VerifyError>) {
+    let Attr::Dict(map) = value else {
+        let declared = t.keys.iter().map(|k| k.name).collect::<Vec<_>>().join(", ");
+        errors.push(err(&format!(
+            "attribute '{key}' expects a dictionary with keys of {} ({declared}), got {value:?}",
+            t.name
+        )));
+        return;
+    };
+    check_struct_map(key, key, map, t, errors);
 }
 
 /// Primitive kind check shared by opaque attrs and undeclared kinds.
@@ -467,34 +487,144 @@ fn check_attr_primitive(key: &str, value: &Attr, kind: &str, errors: &mut Vec<Ve
     }
 }
 
-/// EnumAttr: value must be a string; closed enums reject undeclared values.
-fn check_enum(key: &str, value: &Attr, t: &AttrTypeInfo, errors: &mut Vec<VerifyError>) {
+fn verify_enum_info(
+    attr_key: &str,
+    value: &Attr,
+    t: &'static AttrTypeInfo,
+    errors: &mut Vec<VerifyError>,
+) {
     match value {
         Attr::Str(s) if t.open || t.values.contains(&s.as_str()) => {}
         Attr::Str(s) => errors.push(err(&format!(
-            "attribute '{key}' value '{s}' is not a declared {} (declared: {})",
+            "attribute '{attr_key}' value '{s}' is not a declared {} (declared: {})",
             t.name,
             t.values.join(", ")
         ))),
         other => errors.push(err(&format!(
-            "attribute '{key}' expects {} (string enum), got {other:?}",
+            "attribute '{attr_key}' expects {} (string enum), got {other:?}",
             t.name
         ))),
     }
 }
 
-/// StructAttr: dictionary keyed by the declared schema.  Undeclared keys are
-/// rejected unless the struct is open; required keys must be present.
-fn check_struct(key: &str, value: &Attr, t: &AttrTypeInfo, errors: &mut Vec<VerifyError>) {
-    let Attr::Dict(map) = value else {
-        errors.push(err(&format!(
-            "attribute '{key}' expects a dictionary with keys of {} ({}), got {value:?}",
+fn check_key_enum(
+    attr_key: &str,
+    key: &str,
+    value: &Attr,
+    t: &'static AttrTypeInfo,
+    errors: &mut Vec<VerifyError>,
+) {
+    match value {
+        Attr::Str(s) if t.open || t.values.contains(&s.as_str()) => {}
+        Attr::Str(s) => errors.push(err(&format!(
+            "attribute '{attr_key}' key '{key}' value '{s}' is not a declared {} (declared: {})",
             t.name,
-            t.keys.iter().map(|k| k.name).collect::<Vec<_>>().join(", ")
-        )));
-        return;
-    };
-    check_struct_map(key, key, map, t, errors);
+            t.values.join(", ")
+        ))),
+        other => errors.push(err(&format!(
+            "attribute '{attr_key}' key '{key}' expects {} (string enum), got {other:?}",
+            t.name
+        ))),
+    }
+}
+
+const KEY_STR: u8 = 0;
+const KEY_BYTES: u8 = 1;
+const KEY_BOOL: u8 = 2;
+const KEY_I64: u8 = 3;
+const KEY_F64: u8 = 4;
+const KEY_LIST: u8 = 5;
+const KEY_DICT: u8 = 6;
+const KEY_ANY: u8 = 7;
+
+fn check_key_kind(
+    attr_key: &str,
+    key: &str,
+    value: &Attr,
+    kind: u8,
+    errors: &mut Vec<VerifyError>,
+) {
+    match kind {
+        KEY_STR => {
+            if !matches!(value, Attr::Str(_)) {
+                errors.push(err(&format!(
+                    "attribute '{attr_key}' key '{key}' expects str, got {value:?}"
+                )));
+            }
+        }
+        KEY_BYTES => {
+            if !matches!(value, Attr::Bytes(_)) {
+                errors.push(err(&format!(
+                    "attribute '{attr_key}' key '{key}' expects bytes, got {value:?}"
+                )));
+            }
+        }
+        KEY_BOOL => {
+            if !matches!(value, Attr::Bool(_)) {
+                errors.push(err(&format!(
+                    "attribute '{attr_key}' key '{key}' expects bool, got {value:?}"
+                )));
+            }
+        }
+        KEY_I64 => {
+            if !matches!(value, Attr::Int(_)) {
+                errors.push(err(&format!(
+                    "attribute '{attr_key}' key '{key}' expects i64, got {value:?}"
+                )));
+            }
+        }
+        KEY_F64 => match value {
+            Attr::Float(number) => {
+                if !number.is_finite() {
+                    errors.push(err(&format!("attribute '{key}' has non-finite float")));
+                }
+            }
+            other => errors.push(err(&format!(
+                "attribute '{attr_key}' key '{key}' expects f64, got {other:?}"
+            ))),
+        },
+        KEY_LIST => {
+            if !matches!(value, Attr::Array(_)) {
+                errors.push(err(&format!(
+                    "attribute '{attr_key}' key '{key}' expects list, got {value:?}"
+                )));
+            } else if !value_is_finite(value) {
+                report_non_finite_path(&format!("{attr_key}.{key}"), value, errors);
+            }
+        }
+        KEY_DICT => {
+            if !matches!(value, Attr::Dict(_)) {
+                errors.push(err(&format!(
+                    "attribute '{attr_key}' key '{key}' expects dict, got {value:?}"
+                )));
+            } else if !value_is_finite(value) {
+                report_non_finite_path(&format!("{attr_key}.{key}"), value, errors);
+            }
+        }
+        KEY_ANY if !value_is_finite(value) => {
+            report_non_finite_path(&format!("{attr_key}.{key}"), value, errors);
+        }
+        _ => {}
+    }
+}
+
+fn check_key_list_inner(
+    attr_key: &str,
+    key: &str,
+    value: &Attr,
+    inner: &str,
+    errors: &mut Vec<VerifyError>,
+) {
+    match value {
+        Attr::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                check_list_element(attr_key, key, index, item, inner, errors);
+            }
+        }
+        other => errors.push(err(&format!(
+            "attribute '{attr_key}' key '{key}' expects list<{inner}>, got {other:?}"
+        ))),
+    }
 }
 
 fn check_struct_map(
@@ -615,96 +745,30 @@ fn check_key_value(
     ki: &KeyInfo,
     errors: &mut Vec<VerifyError>,
 ) {
-    if let Some(inner) = ki
-        .kind
-        .strip_prefix("list<")
-        .and_then(|s| s.strip_suffix('>'))
-    {
-        match value {
-            Attr::Array(items) => {
-                for (index, item) in items.iter().enumerate() {
-                    check_list_element(attr, key, index, item, inner, errors);
-                }
-                return;
-            }
-            other => {
-                errors.push(err(&format!(
-                    "attribute '{attr}' key '{key}' expects {}, got {other:?}",
-                    ki.kind
-                )));
-                return;
-            }
+    match ki.kind_code {
+        KeyKind::Str => check_key_kind(attr, key, value, KEY_STR, errors),
+        KeyKind::Bytes => check_key_kind(attr, key, value, KEY_BYTES, errors),
+        KeyKind::Bool => check_key_kind(attr, key, value, KEY_BOOL, errors),
+        KeyKind::I64 => check_key_kind(attr, key, value, KEY_I64, errors),
+        KeyKind::F64 => check_key_kind(attr, key, value, KEY_F64, errors),
+        KeyKind::List => check_key_kind(attr, key, value, KEY_LIST, errors),
+        KeyKind::Dict => check_key_kind(attr, key, value, KEY_DICT, errors),
+        KeyKind::Any => check_key_kind(attr, key, value, KEY_ANY, errors),
+        KeyKind::ListInner => {
+            let inner = ki
+                .kind
+                .strip_prefix("list<")
+                .and_then(|s| s.strip_suffix('>'))
+                .unwrap_or("");
+            check_key_list_inner(attr, key, value, inner, errors);
         }
-    }
-    let nested_finite = match ki.kind {
-        "str" | "i64" | "bool" | "bytes" => {
-            let ok = match ki.kind {
-                "str" => matches!(value, Attr::Str(_)),
-                "i64" => matches!(value, Attr::Int(_)),
-                "bool" => matches!(value, Attr::Bool(_)),
-                _ => matches!(value, Attr::Bytes(_)),
-            };
-            if !ok {
-                errors.push(err(&format!(
-                    "attribute '{attr}' key '{key}' expects {}, got {value:?}",
-                    ki.kind
-                )));
-            }
-            false
+        KeyKind::EnumAttr => {
+            let enum_type = schema_gen::ATTRS
+                .get(usize::from(ki.enum_index))
+                .expect("generated enum key index");
+            check_key_enum(attr, key, value, enum_type, errors);
         }
-        "f64" => {
-            if let Attr::Float(v) = value {
-                if !v.is_finite() {
-                    errors.push(err(&format!("attribute '{key}' has non-finite float")));
-                }
-            } else {
-                errors.push(err(&format!(
-                    "attribute '{attr}' key '{key}' expects f64, got {value:?}"
-                )));
-            }
-            false
-        }
-        "list" => {
-            if !matches!(value, Attr::Array(_)) {
-                errors.push(err(&format!(
-                    "attribute '{attr}' key '{key}' expects list, got {value:?}"
-                )));
-            }
-            true
-        }
-        "dict" => {
-            if !matches!(value, Attr::Dict(_)) {
-                errors.push(err(&format!(
-                    "attribute '{attr}' key '{key}' expects dict, got {value:?}"
-                )));
-            }
-            true
-        }
-        "any" => true,
-        // a key may be typed as an EnumAttr by name
-        other => match schema_gen::attr_type(other) {
-            Some(t) if t.shape == Shape::Enum => {
-                if let Attr::Str(s) = value {
-                    if !t.open && !t.values.contains(&s.as_str()) {
-                        errors.push(err(&format!(
-                            "attribute '{attr}' key '{key}' value '{s}' is not a declared {} (declared: {})",
-                            t.name,
-                            t.values.join(", ")
-                        )));
-                    }
-                } else {
-                    errors.push(err(&format!(
-                        "attribute '{attr}' key '{key}' expects {} (string enum), got {value:?}",
-                        t.name
-                    )));
-                }
-                false
-            }
-            _ => true,
-        },
-    };
-    if nested_finite && contains_non_finite(value) {
-        report_non_finite(&format!("{attr}.{key}"), value, errors);
+        KeyKind::Other => {}
     }
 }
 
@@ -824,14 +888,88 @@ fn check_finite(key: &str, value: &Attr, errors: &mut Vec<VerifyError>) {
 fn contains_non_finite(value: &Attr) -> bool {
     match value {
         Attr::Float(v) => !v.is_finite(),
-        Attr::Array(items) => items.iter().any(|item| match item {
-            Attr::Float(v) => !v.is_finite(),
-            other => contains_non_finite(other),
-        }),
-        Attr::Dict(map) => map.values().any(|value| match value {
-            Attr::Float(v) => !v.is_finite(),
-            other => contains_non_finite(other),
-        }),
+        Attr::Array(items) => {
+            for item in items {
+                match item {
+                    Attr::Float(v) => {
+                        if !v.is_finite() {
+                            return true;
+                        }
+                    }
+                    Attr::Array(inner) => {
+                        for sub in inner {
+                            match sub {
+                                Attr::Float(v) => {
+                                    if !v.is_finite() {
+                                        return true;
+                                    }
+                                }
+                                other => {
+                                    if contains_non_finite(other) {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Attr::Dict(map) => {
+                        for value in map.values() {
+                            match value {
+                                Attr::Float(v) => {
+                                    if !v.is_finite() {
+                                        return true;
+                                    }
+                                }
+                                other => {
+                                    if contains_non_finite(other) {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    other => {
+                        if contains_non_finite(other) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        }
+        Attr::Dict(map) => {
+            for value in map.values() {
+                match value {
+                    Attr::Float(v) => {
+                        if !v.is_finite() {
+                            return true;
+                        }
+                    }
+                    Attr::Array(items) => {
+                        for item in items {
+                            match item {
+                                Attr::Float(v) => {
+                                    if !v.is_finite() {
+                                        return true;
+                                    }
+                                }
+                                other => {
+                                    if contains_non_finite(other) {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    other => {
+                        if contains_non_finite(other) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        }
         _ => false,
     }
 }

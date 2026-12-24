@@ -5,11 +5,15 @@ render phase for the deterministic `par_map_exact` framework (T-140), and
 inventories all thread-local / global mutable state that a parallel path
 would cross.  It is the map T-142 and T-143 must follow.
 
-T-142 progress (2026-12-22): in addition to the plain-renderer node/edge rows,
+T-142 progress (2026-12-24): in addition to the plain-renderer node/edge rows,
 `common::text_metrics::measure_label_blocks` measures pure label blocks in
-input order with `par_map_exact` (serial without `datapar` / on wasm); the
-Mermaid preview uses it and `datapar_parity` now hashes the batch result so the
-1/2/4-thread parity gate covers the point.
+input order with `par_map_exact` (serial without `datapar` / on wasm), and the
+neato obstacle router parallelizes independent non-ortho spline edges from
+Sync task snapshots (`layout/neato/router.rs`), merging bounds in edge order;
+`datapar_parity` hashes both the label batch and a 64-node neato spline graph,
+and `graphviz/tests/datapar_determinism.rs` compares `dot -Kneato -Tplain`
+bytes at 1/2/4 threads. Edges with port-label declarations, multi-edge chains,
+self-loops, and ortho routing stay on the serial path.
 
 Constraints (GOAL.md D-05):
 
