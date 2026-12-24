@@ -3,6 +3,7 @@ pub mod cluster;
 pub mod datapar;
 pub mod ellipse;
 pub mod epsf;
+pub mod font_tables;
 pub mod fxhash;
 pub mod glibc_qsort;
 pub mod iter;

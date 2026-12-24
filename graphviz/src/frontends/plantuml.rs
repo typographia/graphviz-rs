@@ -181,7 +181,7 @@ fn parse_source(source: &str, _options: &FrontendOptions) -> Result<Module, Fron
             1,
         ),
         Kind::Creole => add_text(&mut diagram, "creole", src.raw_body.trim_end(), None, 1),
-        Kind::Def => add_text(&mut diagram, "plain", src.raw_body.trim_end(), None, 1),
+        Kind::Def => add_text(&mut diagram, "Def", &src.start_line_text, None, 1),
         Kind::Math => add_text(
             &mut diagram,
             "math",
@@ -363,6 +363,7 @@ struct Source {
     title: Option<String>,
     direction: Option<String>,
     start_name: Option<String>,
+    start_line_text: String,
     kind: Kind,
     start_line: u32,
 }
@@ -468,6 +469,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
     let mut kind: Option<Kind> = None;
     let mut start_name: Option<String> = None;
     let mut start_line = 1u32;
+    let mut start_line_text = String::new();
 
     if let Some(raw_first) = raw_lines.get(first_idx) {
         let text = if first_idx == 0 {
@@ -479,6 +481,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
         let lower_t = t.to_ascii_lowercase();
         if lower_t.starts_with("@start") {
             start_line = (first_idx + 1) as u32;
+            start_line_text = t.trim().to_string();
             let mut parts = t.splitn(2, char::is_whitespace);
             let tag = parts.next().unwrap_or("").to_string();
             let rest = parts.next().unwrap_or("").trim();
@@ -778,6 +781,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
         title,
         direction,
         start_name,
+        start_line_text,
         kind: final_kind,
         start_line,
     })

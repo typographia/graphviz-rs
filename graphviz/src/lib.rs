@@ -9,6 +9,7 @@ pub mod cdt;
 pub mod cgraph;
 pub mod cli;
 pub mod common;
+pub mod dialect_profile;
 pub mod diagram_storage;
 pub use common::text_metrics::GraphvizTextMetrics;
 pub mod dot_syntax;
@@ -23,6 +24,7 @@ mod mermaid_syntax_gen;
 pub mod edgepaint;
 pub mod frontends;
 mod gts;
+pub mod graph_view;
 pub mod gvc;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-gvmap"))]
 pub mod gvmap;

@@ -183,30 +183,50 @@ impl DrawBuilder {
         size: f64,
         color: &str,
     ) -> Option<ValueId> {
+        self.text_styled(id, x, y, lines, anchor, size, color, None, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn text_styled(
+        &mut self,
+        id: String,
+        x: f64,
+        y: f64,
+        lines: &[String],
+        anchor: &str,
+        size: f64,
+        color: &str,
+        family: Option<&str>,
+        bold: bool,
+    ) -> Option<ValueId> {
         if lines.is_empty() {
             return None;
         }
+        let mut layout = vec![
+            (
+                "lines".to_string(),
+                Attr::Array(
+                    lines
+                        .iter()
+                        .map(|l| Attr::dict([("text", Attr::str(l.clone()))]))
+                        .collect(),
+                ),
+            ),
+            ("x".to_string(), Attr::float(x)),
+            ("y".to_string(), Attr::float(y)),
+            ("size".to_string(), Attr::float(size)),
+            ("anchor".to_string(), Attr::str(anchor)),
+            ("color".to_string(), Attr::str(color)),
+        ];
+        if let Some(family) = family.filter(|f| !f.is_empty()) {
+            layout.push(("font-family".to_string(), Attr::str(family)));
+        }
+        if bold {
+            layout.push(("weight".to_string(), Attr::str("bold")));
+        }
         let op = Operation::new("draw.text")
             .with_attr("id", Attr::str(id))
-            .with_attr(
-                "text_layout",
-                Attr::dict([
-                    (
-                        "lines",
-                        Attr::Array(
-                            lines
-                                .iter()
-                                .map(|l| Attr::dict([("text", Attr::str(l.clone()))]))
-                                .collect(),
-                        ),
-                    ),
-                    ("x", Attr::float(x)),
-                    ("y", Attr::float(y)),
-                    ("size", Attr::float(size)),
-                    ("anchor", Attr::str(anchor)),
-                    ("color", Attr::str(color)),
-                ]),
-            );
+            .with_attr("text_layout", Attr::Dict(layout.into_iter().collect()));
         Some(self.push(op, "draw.text"))
     }
 

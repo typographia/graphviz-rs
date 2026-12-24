@@ -837,11 +837,9 @@ fn apply_graph_body(graph: &mut Graph, body: &BTreeMap<String, Attr>) -> Result<
 /// losslessly; layout geometry is not reconstructed (the returned Graph has
 /// the default empty layout).
 pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
-    let document = module
-        .ops
-        .iter()
-        .find(|op| op.name == "diagram.document")
-        .ok_or_else(|| fe("module has no diagram.document op"))?;
+    let view = crate::graph_view::DiagramGraphView::new(module, FRONTEND_ID)
+        .map_err(|err| fe(err.message))?;
+    let document = view.document;
     match document.attrs.get("kind") {
         Some(Attr::Str(kind)) if kind == FRONTEND_ID => {}
         Some(other) => return Err(fe(format!("diagram.document kind is not 'dot': {other:?}"))),
@@ -851,26 +849,22 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         Some(Attr::Str(name)) => Some(name.clone()),
         _ => None,
     };
-    let region = document
-        .regions
-        .first()
-        .ok_or_else(|| fe("diagram.document has no body region"))?;
 
-    let cluster_ops: Vec<(&Operation, &BTreeMap<String, Attr>, Vec<usize>)> = region
-        .ops
-        .iter()
-        .filter(|op| op.name == "diagram.cluster")
-        .map(|op| {
-            let dot = dot_dict(op, "dot_graph")?;
-            let path = get_int_array(dot, "path")?;
-            Ok((op, dot, path))
-        })
-        .collect::<Result<_, FrontendError>>()?;
-    let (root_op, root_body, _root_path) = cluster_ops
+    let mut cluster_ops: Vec<(
+        &crate::graph_view::DiagramElement<'_>,
+        &BTreeMap<String, Attr>,
+        Vec<usize>,
+    )> = Vec::with_capacity(view.clusters.len());
+    for cluster in &view.clusters {
+        let dot = dot_dict(cluster.op, "dot_graph")?;
+        let path = get_int_array(dot, "path")?;
+        cluster_ops.push((cluster, dot, path));
+    }
+    let (root_element, root_body, _root_path) = cluster_ops
         .iter()
         .find(|(_, _, path)| path.is_empty())
         .ok_or_else(|| fe("DOT module has no root graph cluster"))?;
-    let root_cluster_id = match root_op.attrs.get("id") {
+    let root_cluster_id = match root_element.op.attrs.get("id") {
         Some(Attr::Str(id)) => id.clone(),
         _ => "graph:root".to_string(),
     };
@@ -881,21 +875,29 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         Err(_) => doc_name.unwrap_or_else(|| "root".to_string()),
     };
     let root_name_html = get_bool(root_body, "name_html").unwrap_or(false);
-    let mut root = Graph::new_with_html(root_kind, &root_name, root_name_html, root_strict);
-    apply_graph_body(&mut root, root_body)?;
+    let mut facade = crate::graph_view::GraphFacade::new_with_html(
+        root_kind,
+        &root_name,
+        root_name_html,
+        root_strict,
+    );
+    apply_graph_body(facade.graph_mut(), root_body)?;
+    facade.register_cluster_path(&root_cluster_id, Vec::new());
 
     let mut expected_to_actual: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
     expected_to_actual.insert(Vec::new(), Vec::new());
-    let mut cluster_ids: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    cluster_ids.insert(root_cluster_id, Vec::new());
-    let mut subgraph_ops: Vec<(&Operation, &BTreeMap<String, Attr>, &Vec<usize>)> = cluster_ops
+    let mut subgraph_ops: Vec<(
+        &crate::graph_view::DiagramElement<'_>,
+        &BTreeMap<String, Attr>,
+        &Vec<usize>,
+    )> = cluster_ops
         .iter()
         .filter(|(_, _, path)| !path.is_empty())
-        .map(|(op, body, path)| (*op, *body, path))
+        .map(|(element, body, path)| (*element, *body, path))
         .collect();
     subgraph_ops.sort_by(|a, b| a.2.cmp(b.2));
 
-    for (op, body, expected_path) in subgraph_ops {
+    for (element, body, expected_path) in subgraph_ops {
         let parent_expected = &expected_path[..expected_path.len() - 1];
         let parent_actual = expected_to_actual.get(parent_expected).ok_or_else(|| {
             fe(format!(
@@ -904,54 +906,47 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         })?;
         let name = get_str(body, "name")?;
         let name_html = get_bool(body, "name_html")?;
-        let idx = root.open_subgraph_html(parent_actual, Some(name), name_html);
-        let mut actual_path = parent_actual.clone();
-        actual_path.push(idx);
-        let sub = root.subgraph_mut(&actual_path);
+        let actual_path = facade.open_cluster_at(&element.id, parent_actual, name, name_html);
+        let sub = facade.graph_mut().subgraph_mut(&actual_path);
         sub.name = name.to_string();
         sub.name_html = name_html;
         apply_graph_body(sub, body)?;
-        if let Some(Attr::Str(id)) = op.attrs.get("id") {
-            cluster_ids.insert(id.clone(), actual_path.clone());
-        }
         expected_to_actual.insert(expected_path.clone(), actual_path);
     }
 
-    // Nodes in dot_index order (left-to-right creation order).
-    let mut node_ops: Vec<(&Operation, &BTreeMap<String, Attr>, i64)> = region
-        .ops
-        .iter()
-        .filter(|op| op.name == "diagram.node")
-        .map(|op| {
-            let dot = dot_dict(op, "dot_node")?;
-            let index = get_int(dot, "index")?;
-            Ok((op, dot, index))
-        })
-        .collect::<Result<_, FrontendError>>()?;
+    let mut node_ops: Vec<(
+        &crate::graph_view::DiagramElement<'_>,
+        &BTreeMap<String, Attr>,
+        i64,
+    )> = Vec::with_capacity(view.nodes.len());
+    for node in &view.nodes {
+        let dot = dot_dict(node.op, "dot_node")?;
+        let index = get_int(dot, "index")?;
+        node_ops.push((node, dot, index));
+    }
     node_ops.sort_by_key(|(_, _, index)| *index);
     let mut recorded_to_node: BTreeMap<usize, NodeId> = BTreeMap::new();
     let mut ssa_to_node: BTreeMap<ValueId, NodeId> = BTreeMap::new();
     let mut pending_attrs: Vec<(NodeId, AttrList)> = Vec::new();
-    for (op, body, index) in node_ops {
-        let name = get_str(&body, "name")?.to_string();
-        let html = get_bool(&body, "html")?;
-        let node_id = root.add_node_html(&[], &name, html);
+    for (element, body, index) in node_ops {
+        let name = get_str(body, "name")?.to_string();
+        let html = get_bool(body, "html")?;
         if index < 0 {
             return Err(fe(format!("negative node index {index}")));
         }
+        let node_id = facade.add_node_at(&element.id, &[], &name, html);
         recorded_to_node.insert(index as usize, node_id);
-        if let Some((ssa, _)) = op.results.first() {
+        if let Some((ssa, _)) = element.op.results.first() {
             ssa_to_node.insert(*ssa, node_id);
         }
         let attrs = attrlist_from_attr(body.get("attributes"), "attributes")?;
         pending_attrs.push((node_id, attrs));
     }
     for (node_id, attrs) in pending_attrs {
-        root.node_mut(node_id).attrs = attrs;
+        facade.graph_mut().node_mut(node_id).attrs = attrs;
     }
 
-    // Restore node membership dictionaries per graph.
-    for (_op, body, expected_path) in cluster_ops.iter() {
+    for (_element, body, expected_path) in cluster_ops.iter() {
         let actual_path = expected_to_actual
             .get(expected_path.as_slice())
             .ok_or_else(|| fe(format!("cluster path {expected_path:?} was not created")))?;
@@ -961,22 +956,22 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
             let node_id = *recorded_to_node
                 .get(&recorded)
                 .ok_or_else(|| fe(format!("cluster references unknown node index {recorded}")))?;
-            let node = root.node(node_id);
+            let node = facade.graph().node(node_id);
             let key = node_dict_key(&node.name, node.html);
             dict.insert(&key, node_id);
         }
-        root.subgraph_mut(actual_path).nodes = dict;
+        facade.graph_mut().subgraph_mut(actual_path).nodes = dict;
     }
 
-    // Edges grouped by owning cluster, then ordered by dot_order.
     let mut bins: BTreeMap<Vec<usize>, Vec<(i64, Edge)>> = BTreeMap::new();
-    for op in region.ops.iter().filter(|op| op.name == "diagram.edge") {
+    for edge_view in &view.edges {
+        let op = edge_view.op;
         let dot = dot_dict(op, "dot_edge")?;
         let scope_id = get_str(dot, "scope")?;
-        let scope_path = cluster_ids
-            .get(scope_id)
-            .ok_or_else(|| fe(format!("edge references unknown scope '{scope_id}'")))?
-            .clone();
+        let scope_path = facade
+            .cluster_path(scope_id)
+            .cloned()
+            .ok_or_else(|| fe(format!("edge references unknown scope '{scope_id}'")))?;
         let order = get_int(dot, "order")?;
         let tail = resolve_edge_endpoint(op, 0, &ssa_to_node)?;
         let head = resolve_edge_endpoint(op, 1, &ssa_to_node)?;
@@ -998,13 +993,11 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
     for (path, mut edges) in bins {
         edges.sort_by_key(|(order, _)| *order);
         let list: Vec<Edge> = edges.into_iter().map(|(_, edge)| edge).collect();
-        if path.is_empty() {
-            root.edges = list;
-        } else {
-            root.subgraph_mut(&path).edges.extend(list);
+        for edge in list {
+            facade.push_edge_at(&path, edge);
         }
     }
-    Ok(root)
+    Ok(facade.finish())
 }
 
 fn resolve_edge_endpoint(
