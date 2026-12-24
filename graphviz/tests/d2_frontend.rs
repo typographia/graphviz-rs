@@ -693,7 +693,7 @@ fn shared_drawir_materializer_and_svg_smoke() {
         (
             "sql_table",
             "users: Users { shape: sql_table; id: int {constraint: primary_key}; email: varchar }",
-            &["Users", "id: int", "email: varchar"][..],
+            &["Users", "id", "int", "PK", "email", "varchar"][..],
         ),
     ];
     for (name, src, needles) in fixtures {

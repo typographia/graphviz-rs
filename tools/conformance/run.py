@@ -153,7 +153,49 @@ def rasterize(svg: Path, png: Path) -> tuple[bool, str]:
     return True, ""
 
 
+def svg_canvas_size(path: Path):
+    try:
+        head = path.read_text(errors="replace")[:4096]
+    except OSError:
+        return None
+    m = re.search(r"<svg\b[^>]*>", head)
+    if not m:
+        return None
+    tag = m.group(0)
+    vb = re.search(r'viewBox="([^"]+)"', tag)
+    if vb:
+        parts = vb.group(1).replace(",", " ").split()
+        if len(parts) == 4:
+            try:
+                return float(parts[2]), float(parts[3])
+            except ValueError:
+                pass
+    w = re.search(r'\bwidth="([0-9.]+)', tag)
+    h = re.search(r'\bheight="([0-9.]+)', tag)
+    if w and h:
+        try:
+            return float(w.group(1)), float(h.group(1))
+        except ValueError:
+            return None
+    return None
+
+
+def ceil_size(size):
+    import math
+    if size is None:
+        return None
+    return math.ceil(size[0]), math.ceil(size[1])
+
+
 def pixel_equal(a: Path, b: Path, tmp: Path, key: str) -> dict:
+    oa_size = ceil_size(svg_canvas_size(a))
+    ob_size = ceil_size(svg_canvas_size(b))
+    if oa_size is not None and ob_size is not None and oa_size != ob_size:
+        return {
+            "status": "size_diff",
+            "ours_size": list(oa_size),
+            "ref_size": list(ob_size),
+        }
     pa, pb = tmp / f"{key}_a.png", tmp / f"{key}_b.png"
     oka, ea = rasterize(a, pa)
     okb, eb = rasterize(b, pb)
@@ -163,8 +205,31 @@ def pixel_equal(a: Path, b: Path, tmp: Path, key: str) -> dict:
         from PIL import Image
     except Exception as e:
         return {"status": "no_pil", "error": str(e)}
-    ia = Image.open(pa).convert("RGBA")
-    ib = Image.open(pb).convert("RGBA")
+
+    def png_size(path: Path):
+        with open(path, "rb") as f:
+            head = f.read(24)
+        if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n":
+            return None
+        return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+    try:
+        ia = Image.open(pa)
+        ib = Image.open(pb)
+        oa_size, ob_size = ia.size, ib.size
+    except Image.DecompressionBombError:
+        oa_size, ob_size = png_size(pa), png_size(pb)
+        if oa_size is None or ob_size is None:
+            return {"status": "raster_error", "error": "unreadable image"}
+        if oa_size != ob_size:
+            return {
+                "status": "size_diff",
+                "ours_size": list(oa_size),
+                "ref_size": list(ob_size),
+            }
+        return {"status": "raster_error", "error": "image exceeds raster limit"}
+    ia = ia.convert("RGBA")
+    ib = ib.convert("RGBA")
     if ia.size != ib.size:
         return {
             "status": "size_diff",

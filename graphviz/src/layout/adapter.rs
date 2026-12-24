@@ -54,6 +54,7 @@ pub(crate) fn prepare_cgraph(
         "rank",
         "splines",
         "overlap",
+        "fixedsize",
     ] {
         graph.declare_attr(&[], AttrCat::Node, name);
         graph.declare_attr(&[], AttrCat::Edge, name);
@@ -69,6 +70,10 @@ pub(crate) fn prepare_cgraph(
     }
     graph.set_local_graph_attr(&[], "rankdir", options.rankdir.as_str(), false);
     let points = spacing_in_points(engine);
+    let fixed_node_sizes = options
+        .engine_specific
+        .get("fixed_node_sizes")
+        .is_some_and(|value| matches!(value, EngineValue::Bool(true)));
     let opt_value = |v: f64| {
         if points {
             format!("{v}")
@@ -139,6 +144,9 @@ pub(crate) fn prepare_cgraph(
         }
         if node.height > 0.0 {
             attrs.set("height", &format!("{}", node.height / 72.0));
+        }
+        if fixed_node_sizes && (node.width > 0.0 || node.height > 0.0) {
+            attrs.set("fixedsize", "true");
         }
         let ports = problem.node_ports(ni);
         if !ports.is_empty() {
