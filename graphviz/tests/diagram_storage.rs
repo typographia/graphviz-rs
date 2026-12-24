@@ -216,9 +216,22 @@ fn chunk_facade_streams_rows_and_isolates_overlay_writes() {
     assert!(graph.attrs.graph.contains("bgcolor"));
     assert!(!graph.attrs.graph.contains("missing"));
 
+    let chunk_before = Arc::clone(graph.diagram_chunk().expect("chunk facade"));
     let mut clone = graph.clone();
     assert!(clone.is_chunk_backed());
+    assert!(Arc::ptr_eq(
+        &chunk_before,
+        clone.diagram_chunk().expect("shared chunk")
+    ));
     assert!(clone.set_node_attr(0, "label", "clone-only"));
+    assert!(Arc::ptr_eq(
+        &chunk_before,
+        clone.diagram_chunk().expect("overlay keeps chunk")
+    ));
+    assert!(Arc::ptr_eq(
+        &chunk_before,
+        graph.diagram_chunk().expect("origin keeps chunk")
+    ));
     assert_eq!(graph.node_attr(0, "label"), Some("A"));
     assert_eq!(clone.node_attr(0, "label"), Some("clone-only"));
     clone.set_attr(&[], graphviz::cgraph::model::AttrCat::Graph, "extra", "v");
@@ -245,4 +258,38 @@ fn chunk_facade_streams_rows_and_isolates_overlay_writes() {
             .iter()
             .any(|(name, val, _, _)| name == "extra" && val == "v")
     );
+}
+#[test]
+fn post_parse_defaults_keep_chunk_backed_facade_and_roundtrip() {
+    let source = r#"digraph G {
+        a -> b;
+        node [shape=box, style=filled];
+        edge [color=red];
+        c -> d;
+        subgraph cluster_x { e -> f; }
+    }"#;
+    let graph = parse_dot(source).expect("parse");
+    assert!(graph.is_chunk_backed());
+    assert_eq!(
+        graph
+            .diagram_chunk()
+            .expect("diagram chunk")
+            .node_count()
+            .expect("node count"),
+        6
+    );
+    assert!(graph.attrs.graph.is_chunk_backed());
+    assert!(!graph.attrs.graph.is_owned_backed());
+    assert_eq!(graph.attrs.node.get("shape"), Some("box"));
+    assert_eq!(graph.attrs.edge.get("color"), Some("red"));
+    assert_eq!(graph.node_attr(2, "shape"), Some("box"));
+    assert_eq!(graph.edge_attr(&[], 1, "color"), Some("red"));
+    assert_eq!(
+        graph.subgraph(&[0]).edges[0].attrs.get("color"),
+        Some("red")
+    );
+    let chunk = Arc::new(graph_to_diagram_chunk(&graph).expect("encode"));
+    let decoded = graph_from_diagram_chunk(&chunk).expect("decode");
+    assert!(decoded.is_chunk_backed());
+    assert_eq!(canonical(&graph), canonical(&decoded));
 }

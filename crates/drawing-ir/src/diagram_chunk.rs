@@ -1196,8 +1196,7 @@ impl DiagramChunkBuilder {
     }
 
     pub fn finish(self) -> Result<DiagramChunk, DiagramChunkError> {
-        let mut bytes = ChunkBuilder::new(ChunkKind::Extension, BYTE_COLUMNS);
-        bytes.append_u8_rows("byte", &self.blob)?;
+        let bytes = ChunkBuilder::from_u8_column(ChunkKind::Extension, "byte", self.blob)?;
         let mut header = ChunkBuilder::new(ChunkKind::Document, HEADER_COLUMNS);
         header.push_row(&[
             Cell::U32(HEADER_MAGIC),
@@ -1212,7 +1211,7 @@ impl DiagramChunkBuilder {
         let chunks = vec![
             header.finish()?,
             self.symbols.finish()?,
-            bytes.finish()?,
+            bytes,
             self.graphs.finish()?,
             self.nodes.finish()?,
             self.edges.finish()?,

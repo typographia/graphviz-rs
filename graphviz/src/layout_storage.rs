@@ -145,6 +145,7 @@ fn state_opt_anchors(values: &[Option<StateAnchor>]) -> Vec<Option<LabelAnchor>>
 }
 
 pub fn layout_to_state(layout: &Layout) -> LayoutStateData {
+    crate::ir_path::note_layout_state_full_copy();
     LayoutStateData {
         pos_attr: layout.pos_attr.as_ref().to_vec(),
         pos: opt_points(layout.pos.as_ref()),
@@ -232,6 +233,7 @@ pub fn layout_to_state(layout: &Layout) -> LayoutStateData {
 }
 
 pub fn layout_from_state(state: &LayoutStateData) -> Result<Layout, String> {
+    crate::ir_path::note_layout_state_full_copy();
     let clusters: Vec<ClusterGeom> = state
         .clusters
         .iter()
@@ -432,6 +434,7 @@ impl<'a> LayoutView<'a> {
         LayoutView::Columns(layout)
     }
     pub fn from_chunk(view: LayoutStateView<'a>) -> LayoutView<'a> {
+        crate::ir_path::note_layout_chunk_read();
         LayoutView::Chunk(view)
     }
     pub fn nop_level(&self) -> u8 {

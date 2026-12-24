@@ -348,8 +348,8 @@ enum ShapeKind {
     Point,
     Epsf,
 }
-struct Shape {
-    name: String,
+struct Shape<'a> {
+    name: &'a str,
     kind: ShapeKind,
 }
 enum ShapeInfo {
@@ -357,9 +357,9 @@ enum ShapeInfo {
     Record(Box<crate::common::shape::Field>),
     Point(crate::common::shape::PolyInfo),
 }
-struct NodeGeom {
+struct NodeGeom<'a> {
     id: NodeId,
-    name: String,
+    name: &'a str,
     name_html: bool,
     pos: Pt,
     coord: Pt,
@@ -373,12 +373,12 @@ struct NodeGeom {
     label: Label,
     label_html: bool,
     xlabel: Option<Label>,
-    shape: Shape,
+    shape: Shape<'a>,
     info: Option<ShapeInfo>,
     penwidth: f64,
-    style: String,
-    pencolor: String,
-    fillcolor: String,
+    style: &'a str,
+    pencolor: &'a str,
+    fillcolor: &'a str,
 }
 const BOTTOM: u8 = 1 << 0;
 const RIGHT: u8 = 1 << 1;
@@ -414,7 +414,7 @@ struct Bez {
     sp: Pt,
     ep: Pt,
 }
-struct EdgeGeom {
+struct EdgeGeom<'a> {
     index: usize,
     tail: NodeId,
     head: NodeId,
@@ -427,12 +427,12 @@ struct EdgeGeom {
     spl: Option<Vec<Bez>>,
     penwidth: f64,
     arrowsize: f64,
-    style: String,
-    color: String,
+    style: &'a str,
+    color: &'a str,
 }
-struct Model {
-    nodes: Vec<NodeGeom>,
-    edges: Vec<EdgeGeom>,
+struct Model<'a> {
+    nodes: Vec<NodeGeom<'a>>,
+    edges: Vec<EdgeGeom<'a>>,
     bb_ll: Pt,
     bb_ur: Pt,
     clusters: Vec<(Vec<usize>, (Pt, Pt))>,
@@ -460,7 +460,7 @@ struct InsideCtx {
     box_ury: f64,
     outp: usize,
 }
-fn poly_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
+fn poly_inside(ctx: &mut InsideCtx, n: &NodeGeom<'_>, p: Pt) -> bool {
     let Some(ShapeInfo::Poly(poly)) = n.info.as_ref() else {
         return false;
     };
@@ -559,7 +559,7 @@ fn poly_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
     ctx.last = i;
     true
 }
-fn point_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
+fn point_inside(ctx: &mut InsideCtx, n: &NodeGeom<'_>, p: Pt) -> bool {
     let Some(ShapeInfo::Point(poly)) = n.info.as_ref() else {
         return false;
     };
@@ -581,13 +581,13 @@ fn point_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
     }
     p.x.hypot(p.y) <= radius
 }
-fn record_inside(field: &crate::common::shape::Field, n: &NodeGeom, p: Pt) -> bool {
+fn record_inside(field: &crate::common::shape::Field, n: &NodeGeom<'_>, p: Pt) -> bool {
     let ext = n.penwidth / 2.0;
     let ll = Pt::new(field.b.0.0 - ext, field.b.0.1 - ext);
     let ur = Pt::new(field.b.1.0 + ext, field.b.1.1 + ext);
     p.x > ll.x && p.x < ur.x && p.y > ll.y && p.y < ur.y
 }
-fn node_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
+fn node_inside(ctx: &mut InsideCtx, n: &NodeGeom<'_>, p: Pt) -> bool {
     match n.shape.kind {
         ShapeKind::Poly => poly_inside(ctx, n, p),
         ShapeKind::Point => point_inside(ctx, n, p),
@@ -720,7 +720,7 @@ fn spline_port(p: &Port) -> crate::common::shape::Port {
         },
     }
 }
-fn node_dims(n: &NodeGeom) -> crate::common::shape::NodeDims {
+fn node_dims(n: &NodeGeom<'_>) -> crate::common::shape::NodeDims {
     crate::common::shape::NodeDims {
         width: n.width,
         height: n.height,
@@ -734,7 +734,7 @@ fn node_dims(n: &NodeGeom) -> crate::common::shape::NodeDims {
     }
 }
 fn end_shape<'a>(
-    n: &'a NodeGeom,
+    n: &'a NodeGeom<'_>,
     dims: &'a crate::common::shape::NodeDims,
 ) -> crate::common::spline::EndShape<'a> {
     use crate::common::spline::EndShape;
@@ -754,8 +754,8 @@ fn end_shape<'a>(
 }
 fn clip_and_install(
     g: &Graph,
-    nodes: &[NodeGeom],
-    edges: &mut [EdgeGeom],
+    nodes: &[NodeGeom<'_>],
+    edges: &mut [EdgeGeom<'_>],
     eidx: usize,
     ps: &mut [Pt],
     bb: &mut (Pt, Pt),
@@ -810,8 +810,8 @@ fn nodesep(g: &Graph) -> f64 {
 }
 fn make_straight_edges(
     g: &Graph,
-    nodes: &[NodeGeom],
-    edges: &mut [EdgeGeom],
+    nodes: &[NodeGeom<'_>],
+    edges: &mut [EdgeGeom<'_>],
     class: &[usize],
     bb: &mut (Pt, Pt),
 ) -> io::Result<()> {
@@ -868,8 +868,8 @@ fn make_straight_edges(
 }
 fn self_right(
     g: &Graph,
-    nodes: &[NodeGeom],
-    edges: &mut [EdgeGeom],
+    nodes: &[NodeGeom<'_>],
+    edges: &mut [EdgeGeom<'_>],
     class: &[usize],
     tp: Pt,
     hp: Pt,
@@ -948,8 +948,8 @@ fn convert_sides_to_points(tail_side: u8, head_side: u8) -> i32 {
 }
 fn self_left(
     g: &Graph,
-    nodes: &[NodeGeom],
-    edges: &mut [EdgeGeom],
+    nodes: &[NodeGeom<'_>],
+    edges: &mut [EdgeGeom<'_>],
     class: &[usize],
     tp: Pt,
     hp: Pt,
@@ -1007,8 +1007,8 @@ fn self_left(
 }
 fn self_top(
     g: &Graph,
-    nodes: &[NodeGeom],
-    edges: &mut [EdgeGeom],
+    nodes: &[NodeGeom<'_>],
+    edges: &mut [EdgeGeom<'_>],
     class: &[usize],
     tp: Pt,
     hp: Pt,
@@ -1081,8 +1081,8 @@ fn self_top(
 }
 fn self_bottom(
     g: &Graph,
-    nodes: &[NodeGeom],
-    edges: &mut [EdgeGeom],
+    nodes: &[NodeGeom<'_>],
+    edges: &mut [EdgeGeom<'_>],
     class: &[usize],
     tp: Pt,
     hp: Pt,
@@ -1140,8 +1140,8 @@ fn self_bottom(
 }
 fn make_self_edge(
     g: &Graph,
-    nodes: &[NodeGeom],
-    edges: &mut [EdgeGeom],
+    nodes: &[NodeGeom<'_>],
+    edges: &mut [EdgeGeom<'_>],
     class: &[usize],
     bb: &mut (Pt, Pt),
 ) -> io::Result<()> {
@@ -1203,7 +1203,7 @@ fn polyline_midpoint(spl: &[Bez]) -> Pt {
     }
     crate::common::c_unreachable("splines.c", 1277)
 }
-fn edge_midpoint(e: &EdgeGeom) -> Pt {
+fn edge_midpoint(e: &EdgeGeom<'_>) -> Pt {
     let spl = e.spl.as_deref().expect("edgeMidpoint: no splines");
     let first = &spl[0];
     let p = if first.sflag { first.sp } else { first.list[0] };
@@ -1218,14 +1218,14 @@ fn edge_midpoint(e: &EdgeGeom) -> Pt {
     }
     polyline_midpoint(spl)
 }
-fn edge_tailpoint(e: &EdgeGeom) -> Pt {
+fn edge_tailpoint(e: &EdgeGeom<'_>) -> Pt {
     let Some(spl) = e.spl.as_deref() else {
         return Pt::default();
     };
     let b = &spl[0];
     if b.sflag { b.sp } else { b.list[0] }
 }
-fn edge_headpoint(e: &EdgeGeom) -> Pt {
+fn edge_headpoint(e: &EdgeGeom<'_>) -> Pt {
     let Some(spl) = e.spl.as_deref() else {
         return Pt::default();
     };
@@ -1249,7 +1249,7 @@ fn set_label(g: &Graph, i: usize, name: &str, l: Option<&mut Label>) {
 }
 const PORT_LABEL_ANGLE: f64 = -25.0;
 const PORT_LABEL_DISTANCE: f64 = 10.0;
-fn place_portlabel(g: &Graph, e: &mut EdgeGeom, head_p: bool) -> bool {
+fn place_portlabel(g: &Graph, e: &mut EdgeGeom<'_>, head_p: bool) -> bool {
     let angle_attr = g.edge_attr(&[], e.index, "labelangle").unwrap_or("");
     let dist_attr = g.edge_attr(&[], e.index, "labeldistance").unwrap_or("");
     if angle_attr.is_empty() && dist_attr.is_empty() {
@@ -1302,7 +1302,7 @@ fn place_portlabel(g: &Graph, e: &mut EdgeGeom, head_p: bool) -> bool {
     l.set = true;
     true
 }
-fn make_port_labels(g: &Graph, e: &mut EdgeGeom, bb: &mut (Pt, Pt)) {
+fn make_port_labels(g: &Graph, e: &mut EdgeGeom<'_>, bb: &mut (Pt, Pt)) {
     let declared = |n: &str| g.attr_def(&[], AttrCat::Edge, n).is_some();
     if !declared("labelangle") && !declared("labeldistance") {
         return;
@@ -1530,7 +1530,7 @@ fn record_port(
         ),
     }
 }
-fn node_port(n: &NodeGeom, portname: &str, compass: Option<&str>) -> (Port, bool) {
+fn node_port(n: &NodeGeom<'_>, portname: &str, compass: Option<&str>) -> (Port, bool) {
     match n.shape.kind {
         ShapeKind::Record => match n.info.as_ref() {
             Some(ShapeInfo::Record(f)) => record_port(f, portname, compass),
@@ -1541,7 +1541,7 @@ fn node_port(n: &NodeGeom, portname: &str, compass: Option<&str>) -> (Port, bool
                 return (Port::default(), false);
             }
             let node_box = (Pt::new(-n.lw, -n.ht / 2.0), Pt::new(n.lw, n.ht / 2.0));
-            if matches!(n.shape.name.as_str(), "box" | "rect" | "rectangle") {
+            if matches!(n.shape.name, "box" | "rect" | "rectangle") {
                 return compass_port(
                     None,
                     node_box,
@@ -1565,7 +1565,7 @@ fn node_port(n: &NodeGeom, portname: &str, compass: Option<&str>) -> (Port, bool
         ShapeKind::Epsf => (Port::default(), false),
     }
 }
-fn closest_side(n: &NodeGeom, other: &NodeGeom, oldport: &Port) -> Option<&'static str> {
+fn closest_side(n: &NodeGeom<'_>, other: &NodeGeom<'_>, oldport: &Port) -> Option<&'static str> {
     const SIDE_PORT: [&str; 4] = ["s", "e", "n", "w"];
     let sides = oldport.side;
     if sides == 0 || sides == (TOP | BOTTOM | LEFT | RIGHT) {
@@ -1596,7 +1596,7 @@ fn closest_side(n: &NodeGeom, other: &NodeGeom, oldport: &Port) -> Option<&'stat
     }
     rv
 }
-fn resolve_port(n: &NodeGeom, other: &NodeGeom, oldport: &Port) -> Port {
+fn resolve_port(n: &NodeGeom<'_>, other: &NodeGeom<'_>, oldport: &Port) -> Port {
     let Some(compass) = closest_side(n, other, oldport) else {
         let (port, _) = compass_port(
             oldport.bp,
@@ -1655,9 +1655,9 @@ pub(crate) fn edge_type(g: &Graph) -> io::Result<bool> {
     ))
 }
 fn compute_bb(
-    nodes: &[NodeGeom],
+    nodes: &[NodeGeom<'_>],
     clusters: &[(Pt, Pt)],
-    edges: &[EdgeGeom],
+    edges: &[EdgeGeom<'_>],
     root_label: Option<(Pt, Pt)>,
 ) -> (Pt, Pt) {
     if nodes.is_empty() && clusters.is_empty() {
@@ -1751,7 +1751,7 @@ pub(crate) fn cluster_postorder(paths: &[Vec<usize>]) -> Vec<usize> {
     walk(0, &children, &mut out);
     out
 }
-fn equivalence_classes(edges: &[EdgeGeom]) -> Vec<Vec<usize>> {
+fn equivalence_classes(edges: &[EdgeGeom<'_>]) -> Vec<Vec<usize>> {
     type EquivKey = (usize, u64, u64, usize, u64, u64);
     let mut classes: Vec<(EquivKey, Vec<usize>)> = Vec::new();
     let mut singles: Vec<usize> = Vec::new();
@@ -1790,8 +1790,8 @@ fn equivalence_classes(edges: &[EdgeGeom]) -> Vec<Vec<usize>> {
 }
 fn spline_edges(
     g: &Graph,
-    nodes: &[NodeGeom],
-    edges: &mut [EdgeGeom],
+    nodes: &[NodeGeom<'_>],
+    edges: &mut [EdgeGeom<'_>],
     bb: &mut (Pt, Pt),
     port_labels: bool,
 ) -> io::Result<()> {
@@ -1841,7 +1841,7 @@ fn spline_edges(
     }
     Ok(())
 }
-fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()> {
+fn add_xlabels(model: &mut Model<'_>, g: &Graph, et_present: bool) -> io::Result<()> {
     let any_node_xlabel = model.nodes.iter().any(|n| n.xlabel.is_some());
     let any_edge_label = model.edges.iter().any(|e| {
         e.label.is_some() || e.xlabel.is_some() || e.head_label.is_some() || e.tail_label.is_some()
@@ -1849,7 +1849,7 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
     if !any_node_xlabel && !any_edge_label {
         return Ok(());
     }
-    let have_edge = |e: &EdgeGeom| et_present && e.spl.is_some();
+    let have_edge = |e: &EdgeGeom<'_>| et_present && e.spl.is_some();
     let mut walk: Vec<usize> = (0..model.edges.len()).collect_vec();
     crate::common::sort::sort_by_key(&mut walk, &mut |&i| {
         let e = &model.edges[i];
@@ -2021,7 +2021,7 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
     Ok(())
 }
 fn gv_postprocess(
-    model: &mut Model,
+    model: &mut Model<'_>,
     g: &Graph,
     et_present: bool,
     glabel: &mut Option<(Label, u8)>,
@@ -2079,7 +2079,27 @@ fn gv_postprocess(
     model.glabel = Some((p, label.dimen));
     Ok(())
 }
-fn init_node(g: &Graph, id: NodeId) -> io::Result<NodeGeom> {
+fn node_style<'a>(g: &'a Graph, id: NodeId) -> &'a str {
+    late_nnstring(g.node_attr(id, "style"), "solid")
+}
+fn node_pencolor<'a>(g: &'a Graph, id: NodeId) -> &'a str {
+    late_nnstring(g.node_attr(id, "color"), DEFAULT_COLOR)
+}
+fn node_fillcolor<'a>(g: &'a Graph, id: NodeId) -> &'a str {
+    let fill = g.node_attr(id, "fillcolor").unwrap_or_default();
+    if fill.is_empty() {
+        late_nnstring(g.node_attr(id, "color"), DEFAULT_FILL)
+    } else {
+        fill
+    }
+}
+fn edge_style<'a>(g: &'a Graph, index: usize) -> &'a str {
+    late_nnstring(g.edge_attr(&[], index, "style"), "solid")
+}
+fn edge_color<'a>(g: &'a Graph, index: usize) -> &'a str {
+    late_nnstring(g.edge_attr(&[], index, "color"), DEFAULT_COLOR)
+}
+fn init_node<'a>(g: &'a Graph, id: NodeId) -> io::Result<NodeGeom<'a>> {
     use crate::common::shape::{self, ShapeBind, html, text};
     let node = g.node(id);
     let mut width = late_double(g.node_attr(id, "width"), DEFAULT_NODEWIDTH, MIN_NODEWIDTH);
@@ -2089,7 +2109,7 @@ fn init_node(g: &Graph, id: NodeId) -> io::Result<NodeGeom> {
         MIN_NODEHEIGHT,
     );
     let raw_shape = late_nnstring(g.node_attr(id, "shape"), DEFAULT_NODESHAPE);
-    let shape_name = shape::effective_shape_name(g, id, &raw_shape).to_string();
+    let shape_name = shape::effective_shape_name(g, id, &raw_shape);
     let fontsize = late_double(g.node_attr(id, "fontsize"), DEFAULT_FONTSIZE, MIN_FONTSIZE);
     let fontname = late_nnstring(g.node_attr(id, "fontname"), DEFAULT_FONTNAME).to_string();
     let fontcolor = late_nnstring(g.node_attr(id, "fontcolor"), DEFAULT_COLOR).to_string();
@@ -2205,7 +2225,7 @@ fn init_node(g: &Graph, id: NodeId) -> io::Result<NodeGeom> {
     let w = inch2ps(width);
     let mut n = NodeGeom {
         id,
-        name: node.name.clone(),
+        name: &node.name,
         name_html: node.html,
         pos: Pt::default(),
         coord: Pt::default(),
@@ -2229,9 +2249,9 @@ fn init_node(g: &Graph, id: NodeId) -> io::Result<NodeGeom> {
         } else {
             DEFAULT_NODEPENWIDTH
         },
-        style: String::new(),
-        pencolor: String::new(),
-        fillcolor: String::new(),
+        style: node_style(g, id),
+        pencolor: node_pencolor(g, id),
+        fillcolor: node_fillcolor(g, id),
     };
     if let Some(xl) = g.node_attr(id, "xlabel").filter(|s| !s.is_empty()) {
         let mut quiet = html::HtmlDiag::new(false);
@@ -2245,7 +2265,7 @@ fn init_node(g: &Graph, id: NodeId) -> io::Result<NodeGeom> {
     }
     Ok(n)
 }
-fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom]) -> io::Result<EdgeGeom> {
+fn init_edge<'a>(g: &'a Graph, i: usize, nodes: &[NodeGeom<'a>]) -> io::Result<EdgeGeom<'a>> {
     use crate::common::shape::{html, text};
     let e = &g.subgraph(&[]).edges[i];
     let (tail, head) = (e.tail, e.head);
@@ -2316,11 +2336,11 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom]) -> io::Result<EdgeGeom> {
         spl: None,
         penwidth: late_double(g.edge_attr(&[], i, "penwidth"), 1.0, 0.0),
         arrowsize: late_double(g.edge_attr(&[], i, "arrowsize"), 1.0, 0.0),
-        style: String::new(),
-        color: String::new(),
+        style: edge_style(g, i),
+        color: edge_color(g, i),
     })
 }
-fn neato_translate_model(model: &mut Model) {
+fn neato_translate_model(model: &mut Model<'_>) {
     let ll = model.bb_ll;
     let offset = Pt::new(ps2inch(ll.x), ps2inch(ll.y));
     for n in model.nodes.iter_mut() {
@@ -2409,7 +2429,7 @@ pub(crate) fn size_pt(g: &Graph) -> Option<(f64, f64)> {
         }
     })
 }
-fn nop_set_aspect(g: &Graph, model: &mut Model) -> bool {
+fn nop_set_aspect(g: &Graph, model: &mut Model<'_>) -> bool {
     let Some(kind) = ratio_kind(g) else {
         return false;
     };
@@ -2519,7 +2539,11 @@ fn nop_set_aspect(g: &Graph, model: &mut Model) -> bool {
     }
     true
 }
-fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io::Result<bool> {
+fn adjust_nop_nodes(
+    g: &Graph,
+    nodes: &mut [NodeGeom<'_>],
+    edges: &[EdgeGeom<'_>],
+) -> io::Result<bool> {
     use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode};
     use crate::layout::neato::poly::NodeShape;
     if g.layout.nop_level != 1 || nodes.len() < 2 {
@@ -2649,11 +2673,11 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
     }
     Ok(moved)
 }
-fn track_model_copies(model: Model) -> Model {
+fn track_model_copies<'a>(model: Model<'a>) -> Model<'a> {
     crate::ir_path::note_plain_element_copies(model.nodes.len() + model.edges.len());
     model
 }
-fn build(g: &Graph) -> io::Result<Model> {
+fn build<'a>(g: &'a Graph) -> io::Result<Model<'a>> {
     let latin1 = crate::common::shape::html::charset_is_latin1(g);
     let mut glabel = make_graph_label(g, latin1);
     if let Some((label, _)) = glabel.as_mut()
@@ -2840,7 +2864,7 @@ fn build(g: &Graph) -> io::Result<Model> {
     apply_job_zoom(g, &mut model);
     Ok(track_model_copies(model))
 }
-fn apply_job_zoom(g: &Graph, model: &mut Model) {
+fn apply_job_zoom(g: &Graph, model: &mut Model<'_>) {
     let pad = crate::rich::init_job_pad(g);
     let span = (
         model.bb_ur.x - model.bb_ll.x + 2.0 * pad.0,
@@ -2859,7 +2883,7 @@ fn apply_job_zoom(g: &Graph, model: &mut Model) {
         model.zoom = zoom;
     }
 }
-fn format_plain_node(n: &NodeGeom, y_dir: &(impl Fn(f64) -> f64 + Sync)) -> String {
+fn format_plain_node(n: &NodeGeom<'_>, y_dir: &(impl Fn(f64) -> f64 + Sync)) -> String {
     let mut s = String::new();
     s.push_str("node ");
     s.push_str(&canon_name(&n.name, n.name_html));
@@ -2880,20 +2904,20 @@ fn format_plain_node(n: &NodeGeom, y_dir: &(impl Fn(f64) -> f64 + Sync)) -> Stri
         s.push_str(&agstrcanon(&n.label.text));
     }
     s.push(' ');
-    s.push_str(&n.style);
+    s.push_str(n.style);
     s.push(' ');
     s.push_str(&n.shape.name);
     s.push(' ');
-    s.push_str(&n.pencolor);
+    s.push_str(n.pencolor);
     s.push(' ');
-    s.push_str(&n.fillcolor);
+    s.push_str(n.fillcolor);
     s.push('\n');
     s
 }
 
 fn format_plain_edge(
-    e: &EdgeGeom,
-    nodes: &[NodeGeom],
+    e: &EdgeGeom<'_>,
+    nodes: &[NodeGeom<'_>],
     tail_port: Option<&str>,
     head_port: Option<&str>,
     y_dir: &(impl Fn(f64) -> f64 + Sync),
@@ -2933,15 +2957,15 @@ fn format_plain_edge(
         s.push_str(&printdouble(ps2inch(y_dir(l.pos.y))));
     }
     s.push(' ');
-    s.push_str(&e.style);
+    s.push_str(e.style);
     s.push(' ');
-    s.push_str(&e.color);
+    s.push_str(e.color);
     s.push('\n');
     s
 }
 
 fn write_plain(
-    model: &Model,
+    model: &Model<'_>,
     g: &Graph,
     w: &mut dyn io::Write,
     y_dir: impl Fn(f64) -> f64 + Sync,
@@ -3036,21 +3060,7 @@ fn write_plain(
     Ok(())
 }
 pub fn render_plain(g: &Graph, w: &mut dyn io::Write, y_invert: bool, ext: bool) -> io::Result<()> {
-    let mut model = build(g)?;
-    for n in model.nodes.iter_mut() {
-        n.style = late_nnstring(g.node_attr(n.id, "style"), "solid").to_string();
-        n.pencolor = late_nnstring(g.node_attr(n.id, "color"), DEFAULT_COLOR).to_string();
-        let fill = g.node_attr(n.id, "fillcolor").unwrap_or_default();
-        if fill.is_empty() {
-            n.fillcolor = late_nnstring(g.node_attr(n.id, "color"), DEFAULT_FILL).to_string();
-        } else {
-            n.fillcolor = fill.to_string();
-        }
-    }
-    for e in model.edges.iter_mut() {
-        e.style = late_nnstring(g.edge_attr(&[], e.index, "style"), "solid").to_string();
-        e.color = late_nnstring(g.edge_attr(&[], e.index, "color"), DEFAULT_COLOR).to_string();
-    }
+    let model = build(g)?;
     let y_off = model.bb_ur.y + model.bb_ll.y;
     write_plain(
         &model,
@@ -3067,153 +3077,171 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
     if g.layout.nop_level == 0 {
         return Ok(());
     }
-    let model = build(g)?;
-    g.layout.pos.assign_vec(
-        model
+    let (
+        pos,
+        node_geom,
+        bb,
+        splines,
+        edge_label_pos,
+        edge_label_set,
+        head_label_pos,
+        head_label_set,
+        tail_label_pos,
+        tail_label_set,
+        edge_xlabel_pos,
+        node_xlabel_pos,
+        root_label_pos,
+        root_label_dimen,
+        record_rects,
+        has,
+        cluster_paths,
+        clusters,
+    ) = {
+        let model = build(g)?;
+        let pos: Vec<_> = model
             .nodes
             .iter()
-            .map_collect(|n| Some((n.coord.x, n.coord.y))),
-    );
-    g.layout
-        .node_geom
-        .assign_vec(model.nodes.iter().map_collect(|n| {
-            Some(m::NodeGeom {
-                bb: (
-                    (n.coord.x - n.lw, n.coord.y - n.ht / 2.0),
-                    (n.coord.x + n.rw, n.coord.y + n.ht / 2.0),
-                ),
-                ht: n.ht,
-                lw: n.lw,
-                rw: n.rw,
+            .map(|n| Some((n.coord.x, n.coord.y)))
+            .collect();
+        let node_geom: Vec<_> = model
+            .nodes
+            .iter()
+            .map(|n| {
+                Some(m::NodeGeom {
+                    bb: (
+                        (n.coord.x - n.lw, n.coord.y - n.ht / 2.0),
+                        (n.coord.x + n.rw, n.coord.y + n.ht / 2.0),
+                    ),
+                    ht: n.ht,
+                    lw: n.lw,
+                    rw: n.rw,
+                })
             })
-        }));
-    g.layout.bb = (
-        (model.bb_ll.x, model.bb_ll.y),
-        (model.bb_ur.x, model.bb_ur.y),
-    );
-    g.layout
-        .splines
-        .assign_vec(model.edges.iter().map_collect(|e| {
-            e.spl.as_ref().map(|spl| m::Spline {
-                list: spl
-                    .iter()
-                    .map(|b| m::Bezier {
-                        list: b.list.iter().map(|p| (p.x, p.y)).collect_vec(),
-                        sflag: b.sflag as u32,
-                        eflag: b.eflag as u32,
-                        sp: (b.sp.x, b.sp.y),
-                        ep: (b.ep.x, b.ep.y),
-                    })
-                    .collect_vec(),
-                bb: ((0.0, 0.0), (0.0, 0.0)),
+            .collect();
+        let bb = (
+            (model.bb_ll.x, model.bb_ll.y),
+            (model.bb_ur.x, model.bb_ur.y),
+        );
+        let splines: Vec<_> = model
+            .edges
+            .iter()
+            .map(|e| {
+                e.spl.as_ref().map(|spl| m::Spline {
+                    list: spl
+                        .iter()
+                        .map(|b| m::Bezier {
+                            list: b.list.iter().map(|p| (p.x, p.y)).collect_vec(),
+                            sflag: b.sflag as u32,
+                            eflag: b.eflag as u32,
+                            sp: (b.sp.x, b.sp.y),
+                            ep: (b.ep.x, b.ep.y),
+                        })
+                        .collect_vec(),
+                    bb: ((0.0, 0.0), (0.0, 0.0)),
+                })
             })
-        }));
-    g.layout.edge_label_pos.assign_vec(
-        model
+            .collect();
+        let edge_label_pos: Vec<_> = model
             .edges
             .iter()
-            .map_collect(|e| e.label.as_ref().map(|l| (l.pos.x, l.pos.y))),
-    );
-    g.layout.edge_label_set.assign_vec(
-        model
+            .map(|e| e.label.as_ref().map(|l| (l.pos.x, l.pos.y)))
+            .collect();
+        let edge_label_set: Vec<_> = model
             .edges
             .iter()
-            .map_collect(|e| e.label.as_ref().is_some_and(|l| l.set)),
-    );
-    g.layout.head_label_pos.assign_vec(
-        model
+            .map(|e| e.label.as_ref().is_some_and(|l| l.set))
+            .collect();
+        let head_label_pos: Vec<_> = model
             .edges
             .iter()
-            .map_collect(|e| e.head_label.as_ref().map(|l| (l.pos.x, l.pos.y))),
-    );
-    g.layout.head_label_set.assign_vec(
-        model
+            .map(|e| e.head_label.as_ref().map(|l| (l.pos.x, l.pos.y)))
+            .collect();
+        let head_label_set: Vec<_> = model
             .edges
             .iter()
-            .map_collect(|e| e.head_label.as_ref().is_some_and(|l| l.set)),
-    );
-    g.layout.tail_label_pos.assign_vec(
-        model
+            .map(|e| e.head_label.as_ref().is_some_and(|l| l.set))
+            .collect();
+        let tail_label_pos: Vec<_> = model
             .edges
             .iter()
-            .map_collect(|e| e.tail_label.as_ref().map(|l| (l.pos.x, l.pos.y))),
-    );
-    g.layout.tail_label_set.assign_vec(
-        model
+            .map(|e| e.tail_label.as_ref().map(|l| (l.pos.x, l.pos.y)))
+            .collect();
+        let tail_label_set: Vec<_> = model
             .edges
             .iter()
-            .map_collect(|e| e.tail_label.as_ref().is_some_and(|l| l.set)),
-    );
-    g.layout
-        .edge_xlabel_pos
-        .assign_vec(model.edges.iter().map_collect(|e| {
-            e.xlabel
-                .as_ref()
-                .filter(|l| l.set)
-                .map(|l| (l.pos.x, l.pos.y))
-        }));
-    g.layout
-        .node_xlabel_pos
-        .assign_vec(model.nodes.iter().map_collect(|n| {
-            n.xlabel
-                .as_ref()
-                .filter(|l| l.set)
-                .map(|l| (l.pos.x, l.pos.y))
-        }));
-    g.layout.root_label_pos = model.glabel.map(|(pos, _)| (pos.x, pos.y));
-    g.layout.root_label_dimen = model.glabel.map(|(_, dimen)| (dimen.x, dimen.y));
-    g.layout
-        .record_rects
-        .assign_vec(model.nodes.iter().map_collect(|n| match &n.info {
-            Some(ShapeInfo::Record(f)) => {
-                fn collect(f: &crate::common::shape::Field, out: &mut Vec<m::Boxf>) {
-                    if f.n_flds == 0 {
-                        out.push((f.b.0, f.b.1));
+            .map(|e| e.tail_label.as_ref().is_some_and(|l| l.set))
+            .collect();
+        let edge_xlabel_pos: Vec<_> = model
+            .edges
+            .iter()
+            .map(|e| {
+                e.xlabel
+                    .as_ref()
+                    .filter(|l| l.set)
+                    .map(|l| (l.pos.x, l.pos.y))
+            })
+            .collect();
+        let node_xlabel_pos: Vec<_> = model
+            .nodes
+            .iter()
+            .map(|n| {
+                n.xlabel
+                    .as_ref()
+                    .filter(|l| l.set)
+                    .map(|l| (l.pos.x, l.pos.y))
+            })
+            .collect();
+        let root_label_pos = model.glabel.map(|(pos, _)| (pos.x, pos.y));
+        let root_label_dimen = model.glabel.map(|(_, dimen)| (dimen.x, dimen.y));
+        let record_rects: Vec<_> = model
+            .nodes
+            .iter()
+            .map(|n| match &n.info {
+                Some(ShapeInfo::Record(f)) => {
+                    fn collect(f: &crate::common::shape::Field, out: &mut Vec<m::Boxf>) {
+                        if f.n_flds == 0 {
+                            out.push((f.b.0, f.b.1));
+                        }
+                        for i in 0..f.n_flds {
+                            collect(&f.fld[i], out);
+                        }
                     }
-                    for i in 0..f.n_flds {
-                        collect(&f.fld[i], out);
-                    }
+                    let mut leaves = Vec::new();
+                    collect(f, &mut leaves);
+                    Some(leaves)
                 }
-                let mut leaves = Vec::new();
-                collect(f, &mut leaves);
-                Some(leaves)
+                _ => None,
+            })
+            .collect();
+        let mut has = g.layout.has_labels;
+        for n in &model.nodes {
+            if n.xlabel.is_some() {
+                has |= m::has_labels::NODE_XLABEL;
             }
-            _ => None,
-        }));
-    let mut has = g.layout.has_labels;
-    for n in &model.nodes {
-        if n.xlabel.is_some() {
-            has |= m::has_labels::NODE_XLABEL;
         }
-    }
-    for e in &model.edges {
-        if e.label.is_some() {
-            has |= m::has_labels::EDGE_LABEL;
+        for e in &model.edges {
+            if e.label.is_some() {
+                has |= m::has_labels::EDGE_LABEL;
+            }
+            if e.xlabel.is_some() {
+                has |= m::has_labels::EDGE_XLABEL;
+            }
+            if e.head_label.is_some() {
+                has |= m::has_labels::HEAD_LABEL;
+            }
+            if e.tail_label.is_some() {
+                has |= m::has_labels::TAIL_LABEL;
+            }
         }
-        if e.xlabel.is_some() {
-            has |= m::has_labels::EDGE_XLABEL;
+        if model.glabel.is_some() || model.cluster_labels.iter().any(|l| l.is_some()) {
+            has |= m::has_labels::GRAPH_LABEL;
         }
-        if e.head_label.is_some() {
-            has |= m::has_labels::HEAD_LABEL;
-        }
-        if e.tail_label.is_some() {
-            has |= m::has_labels::TAIL_LABEL;
-        }
-    }
-    if model.glabel.is_some() || model.cluster_labels.iter().any(|l| l.is_some()) {
-        has |= m::has_labels::GRAPH_LABEL;
-    }
-    g.layout.has_labels = has;
-    g.layout.geometry_published = true;
-    g.layout
-        .cluster_paths
-        .assign_vec(model.clusters.iter().map_collect(|(p, _)| p.clone()));
-    g.layout.clusters.assign_vec(
-        model
+        let cluster_paths: Vec<_> = model.clusters.iter().map(|(p, _)| p.clone()).collect();
+        let clusters: Vec<_> = model
             .clusters
             .iter()
             .enumerate()
-            .map_collect(|(i, (_, bb))| {
+            .map(|(i, (_, bb))| {
                 let label = model.cluster_labels[i]
                     .as_ref()
                     .filter(|(l, _)| l.set)
@@ -3223,8 +3251,48 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
                     label_pos: label.map(|(p, _)| (p.x, p.y)),
                     label_dimen: label.map(|(_, d)| (d.x, d.y)),
                 }
-            }),
-    );
+            })
+            .collect();
+        (
+            pos,
+            node_geom,
+            bb,
+            splines,
+            edge_label_pos,
+            edge_label_set,
+            head_label_pos,
+            head_label_set,
+            tail_label_pos,
+            tail_label_set,
+            edge_xlabel_pos,
+            node_xlabel_pos,
+            root_label_pos,
+            root_label_dimen,
+            record_rects,
+            has,
+            cluster_paths,
+            clusters,
+        )
+    };
+    g.layout.pos.assign_vec(pos);
+    g.layout.node_geom.assign_vec(node_geom);
+    g.layout.bb = bb;
+    g.layout.splines.assign_vec(splines);
+    g.layout.edge_label_pos.assign_vec(edge_label_pos);
+    g.layout.edge_label_set.assign_vec(edge_label_set);
+    g.layout.head_label_pos.assign_vec(head_label_pos);
+    g.layout.head_label_set.assign_vec(head_label_set);
+    g.layout.tail_label_pos.assign_vec(tail_label_pos);
+    g.layout.tail_label_set.assign_vec(tail_label_set);
+    g.layout.edge_xlabel_pos.assign_vec(edge_xlabel_pos);
+    g.layout.node_xlabel_pos.assign_vec(node_xlabel_pos);
+    g.layout.root_label_pos = root_label_pos;
+    g.layout.root_label_dimen = root_label_dimen;
+    g.layout.record_rects.assign_vec(record_rects);
+    g.layout.has_labels = has;
+    g.layout.geometry_published = true;
+    g.layout.cluster_paths.assign_vec(cluster_paths);
+    g.layout.clusters.assign_vec(clusters);
     Ok(())
 }
 pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
@@ -3476,13 +3544,13 @@ mod ownership_tests {
     fn per_element_models_are_the_owned_copies_t113_will_replace() {
         assert_eq!(
             std::mem::size_of::<NodeGeom>(),
-            480,
-            "NodeGeom is the owned per-element copy named by T-113"
+            440,
+            "NodeGeom keeps only mutable geometry working state (strings borrow the graph)"
         );
         assert_eq!(
             std::mem::size_of::<EdgeGeom>(),
-            544,
-            "EdgeGeom is the owned per-element copy named by T-113"
+            528,
+            "EdgeGeom keeps only mutable geometry working state (strings borrow the graph)"
         );
     }
 }

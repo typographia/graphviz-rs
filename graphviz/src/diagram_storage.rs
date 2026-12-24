@@ -7,9 +7,7 @@
 //! IR artifacts carry the post-layout attribute state without a blob sidecar.
 
 use crate::cdt::Dict;
-use crate::cgraph::model::{
-    AttrList, AttrLists, DiagramChunkCell, Edge, Graph, GraphKind, NodeId, ParseEvent,
-};
+use crate::cgraph::model::{AttrList, AttrLists, Edge, Graph, GraphKind, NodeId, ParseEvent};
 use crate::graph_view::GraphFacade;
 use drawing_ir::diagram_chunk::{
     AttrTableWriter, DiagramChunk, DiagramChunkBuilder, DiagramChunkError, DiagramEvent,
@@ -132,18 +130,10 @@ pub fn graph_to_diagram_chunk(graph: &Graph) -> Result<DiagramChunk, DiagramChun
     builder.finish()
 }
 
-struct StagedGraphAttrs {
-    edges: Vec<AttrList>,
-    tables: [AttrList; 4],
-    subgraphs: Vec<StagedGraphAttrs>,
-}
-
 fn encode_parsed_nodes(
     graph: &Graph,
     builder: &mut DiagramChunkBuilder,
-    cell: &Arc<DiagramChunkCell>,
-) -> Result<Vec<AttrList>, DiagramChunkError> {
-    let mut staged = Vec::with_capacity(graph.n_nodes());
+) -> Result<(), DiagramChunkError> {
     for (id, node) in graph.iter_nodes() {
         let range = builder.add_attr_table_ranged_with(|writer| fill_attrs(&node.attrs, writer))?;
         let index = builder.push_node_with_table(&node.name, node.html, range.table)?;
@@ -154,21 +144,15 @@ fn encode_parsed_nodes(
                 actual: index,
             });
         }
-        staged.push(AttrList::from_pending(
-            cell.clone(),
-            range.start,
-            range.count,
-        ));
     }
-    Ok(staged)
+    Ok(())
 }
 
 fn encode_parsed_graph_node(
     graph: &Graph,
     parent: Option<u32>,
     builder: &mut DiagramChunkBuilder,
-    cell: &Arc<DiagramChunkCell>,
-) -> Result<(u32, StagedGraphAttrs), DiagramChunkError> {
+) -> Result<u32, DiagramChunkError> {
     let dict_start = builder.dict_rows();
     for (key, id) in graph.nodes.iter() {
         builder.push_dict_entry(
@@ -197,7 +181,6 @@ fn encode_parsed_graph_node(
     let cmd_count = builder.cmd_rows() - cmd_start;
 
     let edge_start = builder.edge_rows();
-    let mut staged_edges = Vec::with_capacity(graph.edges.len());
     for edge in &graph.edges {
         let range = builder.add_attr_table_ranged_with(|writer| fill_attrs(&edge.attrs, writer))?;
         builder.push_edge_with_table(
@@ -206,11 +189,6 @@ fn encode_parsed_graph_node(
             &edge.key,
             range.table,
         )?;
-        staged_edges.push(AttrList::from_pending(
-            cell.clone(),
-            range.start,
-            range.count,
-        ));
     }
     let edge_count = builder.edge_rows() - edge_start;
 
@@ -222,12 +200,6 @@ fn encode_parsed_graph_node(
         builder.add_attr_table_ranged_with(|writer| fill_attrs(&graph.attrs.edge, writer))?;
     let own_range =
         builder.add_attr_table_ranged_with(|writer| fill_attrs(&graph.attrs.own, writer))?;
-    let staged_tables = [
-        AttrList::from_pending(cell.clone(), graph_range.start, graph_range.count),
-        AttrList::from_pending(cell.clone(), node_range.start, node_range.count),
-        AttrList::from_pending(cell.clone(), edge_range.start, edge_range.count),
-        AttrList::from_pending(cell.clone(), own_range.start, own_range.count),
-    ];
 
     let index = builder.push_graph(&GraphRecord {
         parent,
@@ -251,46 +223,42 @@ fn encode_parsed_graph_node(
         edge_start,
         edge_count,
     })?;
-    let mut staged_subgraphs = Vec::with_capacity(graph.subgraphs.len());
     for subgraph in &graph.subgraphs {
-        let (_, staged) = encode_parsed_graph_node(subgraph, Some(index), builder, cell)?;
-        staged_subgraphs.push(staged);
+        encode_parsed_graph_node(subgraph, Some(index), builder)?;
     }
-    Ok((
-        index,
-        StagedGraphAttrs {
-            edges: staged_edges,
-            tables: staged_tables,
-            subgraphs: staged_subgraphs,
-        },
-    ))
+    Ok(index)
 }
 
-fn apply_staged_graph_attrs(graph: &mut Graph, staged: StagedGraphAttrs) {
-    for (edge, attrs) in graph.edges.iter_mut().zip(staged.edges) {
-        edge.attrs = attrs;
-    }
-    let [graph_attrs, node_attrs, edge_attrs, own_attrs] = staged.tables;
-    graph.attrs.graph = graph_attrs;
-    graph.attrs.node = node_attrs;
-    graph.attrs.edge = edge_attrs;
-    graph.attrs.own = own_attrs;
-    for (subgraph, staged_sub) in graph.subgraphs.iter_mut().zip(staged.subgraphs) {
-        apply_staged_graph_attrs(subgraph, staged_sub);
-    }
+fn set_chunk_attrs(
+    attrs: &mut AttrList,
+    chunk: &Arc<DiagramChunk>,
+    table: u32,
+) -> Result<(), DiagramChunkError> {
+    let (start, len) = chunk.attr_table_range(table)?;
+    attrs.replace_with_chunk(chunk.clone(), start, len);
+    Ok(())
 }
 
 fn publish_parsed_diagram(graph: &mut Graph) -> Result<(), DiagramChunkError> {
     let mut builder = DiagramChunkBuilder::new();
-    let cell = Arc::new(DiagramChunkCell::new());
-    let staged_nodes = encode_parsed_nodes(graph, &mut builder, &cell)?;
-    let (_, staged_root) = encode_parsed_graph_node(graph, None, &mut builder, &cell)?;
+    encode_parsed_nodes(graph, &mut builder)?;
+    encode_parsed_graph_node(graph, None, &mut builder)?;
     let chunk = Arc::new(builder.finish()?);
-    cell.publish(chunk);
-    for (id, attrs) in staged_nodes.into_iter().enumerate() {
-        graph.node_mut(id).attrs = attrs;
+    for id in 0..graph.n_nodes() {
+        let record = chunk.node(id as u32)?;
+        let attrs = &mut graph.node_mut(id).attrs;
+        set_chunk_attrs(attrs, &chunk, record.attrs)?;
     }
-    apply_staged_graph_attrs(graph, staged_root);
+    let mut next = 0u32;
+    attach_graph(graph, &chunk, &mut next)?;
+    let graphs = chunk.graph_count()?;
+    if next != graphs {
+        return Err(DiagramChunkError::CountMismatch {
+            what: "graphs",
+            expected: graphs,
+            actual: next,
+        });
+    }
     Ok(())
 }
 
@@ -309,13 +277,13 @@ fn attach_graph(
             actual: graph.edges.len() as u32,
         });
     }
-    graph.attrs.graph = AttrList::from_chunk(chunk.clone(), record.graph_attrs)?;
-    graph.attrs.node = AttrList::from_chunk(chunk.clone(), record.node_attrs)?;
-    graph.attrs.edge = AttrList::from_chunk(chunk.clone(), record.edge_attrs)?;
-    graph.attrs.own = AttrList::from_chunk(chunk.clone(), record.own_attrs)?;
+    set_chunk_attrs(&mut graph.attrs.graph, chunk, record.graph_attrs)?;
+    set_chunk_attrs(&mut graph.attrs.node, chunk, record.node_attrs)?;
+    set_chunk_attrs(&mut graph.attrs.edge, chunk, record.edge_attrs)?;
+    set_chunk_attrs(&mut graph.attrs.own, chunk, record.own_attrs)?;
     for (local, edge) in graph.edges.iter_mut().enumerate() {
         let edge_record = chunk.edge(record.edge_start + local as u32)?;
-        edge.attrs = AttrList::from_chunk(chunk.clone(), edge_record.attrs)?;
+        set_chunk_attrs(&mut edge.attrs, chunk, edge_record.attrs)?;
     }
     for subgraph in &mut graph.subgraphs {
         attach_graph(subgraph, chunk, next)?;
@@ -435,7 +403,8 @@ fn attach_diagram_chunk_impl(
     }
     for id in 0..graph.n_nodes() {
         let record = chunk.node(id as u32)?;
-        graph.node_mut(id).attrs = AttrList::from_chunk(chunk.clone(), record.attrs)?;
+        let attrs = &mut graph.node_mut(id).attrs;
+        set_chunk_attrs(attrs, &chunk, record.attrs)?;
     }
     let mut next = 0u32;
     attach_graph(graph, &chunk, &mut next)?;

@@ -1,10 +1,11 @@
 //! T-113: assert every output format and shipped CLI tool goes through the
 //! single graph store, and that the default path does not build a second graph
 //! copy for rendering.  Parsed graphs carry chunk-backed attribute tables, so
-//! every format and tool observes the diagram chunk façade; the plain renderer
-//! still materializes per-element geometry working rows (documented blocker in
-//! docs/ARCHITECTURE-IR.md), and its zero-copy assertion stays explicitly
-//! ignored rather than being weakened.
+//! every format and tool observes the diagram chunk façade and reads chunk
+//! storage; the plain renderer borrows names/shape/style/color from the graph
+//! but still materializes per-element mutable geometry working rows (labels,
+//! ports, resolved shapes, clipped splines) documented in
+//! docs/ARCHITECTURE-IR.md; its zero-copy assertion stays explicitly ignored.
 
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::gvc::{self, Engine, Format, Job};
@@ -24,9 +25,16 @@ fn format_cases() -> Vec<(Format, &'static str)> {
     let mut cases = vec![
         (Format::Canon, "canon"),
         (Format::Dot, "dot"),
+        (Format::Gv, "gv"),
         (Format::Plain, "plain"),
+        (Format::PlainExt, "plain-ext"),
+        (Format::Json0, "json0"),
+        (Format::DotJson, "dot_json"),
         (Format::Json, "json"),
+        (Format::XdotJson, "xdot_json"),
         (Format::Xdot, "xdot"),
+        (Format::Xdot12, "xdot1.2"),
+        (Format::Xdot14, "xdot1.4"),
     ];
     #[cfg(feature = "render-extra")]
     {
@@ -36,7 +44,11 @@ fn format_cases() -> Vec<(Format, &'static str)> {
             (Format::Pov, "pov"),
             (Format::Tk, "tk"),
             (Format::Cmap, "cmap"),
+            (Format::Cmapx, "cmapx"),
+            (Format::CmapxNp, "cmapx_np"),
             (Format::Imap, "imap"),
+            (Format::ImapNp, "imap_np"),
+            (Format::Ismap, "ismap"),
         ]);
     }
     #[cfg(feature = "svgz")]
@@ -86,6 +98,10 @@ fn every_format_observes_a_graph_store_read() {
             "{name}: render entry point did not read the graph store: {snap:?}"
         );
         assert!(
+            snap.chunk_attr_reads > 0,
+            "{name}: render never read an attribute from the diagram chunk: {snap:?}"
+        );
+        assert!(
             graph.is_chunk_backed(),
             "{name}: rendering replaced the chunk-backed graph store"
         );
@@ -112,6 +128,18 @@ fn svg_family_projects_through_ir_storage() {
             snap.format_ir_reads.get(name).copied().unwrap_or(0),
             1,
             "{name}: default path did not project through Drawing IR/LayoutIR: {snap:?}"
+        );
+        assert_eq!(
+            snap.layout_chunk_publishes, 1,
+            "{name}: default SVG did not publish the layout chunk: {snap:?}"
+        );
+        assert_eq!(
+            snap.layout_chunk_reads, 1,
+            "{name}: default SVG did not consume the layout chunk view: {snap:?}"
+        );
+        assert!(
+            snap.chunk_attr_reads > 0,
+            "{name}: default SVG never read chunk-backed attributes: {snap:?}"
         );
     }
 }
@@ -163,6 +191,7 @@ fn render_paths_do_not_use_legacy_graph_bridges() {
         assert_eq!(snap.diagram_chunk_reconstructions, 0, "{name}: {snap:?}");
         assert_eq!(snap.graph_to_module_calls, 0, "{name}: {snap:?}");
         assert_eq!(snap.module_to_graph_calls, 0, "{name}: {snap:?}");
+        assert_eq!(snap.layout_state_full_copies, 0, "{name}: {snap:?}");
         if svg_family().iter().any(|(svg, _)| *svg == format) {
             assert_eq!(
                 snap.format_ir_reads.get(name).copied().unwrap_or(0),
@@ -196,6 +225,14 @@ fn non_svg_formats_read_ir_storage() {
             snap.format_ir_reads.get(name).copied().unwrap_or(0),
             1,
             "T-003 blocker: {name} still renders the working Graph directly: {snap:?}"
+        );
+        assert!(
+            snap.chunk_attr_reads > 0,
+            "T-003 blocker: {name} never read chunk-backed attributes: {snap:?}"
+        );
+        assert_eq!(
+            snap.layout_chunk_publishes, 0,
+            "{name}: non-SVG format unexpectedly published a layout chunk: {snap:?}"
         );
         assert!(
             graph.is_chunk_backed(),
@@ -253,12 +290,12 @@ fn plain_output_byte_snapshot_is_unchanged() {
 }
 
 #[test]
-#[ignore = "T-110/T-113: the plain renderer still materializes NodeGeom (480 B) /
-            EdgeGeom (544 B) geometry working rows per element (labels, ports,
-            resolved shapes, clipped splines); turning those mutable working
-            rows into borrowed graph/chunk views requires rewriting the plain
-            adjust/port/spline pipeline and is documented as a structural
-            blocker in docs/ARCHITECTURE-IR.md"]
+#[ignore = "T-110/T-113: the plain renderer still materializes NodeGeom (440 B) /
+            EdgeGeom (528 B) geometry working rows per element (labels, ports,
+            resolved shapes, clipped splines); node names and shape/style/color
+            strings now borrow the graph attribute facade, but turning the
+            mutable geometry rows into borrowed views requires rewriting the
+            plain adjust/port/spline pipeline (docs/ARCHITECTURE-IR.md)"]
 fn plain_render_does_not_copy_elements() {
     let graph = laid_out();
     ir_path::reset();
@@ -376,6 +413,28 @@ mod tools {
     }
 
     #[test]
+    fn dot_cli_default_svg_reads_chunk_storage() {
+        let run = run(
+            env!("CARGO_BIN_EXE_dot"),
+            "dot",
+            &["-Tsvg"],
+            "digraph G { a [label=\"A\"]; a -> b; }\n",
+        );
+        assert_events(
+            &run,
+            "dot",
+            &[
+                "read-graph-store",
+                "diagram-chunk-direct",
+                "read-chunk",
+                "read-format:svg",
+            ],
+            "dot",
+        );
+        assert!(run.stdout.contains("<svg"));
+    }
+
+    #[test]
     fn cli_tools_read_and_write_ir_storage() {
         // ccomps / edgepaint / gvmap own exactly one parsed Graph (the store);
         // gvgen currently has no store to read.  The trace prefix stays the
@@ -413,6 +472,12 @@ mod tools {
             assert!(
                 run.stderr.contains(&direct),
                 "T-014 blocker: {tag} did not publish a chunk-backed diagram store; stderr:\n{}",
+                run.stderr
+            );
+            let read_chunk = format!("tag={tag} event=read-chunk");
+            assert!(
+                run.stderr.contains(&read_chunk),
+                "T-113 blocker: {tag} never read diagram chunk storage; stderr:\n{}",
                 run.stderr
             );
         }
