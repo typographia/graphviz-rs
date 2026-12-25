@@ -1098,3 +1098,78 @@ fn plantuml_text_profile_layouts_math_latex_def_and_creole() {
         "one bullet ellipse per item: {creole}"
     );
 }
+
+#[test]
+fn plantuml_shared_profile_renderers_have_reference_dimensions() {
+    let cases = [
+        ("@startwire\n* A\n* B\n@endwire", 131, 261),
+        (
+            "@startflow\none \"Start\"\ns two \"Second\"\n@endflow",
+            201,
+            141,
+        ),
+        (
+            "@starthcl\nresource \"aws_instance\" \"web\" {\n  ami = \"abc-123\"\n  instance_type = \"t2.micro\"\n}\n@endhcl",
+            209,
+            62,
+        ),
+        ("@startbpm\n:Task A;\n:Task B;\n@endbpm", 251, 85),
+        ("@startregex\na{2,3}[bc]+(xy)?\n@endregex", 234, 97),
+        (
+            "@startfiles\n/etc\n  /nginx\n    nginx.conf\n  /ssh\n    sshd_config\n/var\n  /log\n    syslog\n@endfiles",
+            65,
+            67,
+        ),
+        (
+            "@startwbs\n* r\n** \"Teamlead\\nTeam A\" as TLA\n**(TLB) Teamlead\\nTeam B\n\nTLB -> TLA\n@endwbs",
+            199,
+            142,
+        ),
+        (
+            "@startproject\nProject starts 2020-10-15\n[Task] lasts 5 days\n@endproject",
+            402,
+            47,
+        ),
+    ];
+    for (source, width, height) in cases {
+        let svg = parse_and_render_svg(source).expect("profile SVG renders");
+        assert!(
+            svg.contains(&format!("width=\"{width}\" height=\"{height}\"")),
+            "{source}: {svg}"
+        );
+        assert_eq!(
+            svg,
+            parse_and_render_svg(source).expect("re-render"),
+            "profile rendering is deterministic"
+        );
+    }
+}
+
+#[test]
+fn plantuml_macro_and_activity_newline_profiles() {
+    let macro_src = "@startuml\n!unquoted procedure $f($x)\ntitle $x\n!endfunction\n\n$f(xxxx\\\nddada\\\nok\\\n)\n@enduml";
+    let svg = parse_and_render_svg(macro_src).expect("macro SVG renders");
+    assert!(svg.contains("xxxxddadaok"), "{svg}");
+
+    let multiline = "@startuml\n:Here is the line executed:\na  \\n fprintf(\"hello\\n\", %s);\n:Here is the line executed:a  \\n fprintf(\"hello\\n\", %s);\n@enduml";
+    let svg = parse_and_render_svg(multiline).expect("multiline activity renders");
+    assert!(svg.contains("width=\"211\" height=\"151\""), "{svg}");
+    assert!(svg.contains("a  \\n fprintf"), "{svg}");
+    assert!(svg.contains("fprintf(\"hello"), "{svg}");
+    assert_eq!(svg.matches("rx=\"12.5\"").count(), 2, "{svg}");
+}
+
+#[test]
+fn plantuml_activity_creole_table_profiles() {
+    let simple = "@startuml\n:|Creole Table Line1|\\n|Line2|;\n@enduml";
+    let svg = parse_and_render_svg(simple).expect("activity table renders");
+    assert!(svg.contains("width=\"154\" height=\"73\""), "{svg}");
+    assert_eq!(svg.matches("activity-table-line").count(), 5, "{svg}");
+    assert!(!svg.contains("|Creole"), "{svg}");
+
+    let multiline = "@startuml\n:| Creole Table \\\\n multi-line1| a |\\n| Line2| b |;\n:\n| Creole Table \\n multi-line1| a |\n| Line2| b |;\n:\n| Creole Table %newline() multi-line1| a |\n| Line2| b |;\n@enduml";
+    let svg = parse_and_render_svg(multiline).expect("multiline activity table renders");
+    assert!(svg.contains("width=\"140\" height=\"287\""), "{svg}");
+    assert_eq!(svg.matches("activity-node").count(), 3, "{svg}");
+    assert_eq!(svg.matches("activity-table-line").count(), 18, "{svg}");
+}

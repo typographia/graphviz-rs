@@ -648,7 +648,7 @@ fn mermaid_chart_only_renders_through_shared_lowering() {
     let chart_only = "pie\n  \"A\" : 1\n  \"B\" : 2\n";
     let rendered = render_text("mermaid", chart_only, &options).expect("chart-only render");
     assert!(rendered.svg.contains("class=\"draw-scene\""));
-    assert!(rendered.svg.contains("content-shape-0"));
+    assert!(rendered.svg.contains("pie-root"));
 }
 
 #[test]

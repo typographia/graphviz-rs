@@ -649,8 +649,13 @@ fn run_scaffold_layout_state(
         ),
     };
     let mut state = LayoutState::for_problem(problem);
-    let schedule = drawing_ir::pass::algorithm_layout_schedule(spec.schedule)
-        .unwrap_or_else(|| panic!("{} layout schedule is declared in algorithms.td", spec.schedule));
+    let schedule =
+        drawing_ir::pass::algorithm_layout_schedule(spec.schedule).unwrap_or_else(|| {
+            panic!(
+                "{} layout schedule is declared in algorithms.td",
+                spec.schedule
+            )
+        });
     run_schedule_with_state(
         &mut graph,
         &mut ctx,
@@ -663,6 +668,17 @@ fn run_scaffold_layout_state(
         Some(&mut state),
         &edge_slots,
     )?;
+    #[cfg(feature = "layout-dagre")]
+    if engine == crate::gvc::Engine::Dagre
+        && options
+            .engine_specific
+            .get("d2_cluster_order")
+            .is_some_and(|value| matches!(value, drawing_ir::EngineValue::Bool(true)))
+        && let Some(height) = graph.layout.dagre_height
+        && height.is_finite()
+    {
+        state.graph_height = height;
+    }
     Ok(state)
 }
 
@@ -696,13 +712,7 @@ pub(crate) fn neato_layout_state_via_schedule(
         overlap: OverlapDefault::Fixed(None),
         notranslate: false,
     };
-    run_scaffold_layout_state(
-        crate::gvc::Engine::Neato,
-        spec,
-        problem,
-        options,
-        previous,
-    )
+    run_scaffold_layout_state(crate::gvc::Engine::Neato, spec, problem, options, previous)
 }
 
 #[allow(dead_code, reason = "used by opt-in scaffold engine schedules")]
@@ -1470,10 +1480,9 @@ mod tests {
                     drawing_ir::layout_bridge::EngineValue::Int(2),
                 );
             }
-            let expected = crate::layout::adapter::legacy_state_from_cgraph(
-                engine, &problem, &options, None,
-            )
-            .unwrap_or_else(|e| panic!("{engine:?}: cgraph state failed: {e:?}"));
+            let expected =
+                crate::layout::adapter::legacy_state_from_cgraph(engine, &problem, &options, None)
+                    .unwrap_or_else(|e| panic!("{engine:?}: cgraph state failed: {e:?}"));
             let algorithm = GraphvizAlgorithm::new(engine);
             let mut public = LayoutState::for_problem(&problem);
             algorithm

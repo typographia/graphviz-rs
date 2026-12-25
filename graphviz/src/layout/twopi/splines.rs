@@ -694,11 +694,7 @@ fn make_port_labels(
     }
     crate::layout::support::router::install_port_label_placements(
         placements,
-        &mut TwopiPortLabelHost {
-            rows,
-            bb,
-            edge: i,
-        },
+        &mut TwopiPortLabelHost { rows, bb, edge: i },
     );
 }
 fn edge_penwidth(g: &Graph, i: usize) -> f64 {

@@ -444,8 +444,250 @@ fn classify_start_tag(tag: &str) -> Option<Option<Kind>> {
     Some(kind)
 }
 
+struct SimpleMacro {
+    params: Vec<String>,
+    body: Vec<String>,
+}
+
+fn macro_definition_header(trimmed: &str) -> Option<(String, Vec<String>)> {
+    let lower = trimmed.to_ascii_lowercase();
+    let prefix = [
+        "!unquoted procedure ",
+        "!procedure ",
+        "!function ",
+        "!definelong ",
+    ]
+    .into_iter()
+    .find(|prefix| lower.starts_with(prefix))?;
+    let rest = trimmed[prefix.len()..].trim();
+    let name_end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+        .unwrap_or(rest.len());
+    if name_end == 0 {
+        return None;
+    }
+    let name = rest[..name_end].to_string();
+    let after = rest[name_end..].trim_start();
+    let params = if let Some(open) = after.strip_prefix('(') {
+        let close = open.find(')')?;
+        open[..close]
+            .split(',')
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Some((name, params))
+}
+
+fn is_macro_end(trimmed: &str) -> bool {
+    let lower = trimmed.to_ascii_lowercase();
+    [
+        "!endfunction",
+        "!endprocedure",
+        "!enddefinelong",
+        "!end function",
+        "!end procedure",
+        "!end definelong",
+    ]
+    .iter()
+    .any(|end| lower.starts_with(end))
+}
+
+fn macro_param_reference(rest: &str, params: &[String]) -> Option<usize> {
+    for (index, param) in params.iter().enumerate() {
+        if let Some(tail) = rest.strip_prefix(param.as_str()) {
+            if !tail
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return Some(index);
+            }
+        }
+    }
+    None
+}
+
+fn macro_body_is_simple(params: &[String], body: &[String]) -> bool {
+    if body.is_empty() {
+        return false;
+    }
+    for line in body {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('!') || trimmed.contains('%') {
+            return false;
+        }
+        let mut rest = trimmed;
+        while let Some(pos) = rest.find('$') {
+            rest = &rest[pos..];
+            if macro_param_reference(rest, params).is_none() {
+                return false;
+            }
+            let param_len = params
+                .iter()
+                .enumerate()
+                .find_map(|(index, param)| {
+                    let tail = rest.strip_prefix(param.as_str())?;
+                    (!tail
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_'))
+                    .then_some((index, param.len()))
+                })
+                .map(|(_, len)| len)
+                .unwrap_or(1);
+            rest = &rest[param_len..];
+        }
+    }
+    true
+}
+
+fn split_macro_args(text: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut depth = 0i32;
+    for ch in text.chars() {
+        if let Some(q) = quote {
+            current.push(ch);
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                current.push(ch);
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                current.push(ch);
+            }
+            ')' | ']' | '}' => {
+                depth -= 1;
+                current.push(ch);
+            }
+            ',' if depth == 0 => {
+                args.push(current.trim().to_string());
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.trim().is_empty() || !args.is_empty() {
+        args.push(current.trim().to_string());
+    }
+    args
+}
+
+fn substitute_macro_line(line: &str, params: &[String], args: &[String]) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(pos) = rest.find('$') {
+        out.push_str(&rest[..pos]);
+        rest = &rest[pos..];
+        if let Some(index) = macro_param_reference(rest, params) {
+            out.push_str(&args[index]);
+            rest = &rest[params[index].len()..];
+        } else {
+            out.push('$');
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn expand_macro_call(
+    raw_lines: &[String],
+    idx: usize,
+    body_end: usize,
+    macros: &BTreeMap<String, SimpleMacro>,
+) -> Option<(usize, Vec<String>)> {
+    let trimmed = raw_lines[idx].trim();
+    if !trimmed.starts_with('$') || macros.is_empty() {
+        return None;
+    }
+    let ident_end = trimmed
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+        .unwrap_or(trimmed.len());
+    let name = trimmed[..ident_end].to_string();
+    let macro_def = macros.get(&name)?;
+    let mut joined = trimmed.to_string();
+    let mut next = idx + 1;
+    while joined.trim_end().ends_with('\\') && next < body_end {
+        let prefix = joined.trim_end().trim_end_matches('\\');
+        joined = format!("{}{}", prefix, raw_lines[next].trim());
+        next += 1;
+    }
+    let after_name = &joined[ident_end..];
+    let after_trim = after_name.trim();
+    let raw_args = if let Some(inner) = after_trim.strip_prefix('(') {
+        let close = inner.rfind(')')?;
+        &inner[..close]
+    } else if after_name.trim().is_empty() && macro_def.params.is_empty() {
+        ""
+    } else {
+        return None;
+    };
+    let args = if raw_args.trim().is_empty() {
+        Vec::new()
+    } else {
+        split_macro_args(raw_args)
+    };
+    if args.len() != macro_def.params.len() {
+        return None;
+    }
+    let expanded = macro_def
+        .body
+        .iter()
+        .map(|line| substitute_macro_line(line, &macro_def.params, &args))
+        .collect();
+    Some((next, expanded))
+}
+
+fn expand_simple_macros(raw_lines: &[String], body_start: usize, body_end: usize) -> Vec<String> {
+    let mut macros: BTreeMap<String, SimpleMacro> = BTreeMap::new();
+    let mut out = Vec::with_capacity(raw_lines.len());
+    let start = body_start.min(raw_lines.len());
+    out.extend_from_slice(&raw_lines[..start]);
+    let end = body_end.min(raw_lines.len());
+    let mut i = start;
+    while i < end {
+        let trimmed = raw_lines[i].trim();
+        if let Some((name, params)) = macro_definition_header(trimmed) {
+            let mut j = i + 1;
+            let mut body = Vec::new();
+            while j < end && !is_macro_end(raw_lines[j].trim()) {
+                body.push(raw_lines[j].clone());
+                j += 1;
+            }
+            if j < end && macro_body_is_simple(&params, &body) {
+                macros.insert(name, SimpleMacro { params, body });
+                i = j + 1;
+                continue;
+            }
+        }
+        if let Some((consumed, expanded)) = expand_macro_call(raw_lines, i, end, &macros) {
+            out.extend(expanded);
+            i = consumed;
+            continue;
+        }
+        out.push(raw_lines[i].clone());
+        i += 1;
+    }
+    out.extend_from_slice(&raw_lines[end..]);
+    out
+}
+
 fn preprocess(source: &str) -> Result<Source, FrontendError> {
-    let raw_lines: Vec<String> = source
+    let mut raw_lines: Vec<String> = source
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
         .collect();
@@ -536,6 +778,9 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
         }
     }
 
+    let tail_len = raw_lines.len().saturating_sub(body_end);
+    raw_lines = expand_simple_macros(&raw_lines, body_start, body_end);
+    body_end = raw_lines.len().saturating_sub(tail_len);
     let raw_body =
         raw_lines[body_start.min(raw_lines.len())..body_end.min(raw_lines.len())].join("\n");
     let mut lines: Vec<Line> = Vec::new();
@@ -1406,6 +1651,61 @@ fn parse_decl(rest: &str, line: &Line) -> Result<Decl, FrontendError> {
         stereotype: stereo,
         color,
     })
+}
+
+fn expand_embedded_newlines(text: &str) -> String {
+    text.replace("%newline()", "\n")
+        .replace("%chr(10)", "\n")
+        .replace("%n()", "\n")
+}
+
+fn expand_activity_backslash_n(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            match chars[i + 1] {
+                'n' => out.push('\n'),
+                '\\' => out.push('\\'),
+                other => {
+                    out.push('\\');
+                    out.push(other);
+                }
+            }
+            i += 2;
+        } else if chars[i] == '\u{E100}' {
+            out.push('\n');
+            i += 1;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn parse_decl_with_bracket_label(rest: &str, line: &Line) -> Result<Decl, FrontendError> {
+    let trimmed = rest.trim();
+    if let Some(open) = trimmed.find('[')
+        && let Some(close) = trimmed.rfind(']')
+        && close > open
+        && trimmed[close + 1..].trim().is_empty()
+    {
+        let prefix = trimmed[..open].trim();
+        if !prefix.is_empty() {
+            let mut decl = parse_decl(prefix, line)?;
+            let content = trimmed[open + 1..close].trim();
+            let expanded = expand_embedded_newlines(content);
+            decl.label = expanded
+                .split('\n')
+                .map(str::trim)
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Ok(decl);
+        }
+    }
+    parse_decl(rest, line)
 }
 
 fn style_for_color(color: &str) -> Attr {
@@ -4217,15 +4517,14 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             let start_line = line.clone();
             let mut text = t[1..].to_string();
             let mut j = i + 1;
-            let complete_inline = if let Some(pos) = text.rfind(';')
-                && text[pos + 1..].trim().is_empty()
-            {
-                text.truncate(pos);
+            let complete_inline = if let Some(stripped) = text.strip_suffix(';') {
+                text = expand_activity_backslash_n(&expand_embedded_newlines(stripped));
                 true
             } else {
                 false
             };
             if !complete_inline {
+                let mut leading_blank_line = text.is_empty();
                 loop {
                     if j >= src.lines.len() {
                         return Err(pos_err(
@@ -4234,21 +4533,25 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                             "unterminated activity action (expected ';')",
                         ));
                     }
-                    let add = src.lines[j].trimmed();
-                    if let Some(pos) = add.rfind(';')
-                        && add[pos + 1..].trim().is_empty()
-                    {
-                        text.push('\n');
-                        text.push_str(add[..pos].trim_end());
+                    let raw = src.lines[j].text.as_str();
+                    if let Some(suffix) = raw.strip_suffix(';') {
+                        if !text.is_empty() || leading_blank_line {
+                            text.push('\n');
+                            leading_blank_line = false;
+                        }
+                        text.push_str(suffix);
                         j += 1;
                         break;
                     }
-                    text.push('\n');
-                    text.push_str(add);
+                    if !text.is_empty() || leading_blank_line {
+                        text.push('\n');
+                        leading_blank_line = false;
+                    }
+                    text.push_str(raw);
                     j += 1;
                 }
             }
-            let label = text.trim().to_string();
+            let label = text;
             let key = format!("__action_{}", d.nodes.len());
             let parent = current_activity_parent(d, &frames, &swimlane);
             let idx = add_activity_node(d, &key, &label, "action", line, parent.as_deref());
@@ -4705,7 +5008,7 @@ fn parse_component(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             ] {
                 if let Some(rest) = strip_keyword(header, kw) {
                     declaration_handled = true;
-                    let decl = parse_decl(rest, line)?;
+                    let decl = parse_decl_with_bracket_label(rest, line)?;
                     let shape = match kw {
                         "component" => "component",
                         "node" => "box3d",

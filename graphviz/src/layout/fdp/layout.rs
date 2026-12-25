@@ -1008,21 +1008,19 @@ fn put_graphs(
     let coord = |n: usize| (72.0 * dg.dn[n].pos[0], 72.0 * dg.dn[n].pos[1]);
     let member: crate::common::fxhash::FxHashSet<usize> =
         cc.iter().flat_map(|c| c.members.iter().copied()).collect();
-    let mut graphs: Vec<NodePackGraph> = cc
-        .iter()
-        .map_collect(|c| {
-            crate::layout::support::pack::node_pack_graph(
-                &c.members,
-                |n| (coord(n), dg.dn[n].lw + dg.dn[n].rw, dg.dn[n].ht),
-                |n| {
-                    dg.out_edges(n)
-                        .into_iter()
-                        .filter(|&e| member.contains(&dg.g.edges[e].head))
-                        .map(|e| (None, coord(dg.g.edges[e].head)))
-                        .collect()
-                },
-            )
-        });
+    let mut graphs: Vec<NodePackGraph> = cc.iter().map_collect(|c| {
+        crate::layout::support::pack::node_pack_graph(
+            &c.members,
+            |n| (coord(n), dg.dn[n].lw + dg.dn[n].rw, dg.dn[n].ht),
+            |n| {
+                dg.out_edges(n)
+                    .into_iter()
+                    .filter(|&e| member.contains(&dg.g.edges[e].head))
+                    .map(|e| (None, coord(dg.g.edges[e].head)))
+                    .collect()
+            },
+        )
+    });
     let mut pinfo = PackInfo {
         aspect: pinfo.aspect,
         sz: pinfo.sz,

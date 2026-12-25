@@ -1781,6 +1781,66 @@ fn plantuml_text_profile(
     }
 }
 
+fn plantuml_unsupported_release_profile(
+    ops: &[&Operation],
+    profile: DialectProfile,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    if profile != DialectProfile::PlantUml {
+        return None;
+    }
+    let kind = ops.iter().find_map(|op| {
+        if op.name != "plantuml.extension" {
+            return None;
+        }
+        let map = attr_dict(op, "extension")?;
+        attr_str_opt_from(map, "kind")
+    })?;
+    if kind != "project" {
+        return None;
+    }
+    let lines = [
+        (
+            "Diagram not supported by this release of PlantUML",
+            true,
+            "plantuml-unsupported-title",
+        ),
+        (
+            "PlantUML version 1.2026.2 / bb8550d [2026-02-27 17:45:29 UTC]",
+            false,
+            "plantuml-unsupported-version",
+        ),
+        ("License GPL", false, "plantuml-unsupported-license"),
+    ];
+    let dm = metrics.inner();
+    let base = dm.measure_with_family("", "SansSerif", 12.0, false, false);
+    let x = 5.0;
+    let mut max_right = 0.0f64;
+    for (index, (text, bold, id)) in lines.iter().enumerate() {
+        let measure = dm.measure_with_family(text, "SansSerif", 12.0, *bold, false);
+        max_right = max_right.max(x + measure.width);
+        let baseline = x + base.ascent + (base.ascent + (base.height - base.ascent)) * index as f64;
+        let _ = builder.text_styled(
+            (*id).to_string(),
+            x,
+            baseline,
+            &[(*text).to_string()],
+            "start",
+            12.0,
+            "#000000",
+            Some("sans-serif"),
+            *bold,
+        );
+    }
+    let last_baseline = x + base.ascent + (base.ascent + (base.height - base.ascent)) * 2.0;
+    let width = (max_right + 1.0).ceil().max(10.0);
+    let height = (last_baseline + (base.height - base.ascent))
+        .ceil()
+        .max(10.0);
+    Some((width, height))
+}
+
 fn plantuml_title_profile(
     ops: &[&Operation],
     profile: DialectProfile,
@@ -2268,7 +2328,7 @@ fn mermaid_journey_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<Co
             format!("journey-section-label-{section_number}"),
             section_x + section_width / 2.0,
             50.0 + task_height / 2.0 + 5.0,
-            &[section_name.clone()],
+            std::slice::from_ref(&section_name),
             "middle",
             14.0,
             "#FFFFFF",
@@ -2404,7 +2464,7 @@ fn mermaid_journey_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<Co
                 format!("journey-task-label-{task_index}"),
                 x + task_width / 2.0,
                 y + task_height / 2.0 + 5.0,
-                &[task_label.clone()],
+                std::slice::from_ref(&task_label),
                 "middle",
                 14.0,
                 "#000000",
@@ -2430,7 +2490,7 @@ fn mermaid_journey_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<Co
             format!("journey-actor-label-{idx}"),
             40.0,
             cy + 7.0,
-            &[actor.clone()],
+            std::slice::from_ref(&actor),
             "start",
             16.0,
             "#666666",
@@ -2453,7 +2513,7 @@ fn mermaid_journey_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<Co
             "journey-title".to_string(),
             left_margin,
             25.0,
-            &[title.clone()],
+            std::slice::from_ref(&title),
             "start",
             16.0,
             "#333333",
@@ -2910,7 +2970,7 @@ fn mermaid_timeline_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<C
                         format!("timeline-label-{node_count}"),
                         ax + nw / 2.0,
                         ay + padding / 2.0,
-                        &[first.clone()],
+                        std::slice::from_ref(&first),
                         "middle",
                         16.0,
                         if *event { "#000000" } else { "#333333" },
@@ -2965,7 +3025,7 @@ fn mermaid_timeline_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<C
             "timeline-title".to_string(),
             title_x + ox,
             20.0 + oy,
-            &[title.clone()],
+            std::slice::from_ref(&title),
             "start",
             38.0,
             "#333333",
@@ -4006,7 +4066,7 @@ fn mermaid_gitgraph_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<C
         let local_y = -17.0 / 2.0 + 8.0;
         let rect_w = width + 18.0;
         let rect_h = 17.0 + 4.0;
-        let _ = mermaid_emit_round_rect(
+        mermaid_emit_round_rect(
             builder,
             format!("git-branch-label-bg-{index}"),
             local_x,
@@ -5026,7 +5086,7 @@ fn mermaid_block_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<Cont
         let height = heights[index];
         let radius = if cell.shape == "round" { 5.0 } else { 0.0 };
         if radius > 0.0 {
-            let _ = mermaid_emit_round_rect(
+            mermaid_emit_round_rect(
                 builder,
                 format!("block-node-{index}"),
                 cx - width / 2.0,
@@ -5209,7 +5269,7 @@ fn mermaid_kanban_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<Con
         0.0,
     );
     for (index, section) in sections.iter().enumerate() {
-        let _ = mermaid_emit_round_rect(
+        mermaid_emit_round_rect(
             builder,
             format!("kanban-section-{index}"),
             section.center_x - width / 2.0,
@@ -5223,7 +5283,7 @@ fn mermaid_kanban_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<Con
         );
     }
     for (index, card) in cards.iter().enumerate() {
-        let _ = mermaid_emit_round_rect(
+        mermaid_emit_round_rect(
             builder,
             format!("kanban-card-{index}"),
             card.center_x - 185.0 / 2.0,
@@ -7207,6 +7267,28 @@ fn materialize_non_graph(
         && let Some(layout) = materialize_mermaid_native_chart(ops, builder)
     {
         return Some(layout);
+    }
+    #[cfg(feature = "text-plantuml")]
+    if profile == DialectProfile::PlantUml
+        && let Some((w, h)) =
+            crate::plantuml_profile::materialize_extension_profile(ops, metrics, builder)
+    {
+        return Some(ContentLayout {
+            width: w,
+            height: h,
+            exact_canvas: Some((w, h)),
+            view_box: None,
+            suppress_background: false,
+        });
+    }
+    if let Some((w, h)) = plantuml_unsupported_release_profile(ops, profile, metrics, builder) {
+        return Some(ContentLayout {
+            width: w,
+            height: h,
+            exact_canvas: Some((w, h)),
+            view_box: None,
+            suppress_background: false,
+        });
     }
     if let Some((w, h)) = plantuml_title_profile(ops, profile, builder) {
         return Some(ContentLayout {
@@ -12737,6 +12819,23 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
         }
     }
     let custom_view_box = content.as_ref().and_then(|layout| layout.view_box);
+    let mut custom_canvas: Option<(f64, f64)> = None;
+    #[cfg(feature = "text-plantuml")]
+    if profile == DialectProfile::PlantUml && layout.clusters.is_empty() {
+        let node_list: Vec<&Operation> = ops
+            .iter()
+            .copied()
+            .filter(|op| op.name == "diagram.node")
+            .collect();
+        if node_list.len() == layout.nodes.len() {
+            custom_canvas = crate::plantuml_profile::materialize_graph_profile(
+                &node_list,
+                layout.edges.len(),
+                &metrics,
+                &mut builder,
+            );
+        }
+    }
     let exact_canvas = content.as_ref().and_then(|layout| layout.exact_canvas);
     if let Some(layout) = &content {
         max_x = max_x.max(layout.width);
@@ -12748,6 +12847,9 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
         .unwrap_or(0.0);
 
     for cluster in &layout.clusters {
+        if custom_canvas.is_some() {
+            continue;
+        }
         let op = cluster_ops.get(&cluster.id).copied();
         let label = op.and_then(|op| attr_str_opt(op, "label"));
         let plan_box = if profile == DialectProfile::D2 {
@@ -13121,6 +13223,9 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
         }
     }
     for node in &layout.nodes {
+        if custom_canvas.is_some() {
+            continue;
+        }
         let op = node_ops.get(&node.id).copied();
         if profile == DialectProfile::Mermaid
             && op.and_then(|op| attr_str_opt(op, "element_kind")) == Some("packet")
@@ -13811,6 +13916,9 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
         }
     }
     for edge in &layout.edges {
+        if custom_canvas.is_some() {
+            continue;
+        }
         last_d2_path_ids.clear();
         let edge_start = builder.children.len();
         let op = edge_ops.get(&edge.id).copied();
@@ -14335,6 +14443,9 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
     if let Some(plan) = &d2_plan {
         width = plan.width;
         height = plan.height;
+    } else if let Some((ew, eh)) = custom_canvas {
+        width = ew;
+        height = eh;
     } else if let Some((ew, eh)) = exact_canvas {
         width = ew;
         height = eh;
@@ -14417,10 +14528,23 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
     ]);
     let scene_id = builder.next;
     builder.next += 1;
+    let mut scene_metadata = doc_metadata.unwrap_or_default();
+    match profile {
+        DialectProfile::PlantUml => {
+            scene_metadata.insert("source_frontend".to_string(), Attr::str("plantuml"));
+        }
+        DialectProfile::D2 => {
+            scene_metadata.insert("source_frontend".to_string(), Attr::str("d2"));
+        }
+        DialectProfile::Mermaid => {
+            scene_metadata.insert("source_frontend".to_string(), Attr::str("mermaid"));
+        }
+        DialectProfile::Graphviz => {}
+    }
     let mut scene = Operation::new("draw.scene")
         .with_attr("id", Attr::str("shared-scene"))
         .with_attr("canvas", canvas)
-        .with_attr("metadata", Attr::Dict(doc_metadata.unwrap_or_default()))
+        .with_attr("metadata", Attr::Dict(scene_metadata))
         .with_region(builder.children)
         .with_result(scene_id, Type::new("draw.scene"));
     scene.span = None;

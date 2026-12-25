@@ -57,13 +57,23 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 5/274 PlantUML, 29/78 Mermaid, 159/306 D2
+### 2. Pixel-level identical — 36/274 PlantUML, 29/78 Mermaid, 159/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
 mapping and per-profile layout-engine preference.  PlantUML `latex`, `math`,
-`def`, `creole` and suppressed-`dot` diagrams match pixel-for-pixel
-(5/274); all parse corpora remain 286/286, 1637/1637 and 363/363.  D2
+`def`, `creole` and suppressed-`dot` diagrams match pixel-for-pixel, and the
+2026-12-25 PlantUML profile pass raised the total to **36/274**: shared
+preprocessor macro expansion for simple `!procedure`/`!function`/`!unquoted`
+definitions, the unsupported `project` release page, wire/flow/regex/files/
+HCL/WBS/BPM profile materializers, single-node state/component/rectangle
+profiles, multiline activity actions with Java line metrics, and activity
+Creole table cells (including `%newline()`/escaped newlines and leading blank
+rows).  PlantUML DrawIR scenes opt into Java-style half-up 4-decimal number
+formatting through shared scene metadata while other dialects keep
+D2/Mermaid scene six-decimal emission and Graphviz's default shared `format_double`
+emission, preserving DOT/D2 emission baselines.  All parse corpora
+remain 286/286, 1637/1637 and 363/363.  D2
 improved from 61/306 to 83/306 via shared SVG emission and profile fixes:
 reference-coordinate viewport origin with the outer/inner viewport wrapper,
 source-order node/cluster emission, non-rectangular shape border tracing for
@@ -96,7 +106,7 @@ are supported, non-remote links are stripped, tooltip/link appendix icons use
 shape-aware placement and are emitted after edges, and raw-body markers use
 6-decimal attribute precision.  D2 parse remains 363/363.
 Mermaid (29/78; remaining 49 include 3 official error-SVG references pie_basic/radar_basic/treemap_basic and dagre/flowchart/sequence/state/class/er/mindmap/architecture/requirement families) and
-PlantUML (5/274) were re-measured after the shared changes with no
+PlantUML (36/274) were re-measured after the shared changes with no
 regression; their remaining gaps are still layout/theme/CSS geometry rather
 than the D2 coordinate-frame/emission fixes, so those shared fixes do not
 move their pixel counts yet.  No fixture exceptions or hard-coded reference
@@ -110,9 +120,10 @@ Next milestones (must stay general, shared-pipeline based):
 2. **Mermaid render parity**: port dagre/layout geometry, theme, label
    metrics and SVG emission for the 78 official reference pairs and the
    full fixture render-validity suite.
-3. **PlantUML render parity**: extend the profile from text/title/Creole
-   diagrams to Java PlantUML-equivalent layout, style, sprite rendering and
-   font metrics for the remaining reference SVGs (currently 5/274).
+3. **PlantUML render parity**: extend the profile from text/title/Creole and
+   simple shared profiles to Java PlantUML-equivalent layout, style, sprite
+   rendering and font metrics for the remaining reference SVGs (currently
+   36/274).
 4. Keep the harness as the only acceptance gate; empty/skipped results are
    not counted as passes.
 

@@ -619,15 +619,7 @@ pub(crate) fn clipped_spline(
 ) -> Spline {
     Spline {
         list: vec![clip_install_routed(
-            pts,
-            tail_shape,
-            head_shape,
-            tail_coord,
-            head_coord,
-            tail_port,
-            head_port,
-            style,
-            bb,
+            pts, tail_shape, head_shape, tail_coord, head_coord, tail_port, head_port, style, bb,
             ortho,
         )],
         bb: ((0.0, 0.0), (0.0, 0.0)),
@@ -639,7 +631,10 @@ pub(crate) fn clipped_spline(
     clippy::too_many_arguments,
     reason = "shared obstacle route threads the engine geometry without repacking"
 )]
-#[allow(dead_code, reason = "shared by the neato-family obstacle spline installs")]
+#[allow(
+    dead_code,
+    reason = "shared by the neato-family obstacle spline installs"
+)]
 pub(crate) fn routed_clipped_spline<'a>(
     path: &[Pt],
     obs: impl IntoIterator<Item = &'a PPoly>,
@@ -656,15 +651,7 @@ pub(crate) fn routed_clipped_spline<'a>(
 ) -> Result<Spline, ()> {
     let pts = route_plan(path, obs, scratch)?;
     Ok(clipped_spline(
-        &pts,
-        tail_shape,
-        head_shape,
-        tail_coord,
-        head_coord,
-        tail_port,
-        head_port,
-        style,
-        bb,
+        &pts, tail_shape, head_shape, tail_coord, head_coord, tail_port, head_port, style, bb,
         ortho,
     ))
 }

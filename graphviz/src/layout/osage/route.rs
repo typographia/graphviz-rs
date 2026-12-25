@@ -470,9 +470,6 @@ fn make_port_labels(g: &mut Graph, st: &mut Osage, i: usize) -> Result<(), Layou
         };
         port_label_placements(g, i, &spl.list)
     };
-        };
-        port_label_placements(g, i, &spl.list)
-    };
     struct OsagePortLabelHost<'a> {
         st: &'a mut Osage,
         edge: usize,

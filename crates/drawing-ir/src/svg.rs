@@ -194,7 +194,6 @@ pub fn render_svg_container(container: &ContainerView<'_>) -> Result<Vec<u8>, Sv
 }
 
 fn render_svg_str_inner(module: &Module) -> Result<String, SvgRenderError> {
-    let mut renderer = Renderer::new();
     let mut roots: Vec<&Operation> = Vec::new();
     let mut loose: Vec<&Operation> = Vec::new();
     for op in &module.ops {
@@ -232,9 +231,13 @@ fn render_svg_str_inner(module: &Module) -> Result<String, SvgRenderError> {
         });
     }
     let root = roots.first().copied();
+    let precision = root
+        .map(root_number_precision)
+        .unwrap_or(NumberPrecision::Default);
+    let mut renderer = Renderer::new(precision);
     let canvas = match root {
-        Some(r) if is_draw_canvas(&r.name) => resolve_root_canvas(r)?,
-        _ => default_canvas(),
+        Some(r) if is_draw_canvas(&r.name) => resolve_root_canvas(r, precision)?,
+        _ => default_canvas(precision),
     };
 
     let mut svg_attrs: Vec<(String, String)> =
@@ -361,15 +364,98 @@ fn attr_number(value: &Attr) -> Option<f64> {
 }
 
 /// Format a finite number deterministically without exponent or trailing zeros.
-fn format_number(v: f64, op: &Operation, id: &str, attr: &str) -> Result<String, SvgRenderError> {
-    if !v.is_finite() {
-        return Err(err_attr(op, id, attr, "non-finite number"));
-    }
-    Ok(format_finite_unchecked(v))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NumberPrecision {
+    Default,
+    SixDecimals,
+    FourDecimals,
 }
 
-fn format_finite_unchecked(v: f64) -> String {
-    crate::emit::format_number(v, crate::emit::DRAWIR_NUMBER)
+impl NumberPrecision {
+    fn finite(self, v: f64) -> String {
+        match self {
+            NumberPrecision::Default => crate::emit::format_double(v),
+            NumberPrecision::SixDecimals => {
+                crate::emit::format_number(v, crate::emit::DRAWIR_NUMBER)
+            }
+            NumberPrecision::FourDecimals => format_finite_four(v),
+        }
+    }
+
+    fn number(
+        self,
+        v: f64,
+        op: &Operation,
+        id: &str,
+        attr: &str,
+    ) -> Result<String, SvgRenderError> {
+        if !v.is_finite() {
+            return Err(err_attr(op, id, attr, "non-finite number"));
+        }
+        Ok(self.finite(v))
+    }
+}
+
+fn format_number(
+    v: f64,
+    op: &Operation,
+    id: &str,
+    attr: &str,
+    precision: NumberPrecision,
+) -> Result<String, SvgRenderError> {
+    precision.number(v, op, id, attr)
+}
+
+fn format_finite_unchecked(precision: NumberPrecision, v: f64) -> String {
+    precision.finite(v)
+}
+
+fn format_finite_four(v: f64) -> String {
+    if !v.is_finite() {
+        return crate::emit::format_number(v, crate::emit::DRAWIR_NUMBER);
+    }
+    let scaled = if v >= 0.0 {
+        (v * 10000.0 + 0.5).floor()
+    } else {
+        -((-v * 10000.0 + 0.5).floor())
+    };
+    if !scaled.is_finite() || scaled.abs() >= 9.0e15 {
+        return crate::emit::format_number(
+            v,
+            crate::emit::FixedFormat {
+                precision: 4,
+                trim_trailing_zeros: true,
+                zero_epsilon: 0.0,
+                max_len: None,
+            },
+        );
+    }
+    let negative = scaled < 0.0;
+    let abs = scaled.abs() as u128;
+    let int = abs / 10000;
+    let frac = abs % 10000;
+    let sign = if negative && abs != 0 { "-" } else { "" };
+    if frac == 0 {
+        return format!("{sign}{int}");
+    }
+    let mut frac_text = format!("{frac:04}");
+    while frac_text.ends_with('0') {
+        frac_text.pop();
+    }
+    format!("{sign}{int}.{frac_text}")
+}
+
+fn root_number_precision(root: &Operation) -> NumberPrecision {
+    let Some(Attr::Dict(metadata)) = root.attrs.get("metadata") else {
+        return NumberPrecision::Default;
+    };
+    match metadata.get("source_frontend") {
+        Some(Attr::Str(frontend)) if frontend == "plantuml" => NumberPrecision::FourDecimals,
+        Some(Attr::Str(frontend)) if frontend == "d2" || frontend == "mermaid" => {
+            NumberPrecision::SixDecimals
+        }
+        _ => NumberPrecision::Default,
+    }
 }
 
 fn number_from_str(
@@ -502,20 +588,24 @@ struct Canvas {
     viewbox: String,
 }
 
-fn default_canvas() -> Canvas {
+fn default_canvas(precision: NumberPrecision) -> Canvas {
     Canvas {
         height: DEFAULT_HEIGHT,
-        width_str: format_finite_unchecked(DEFAULT_WIDTH),
-        height_str: format_finite_unchecked(DEFAULT_HEIGHT),
+        width_str: format_finite_unchecked(precision, DEFAULT_WIDTH),
+        height_str: format_finite_unchecked(precision, DEFAULT_HEIGHT),
         viewbox: format!(
             "0 0 {} {}",
-            format_finite_unchecked(DEFAULT_WIDTH),
-            format_finite_unchecked(DEFAULT_HEIGHT)
+            format_finite_unchecked(precision, DEFAULT_WIDTH),
+            format_finite_unchecked(precision, DEFAULT_HEIGHT)
         ),
     }
 }
 
-fn parse_canvas_attr(op: &Operation, id: &str) -> Result<Option<Canvas>, SvgRenderError> {
+fn parse_canvas_attr(
+    op: &Operation,
+    id: &str,
+    precision: NumberPrecision,
+) -> Result<Option<Canvas>, SvgRenderError> {
     let Some(value) = op.attrs.get("canvas") else {
         return Ok(None);
     };
@@ -545,10 +635,10 @@ fn parse_canvas_attr(op: &Operation, id: &str) -> Result<Option<Canvas>, SvgRend
             "canvas width and height must be non-negative",
         ));
     }
-    let width_str = format_number(width, op, id, "canvas.width")?;
-    let height_str = format_number(height, op, id, "canvas.height")?;
+    let width_str = format_number(width, op, id, "canvas.width", precision)?;
+    let height_str = format_number(height, op, id, "canvas.height", precision)?;
     let viewbox = match map.get("viewBox") {
-        Some(Attr::Str(s)) => parse_viewbox(s, op, id)?,
+        Some(Attr::Str(s)) => parse_viewbox(s, op, id, precision)?,
         Some(_) => return Err(err_attr(op, id, "canvas.viewBox", "expected string")),
         None => format!("0 0 {width_str} {height_str}"),
     };
@@ -560,7 +650,12 @@ fn parse_canvas_attr(op: &Operation, id: &str) -> Result<Option<Canvas>, SvgRend
     }))
 }
 
-fn parse_viewbox(s: &str, op: &Operation, id: &str) -> Result<String, SvgRenderError> {
+fn parse_viewbox(
+    s: &str,
+    op: &Operation,
+    id: &str,
+    precision: NumberPrecision,
+) -> Result<String, SvgRenderError> {
     let parts: Vec<&str> = s
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|p| !p.is_empty())
@@ -587,10 +682,10 @@ fn parse_viewbox(s: &str, op: &Operation, id: &str) -> Result<String, SvgRenderE
     }
     Ok(format!(
         "{} {} {} {}",
-        format_finite_unchecked(nums[0]),
-        format_finite_unchecked(nums[1]),
-        format_finite_unchecked(nums[2]),
-        format_finite_unchecked(nums[3])
+        format_finite_unchecked(precision, nums[0]),
+        format_finite_unchecked(precision, nums[1]),
+        format_finite_unchecked(precision, nums[2]),
+        format_finite_unchecked(precision, nums[3])
     ))
 }
 
@@ -608,9 +703,12 @@ fn find_first_canvas_op(ops: &[Operation]) -> Option<&Operation> {
     None
 }
 
-fn resolve_root_canvas(root: &Operation) -> Result<Canvas, SvgRenderError> {
+fn resolve_root_canvas(
+    root: &Operation,
+    precision: NumberPrecision,
+) -> Result<Canvas, SvgRenderError> {
     let root_id = op_id(root)?;
-    if let Some(canvas) = parse_canvas_attr(root, root_id)? {
+    if let Some(canvas) = parse_canvas_attr(root, root_id, precision)? {
         return Ok(canvas);
     }
     let children = root
@@ -620,11 +718,11 @@ fn resolve_root_canvas(root: &Operation) -> Result<Canvas, SvgRenderError> {
         .unwrap_or(&[]);
     if let Some(page) = find_first_canvas_op(children) {
         let page_id = op_id(page)?;
-        if let Some(canvas) = parse_canvas_attr(page, page_id)? {
+        if let Some(canvas) = parse_canvas_attr(page, page_id, precision)? {
             return Ok(canvas);
         }
     }
-    Ok(default_canvas())
+    Ok(default_canvas(precision))
 }
 
 // ---------------------------------------------------------------------------
@@ -737,6 +835,7 @@ fn marker_definition(
     id: &str,
     marker_id: &str,
     spec: &BTreeMap<String, Attr>,
+    precision: NumberPrecision,
 ) -> Result<String, SvgRenderError> {
     let width = marker_number(op, id, spec, "width")?.unwrap_or(0.0);
     let height = marker_number(op, id, spec, "height")?.unwrap_or(0.0);
@@ -747,8 +846,8 @@ fn marker_definition(
         Some(_) => return Err(err_attr(op, id, "markers.view_box", "expected string")),
         None => format!(
             "0 0 {} {}",
-            format_finite_unchecked(width),
-            format_finite_unchecked(height)
+            format_finite_unchecked(precision, width),
+            format_finite_unchecked(precision, height)
         ),
     };
     let orient = match spec.get("orient") {
@@ -777,14 +876,13 @@ fn marker_definition(
         if !raw.trim_end().ends_with('>') {
             body.push_str(" />");
         }
-        let body_num = |v: f64| crate::emit::format_number(v, crate::emit::DRAWIR_NUMBER);
         return Ok(format!(
             "<marker id=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" refX=\"{}\" refY=\"{}\" viewBox=\"{}\" orient=\"{}\" markerUnits=\"{}\">{} </marker>",
             escape_attr(marker_id),
-            body_num(width),
-            body_num(height),
-            body_num(ref_x),
-            body_num(ref_y),
+            format_finite_unchecked(precision, width),
+            format_finite_unchecked(precision, height),
+            format_finite_unchecked(precision, ref_x),
+            format_finite_unchecked(precision, ref_y),
             escape_attr(&view_box),
             escape_attr(&orient),
             escape_attr(&units),
@@ -798,9 +896,9 @@ fn marker_definition(
             let r = marker_number(op, id, spec, "r")?.unwrap_or(width.min(height) / 2.0);
             body.push_str(&format!(
                 "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\"",
-                format_finite_unchecked(cx),
-                format_finite_unchecked(cy),
-                format_finite_unchecked(r),
+                format_finite_unchecked(precision, cx),
+                format_finite_unchecked(precision, cy),
+                format_finite_unchecked(precision, r),
                 escape_attr(&fill),
             ));
         }
@@ -811,7 +909,7 @@ fn marker_definition(
             };
             body.push_str(&format!(
                 "<polygon points=\"{}\" fill=\"{}\"",
-                points_attr_string(&points),
+                points_attr_string(&points, precision),
                 escape_attr(&fill),
             ));
         }
@@ -822,7 +920,7 @@ fn marker_definition(
     if let Some(sw) = marker_number(op, id, spec, "stroke_width")? {
         body.push_str(&format!(
             " stroke-width=\"{}\"",
-            format_finite_unchecked(sw)
+            format_finite_unchecked(precision, sw)
         ));
     }
     if let Some(Attr::Str(dash)) = spec.get("stroke_dasharray") {
@@ -832,10 +930,10 @@ fn marker_definition(
     Ok(format!(
         "<marker id=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" refX=\"{}\" refY=\"{}\" viewBox=\"{}\" orient=\"{}\" markerUnits=\"{}\">{} </marker>",
         escape_attr(marker_id),
-        format_finite_unchecked(width),
-        format_finite_unchecked(height),
-        format_finite_unchecked(ref_x),
-        format_finite_unchecked(ref_y),
+        format_finite_unchecked(precision, width),
+        format_finite_unchecked(precision, height),
+        format_finite_unchecked(precision, ref_x),
+        format_finite_unchecked(precision, ref_y),
         escape_attr(&view_box),
         escape_attr(&orient),
         escape_attr(&units),
@@ -848,6 +946,7 @@ fn mask_definition(
     id: &str,
     mask_id: &str,
     mask: &BTreeMap<String, Attr>,
+    precision: NumberPrecision,
 ) -> Result<String, SvgRenderError> {
     let x = match mask.get("x") {
         Some(v) => attr_number(v)
@@ -876,14 +975,14 @@ fn mask_definition(
     let mut out = format!(
         "<mask id=\"{}\" maskUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"white\"></rect>",
         escape_attr(mask_id),
-        format_finite_unchecked(x),
-        format_finite_unchecked(y),
-        format_finite_unchecked(width),
-        format_finite_unchecked(height),
-        format_finite_unchecked(x),
-        format_finite_unchecked(y),
-        format_finite_unchecked(width),
-        format_finite_unchecked(height),
+        format_finite_unchecked(precision, x),
+        format_finite_unchecked(precision, y),
+        format_finite_unchecked(precision, width),
+        format_finite_unchecked(precision, height),
+        format_finite_unchecked(precision, x),
+        format_finite_unchecked(precision, y),
+        format_finite_unchecked(precision, width),
+        format_finite_unchecked(precision, height),
     );
     if let Some(rects) = mask.get("rects") {
         let Attr::Array(items) = rects else {
@@ -933,10 +1032,10 @@ fn mask_definition(
             };
             out.push_str(&format!(
                 "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"black\"></rect>",
-                format_finite_unchecked(rx),
-                format_finite_unchecked(ry),
-                format_finite_unchecked(rw),
-                format_finite_unchecked(rh),
+                format_finite_unchecked(precision, rx),
+                format_finite_unchecked(precision, ry),
+                format_finite_unchecked(precision, rw),
+                format_finite_unchecked(precision, rh),
             ));
         }
     }
@@ -985,7 +1084,7 @@ fn mask_definition(
             out.push_str(&format!(
                 "<path d=\"{}\" style=\"stroke-width:{};{}{}stroke:#000;fill:none;opacity:1;\"/>",
                 escape_attr(d),
-                format_finite_unchecked(width),
+                format_finite_unchecked(precision, width),
                 dash,
                 linejoin,
             ));
@@ -1103,25 +1202,25 @@ fn points_bbox(points: &[(f64, f64)]) -> Bbox {
     }
 }
 
-fn points_attr_string(points: &[(f64, f64)]) -> String {
+fn points_attr_string(points: &[(f64, f64)], precision: NumberPrecision) -> String {
     points
         .iter()
         .map(|(x, y)| {
             format!(
                 "{},{}",
-                format_finite_unchecked(*x),
-                format_finite_unchecked(*y)
+                format_finite_unchecked(precision, *x),
+                format_finite_unchecked(precision, *y)
             )
         })
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-fn path_from_points(points: &[(f64, f64)]) -> String {
+fn path_from_points(points: &[(f64, f64)], precision: NumberPrecision) -> String {
     let mut d = String::new();
     for (i, (x, y)) in points.iter().enumerate() {
-        let xs = format_finite_unchecked(*x);
-        let ys = format_finite_unchecked(*y);
+        let xs = format_finite_unchecked(precision, *x);
+        let ys = format_finite_unchecked(precision, *y);
         if i == 0 {
             d.push_str(&format!("M{xs} {ys}"));
         } else {
@@ -1393,7 +1492,11 @@ fn color_from_attr(value: &Attr) -> Option<String> {
 // transform / layer / clip
 // ---------------------------------------------------------------------------
 
-fn transform_string(op: &Operation, raw_id: &str) -> Result<Option<String>, SvgRenderError> {
+fn transform_string(
+    op: &Operation,
+    raw_id: &str,
+    precision: NumberPrecision,
+) -> Result<Option<String>, SvgRenderError> {
     let Some(value) = op.attrs.get("transform") else {
         return Ok(None);
     };
@@ -1425,8 +1528,8 @@ fn transform_string(op: &Operation, raw_id: &str) -> Result<Option<String>, SvgR
     if has_translate && (tx != 0.0 || ty != 0.0) {
         parts.push(format!(
             "translate({} {})",
-            format_finite_unchecked(tx),
-            format_finite_unchecked(ty)
+            format_finite_unchecked(precision, tx),
+            format_finite_unchecked(precision, ty)
         ));
     }
 
@@ -1441,12 +1544,15 @@ fn transform_string(op: &Operation, raw_id: &str) -> Result<Option<String>, SvgR
                 let cy = style_number_attr(cy, op, raw_id, "transform.cy")?;
                 parts.push(format!(
                     "rotate({} {} {})",
-                    format_finite_unchecked(angle),
-                    format_finite_unchecked(cx),
-                    format_finite_unchecked(cy)
+                    format_finite_unchecked(precision, angle),
+                    format_finite_unchecked(precision, cx),
+                    format_finite_unchecked(precision, cy)
                 ));
             } else {
-                parts.push(format!("rotate({})", format_finite_unchecked(angle)));
+                parts.push(format!(
+                    "rotate({})",
+                    format_finite_unchecked(precision, angle)
+                ));
             }
         }
     }
@@ -1480,21 +1586,27 @@ fn transform_string(op: &Operation, raw_id: &str) -> Result<Option<String>, SvgR
     if has_scale && (sx != 1.0 || sy != 1.0) {
         parts.push(format!(
             "scale({} {})",
-            format_finite_unchecked(sx),
-            format_finite_unchecked(sy)
+            format_finite_unchecked(precision, sx),
+            format_finite_unchecked(precision, sy)
         ));
     }
 
     if let Some(v) = map.get("skew_x").or_else(|| map.get("skewx")) {
         let angle = style_number_attr(v, op, raw_id, "transform.skew_x")?;
         if angle != 0.0 {
-            parts.push(format!("skewX({})", format_finite_unchecked(angle)));
+            parts.push(format!(
+                "skewX({})",
+                format_finite_unchecked(precision, angle)
+            ));
         }
     }
     if let Some(v) = map.get("skew_y").or_else(|| map.get("skewy")) {
         let angle = style_number_attr(v, op, raw_id, "transform.skew_y")?;
         if angle != 0.0 {
-            parts.push(format!("skewY({})", format_finite_unchecked(angle)));
+            parts.push(format!(
+                "skewY({})",
+                format_finite_unchecked(precision, angle)
+            ));
         }
     }
     if let Some(v) = map.get("matrix") {
@@ -1551,12 +1663,12 @@ fn transform_string(op: &Operation, raw_id: &str) -> Result<Option<String>, SvgR
         };
         parts.push(format!(
             "matrix({} {} {} {} {} {})",
-            format_finite_unchecked(vals[0]),
-            format_finite_unchecked(vals[1]),
-            format_finite_unchecked(vals[2]),
-            format_finite_unchecked(vals[3]),
-            format_finite_unchecked(vals[4]),
-            format_finite_unchecked(vals[5])
+            format_finite_unchecked(precision, vals[0]),
+            format_finite_unchecked(precision, vals[1]),
+            format_finite_unchecked(precision, vals[2]),
+            format_finite_unchecked(precision, vals[3]),
+            format_finite_unchecked(precision, vals[4]),
+            format_finite_unchecked(precision, vals[5])
         ));
     }
 
@@ -1702,12 +1814,13 @@ fn clip_shape_element(
     op: &Operation,
     raw_id: &str,
     attr: &str,
+    precision: NumberPrecision,
 ) -> Result<String, SvgRenderError> {
     let token = normalize_token(shape);
-    let x = format_finite_unchecked(bbox.x);
-    let y = format_finite_unchecked(bbox.y);
-    let w = format_finite_unchecked(bbox.w);
-    let h = format_finite_unchecked(bbox.h);
+    let x = format_finite_unchecked(precision, bbox.x);
+    let y = format_finite_unchecked(precision, bbox.y);
+    let w = format_finite_unchecked(precision, bbox.w);
+    let h = format_finite_unchecked(precision, bbox.h);
     let tag = match token.as_str() {
         "" | "rect" | "rectangle" | "box" | "square" => "rect",
         "roundrect" | "roundrectangle" | "rounded" | "roundedrect" => "roundrect",
@@ -1724,22 +1837,22 @@ fn clip_shape_element(
     Ok(match tag {
         "rect" => format!("<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"/>"),
         "roundrect" => {
-            let r = format_finite_unchecked((bbox.w.min(bbox.h) * 0.1).max(0.0));
+            let r = format_finite_unchecked(precision, (bbox.w.min(bbox.h) * 0.1).max(0.0));
             format!(
                 "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"{r}\" ry=\"{r}\"/>"
             )
         }
         "ellipse" => {
-            let cx = format_finite_unchecked(bbox.x + bbox.w / 2.0);
-            let cy = format_finite_unchecked(bbox.y + bbox.h / 2.0);
-            let rx = format_finite_unchecked(bbox.w / 2.0);
-            let ry = format_finite_unchecked(bbox.h / 2.0);
+            let cx = format_finite_unchecked(precision, bbox.x + bbox.w / 2.0);
+            let cy = format_finite_unchecked(precision, bbox.y + bbox.h / 2.0);
+            let rx = format_finite_unchecked(precision, bbox.w / 2.0);
+            let ry = format_finite_unchecked(precision, bbox.h / 2.0);
             format!("<ellipse cx=\"{cx}\" cy=\"{cy}\" rx=\"{rx}\" ry=\"{ry}\"/>")
         }
         "circle" => {
-            let cx = format_finite_unchecked(bbox.x + bbox.w / 2.0);
-            let cy = format_finite_unchecked(bbox.y + bbox.h / 2.0);
-            let r = format_finite_unchecked(bbox.w.min(bbox.h) / 2.0);
+            let cx = format_finite_unchecked(precision, bbox.x + bbox.w / 2.0);
+            let cy = format_finite_unchecked(precision, bbox.y + bbox.h / 2.0);
+            let r = format_finite_unchecked(precision, bbox.w.min(bbox.h) / 2.0);
             format!("<circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\"/>")
         }
         _ => unreachable!(),
@@ -1754,6 +1867,7 @@ struct Renderer {
     ids: IdAllocator,
     defs: Vec<String>,
     page_cursor_y: f64,
+    precision: NumberPrecision,
 }
 
 fn z_key(op: &Operation) -> i64 {
@@ -1769,11 +1883,12 @@ fn z_key(op: &Operation) -> i64 {
 }
 
 impl Renderer {
-    fn new() -> Renderer {
+    fn new(precision: NumberPrecision) -> Renderer {
         Renderer {
             ids: IdAllocator::new(),
             defs: Vec::new(),
             page_cursor_y: 0.0,
+            precision,
         }
     }
 
@@ -1855,7 +1970,7 @@ impl Renderer {
             None => "rect".to_string(),
         };
         let clip_id = self.ids.fresh(&format!("{elem_id}-clip"));
-        let shape_xml = clip_shape_element(&shape, bbox, op, raw_id, "clip.shape")?;
+        let shape_xml = clip_shape_element(&shape, bbox, op, raw_id, "clip.shape", self.precision)?;
         self.defs
             .push(format!("<clipPath id=\"{clip_id}\">{shape_xml}</clipPath>"));
         Ok(Some(format!("url(#{clip_id})")))
@@ -1878,7 +1993,7 @@ impl Renderer {
             return Ok(None);
         }
         let clip_id = self.ids.fresh(&format!("{elem_id}-shape-clip"));
-        let shape_xml = clip_shape_element(shape, bbox, op, raw_id, "shape_clip")?;
+        let shape_xml = clip_shape_element(shape, bbox, op, raw_id, "shape_clip", self.precision)?;
         self.defs
             .push(format!("<clipPath id=\"{clip_id}\">{shape_xml}</clipPath>"));
         Ok(Some(format!("url(#{clip_id})")))
@@ -1904,7 +2019,7 @@ impl Renderer {
         let opacity = match map.get("opacity").or_else(|| map.get("alpha")) {
             Some(v) => {
                 let n = style_number_attr(v, op, raw_id, "fill.opacity")?;
-                Some(format_finite_unchecked(n))
+                Some(format_finite_unchecked(self.precision, n))
             }
             None => None,
         };
@@ -1962,11 +2077,14 @@ impl Renderer {
             for stop in &parsed_stops {
                 def.push_str(&format!(
                     "<stop offset=\"{}\" stop-color=\"{}\"",
-                    format_finite_unchecked(stop.offset),
+                    format_finite_unchecked(self.precision, stop.offset),
                     escape_attr(&stop.color)
                 ));
                 if let Some(o) = stop.opacity {
-                    def.push_str(&format!(" stop-opacity=\"{}\"", format_finite_unchecked(o)));
+                    def.push_str(&format!(
+                        " stop-opacity=\"{}\"",
+                        format_finite_unchecked(self.precision, o)
+                    ));
                 }
                 def.push_str("/>");
             }
@@ -2091,11 +2209,14 @@ impl Renderer {
                 for stop in &parsed_stops {
                     def.push_str(&format!(
                         "<stop offset=\"{}\" stop-color=\"{}\"",
-                        format_finite_unchecked(stop.offset),
+                        format_finite_unchecked(self.precision, stop.offset),
                         escape_attr(&stop.color)
                     ));
                     if let Some(o) = stop.opacity {
-                        def.push_str(&format!(" stop-opacity=\"{}\"", format_finite_unchecked(o)));
+                        def.push_str(&format!(
+                            " stop-opacity=\"{}\"",
+                            format_finite_unchecked(self.precision, o)
+                        ));
                     }
                     def.push_str("/>");
                 }
@@ -2111,10 +2232,18 @@ impl Renderer {
             color
         };
         push_attr(&mut attrs, "stroke", paint);
-        push_attr(&mut attrs, "stroke-width", format_finite_unchecked(width));
+        push_attr(
+            &mut attrs,
+            "stroke-width",
+            format_finite_unchecked(self.precision, width),
+        );
         if let Some(v) = map.get("opacity").or_else(|| map.get("alpha")) {
             let n = style_number_attr(v, op, raw_id, "stroke.opacity")?;
-            push_attr(&mut attrs, "stroke-opacity", format_finite_unchecked(n));
+            push_attr(
+                &mut attrs,
+                "stroke-opacity",
+                format_finite_unchecked(self.precision, n),
+            );
         }
         if let Some(v) = map
             .get("dash")
@@ -2137,7 +2266,7 @@ impl Renderer {
                                 "dash entries must be finite and non-negative",
                             ));
                         }
-                        parts.push(format_finite_unchecked(n));
+                        parts.push(format_finite_unchecked(self.precision, n));
                     }
                     parts.join(" ")
                 }
@@ -2176,7 +2305,11 @@ impl Renderer {
         }
         if let Some(v) = map.get("miterlimit") {
             let n = style_number_attr(v, op, raw_id, "stroke.miterlimit")?;
-            push_attr(&mut attrs, "stroke-miterlimit", format_finite_unchecked(n));
+            push_attr(
+                &mut attrs,
+                "stroke-miterlimit",
+                format_finite_unchecked(self.precision, n),
+            );
         }
         Ok(attrs)
     }
@@ -2269,7 +2402,7 @@ impl Renderer {
                 "style",
                 format!(
                     "filter: brightness({})",
-                    format_finite_unchecked(brightness)
+                    format_finite_unchecked(self.precision, brightness)
                 ),
             );
         }
@@ -2308,7 +2441,7 @@ impl Renderer {
             ("class".into(), "draw-group".into()),
         ];
         push_layer_attrs(op, &raw_id, &mut attrs)?;
-        if let Some(t) = transform_string(op, &raw_id)? {
+        if let Some(t) = transform_string(op, &raw_id, self.precision)? {
             push_attr(&mut attrs, "transform", t);
         }
         if let Some(clip) = self.clip_attr(op, &raw_id, &elem_id, None)? {
@@ -2316,7 +2449,11 @@ impl Renderer {
         }
         if let Some(value) = op.attrs.get("opacity") {
             let number = style_number_attr(value, op, &raw_id, "opacity")?;
-            push_attr(&mut attrs, "opacity", format_finite_unchecked(number));
+            push_attr(
+                &mut attrs,
+                "opacity",
+                format_finite_unchecked(self.precision, number),
+            );
         }
         self.push_effect_attrs(op, &raw_id, &mut attrs);
         let children = op.regions.first().map(|r| r.ops.as_slice()).unwrap_or(&[]);
@@ -2346,14 +2483,14 @@ impl Renderer {
     ) -> Result<(), SvgRenderError> {
         let raw_id = op_id(op)?.to_string();
         let elem_id = self.ids.fresh(&raw_id);
-        let canvas = parse_canvas_attr(op, &raw_id)?;
+        let canvas = parse_canvas_attr(op, &raw_id, self.precision)?;
         let children = op.regions.first().map(|r| r.ops.as_slice()).unwrap_or(&[]);
         let mut child_buf = String::new();
         self.render_ops(children, indent + 1, &mut child_buf)?;
         let pfx = indent_str(indent);
         if let Some(c) = canvas {
             let y = self.page_cursor_y;
-            let y_str = format_number(y, op, &raw_id, "canvas")?;
+            let y_str = format_number(y, op, &raw_id, "canvas", self.precision)?;
             let next_y = y + c.height;
             if !next_y.is_finite() {
                 return Err(err_attr(
@@ -2449,10 +2586,26 @@ impl Renderer {
                 let b = require_geom_bbox(geom, op, &raw_id)?;
                 owner_bbox = Some(b);
                 tag = "rect";
-                push_attr(&mut attrs, "x", format_finite_unchecked(b.x));
-                push_attr(&mut attrs, "y", format_finite_unchecked(b.y));
-                push_attr(&mut attrs, "width", format_finite_unchecked(b.w));
-                push_attr(&mut attrs, "height", format_finite_unchecked(b.h));
+                push_attr(
+                    &mut attrs,
+                    "x",
+                    format_finite_unchecked(self.precision, b.x),
+                );
+                push_attr(
+                    &mut attrs,
+                    "y",
+                    format_finite_unchecked(self.precision, b.y),
+                );
+                push_attr(
+                    &mut attrs,
+                    "width",
+                    format_finite_unchecked(self.precision, b.w),
+                );
+                push_attr(
+                    &mut attrs,
+                    "height",
+                    format_finite_unchecked(self.precision, b.h),
+                );
                 let is_round = matches!(
                     token.as_str(),
                     "roundrect" | "roundrectangle" | "rounded" | "roundedrect"
@@ -2495,26 +2648,62 @@ impl Renderer {
                         }
                         None => rx,
                     };
-                    push_attr(&mut attrs, "rx", format_finite_unchecked(rx));
-                    push_attr(&mut attrs, "ry", format_finite_unchecked(ry));
+                    push_attr(
+                        &mut attrs,
+                        "rx",
+                        format_finite_unchecked(self.precision, rx),
+                    );
+                    push_attr(
+                        &mut attrs,
+                        "ry",
+                        format_finite_unchecked(self.precision, ry),
+                    );
                 }
             }
             "ellipse" | "oval" => {
                 let b = require_geom_bbox(geom, op, &raw_id)?;
                 owner_bbox = Some(b);
                 tag = "ellipse";
-                push_attr(&mut attrs, "cx", format_finite_unchecked(b.x + b.w / 2.0));
-                push_attr(&mut attrs, "cy", format_finite_unchecked(b.y + b.h / 2.0));
-                push_attr(&mut attrs, "rx", format_finite_unchecked(b.w / 2.0));
-                push_attr(&mut attrs, "ry", format_finite_unchecked(b.h / 2.0));
+                push_attr(
+                    &mut attrs,
+                    "cx",
+                    format_finite_unchecked(self.precision, b.x + b.w / 2.0),
+                );
+                push_attr(
+                    &mut attrs,
+                    "cy",
+                    format_finite_unchecked(self.precision, b.y + b.h / 2.0),
+                );
+                push_attr(
+                    &mut attrs,
+                    "rx",
+                    format_finite_unchecked(self.precision, b.w / 2.0),
+                );
+                push_attr(
+                    &mut attrs,
+                    "ry",
+                    format_finite_unchecked(self.precision, b.h / 2.0),
+                );
             }
             "circle" => {
                 let b = require_geom_bbox(geom, op, &raw_id)?;
                 owner_bbox = Some(b);
                 tag = "circle";
-                push_attr(&mut attrs, "cx", format_finite_unchecked(b.x + b.w / 2.0));
-                push_attr(&mut attrs, "cy", format_finite_unchecked(b.y + b.h / 2.0));
-                push_attr(&mut attrs, "r", format_finite_unchecked(b.w.min(b.h) / 2.0));
+                push_attr(
+                    &mut attrs,
+                    "cx",
+                    format_finite_unchecked(self.precision, b.x + b.w / 2.0),
+                );
+                push_attr(
+                    &mut attrs,
+                    "cy",
+                    format_finite_unchecked(self.precision, b.y + b.h / 2.0),
+                );
+                push_attr(
+                    &mut attrs,
+                    "r",
+                    format_finite_unchecked(self.precision, b.w.min(b.h) / 2.0),
+                );
             }
             "diamond" | "rhombus" => {
                 let b = require_geom_bbox(geom, op, &raw_id)?;
@@ -2526,7 +2715,11 @@ impl Renderer {
                     (b.x + b.w / 2.0, b.y + b.h),
                     (b.x, b.y + b.h / 2.0),
                 ];
-                push_attr(&mut attrs, "points", points_attr_string(&pts));
+                push_attr(
+                    &mut attrs,
+                    "points",
+                    points_attr_string(&pts, self.precision),
+                );
             }
             "triangle" => {
                 let b = require_geom_bbox(geom, op, &raw_id)?;
@@ -2537,14 +2730,22 @@ impl Renderer {
                     (b.x + b.w, b.y + b.h),
                     (b.x, b.y + b.h),
                 ];
-                push_attr(&mut attrs, "points", points_attr_string(&pts));
+                push_attr(
+                    &mut attrs,
+                    "points",
+                    points_attr_string(&pts, self.precision),
+                );
             }
             "invtriangle" => {
                 let b = require_geom_bbox(geom, op, &raw_id)?;
                 owner_bbox = Some(b);
                 tag = "polygon";
                 let pts = [(b.x, b.y), (b.x + b.w, b.y), (b.x + b.w / 2.0, b.y + b.h)];
-                push_attr(&mut attrs, "points", points_attr_string(&pts));
+                push_attr(
+                    &mut attrs,
+                    "points",
+                    points_attr_string(&pts, self.precision),
+                );
             }
             "hexagon" => {
                 let b = require_geom_bbox(geom, op, &raw_id)?;
@@ -2558,7 +2759,11 @@ impl Renderer {
                     (b.x + b.w * 0.25, b.y + b.h),
                     (b.x, b.y + b.h / 2.0),
                 ];
-                push_attr(&mut attrs, "points", points_attr_string(&pts));
+                push_attr(
+                    &mut attrs,
+                    "points",
+                    points_attr_string(&pts, self.precision),
+                );
             }
             "octagon" => {
                 let b = require_geom_bbox(geom, op, &raw_id)?;
@@ -2574,7 +2779,11 @@ impl Renderer {
                     (b.x, b.y + b.h * 0.75),
                     (b.x, b.y + b.h * 0.25),
                 ];
-                push_attr(&mut attrs, "points", points_attr_string(&pts));
+                push_attr(
+                    &mut attrs,
+                    "points",
+                    points_attr_string(&pts, self.precision),
+                );
             }
             "line" => {
                 if let Some(points_attr) = geom
@@ -2586,22 +2795,58 @@ impl Renderer {
                     owner_bbox = Some(points_bbox(&pts));
                     if pts.len() == 2 {
                         tag = "line";
-                        push_attr(&mut attrs, "x1", format_finite_unchecked(pts[0].0));
-                        push_attr(&mut attrs, "y1", format_finite_unchecked(pts[0].1));
-                        push_attr(&mut attrs, "x2", format_finite_unchecked(pts[1].0));
-                        push_attr(&mut attrs, "y2", format_finite_unchecked(pts[1].1));
+                        push_attr(
+                            &mut attrs,
+                            "x1",
+                            format_finite_unchecked(self.precision, pts[0].0),
+                        );
+                        push_attr(
+                            &mut attrs,
+                            "y1",
+                            format_finite_unchecked(self.precision, pts[0].1),
+                        );
+                        push_attr(
+                            &mut attrs,
+                            "x2",
+                            format_finite_unchecked(self.precision, pts[1].0),
+                        );
+                        push_attr(
+                            &mut attrs,
+                            "y2",
+                            format_finite_unchecked(self.precision, pts[1].1),
+                        );
                     } else {
                         tag = "polyline";
-                        push_attr(&mut attrs, "points", points_attr_string(&pts));
+                        push_attr(
+                            &mut attrs,
+                            "points",
+                            points_attr_string(&pts, self.precision),
+                        );
                     }
                 } else {
                     let b = require_geom_bbox(geom, op, &raw_id)?;
                     owner_bbox = Some(b);
                     tag = "line";
-                    push_attr(&mut attrs, "x1", format_finite_unchecked(b.x));
-                    push_attr(&mut attrs, "y1", format_finite_unchecked(b.y));
-                    push_attr(&mut attrs, "x2", format_finite_unchecked(b.x + b.w));
-                    push_attr(&mut attrs, "y2", format_finite_unchecked(b.y + b.h));
+                    push_attr(
+                        &mut attrs,
+                        "x1",
+                        format_finite_unchecked(self.precision, b.x),
+                    );
+                    push_attr(
+                        &mut attrs,
+                        "y1",
+                        format_finite_unchecked(self.precision, b.y),
+                    );
+                    push_attr(
+                        &mut attrs,
+                        "x2",
+                        format_finite_unchecked(self.precision, b.x + b.w),
+                    );
+                    push_attr(
+                        &mut attrs,
+                        "y2",
+                        format_finite_unchecked(self.precision, b.y + b.h),
+                    );
                 }
             }
             "polygon" | "polyline" => {
@@ -2623,7 +2868,11 @@ impl Renderer {
                 } else {
                     "polygon"
                 };
-                push_attr(&mut attrs, "points", points_attr_string(&pts));
+                push_attr(
+                    &mut attrs,
+                    "points",
+                    points_attr_string(&pts, self.precision),
+                );
             }
             "path" | "custom" | "freeform" => {
                 let d = match geom.get("d").or_else(|| geom.get("path")) {
@@ -2638,7 +2887,7 @@ impl Renderer {
                             let pts =
                                 parse_points_attr(points_attr, op, &raw_id, "geometry.points")?;
                             owner_bbox = Some(points_bbox(&pts));
-                            path_from_points(&pts)
+                            path_from_points(&pts, self.precision)
                         } else {
                             return Err(err_missing_geom(
                                 op,
@@ -2691,7 +2940,7 @@ impl Renderer {
         let stroke = self.stroke_attrs(op, &raw_id, op.attrs.get("stroke"), false)?;
         attrs.extend(stroke);
         self.push_effect_attrs(op, &raw_id, &mut attrs);
-        if let Some(t) = transform_string(op, &raw_id)? {
+        if let Some(t) = transform_string(op, &raw_id, self.precision)? {
             push_attr(&mut attrs, "transform", t);
         }
         if let Some(clip) = self.clip_attr(op, &raw_id, &elem_id, owner_bbox)? {
@@ -2702,7 +2951,7 @@ impl Renderer {
                 return Err(err_attr(op, &raw_id, "mask", "expected dictionary"));
             };
             let mask_id = self.ids.fresh(&format!("{elem_id}-mask"));
-            let def = mask_definition(op, &raw_id, &mask_id, mask)?;
+            let def = mask_definition(op, &raw_id, &mask_id, mask, self.precision)?;
             self.defs.push(def);
             push_attr(&mut attrs, "mask", format!("url(#{mask_id})"));
         }
@@ -2813,7 +3062,7 @@ impl Renderer {
                         ));
                     };
                     let marker_id = self.ids.fresh(&format!("{elem_id}-{suffix}"));
-                    let def = marker_definition(op, &raw_id, &marker_id, spec)?;
+                    let def = marker_definition(op, &raw_id, &marker_id, spec, self.precision)?;
                     self.defs.push(def);
                     push_attr(&mut attrs, suffix, format!("url(#{marker_id})"));
                 }
@@ -2824,11 +3073,11 @@ impl Renderer {
                 return Err(err_attr(op, &raw_id, "mask", "expected dictionary"));
             };
             let mask_id = self.ids.fresh(&format!("{elem_id}-mask"));
-            let def = mask_definition(op, &raw_id, &mask_id, mask)?;
+            let def = mask_definition(op, &raw_id, &mask_id, mask, self.precision)?;
             self.defs.push(def);
             push_attr(&mut attrs, "mask", format!("url(#{mask_id})"));
         }
-        if let Some(t) = transform_string(op, &raw_id)? {
+        if let Some(t) = transform_string(op, &raw_id, self.precision)? {
             push_attr(&mut attrs, "transform", t);
         }
         push_layer_attrs(op, &raw_id, &mut attrs)?;
@@ -2861,10 +3110,16 @@ impl Renderer {
         let mut attrs = vec![
             ("id".into(), elem_id.clone()),
             ("class".into(), "draw-image".into()),
-            ("x".into(), format_finite_unchecked(bbox.x)),
-            ("y".into(), format_finite_unchecked(bbox.y)),
-            ("width".into(), format_finite_unchecked(bbox.w)),
-            ("height".into(), format_finite_unchecked(bbox.h)),
+            ("x".into(), format_finite_unchecked(self.precision, bbox.x)),
+            ("y".into(), format_finite_unchecked(self.precision, bbox.y)),
+            (
+                "width".into(),
+                format_finite_unchecked(self.precision, bbox.w),
+            ),
+            (
+                "height".into(),
+                format_finite_unchecked(self.precision, bbox.h),
+            ),
         ];
         let mut tag = "image";
         if let Some(bytes) = embedded.filter(|b| !b.is_empty()) {
@@ -2885,7 +3140,7 @@ impl Renderer {
         {
             push_attr(&mut attrs, "preserveAspectRatio", par);
         }
-        if let Some(t) = transform_string(op, &raw_id)? {
+        if let Some(t) = transform_string(op, &raw_id, self.precision)? {
             push_attr(&mut attrs, "transform", t);
         }
         let shape_clip = self.shape_clip_attr(op, &raw_id, &elem_id, bbox)?;
@@ -2949,7 +3204,7 @@ impl Renderer {
                 && let Some(points_attr) = spline.get("points")
             {
                 let pts = parse_points_attr(points_attr, op, &raw_id, "spline.points")?;
-                d = Some(path_from_points(&pts));
+                d = Some(path_from_points(&pts, self.precision));
             }
             if d.is_none()
                 && let Some(Attr::Str(s)) = spline.get("d")
@@ -2973,10 +3228,10 @@ impl Renderer {
                 (Some((sx, sy)), Some((tx, ty))) => {
                     d = Some(format!(
                         "M{} {} L{} {}",
-                        format_finite_unchecked(sx),
-                        format_finite_unchecked(sy),
-                        format_finite_unchecked(tx),
-                        format_finite_unchecked(ty)
+                        format_finite_unchecked(self.precision, sx),
+                        format_finite_unchecked(self.precision, sy),
+                        format_finite_unchecked(self.precision, tx),
+                        format_finite_unchecked(self.precision, ty)
                     ));
                 }
                 (None, None) => {
@@ -3171,11 +3426,11 @@ impl Renderer {
         let mut attrs: Vec<(String, String)> = vec![
             ("id".into(), elem_id.clone()),
             ("class".into(), "draw-text".into()),
-            ("x".into(), format_finite_unchecked(first.x)),
-            ("y".into(), format_finite_unchecked(first.y)),
+            ("x".into(), format_finite_unchecked(self.precision, first.x)),
+            ("y".into(), format_finite_unchecked(self.precision, first.y)),
         ];
-        attrs.extend(full_text_attrs(&base));
-        if let Some(t) = transform_string(op, &raw_id)? {
+        attrs.extend(full_text_attrs(&base, self.precision));
+        if let Some(t) = transform_string(op, &raw_id, self.precision)? {
             push_attr(&mut attrs, "transform", t);
         }
         if let Some(clip) = self.clip_attr(op, &raw_id, &elem_id, None)? {
@@ -3186,17 +3441,17 @@ impl Renderer {
         let single_plain = computed.len() == 1
             && first.line.runs.len() == 1
             && first.line.runs[0].style == TextStyle::default()
-            && diff_text_attrs(&base, &first.effective).is_empty();
+            && diff_text_attrs(&base, &first.effective, self.precision).is_empty();
         let content = if single_plain {
             escape_text(&first.line.runs[0].text)
         } else {
             let mut buf = String::new();
             for cl in &computed {
                 let mut line_attrs: Vec<(String, String)> = vec![
-                    ("x".into(), format_finite_unchecked(cl.x)),
-                    ("y".into(), format_finite_unchecked(cl.y)),
+                    ("x".into(), format_finite_unchecked(self.precision, cl.x)),
+                    ("y".into(), format_finite_unchecked(self.precision, cl.y)),
                 ];
-                line_attrs.extend(diff_text_attrs(&base, &cl.effective));
+                line_attrs.extend(diff_text_attrs(&base, &cl.effective, self.precision));
                 write_open_tag(&mut buf, "tspan", &line_attrs);
                 if cl.line.runs.len() == 1 && cl.line.runs[0].style == TextStyle::default() {
                     buf.push_str(&escape_text(&cl.line.runs[0].text));
@@ -3204,8 +3459,9 @@ impl Renderer {
                     for run in &cl.line.runs {
                         let mut run_eff = cl.effective.clone();
                         run_eff.merge_from(&run.style);
-                        let mut run_attrs = run_coord_attrs(&run.style, op, &raw_id)?;
-                        run_attrs.extend(diff_text_attrs(&cl.effective, &run_eff));
+                        let mut run_attrs =
+                            run_coord_attrs(&run.style, op, &raw_id, self.precision)?;
+                        run_attrs.extend(diff_text_attrs(&cl.effective, &run_eff, self.precision));
                         if run_attrs.is_empty() {
                             buf.push_str(&escape_text(&run.text));
                         } else {
@@ -3835,13 +4091,17 @@ fn decoration_string(style: &TextStyle) -> Option<String> {
     }
 }
 
-fn full_text_attrs(style: &TextStyle) -> Vec<(String, String)> {
+fn full_text_attrs(style: &TextStyle, precision: NumberPrecision) -> Vec<(String, String)> {
     let mut attrs = Vec::new();
     if let Some(family) = &style.family {
         push_attr(&mut attrs, "font-family", family.clone());
     }
     if let Some(size) = style.size {
-        push_attr(&mut attrs, "font-size", format_finite_unchecked(size));
+        push_attr(
+            &mut attrs,
+            "font-size",
+            format_finite_unchecked(precision, size),
+        );
     }
     if let Some(weight) = &style.weight {
         push_attr(&mut attrs, "font-weight", weight.clone());
@@ -3853,7 +4113,11 @@ fn full_text_attrs(style: &TextStyle) -> Vec<(String, String)> {
         push_attr(&mut attrs, "fill", color.clone());
     }
     if let Some(opacity) = style.opacity {
-        push_attr(&mut attrs, "opacity", format_finite_unchecked(opacity));
+        push_attr(
+            &mut attrs,
+            "opacity",
+            format_finite_unchecked(precision, opacity),
+        );
     }
     if let Some(anchor) = &style.anchor {
         push_attr(
@@ -3866,7 +4130,11 @@ fn full_text_attrs(style: &TextStyle) -> Vec<(String, String)> {
         push_attr(&mut attrs, "text-decoration", dec);
     }
     if let Some(ls) = style.letter_spacing {
-        push_attr(&mut attrs, "letter-spacing", format_finite_unchecked(ls));
+        push_attr(
+            &mut attrs,
+            "letter-spacing",
+            format_finite_unchecked(precision, ls),
+        );
     }
     if let Some(bs) = &style.baseline_shift {
         push_attr(&mut attrs, "baseline-shift", bs.clone());
@@ -3874,7 +4142,11 @@ fn full_text_attrs(style: &TextStyle) -> Vec<(String, String)> {
     attrs
 }
 
-fn diff_text_attrs(parent: &TextStyle, child: &TextStyle) -> Vec<(String, String)> {
+fn diff_text_attrs(
+    parent: &TextStyle,
+    child: &TextStyle,
+    precision: NumberPrecision,
+) -> Vec<(String, String)> {
     let mut attrs = Vec::new();
     if child.family != parent.family
         && let Some(family) = &child.family
@@ -3884,7 +4156,11 @@ fn diff_text_attrs(parent: &TextStyle, child: &TextStyle) -> Vec<(String, String
     if child.size != parent.size
         && let Some(size) = child.size
     {
-        push_attr(&mut attrs, "font-size", format_finite_unchecked(size));
+        push_attr(
+            &mut attrs,
+            "font-size",
+            format_finite_unchecked(precision, size),
+        );
     }
     if child.weight != parent.weight
         && let Some(weight) = &child.weight
@@ -3904,7 +4180,11 @@ fn diff_text_attrs(parent: &TextStyle, child: &TextStyle) -> Vec<(String, String
     if child.opacity != parent.opacity
         && let Some(opacity) = child.opacity
     {
-        push_attr(&mut attrs, "opacity", format_finite_unchecked(opacity));
+        push_attr(
+            &mut attrs,
+            "opacity",
+            format_finite_unchecked(precision, opacity),
+        );
     }
     if child.anchor != parent.anchor
         && let Some(anchor) = &child.anchor
@@ -3927,7 +4207,11 @@ fn diff_text_attrs(parent: &TextStyle, child: &TextStyle) -> Vec<(String, String
     if child.letter_spacing != parent.letter_spacing
         && let Some(ls) = child.letter_spacing
     {
-        push_attr(&mut attrs, "letter-spacing", format_finite_unchecked(ls));
+        push_attr(
+            &mut attrs,
+            "letter-spacing",
+            format_finite_unchecked(precision, ls),
+        );
     }
     if child.baseline_shift != parent.baseline_shift
         && let Some(bs) = &child.baseline_shift
@@ -3941,19 +4225,69 @@ fn run_coord_attrs(
     style: &TextStyle,
     op: &Operation,
     id: &str,
+    precision: NumberPrecision,
 ) -> Result<Vec<(String, String)>, SvgRenderError> {
     let mut attrs = Vec::new();
     if let Some(x) = style.x {
-        push_attr(&mut attrs, "x", format_number(x, op, id, "text.x")?);
+        push_attr(
+            &mut attrs,
+            "x",
+            format_number(x, op, id, "text.x", precision)?,
+        );
     }
     if let Some(y) = style.y {
-        push_attr(&mut attrs, "y", format_number(y, op, id, "text.y")?);
+        push_attr(
+            &mut attrs,
+            "y",
+            format_number(y, op, id, "text.y", precision)?,
+        );
     }
     if let Some(dx) = style.dx {
-        push_attr(&mut attrs, "dx", format_number(dx, op, id, "text.dx")?);
+        push_attr(
+            &mut attrs,
+            "dx",
+            format_number(dx, op, id, "text.dx", precision)?,
+        );
     }
     if let Some(dy) = style.dy {
-        push_attr(&mut attrs, "dy", format_number(dy, op, id, "text.dy")?);
+        push_attr(
+            &mut attrs,
+            "dy",
+            format_number(dy, op, id, "text.dy", precision)?,
+        );
     }
     Ok(attrs)
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::{NumberPrecision, format_finite_unchecked};
+
+    #[test]
+    fn finite_number_format_half_up_four_decimals() {
+        assert_eq!(
+            format_finite_unchecked(NumberPrecision::FourDecimals, 12.34566),
+            "12.3457"
+        );
+        assert_eq!(
+            format_finite_unchecked(NumberPrecision::FourDecimals, -12.34566),
+            "-12.3457"
+        );
+        assert_eq!(
+            format_finite_unchecked(NumberPrecision::FourDecimals, 1.20001),
+            "1.2"
+        );
+        assert_eq!(
+            format_finite_unchecked(NumberPrecision::FourDecimals, 0.0),
+            "0"
+        );
+        assert_eq!(
+            format_finite_unchecked(NumberPrecision::FourDecimals, -0.00001),
+            "0"
+        );
+        assert_eq!(
+            format_finite_unchecked(NumberPrecision::FourDecimals, 46.1074375),
+            "46.1074"
+        );
+    }
 }
