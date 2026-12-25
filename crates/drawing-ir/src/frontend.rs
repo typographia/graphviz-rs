@@ -13,7 +13,7 @@
 //!   (fail-closed: syntactically parsed but schema-invalid IR never escapes).
 
 use crate::model::{Module, Span};
-use crate::verify::verify_at_boundary;
+use crate::verify::VerifiedModule;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -96,6 +96,30 @@ pub trait TextFrontend {
 
     /// Parse `source` into Drawing IR operations.
     fn parse(&self, source: &str, options: &FrontendOptions) -> Result<Module, FrontendError>;
+
+    /// Parse `source` and return a verified module token.
+    ///
+    /// The default verifies the module returned by [`TextFrontend::parse`] at
+    /// the trust boundary.  Built-in frontends that already verify their
+    /// output override this method so the boundary check runs exactly once.
+    fn parse_verified(
+        &self,
+        source: &str,
+        options: &FrontendOptions,
+    ) -> Result<VerifiedModule<'static>, FrontendError> {
+        let module = self.parse(source, options)?;
+        VerifiedModule::verify(module).map_err(|errors| {
+            let details = errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; ");
+            FrontendError::new(
+                self.id(),
+                format!("frontend produced invalid Drawing IR: {details}"),
+            )
+        })
+    }
 }
 
 fn normalize(name: &str) -> String {
@@ -183,6 +207,19 @@ impl FrontendRegistry {
         source: &str,
         options: &FrontendOptions,
     ) -> Result<Module, FrontendError> {
+        self.parse_verified(name, source, options)
+            .map(VerifiedModule::into_module)
+    }
+
+    /// Parse `source` through the named frontend and return a verified module
+    /// token.  Built-in frontends that verify their own output run the
+    /// boundary check exactly once; custom frontends use the trait default.
+    pub fn parse_verified(
+        &self,
+        name: &str,
+        source: &str,
+        options: &FrontendOptions,
+    ) -> Result<VerifiedModule<'static>, FrontendError> {
         let Some(frontend) = self.resolve(name) else {
             let mut available = self.canonical_ids();
             available.sort_unstable();
@@ -196,19 +233,7 @@ impl FrontendRegistry {
                 format!("unknown text2ir frontend '{name}'; available: {list}"),
             ));
         };
-        let module = frontend.parse(source, options)?;
-        if let Err(errors) = verify_at_boundary(&module) {
-            let details = errors
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; ");
-            return Err(FrontendError::new(
-                frontend.id(),
-                format!("frontend produced invalid Drawing IR: {details}"),
-            ));
-        }
-        Ok(module)
+        frontend.parse_verified(source, options)
     }
 }
 

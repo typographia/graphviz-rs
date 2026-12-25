@@ -14,7 +14,8 @@
 use crate::ir::{ContainerView, StorageModule};
 use crate::model::Module;
 use crate::verify::{
-    VerifyError, verify_at_boundary, verify_container_at_boundary, verify_storage_at_boundary,
+    VerifiedModule, VerifiedModuleError, VerifyError, verify_at_boundary,
+    verify_storage_at_boundary,
 };
 
 /// Container magic (kept under the historical `bitcode::MAGIC` name).
@@ -77,8 +78,9 @@ pub fn decode(bytes: &[u8]) -> Result<Module, String> {
         return Err("bitcode: bad magic".to_string());
     }
     let view = ContainerView::parse(bytes).map_err(|error| format!("bitcode: {error}"))?;
-    if let Err(errors) = verify_container_at_boundary(&view) {
-        return Err(invalid_ir("decode", &errors));
+    match VerifiedModule::from_container(&view) {
+        Ok(verified) => Ok(verified.into_module()),
+        Err(VerifiedModuleError::Invalid(errors)) => Err(invalid_ir("decode", &errors)),
+        Err(VerifiedModuleError::Decode(error)) => Err(format!("bitcode: {error}")),
     }
-    view.to_model().map_err(|error| format!("bitcode: {error}"))
 }

@@ -106,16 +106,20 @@ fn decode(bytes: &[u8], options: &Options) -> Result<Module, String> {
     } else {
         let view = ContainerView::parse(bytes)
             .map_err(|error| format!("invalid chunk container: {error}"))?;
-        if let Err(errors) = drawing_ir::verify_container_at_boundary(&view) {
-            let details = errors
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; ");
-            return Err(format!("invalid chunk container: {details}"));
+        match drawing_ir::VerifiedModule::from_container(&view) {
+            Ok(verified) => Ok(verified.into_module()),
+            Err(drawing_ir::VerifiedModuleError::Invalid(errors)) => {
+                let details = errors
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                Err(format!("invalid chunk container: {details}"))
+            }
+            Err(drawing_ir::VerifiedModuleError::Decode(error)) => {
+                Err(format!("invalid chunk container: {error}"))
+            }
         }
-        view.to_model()
-            .map_err(|error| format!("invalid chunk container: {error}"))
     }
 }
 

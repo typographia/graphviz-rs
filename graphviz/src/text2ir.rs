@@ -47,7 +47,7 @@
 use crate::frontends::{BuiltinRender, builtin_frontend};
 use crate::ir_pipeline::{
     DotIrOptions, IrPipelineError, SvgRenderBackend, render_dot_via_ir_with_options,
-    render_drawir_module,
+    render_drawir_module_verified,
 };
 use drawing_ir::{FrontendError, FrontendOptions, FrontendRegistry, Module, Span, TextFrontend};
 use std::fmt;
@@ -542,19 +542,21 @@ pub fn render_text_default(frontend: &str, source: &str) -> Result<RenderedText,
         });
     }
     let module = registry
-        .parse(
+        .parse_verified(
             &prepared.canonical,
             prepared.body,
             &options.frontend_options,
         )
         .map_err(|err| map_frontend_error(err, &prepared.canonical, prepared.line_offset))?;
-    let svg = match crate::frontends::render_module_svg(&prepared.canonical, &module, false) {
-        Some(result) => result.map_err(|err| {
-            map_render_frontend_error(err, &prepared.canonical, prepared.line_offset)
-        })?,
-        None => render_drawir_module(&module, false)
-            .map_err(|err| map_pipeline_error(err, &prepared.canonical, prepared.line_offset))?,
-    };
+    let svg =
+        match crate::frontends::render_verified_module_svg(&prepared.canonical, &module, false) {
+            Some(result) => result.map_err(|err| {
+                map_render_frontend_error(err, &prepared.canonical, prepared.line_offset)
+            })?,
+            None => render_drawir_module_verified(&module, false).map_err(|err| {
+                map_pipeline_error(err, &prepared.canonical, prepared.line_offset)
+            })?,
+        };
     Ok(RenderedText {
         frontend: prepared.canonical,
         svg,
@@ -588,22 +590,23 @@ pub fn render_text_with_registry(
         });
     }
     let module = registry
-        .parse(
+        .parse_verified(
             &prepared.canonical,
             prepared.body,
             &options.frontend_options,
         )
         .map_err(|err| map_frontend_error(err, &prepared.canonical, prepared.line_offset))?;
-    let svg =
-        match crate::frontends::render_module_svg(&prepared.canonical, &module, options.inline_svg)
-        {
-            Some(result) => result.map_err(|err| {
-                map_render_frontend_error(err, &prepared.canonical, prepared.line_offset)
-            })?,
-            None => render_drawir_module(&module, options.inline_svg).map_err(|err| {
-                map_pipeline_error(err, &prepared.canonical, prepared.line_offset)
-            })?,
-        };
+    let svg = match crate::frontends::render_verified_module_svg(
+        &prepared.canonical,
+        &module,
+        options.inline_svg,
+    ) {
+        Some(result) => result.map_err(|err| {
+            map_render_frontend_error(err, &prepared.canonical, prepared.line_offset)
+        })?,
+        None => render_drawir_module_verified(&module, options.inline_svg)
+            .map_err(|err| map_pipeline_error(err, &prepared.canonical, prepared.line_offset))?,
+    };
     Ok(RenderedText {
         frontend: prepared.canonical,
         svg,

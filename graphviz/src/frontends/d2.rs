@@ -80,10 +80,9 @@ use crate::render::svg::render_svg as render_cgraph_svg;
 use drawing_ir::pass::{IrModulePass, IrPassManager, Pass, PassContext, PassError, Schedule};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, ValueId, render_svg_str, verify_at_boundary,
+    Type, ValueId, VerifiedModule, render_svg_str, verify_at_boundary,
 };
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
 
 /// Canonical frontend id.
 pub const FRONTEND_ID: &str = "d2";
@@ -112,6 +111,15 @@ impl TextFrontend for D2Frontend {
     }
 
     fn parse(&self, source: &str, options: &FrontendOptions) -> Result<Module, FrontendError> {
+        self.parse_verified(source, options)
+            .map(VerifiedModule::into_module)
+    }
+
+    fn parse_verified(
+        &self,
+        source: &str,
+        options: &FrontendOptions,
+    ) -> Result<VerifiedModule<'static>, FrontendError> {
         parse_source(source, options)
     }
 }
@@ -131,7 +139,7 @@ pub fn d2_registry() -> FrontendRegistry {
 
 /// Parse D2 source with default options into a verified Drawing IR module.
 pub fn parse_d2_to_module(source: &str) -> Result<Module, FrontendError> {
-    parse_source(source, &FrontendOptions::default())
+    parse_source(source, &FrontendOptions::default()).map(VerifiedModule::into_module)
 }
 
 /// Parse D2 source with explicit options into a verified Drawing IR module.
@@ -139,7 +147,7 @@ pub fn parse_d2_to_module_with_options(
     source: &str,
     options: &FrontendOptions,
 ) -> Result<Module, FrontendError> {
-    parse_source(source, options)
+    parse_source(source, options).map(VerifiedModule::into_module)
 }
 
 // ===========================================================================
@@ -3167,7 +3175,10 @@ fn d2_glob_matches(pattern: &str, name: &str) -> bool {
     d2_glob_segment(p, name)
 }
 
-fn parse_source(source: &str, options: &FrontendOptions) -> Result<Module, FrontendError> {
+fn parse_source(
+    source: &str,
+    options: &FrontendOptions,
+) -> Result<VerifiedModule<'static>, FrontendError> {
     let mut parser = Parser::new(source);
     let ast = parser.parse_file()?;
     let vars = collect_var_entries(&ast);
@@ -3175,7 +3186,7 @@ fn parse_source(source: &str, options: &FrontendOptions) -> Result<Module, Front
     let mut lowerer = Lowerer::new(&ast, options)?;
     lowerer.lower_root(&ast)?;
     let module = build_module(&lowerer);
-    verify_at_boundary(&module).map_err(|errors| {
+    VerifiedModule::verify(module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -3185,8 +3196,7 @@ fn parse_source(source: &str, options: &FrontendOptions) -> Result<Module, Front
             FRONTEND_ID,
             format!("d2 frontend produced invalid Drawing IR: {details}"),
         )
-    })?;
-    Ok(module)
+    })
 }
 
 // ===========================================================================
@@ -3206,21 +3216,13 @@ fn body_dict<'a>(op: &'a Operation) -> Option<&'a BTreeMap<String, Attr>> {
     }
 }
 
-/// Lower a verified D2 (diagram.*) module into a verified DrawIR draw.scene
-/// through the shared diagram -> layout -> draw lowering (T-080).
-pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
-    verify_at_boundary(module).map_err(|errors| {
-        let details = errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-        FrontendError::new(
-            FRONTEND_ID,
-            format!("cannot materialize invalid Drawing IR: {details}"),
-        )
-    })?;
-    let doc = module
+/// Lower an already verified D2 (diagram.*) module into a verified DrawIR
+/// token through the shared diagram -> layout -> draw lowering (T-080).
+pub fn materialize_draw_module_verified(
+    module: &VerifiedModule<'_>,
+) -> Result<VerifiedModule<'static>, FrontendError> {
+    let module_ref = module.as_module();
+    let doc = module_ref
         .ops
         .iter()
         .find(|op| op.name == "diagram.document")
@@ -3240,7 +3242,7 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
                 "no layout engine compiled into this build for D2 lowering",
             )
         })?;
-    crate::ir_lowering::lower_diagram_module(
+    crate::ir_lowering::lower_verified_diagram_module(
         module,
         engine,
         &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
@@ -3249,10 +3251,27 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
     .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 
+/// Lower a verified D2 (diagram.*) module into a verified DrawIR draw.scene
+/// through the shared diagram -> layout -> draw lowering (T-080).
+pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
+    let verified = VerifiedModule::verify_ref(module).map_err(|errors| {
+        let details = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        FrontendError::new(
+            FRONTEND_ID,
+            format!("cannot materialize invalid Drawing IR: {details}"),
+        )
+    })?;
+    materialize_draw_module_verified(&verified).map(VerifiedModule::into_module)
+}
+
 /// Parse D2 source and return its DrawIR smoke materialization.
 pub fn parse_d2_to_draw_module(source: &str) -> Result<Module, FrontendError> {
-    let diagram = parse_d2_to_module(source)?;
-    materialize_draw_module(&diagram)
+    let diagram = parse_source(source, &FrontendOptions::default())?;
+    materialize_draw_module_verified(&diagram).map(VerifiedModule::into_module)
 }
 
 /// D2's frontend lowering sequence as a local pass schedule (T-074b).
@@ -3282,9 +3301,7 @@ impl IrModulePass for D2VerifyDiagramPass {
     }
 }
 
-struct D2MaterializePass {
-    slot: Arc<Mutex<Option<Module>>>,
-}
+struct D2MaterializePass;
 
 impl IrModulePass for D2MaterializePass {
     fn name(&self) -> &str {
@@ -3296,10 +3313,6 @@ impl IrModulePass for D2MaterializePass {
             pass: self.name().to_string(),
             message: err.to_string(),
         })?;
-        *self.slot.lock().map_err(|_| PassError::Failed {
-            pass: self.name().to_string(),
-            message: "draw slot is poisoned".to_string(),
-        })? = Some(draw.clone());
         *module = draw;
         Ok(())
     }
@@ -3307,21 +3320,16 @@ impl IrModulePass for D2MaterializePass {
 
 /// Run D2's local lowering schedule over a parsed module.
 pub fn lower_d2_module_scheduled(module: &Module) -> Result<Module, FrontendError> {
-    let slot = Arc::new(Mutex::new(None));
     let mut manager = IrPassManager::new();
     manager.register_ir(D2VerifyDiagramPass);
-    manager.register_ir(D2MaterializePass { slot: slot.clone() });
+    manager.register_ir(D2MaterializePass);
     let mut working = module.clone();
     manager
         .run(&mut working, &d2_lowering_schedule())
         .map_err(|err| {
             FrontendError::new(FRONTEND_ID, format!("D2 lowering schedule failed: {err}"))
         })?;
-    Ok(slot
-        .lock()
-        .map_err(|_| FrontendError::new(FRONTEND_ID, "D2 lowering slot is poisoned"))?
-        .take()
-        .unwrap_or(working))
+    Ok(working)
 }
 
 fn wrap_d2_viewport(svg: String) -> String {
@@ -3362,10 +3370,20 @@ pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendErro
         .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG render failed: {err}")))
 }
 
+/// Verified-module render without repeating boundary verification.
+pub fn render_diagram_module_svg_verified(
+    module: &VerifiedModule<'_>,
+) -> Result<String, FrontendError> {
+    let draw = materialize_draw_module_verified(module)?;
+    drawing_ir::render_svg_str_verified(&draw)
+        .map(wrap_d2_viewport)
+        .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG render failed: {err}")))
+}
+
 /// Parse D2 source and render SVG via the shared DrawIR/SVG path.
 pub fn parse_and_render_svg(source: &str) -> Result<String, FrontendError> {
-    let module = parse_d2_to_module(source)?;
-    render_diagram_module_svg(&module)
+    let module = parse_source(source, &FrontendOptions::default())?;
+    render_diagram_module_svg_verified(&module)
 }
 
 // ===========================================================================

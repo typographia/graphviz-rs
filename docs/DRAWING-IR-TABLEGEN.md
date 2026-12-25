@@ -141,6 +141,17 @@ verifier 校验。verifier 是 fail-closed 的：
   `ir-opt` 容器解码在边界走 chunk verifier（解码在 `to_model` 前 fail-closed），
   patch 修订回退解码校验并保持错误 parity；`tests/verify_chunks.rs` 固定
   owned/storage/container/Session/bitcode 逐错 parity。
+- **verified-module 路径**：`VerifiedModule<'a>` 只能由边界校验构造
+  （`verify`/`verify_ref` owned 路径，或 `from_storage`/`from_container` 及
+  warm-scratch 变体直接走 chunk verifier 后再解码，不在 owned 属性树上重复
+  校验；`VerifiedModuleError` 区分验证错误与解码错误以保持原有错误文本）。
+  `FrontendRegistry::parse_verified`/`TextFrontend::parse_verified` 让内置
+  前端单次边界校验并把 token 沿 lowering/materializer/renderer 传递；
+  `drawing_ir::{svg, layout_engine, layout_bridge}` 提供 verified/storage/
+  container 入口，`bitcode::decode`/`ir-opt` 解码使用 `from_container`。
+  `tests/verified_path.rs` 固定 owned/storage/container/token 输出与逐错 parity。
+  默认 owned 生产者仍需 T-014/T-003 chunk 直写与按行 façade 才能避免 owned
+  `BTreeMap` 遍历下限；当前策略是单次边界校验并禁止阶段间重复校验。
 
 ### 3.1 公共部分如何抽取
 

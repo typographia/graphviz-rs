@@ -34,7 +34,7 @@ mod extra_kinds;
 
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, ValueId, verify_module,
+    Type, ValueId, VerifiedModule,
 };
 use std::collections::BTreeMap;
 
@@ -62,7 +62,16 @@ impl TextFrontend for MermaidFrontend {
         FRONTEND_DIALECT
     }
 
-    fn parse(&self, source: &str, _options: &FrontendOptions) -> Result<Module, FrontendError> {
+    fn parse(&self, source: &str, options: &FrontendOptions) -> Result<Module, FrontendError> {
+        self.parse_verified(source, options)
+            .map(VerifiedModule::into_module)
+    }
+
+    fn parse_verified(
+        &self,
+        source: &str,
+        _options: &FrontendOptions,
+    ) -> Result<VerifiedModule<'static>, FrontendError> {
         let (lines, raw_body) = prepare_lines(source)?;
         let Some(header) = lines.first() else {
             return Err(parse_error(1, 1, "empty Mermaid input"));
@@ -121,7 +130,7 @@ impl TextFrontend for MermaidFrontend {
         }
         let mut module = encode_diagram(&diagram, &raw_body)?;
         migrate_mermaid_payloads(&mut module.ops);
-        verify_module(&module).map_err(|errors| {
+        VerifiedModule::verify(module).map_err(|errors| {
             let details = errors
                 .iter()
                 .map(ToString::to_string)
@@ -131,8 +140,7 @@ impl TextFrontend for MermaidFrontend {
                 FRONTEND_ID,
                 format!("mermaid frontend produced invalid Drawing IR: {details}"),
             )
-        })?;
-        Ok(module)
+        })
     }
 }
 
@@ -1495,6 +1503,13 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
 /// `diagram -> layout -> draw` lowering (T-080).
 pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
     crate::ir_lowering::render_diagram_svg_with_engine(module, None)
+        .map_err(|err| err.into_frontend_error(FRONTEND_ID))
+}
+
+/// Render an already verified Mermaid module through the shared lowering
+/// without repeating the boundary verifier.
+pub fn render_preview_svg_verified(module: &VerifiedModule<'_>) -> Result<String, FrontendError> {
+    crate::ir_lowering::render_verified_diagram_svg_with_engine(module, None)
         .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 

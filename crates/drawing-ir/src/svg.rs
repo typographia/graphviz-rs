@@ -24,9 +24,10 @@
 //! drawn; a module with no scene/page/group container is accepted as an
 //! implicit scene with the default 640x480 canvas.
 
+use crate::ir::{ContainerView, StorageModule};
 use crate::model::{Attr, Module, Operation};
 use crate::schema_gen::{OpKind, op_kind};
-use crate::verify::{VerifyError, verify_at_boundary};
+use crate::verify::{VerifiedModule, VerifyError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -116,14 +117,59 @@ fn is_draw_canvas(name: &str) -> bool {
     matches!(op_kind(name), Some(OpKind::DrawScene | OpKind::DrawPage))
 }
 
-/// Render a verified DrawIR module to deterministic SVG bytes.
+/// Render a DrawIR module to deterministic SVG bytes after boundary
+/// verification.
 pub fn render_svg(module: &Module) -> Result<Vec<u8>, SvgRenderError> {
     Ok(render_svg_str(module)?.into_bytes())
 }
 
-/// Render a verified DrawIR module to a deterministic SVG string.
+/// Render a DrawIR module to a deterministic SVG string after boundary
+/// verification.
 pub fn render_svg_str(module: &Module) -> Result<String, SvgRenderError> {
-    verify_at_boundary(module).map_err(SvgRenderError::Verify)?;
+    let verified = VerifiedModule::verify_ref(module).map_err(SvgRenderError::Verify)?;
+    render_svg_str_verified(&verified)
+}
+
+/// Render an already verified DrawIR module without repeating the boundary
+/// verifier.
+pub fn render_svg_verified(module: &VerifiedModule<'_>) -> Result<Vec<u8>, SvgRenderError> {
+    Ok(render_svg_str_verified(module)?.into_bytes())
+}
+
+/// Render an already verified DrawIR module to a deterministic SVG string
+/// without repeating the boundary verifier.
+pub fn render_svg_str_verified(module: &VerifiedModule<'_>) -> Result<String, SvgRenderError> {
+    render_svg_str_inner(module.as_module())
+}
+
+/// Render chunk-backed DrawIR storage at a trust boundary: verification uses
+/// the generated chunk verifier directly, then the decoded module is rendered
+/// without re-running the owned verifier.
+pub fn render_svg_storage_str(storage: &StorageModule) -> Result<String, SvgRenderError> {
+    let verified = VerifiedModule::from_storage(storage)
+        .map_err(|e| SvgRenderError::Verify(e.into_verify_errors()))?;
+    render_svg_str_verified(&verified)
+}
+
+/// Bytes variant of [`render_svg_storage_str`].
+pub fn render_svg_storage(storage: &StorageModule) -> Result<Vec<u8>, SvgRenderError> {
+    Ok(render_svg_storage_str(storage)?.into_bytes())
+}
+
+/// Render a borrowed chunk container at a trust boundary using the generated
+/// chunk verifier, then render the decoded module without re-verifying it.
+pub fn render_svg_container_str(container: &ContainerView<'_>) -> Result<String, SvgRenderError> {
+    let verified = VerifiedModule::from_container(container)
+        .map_err(|e| SvgRenderError::Verify(e.into_verify_errors()))?;
+    render_svg_str_verified(&verified)
+}
+
+/// Bytes variant of [`render_svg_container_str`].
+pub fn render_svg_container(container: &ContainerView<'_>) -> Result<Vec<u8>, SvgRenderError> {
+    Ok(render_svg_container_str(container)?.into_bytes())
+}
+
+fn render_svg_str_inner(module: &Module) -> Result<String, SvgRenderError> {
     let mut renderer = Renderer::new();
     let mut roots: Vec<&Operation> = Vec::new();
     let mut loose: Vec<&Operation> = Vec::new();

@@ -223,3 +223,13 @@ fn registration_rejects_conflicts_and_bad_names_atomically() {
     assert!(err.message.contains("duplicated"), "{err}");
     assert_eq!(reg.len(), 1);
 }
+
+#[test]
+fn registry_parse_verified_returns_a_verified_module_token() {
+    let reg = registry();
+    let verified = reg
+        .parse_verified("mock", "node-token", &FrontendOptions::default())
+        .expect("parse_verified");
+    verify_module(verified.as_module()).expect("verified token module");
+    assert_eq!(verified.into_module().ops.len(), 1);
+}

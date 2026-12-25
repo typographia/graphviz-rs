@@ -84,9 +84,10 @@ pub use layout_bridge::{EngineValue, LayoutBridgeError, LayoutEngineOptions, Ran
 pub use layout_chunk::{LayoutChunk, LayoutChunkError};
 pub use layout_engine::{
     Capabilities, EngineOptions, Feature, IncrementalPolicy, LayoutAlgorithm, LayoutError,
-    LayoutPipelineOutput, PostPass, PostPassChain, check_capabilities, layout_diagram_module,
-    negotiate, negotiate_composition, negotiate_requirements, required_features,
-    run_layout_pipeline, validate_input,
+    LayoutPipelineOutput, PostPass, PostPassChain, check_capabilities, layout_diagram_container,
+    layout_diagram_module, layout_diagram_module_verified, layout_diagram_storage, negotiate,
+    negotiate_composition, negotiate_requirements, required_features, run_layout_pipeline,
+    validate_input,
 };
 pub use layout_problem::{
     ConstraintTarget, ConstraintValue, CsrRange, LayoutConstraint, LayoutEndpoint, LayoutLabel,
@@ -126,7 +127,10 @@ pub use semantics::{
 };
 pub use session::{DEFAULT_REGENERATE_APPEND_FACTOR, RenderFingerprint, RevisionInfo, Session};
 pub use slo::{DEFAULT_NODE_COUNT, DEFAULT_REVISION_COUNT, LatencyStats, SloReport};
-pub use svg::{SvgRenderError, render_svg, render_svg_str};
+pub use svg::{
+    SvgRenderError, render_svg, render_svg_container, render_svg_container_str, render_svg_storage,
+    render_svg_storage_str, render_svg_str, render_svg_str_verified, render_svg_verified,
+};
 pub use symbols::{DuplicateIdentity, OpPath, ScopeSymbols};
 pub use text::{
     parse_attr_canonical, parse_generic, parse_generic_checked, print_attr_canonical,
@@ -140,8 +144,8 @@ pub use tween::{
     tween_layout_chunks, tween_layouts,
 };
 pub use verify::{
-    VerifyError, VerifyScratch, debug_assert_valid, verify_at_boundary,
-    verify_container_at_boundary, verify_container_with_scratch, verify_module,
+    VerifiedModule, VerifiedModuleError, VerifyError, VerifyScratch, debug_assert_valid,
+    verify_at_boundary, verify_container_at_boundary, verify_container_with_scratch, verify_module,
     verify_storage_at_boundary, verify_storage_with_scratch, verify_with_scratch,
 };
 

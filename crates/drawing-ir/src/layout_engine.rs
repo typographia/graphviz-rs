@@ -10,10 +10,11 @@
 //! output, applies optional post-passes and can emit verified `layout.*`
 //! Drawing IR.
 
+use crate::ir::{ContainerView, StorageModule};
 use crate::layout_bridge::LayoutEngineOptions;
 use crate::layout_problem::{LayoutEndpoint, LayoutProblem, LayoutResult, LayoutState};
 use crate::model::Module;
-use crate::verify::verify_at_boundary;
+use crate::verify::{VerifiedModule, verify_at_boundary};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -424,28 +425,77 @@ pub struct LayoutPipelineOutput {
     pub layout_module: Module,
 }
 
-/// Run the shared layout pipeline on a verified diagram module and emit a
-/// verified layout.* module.
+fn invalid_diagram(errors: &[crate::verify::VerifyError]) -> LayoutError {
+    let details = errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ");
+    LayoutError::InvalidInput(format!("invalid diagram module: {details}"))
+}
+
+/// Run the shared layout pipeline on a diagram module, verifying it at the
+/// boundary first, and emit a verified layout.* module.
 pub fn layout_diagram_module(
     algorithm: &dyn LayoutAlgorithm,
     diagram: &Module,
     options: &LayoutEngineOptions,
     post_passes: Option<&PostPassChain>,
 ) -> Result<LayoutPipelineOutput, LayoutError> {
-    verify_at_boundary(diagram).map_err(|errors| {
-        let details = errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-        LayoutError::InvalidInput(format!("invalid diagram module: {details}"))
-    })?;
+    verify_at_boundary(diagram).map_err(|errors| invalid_diagram(&errors))?;
+    layout_diagram_module_inner(algorithm, diagram, options, post_passes)
+}
+
+/// Run the shared layout pipeline on an already verified diagram module
+/// without repeating the boundary verifier.
+pub fn layout_diagram_module_verified(
+    algorithm: &dyn LayoutAlgorithm,
+    diagram: &VerifiedModule<'_>,
+    options: &LayoutEngineOptions,
+    post_passes: Option<&PostPassChain>,
+) -> Result<LayoutPipelineOutput, LayoutError> {
+    layout_diagram_module_inner(algorithm, diagram.as_module(), options, post_passes)
+}
+
+/// Chunk-backed boundary path: verify the diagram directly from
+/// [`StorageModule`] chunks, decode it, and run the layout pipeline without
+/// repeating the owned verifier.
+pub fn layout_diagram_storage(
+    algorithm: &dyn LayoutAlgorithm,
+    diagram: &StorageModule,
+    options: &LayoutEngineOptions,
+    post_passes: Option<&PostPassChain>,
+) -> Result<LayoutPipelineOutput, LayoutError> {
+    let verified = VerifiedModule::from_storage(diagram)
+        .map_err(|errors| invalid_diagram(&errors.into_verify_errors()))?;
+    layout_diagram_module_verified(algorithm, &verified, options, post_passes)
+}
+
+/// Chunk-backed boundary path for a borrowed container.
+pub fn layout_diagram_container(
+    algorithm: &dyn LayoutAlgorithm,
+    diagram: &ContainerView<'_>,
+    options: &LayoutEngineOptions,
+    post_passes: Option<&PostPassChain>,
+) -> Result<LayoutPipelineOutput, LayoutError> {
+    let verified = VerifiedModule::from_container(diagram)
+        .map_err(|errors| invalid_diagram(&errors.into_verify_errors()))?;
+    layout_diagram_module_verified(algorithm, &verified, options, post_passes)
+}
+
+fn layout_diagram_module_inner(
+    algorithm: &dyn LayoutAlgorithm,
+    diagram: &Module,
+    options: &LayoutEngineOptions,
+    post_passes: Option<&PostPassChain>,
+) -> Result<LayoutPipelineOutput, LayoutError> {
     let problem = LayoutProblem::from_diagram_module(diagram)
         .map_err(|err| LayoutError::InvalidInput(err.to_string()))?;
     let result = run_layout_pipeline(algorithm, &problem, options, None, post_passes)?;
     let layout_module = result
-        .to_layout_module()
-        .map_err(|err| LayoutError::Engine(err.to_string()))?;
+        .to_verified_layout_module()
+        .map_err(|err| LayoutError::Engine(err.to_string()))?
+        .into_module();
     Ok(LayoutPipelineOutput {
         problem,
         result,
@@ -1046,6 +1096,30 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn verified_and_chunk_backed_layout_inputs_match_owned_pipeline() {
+        let diagram = contract::simple_graph()
+            .to_diagram_module()
+            .expect("diagram module");
+        let storage = StorageModule::from_model(&diagram).expect("diagram storage");
+        let bytes = storage.to_container();
+        let view = ContainerView::parse(&bytes).expect("diagram container");
+        let engine = MockEngine::new(&Feature::ALL);
+        let options = EngineOptions::default();
+        let owned = layout_diagram_module(&engine, &diagram, &options, None)
+            .expect("owned layout pipeline");
+        let verified = VerifiedModule::verify_ref(&diagram).expect("verified diagram");
+        let by_verified = layout_diagram_module_verified(&engine, &verified, &options, None)
+            .expect("verified layout pipeline");
+        let by_storage = layout_diagram_storage(&engine, &storage, &options, None)
+            .expect("storage layout pipeline");
+        let by_container = layout_diagram_container(&engine, &view, &options, None)
+            .expect("container layout pipeline");
+        assert_eq!(by_verified, owned);
+        assert_eq!(by_storage, owned);
+        assert_eq!(by_container, owned);
     }
 
     #[test]
