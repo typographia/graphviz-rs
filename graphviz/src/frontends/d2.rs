@@ -2018,11 +2018,6 @@ impl<'a> Lowerer<'a> {
             .block
             .as_ref()
             .is_some_and(|b| b.has_structural_entries());
-        let container_shape = matches!(
-            shape.as_deref(),
-            Some("package" | "container" | "hierarchy" | "sequence_diagram" | "sequence")
-        );
-
         if shape.as_deref() == Some("sql_table") {
             let idx = self.create_node(
                 full_path,
@@ -2109,7 +2104,7 @@ impl<'a> Lowerer<'a> {
             return Ok(());
         }
 
-        if has_structural || container_shape {
+        if has_structural {
             let is_sequence = matches!(shape.as_deref(), Some("sequence_diagram" | "sequence"));
             let cluster_kind = if is_sequence { "group" } else { "container" };
             let cluster_props = merged_props;
@@ -2591,7 +2586,10 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
     em.push(page, "diagram.page");
 
     let mut cluster_ssa: BTreeMap<String, ValueId> = BTreeMap::new();
-    for cluster in &lower.clusters {
+    let mut cluster_order: Vec<usize> = (0..lower.clusters.len()).collect();
+    cluster_order.sort_by_key(|&i| (lower.clusters[i].line, lower.clusters[i].col));
+    for ci in cluster_order {
+        let cluster = &lower.clusters[ci];
         let mut d2 = BTreeMap::new();
         d2.insert("key".to_string(), Attr::str(cluster.key.clone()));
         d2.insert("props".to_string(), attr_map_from_strings(&cluster.props));
@@ -2619,8 +2617,11 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
         cluster_ssa.insert(cluster.id.clone(), ssa);
     }
 
-    let mut node_ssa: Vec<ValueId> = Vec::with_capacity(lower.nodes.len());
-    for node in &lower.nodes {
+    let mut node_ssa: Vec<ValueId> = vec![0; lower.nodes.len()];
+    let mut node_order: Vec<usize> = (0..lower.nodes.len()).collect();
+    node_order.sort_by_key(|&i| (lower.nodes[i].line, lower.nodes[i].col));
+    for ni in node_order {
+        let node = &lower.nodes[ni];
         let mut d2 = BTreeMap::new();
         d2.insert("key".to_string(), Attr::str(node.key.clone()));
         d2.insert("props".to_string(), attr_map_from_strings(&node.props));
@@ -2695,7 +2696,7 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
         }
         let op = with_span(op, node.line, node.col);
         let ssa = em.push(op, "diagram.node");
-        node_ssa.push(ssa);
+        node_ssa[ni] = ssa;
     }
 
     let mut edge_ssa: Vec<ValueId> = Vec::with_capacity(lower.edges.len());
@@ -3323,10 +3324,41 @@ pub fn lower_d2_module_scheduled(module: &Module) -> Result<Module, FrontendErro
         .unwrap_or(working))
 }
 
+fn wrap_d2_viewport(svg: String) -> String {
+    let Some(svg_start) = svg.find("<svg") else {
+        return svg;
+    };
+    let Some(open_end) = svg[svg_start..].find('>').map(|i| svg_start + i) else {
+        return svg;
+    };
+    let open = &svg[svg_start..=open_end];
+    let attr = |name: &str| -> Option<String> {
+        let needle = format!("{name}=\"");
+        let start = open.find(&needle)? + needle.len();
+        let end = open[start..].find('"')? + start;
+        Some(open[start..end].to_string())
+    };
+    let Some(width) = attr("width") else {
+        return svg;
+    };
+    let Some(height) = attr("height") else {
+        return svg;
+    };
+    if attr("viewBox").is_none() {
+        return svg;
+    }
+    let body_end = svg.rfind("</svg>").unwrap_or(svg.len());
+    let body = &svg[open_end + 1..body_end];
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" preserveAspectRatio=\"xMinYMin meet\" viewBox=\"0 0 {width} {height}\">{open}{body}</svg></svg>"
+    )
+}
+
 /// Lower a parsed D2 module to DrawIR and render SVG via shared SVG backend.
 pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendError> {
     let draw = lower_d2_module_scheduled(module)?;
     render_svg_str(&draw)
+        .map(wrap_d2_viewport)
         .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG render failed: {err}")))
 }
 

@@ -1685,6 +1685,362 @@ fn d2_postprocess_route(
     pts
 }
 
+fn d2_trace_shape_is_rect(shape: &str) -> bool {
+    matches!(
+        shape,
+        "" | "rect"
+            | "rectangle"
+            | "square"
+            | "real-square"
+            | "image"
+            | "text"
+            | "code"
+            | "class"
+            | "sql_table"
+            | "table"
+    )
+}
+
+fn d2_path_number(tokens: &mut std::slice::Iter<'_, &str>) -> Option<f64> {
+    tokens.next()?.parse::<f64>().ok()
+}
+
+fn d2_path_perimeter(
+    shape: &str,
+    bbox: (f64, f64, f64, f64),
+) -> (Vec<(Point, Point)>, Vec<[Point; 4]>, Option<(Point, f64, f64)>) {
+    let (x, y, w, h) = bbox;
+    if matches!(shape, "oval" | "circle") {
+        return (
+            Vec::new(),
+            Vec::new(),
+            Some((Point::new(x + w / 2.0, y + h / 2.0), w / 2.0, h / 2.0)),
+        );
+    }
+    let paths = d2_shape_paths(shape, x, y, w, h);
+    let mut lines = Vec::new();
+    let mut cubics = Vec::new();
+    for path in paths {
+        let toks: Vec<&str> = path.split_whitespace().collect();
+        let mut it = toks.iter();
+        let mut cur = Point::new(0.0, 0.0);
+        let mut start = cur;
+        while let Some(cmd) = it.next() {
+            match *cmd {
+                "M" => {
+                    if let (Some(px), Some(py)) = (d2_path_number(&mut it), d2_path_number(&mut it))
+                    {
+                        cur = Point::new(px, py);
+                        start = cur;
+                    }
+                }
+                "L" => {
+                    if let (Some(px), Some(py)) = (d2_path_number(&mut it), d2_path_number(&mut it))
+                    {
+                        let p = Point::new(px, py);
+                        if p != cur {
+                            lines.push((cur, p));
+                        }
+                        cur = p;
+                    }
+                }
+                "H" => {
+                    if let Some(px) = d2_path_number(&mut it) {
+                        let p = Point::new(px, cur.y);
+                        if p != cur {
+                            lines.push((cur, p));
+                        }
+                        cur = p;
+                    }
+                }
+                "V" => {
+                    if let Some(py) = d2_path_number(&mut it) {
+                        let p = Point::new(cur.x, py);
+                        if p != cur {
+                            lines.push((cur, p));
+                        }
+                        cur = p;
+                    }
+                }
+                "C" => {
+                    let vals = [
+                        d2_path_number(&mut it),
+                        d2_path_number(&mut it),
+                        d2_path_number(&mut it),
+                        d2_path_number(&mut it),
+                        d2_path_number(&mut it),
+                        d2_path_number(&mut it),
+                    ];
+                    if let [Some(x1), Some(y1), Some(x2), Some(y2), Some(x3), Some(y3)] = vals {
+                        let p0 = cur;
+                        let p1 = Point::new(x1, y1);
+                        let p2 = Point::new(x2, y2);
+                        let p3 = Point::new(x3, y3);
+                        cubics.push([p0, p1, p2, p3]);
+                        cur = p3;
+                    }
+                }
+                "Z" => {
+                    if cur != start {
+                        lines.push((cur, start));
+                    }
+                    cur = start;
+                }
+                _ => {}
+            }
+        }
+    }
+    (lines, cubics, None)
+}
+
+fn d2_trace_line_hits(a: Point, b: Point, c: Point, d: Point) -> Option<Point> {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let ex = d.x - c.x;
+    let ey = d.y - c.y;
+    let denom = dy * ex - dx * ey;
+    if denom == 0.0 {
+        return None;
+    }
+    let ux = c.x - a.x;
+    let uy = c.y - a.y;
+    let s = (ex * uy - ey * ux) / denom;
+    let t = (dx * uy - dy * ux) / denom;
+    if !(0.0..=1.0).contains(&s) || !(0.0..=1.0).contains(&t) {
+        return None;
+    }
+    Some(Point::new(a.x + s * dx, a.y + s * dy))
+}
+
+fn d2_ellipse_hits(center: Point, rx: f64, ry: f64, seg_a: Point, seg_b: Point) -> Vec<Point> {
+    let mut out = Vec::new();
+    if rx <= 0.0 || ry <= 0.0 {
+        return out;
+    }
+    let x1 = seg_a.x - center.x;
+    let y1 = seg_a.y - center.y;
+    let x2 = seg_b.x - center.x;
+    let y2 = seg_b.y - center.y;
+    let a2 = rx * rx;
+    let b2 = ry * ry;
+    if x1 == x2 {
+        let disc = a2 - x1 * x1;
+        if disc < 0.0 {
+            return out;
+        }
+        let iy = ry * disc.sqrt() / rx;
+        let is_on = |py: f64| {
+            let mut ys = [py, y1, y2];
+            ys.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            ys[1] == py
+        };
+        if is_on(iy) {
+            out.push(Point::new(x1 + center.x, iy + center.y));
+        }
+        if iy != 0.0 && is_on(-iy) {
+            out.push(Point::new(x1 + center.x, -iy + center.y));
+        }
+        return out;
+    }
+    let m = (y2 - y1) / (x2 - x1);
+    let c = y1 - m * x1;
+    let denom = a2 * m * m + b2;
+    let inner = a2 * b2 * (denom - c * c);
+    if inner < -1e-6 {
+        return out;
+    }
+    let root = inner.max(0.0).sqrt();
+    let i1 = Point::new(
+        (-m * c * a2 + root) / denom,
+        (c * b2 + m * root) / denom,
+    );
+    let i2 = Point::new(
+        (-m * c * a2 - root) / denom,
+        (c * b2 - m * root) / denom,
+    );
+    let is_on = |p: Point| {
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+        let len2 = dx * dx + dy * dy;
+        if len2 == 0.0 {
+            return false;
+        }
+        let t = ((p.x - x1) * dx + (p.y - y1) * dy) / len2;
+        (-1e-6..=1.0 + 1e-6).contains(&t)
+    };
+    if is_on(i1) {
+        out.push(Point::new(i1.x + center.x, i1.y + center.y));
+    }
+    if (i1.x - i2.x).abs() > 1e-9 && is_on(i2) {
+        out.push(Point::new(i2.x + center.x, i2.y + center.y));
+    }
+    out
+}
+
+fn d2_trace_to_shape_border(
+    shape: &str,
+    bbox: (f64, f64, f64, f64),
+    rect_point: Point,
+    prev_point: Point,
+) -> Option<Point> {
+    if d2_trace_shape_is_rect(shape) {
+        return None;
+    }
+    let (_, _, w, h) = bbox;
+    let mut scale_size = w;
+    if prev_point.x == rect_point.x {
+        scale_size = h;
+    }
+    let vx = rect_point.x - prev_point.x;
+    let vy = rect_point.y - prev_point.y;
+    let len = (vx * vx + vy * vy).sqrt();
+    if len == 0.0 {
+        return None;
+    }
+    let new_len = len + scale_size;
+    let extended_end = Point::new(
+        prev_point.x + vx / len * new_len,
+        prev_point.y + vy / len * new_len,
+    );
+    let (lines, cubics, ellipse) = d2_path_perimeter(shape, bbox);
+    let mut closest: Option<(f64, Point)> = None;
+    let mut consider = |p: Point| {
+        let dx = rect_point.x - p.x;
+        let dy = rect_point.y - p.y;
+        let d = (dx * dx + dy * dy).sqrt();
+        if closest.as_ref().is_none_or(|(best, _)| d < *best) {
+            closest = Some((d, p));
+        }
+    };
+    if let Some((center, rx, ry)) = ellipse {
+        for p in d2_ellipse_hits(center, rx, ry, prev_point, extended_end) {
+            consider(p);
+        }
+    }
+    for (a, b) in lines {
+        if let Some(p) = d2_segment_intersection(a, b, prev_point, extended_end) {
+            consider(p);
+        }
+    }
+    for cp in cubics {
+        let mut prev = cp[0];
+        for step in 1..=24 {
+            let t = step as f64 / 24.0;
+            let u = 1.0 - t;
+            let p = Point::new(
+                u * u * u * cp[0].x
+                    + 3.0 * u * u * t * cp[1].x
+                    + 3.0 * u * t * t * cp[2].x
+                    + t * t * t * cp[3].x,
+                u * u * u * cp[0].y
+                    + 3.0 * u * u * t * cp[1].y
+                    + 3.0 * u * t * t * cp[2].y
+                    + t * t * t * cp[3].y,
+            );
+            if let Some(hit) = d2_trace_line_hits(prev, p, prev_point, extended_end) {
+                consider(hit);
+            }
+            prev = p;
+        }
+    }
+    let (_, p) = closest?;
+    let px = (p.x as f32) as f64;
+    let py = (p.y as f32) as f64;
+    Some(Point::new(px.round(), py.round()))
+}
+
+fn d2_outside_label_box(
+    bbox: (f64, f64, f64, f64),
+    label: (f64, f64, &str),
+) -> Option<((f64, f64, f64, f64), &'static str)> {
+    let (x, y, w, h) = bbox;
+    let (lw, lh, pos) = label;
+    if !pos.starts_with("OUTSIDE") {
+        return None;
+    }
+    let pos_static = match pos {
+        "OUTSIDE_TOP_LEFT" => "OUTSIDE_TOP_LEFT",
+        "OUTSIDE_TOP_CENTER" => "OUTSIDE_TOP_CENTER",
+        "OUTSIDE_TOP_RIGHT" => "OUTSIDE_TOP_RIGHT",
+        "OUTSIDE_LEFT_TOP" => "OUTSIDE_LEFT_TOP",
+        "OUTSIDE_LEFT_MIDDLE" => "OUTSIDE_LEFT_MIDDLE",
+        "OUTSIDE_LEFT_BOTTOM" => "OUTSIDE_LEFT_BOTTOM",
+        "OUTSIDE_RIGHT_TOP" => "OUTSIDE_RIGHT_TOP",
+        "OUTSIDE_RIGHT_MIDDLE" => "OUTSIDE_RIGHT_MIDDLE",
+        "OUTSIDE_RIGHT_BOTTOM" => "OUTSIDE_RIGHT_BOTTOM",
+        "OUTSIDE_BOTTOM_LEFT" => "OUTSIDE_BOTTOM_LEFT",
+        "OUTSIDE_BOTTOM_CENTER" => "OUTSIDE_BOTTOM_CENTER",
+        "OUTSIDE_BOTTOM_RIGHT" => "OUTSIDE_BOTTOM_RIGHT",
+        _ => return None,
+    };
+    let (lx, ly) = d2_label_top_left(pos_static, x, y, w, h, lw, lh);
+    Some(((lx - 5.0, ly, lw + 10.0, lh), pos_static))
+}
+
+fn d2_outer_label_hit(
+    bbox: (f64, f64, f64, f64),
+    pos: &str,
+    from: Point,
+    to: Point,
+) -> Option<Point> {
+    let hits = d2_box_intersections(bbox, from, to);
+    if hits.is_empty() {
+        return None;
+    }
+    let mut sorted = hits;
+    match pos {
+        "OUTSIDE_TOP_LEFT" | "OUTSIDE_TOP_CENTER" | "OUTSIDE_TOP_RIGHT" => {
+            sorted.sort_by(|a, b| a.y.partial_cmp(&b.y).unwrap_or(std::cmp::Ordering::Equal));
+        }
+        "OUTSIDE_BOTTOM_LEFT" | "OUTSIDE_BOTTOM_CENTER" | "OUTSIDE_BOTTOM_RIGHT" => {
+            sorted.sort_by(|a, b| b.y.partial_cmp(&a.y).unwrap_or(std::cmp::Ordering::Equal));
+        }
+        "OUTSIDE_LEFT_TOP" | "OUTSIDE_LEFT_MIDDLE" | "OUTSIDE_LEFT_BOTTOM" => {
+            sorted.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
+        }
+        "OUTSIDE_RIGHT_TOP" | "OUTSIDE_RIGHT_MIDDLE" | "OUTSIDE_RIGHT_BOTTOM" => {
+            sorted.sort_by(|a, b| b.x.partial_cmp(&a.x).unwrap_or(std::cmp::Ordering::Equal));
+        }
+        _ => {}
+    }
+    sorted.first().copied()
+}
+
+fn d2_trace_route_ends(
+    route: &mut [Point],
+    src_shape: Option<&str>,
+    dst_shape: Option<&str>,
+    src_box: Option<(f64, f64, f64, f64)>,
+    dst_box: Option<(f64, f64, f64, f64)>,
+    src_label: Option<((f64, f64, f64, f64), &str)>,
+    dst_label: Option<((f64, f64, f64, f64), &str)>,
+) {
+    if route.len() < 2 {
+        return;
+    }
+    let n = route.len();
+    let src_hit = src_label.and_then(|(bbox, pos)| {
+        d2_outer_label_hit(bbox, pos, route[1], route[0])
+    });
+    if let Some(p) = src_hit {
+        route[0] = p;
+    } else if let (Some(shape), Some(bbox)) = (src_shape, src_box)
+        && let Some(p) = d2_trace_to_shape_border(shape, bbox, route[0], route[1])
+    {
+        route[0] = p;
+    }
+    let dst_hit = dst_label.and_then(|(bbox, pos)| {
+        d2_outer_label_hit(bbox, pos, route[n - 2], route[n - 1])
+    });
+    if let Some(p) = dst_hit {
+        route[n - 1] = p;
+    } else if let (Some(shape), Some(bbox)) = (dst_shape, dst_box)
+        && let Some(p) = d2_trace_to_shape_border(shape, bbox, route[n - 1], route[n - 2])
+    {
+        route[n - 1] = p;
+    }
+}
+
 fn d2_simplify_route(points: &[Point]) -> Vec<Point> {
     if points.len() <= 2 {
         return points.to_vec();
@@ -2402,11 +2758,17 @@ fn d2_marker_attr(
             }
         }
     };
+    if !body.trim_end().ends_with('>') {
+        body.push_str(" />");
+    }
     if let Some(opacity) = opacity.filter(|o| *o < 1.0) {
-        if !body.trim_end().ends_with('>') {
-            body.push_str(" />");
-        }
         body = format!("<g opacity=\"{:.6}\">{}</g>", opacity, body);
+    }
+    if !body.is_empty() {
+        body = format!(
+            "<g stroke-linecap=\"round\" stroke-linejoin=\"round\">{}</g>",
+            body
+        );
     }
     Attr::dict([
         ("body", Attr::str(body)),
@@ -3587,9 +3949,14 @@ fn d2_emit_class_or_table(
             }
             row_y += row_height;
         }
+        let sep_inset = if radius > 0.0 && methods.is_empty() {
+            radius.min(w / 2.0)
+        } else {
+            0.0
+        };
         let sep = vec![
-            PathSegment::new('M', vec![x, row_y]),
-            PathSegment::new('L', vec![x + w, row_y]),
+            PathSegment::new('M', vec![x + sep_inset, row_y]),
+            PathSegment::new('L', vec![x + w - sep_inset, row_y]),
         ];
         builder.path_styled(
             format!("class-separator:{}", id),
@@ -3687,7 +4054,8 @@ fn d2_emit_class_or_table(
         })
         .fold(0.0f64, f64::max);
     let mut row_y = y + row_height;
-    for (name, ty, constraints) in &columns {
+    let column_count = columns.len();
+    for (col_idx, (name, ty, constraints)) in columns.iter().enumerate() {
         let text_y = row_y + (row_height - font_size) / 2.0 + font_size * 0.75;
         if !name.is_empty() {
             let _ = builder.text_styled(
@@ -3730,9 +4098,14 @@ fn d2_emit_class_or_table(
             );
         }
         row_y += row_height;
+        let sep_inset = if radius > 0.0 && col_idx + 1 == column_count {
+            radius.min(w / 2.0)
+        } else {
+            0.0
+        };
         let sep = vec![
-            PathSegment::new('M', vec![x, row_y]),
-            PathSegment::new('L', vec![x + w, row_y]),
+            PathSegment::new('M', vec![x + sep_inset, row_y]),
+            PathSegment::new('L', vec![x + w - sep_inset, row_y]),
         ];
         builder.path_styled(
             format!("table-separator:{}:{}", id, name),
@@ -4193,6 +4566,30 @@ fn d2_apply_shape_opacity(builder: &mut DrawBuilder, start: usize, opacity: f64)
     }
 }
 
+fn d2_fill_pattern(op: Option<&Operation>) -> Option<String> {
+    let raw = op.and_then(|op| {
+        style_str(op, "fill-pattern")
+            .or_else(|| d2_node_prop(op, "fill-pattern"))
+            .or_else(|| d2_object_prop(op, "fill-pattern"))
+    })?;
+    let kind = raw.trim().to_ascii_lowercase();
+    (!kind.is_empty() && kind != "none").then_some(kind)
+}
+
+fn d2_apply_shape_pattern(builder: &mut DrawBuilder, start: usize, pattern: Option<&str>) {
+    let Some(kind) = pattern else {
+        return;
+    };
+    for op in &mut builder.children[start..] {
+        if op.name != "draw.shape" {
+            continue;
+        }
+        let mut map = BTreeMap::new();
+        map.insert("kind".to_string(), Attr::str(kind));
+        op.attrs.insert("pattern".to_string(), Attr::Dict(map));
+    }
+}
+
 fn d2_apply_shape_shadow(builder: &mut DrawBuilder, start: usize) {
     for op in &mut builder.children[start..] {
         if op.name != "draw.shape" {
@@ -4256,6 +4653,8 @@ struct D2Plan {
     clusters: BTreeMap<String, D2Box>,
     ox: f64,
     oy: f64,
+    view_x: f64,
+    view_y: f64,
     width: f64,
     height: f64,
 }
@@ -4703,7 +5102,7 @@ fn d2_build_plan(
             .and_then(|(_, dst)| node_infos.get(dst))
             .map(|info| info.rect);
         let same = endpoints.as_ref().is_some_and(|(src, dst)| src == dst);
-        let route = match (src_box, dst_box) {
+        let mut route = match (src_box, dst_box) {
             (Some(a), Some(b)) => {
                 d2_postprocess_route(&points, (a.x, a.y, a.w, a.h), (b.x, b.y, b.w, b.h), same)
             }
@@ -4711,6 +5110,37 @@ fn d2_build_plan(
         };
         if route.len() < 2 {
             continue;
+        }
+        if !same {
+            let src_shape = endpoints
+                .as_ref()
+                .and_then(|(src, _)| node_infos.get(src))
+                .map(|info| info.shape.as_str());
+            let dst_shape = endpoints
+                .as_ref()
+                .and_then(|(_, dst)| node_infos.get(dst))
+                .map(|info| info.shape.as_str());
+            let src_label = endpoints
+                .as_ref()
+                .and_then(|(src, _)| node_infos.get(src))
+                .and_then(|info| {
+                    d2_outside_label_box((info.rect.x, info.rect.y, info.rect.w, info.rect.h), info.label?)
+                });
+            let dst_label = endpoints
+                .as_ref()
+                .and_then(|(_, dst)| node_infos.get(dst))
+                .and_then(|info| {
+                    d2_outside_label_box((info.rect.x, info.rect.y, info.rect.w, info.rect.h), info.label?)
+                });
+            d2_trace_route_ends(
+                &mut route,
+                src_shape,
+                dst_shape,
+                src_box.map(|b| (b.x, b.y, b.w, b.h)),
+                dst_box.map(|b| (b.x, b.y, b.w, b.h)),
+                src_label,
+                dst_label,
+            );
         }
         let stroke_width = op
             .and_then(|op| edge_style_f64(op, "stroke-width"))
@@ -4943,8 +5373,10 @@ fn d2_build_plan(
     let pad = root_shift;
     Some(D2Plan {
         clusters: fitted_clusters,
-        ox: pad - bounds.0,
-        oy: pad - bounds.1,
+        ox: 0.0,
+        oy: 0.0,
+        view_x: bounds.0 - pad,
+        view_y: bounds.1 - pad,
         width: (bounds.2 - bounds.0) + 2.0 * pad,
         height: (bounds.3 - bounds.1) + 2.0 * pad,
     })
@@ -5017,6 +5449,7 @@ pub fn materialize_diagram_draw_with_profile(
     let mut root_stroke_dash: Option<f64> = None;
     let mut root_radius = 0.0f64;
     let mut root_double_border = false;
+    let mut root_fill_pattern: Option<String> = None;
     if profile == DialectProfile::D2 {
         let root_props = ops
             .iter()
@@ -5050,6 +5483,12 @@ pub fn materialize_diagram_draw_with_profile(
             }
             if let Some(double) = attr_str_opt_from(root_props, "style.double-border") {
                 root_double_border = double.eq_ignore_ascii_case("true");
+            }
+            if let Some(pattern) = attr_str_opt_from(root_props, "style.fill-pattern") {
+                let kind = pattern.trim().to_ascii_lowercase();
+                if !kind.is_empty() && kind != "none" {
+                    root_fill_pattern = Some(kind);
+                }
             }
         }
     }
@@ -5104,6 +5543,11 @@ pub fn materialize_diagram_draw_with_profile(
         (plan.ox, plan.oy)
     } else {
         (theme.margin + root_shift, theme.margin + root_shift)
+    };
+    let (view_x, view_y) = if let Some(plan) = &d2_plan {
+        (plan.view_x, plan.view_y)
+    } else {
+        (0.0, 0.0)
     };
     let dash_attr = root_stroke_dash.map(|dash| {
         let scale = (-0.6 * root_stroke_width + 10.6).log10() * 0.5 + 0.5;
@@ -5387,6 +5831,9 @@ pub fn materialize_diagram_draw_with_profile(
 
     let mut node_boxes: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
     let mut node_stroke_widths: BTreeMap<String, f64> = BTreeMap::new();
+    let mut node_shapes: BTreeMap<String, String> = BTreeMap::new();
+    let mut node_label_boxes: BTreeMap<String, ((f64, f64, f64, f64), &'static str)> =
+        BTreeMap::new();
     for node in &layout.nodes {
         let op = node_ops.get(&node.id).copied();
         let lines = op.map(label_lines).unwrap_or_default();
@@ -5406,6 +5853,7 @@ pub fn materialize_diagram_draw_with_profile(
             "sql-table" => "sql_table",
             other => other,
         };
+        node_shapes.insert(node.id.clone(), shape_key.to_string());
         let d2_level = if profile == DialectProfile::D2 {
             d2_node_level(op, &d2_cluster_parent_map)
         } else {
@@ -5861,6 +6309,8 @@ pub fn materialize_diagram_draw_with_profile(
         }
         if profile == DialectProfile::D2 {
             d2_apply_shape_opacity(&mut builder, shape_start, node_opacity);
+            let pattern = d2_fill_pattern(op);
+            d2_apply_shape_pattern(&mut builder, shape_start, pattern.as_deref());
             if d2_style_flag(op, "shadow")
                 && !matches!(shape_key, "text" | "code" | "class" | "sql_table")
             {
@@ -5974,6 +6424,21 @@ pub fn materialize_diagram_draw_with_profile(
     let value_ids = drawing_ir::semantics::value_id_map(module);
     let mut d2_mask_cutouts: Vec<(usize, Vec<(f64, f64, f64, f64)>)> = Vec::new();
     let mut last_d2_path_index: Option<usize> = None;
+    if profile == DialectProfile::D2 {
+        for (id, bbox) in &node_boxes {
+            let Some(op) = node_ops.get(id).copied() else {
+                continue;
+            };
+            let shape = node_shapes.get(id).map(String::as_str).unwrap_or("rect");
+            let level = d2_node_level(Some(op), &d2_cluster_parent_map);
+            if let Some(label) =
+                d2_node_label_info(Some(op), shape, bbox.2, bbox.3, theme.font_size, &theme, false, level)
+                && let Some(box_) = d2_outside_label_box(*bbox, label)
+            {
+                node_label_boxes.insert((*id).clone(), box_);
+            }
+        }
+    }
     for edge in &layout.edges {
         let op = edge_ops.get(&edge.id).copied();
         let mut points: Vec<Point> = edge
@@ -6066,15 +6531,38 @@ pub fn materialize_diagram_draw_with_profile(
             if points.len() >= 4 && (points.len() - 1) % 3 == 0 {
                 points = points.into_iter().step_by(3).collect();
             }
-            let route = match (src_box, dst_box) {
-                (Some(src_box), Some(dst_box)) => d2_postprocess_route(
-                    &points,
-                    src_box,
-                    dst_box,
-                    endpoints.as_ref().is_some_and(|(from, to)| from == to),
-                ),
+            let same_edge = endpoints.as_ref().is_some_and(|(from, to)| from == to);
+            let mut route = match (src_box, dst_box) {
+                (Some(src_box), Some(dst_box)) => {
+                    d2_postprocess_route(&points, src_box, dst_box, same_edge)
+                }
                 _ => d2_simplify_route(&points),
             };
+            if !same_edge {
+                let src_shape = endpoints
+                    .as_ref()
+                    .and_then(|(from, _)| node_shapes.get(from))
+                    .map(String::as_str);
+                let dst_shape = endpoints
+                    .as_ref()
+                    .and_then(|(_, to)| node_shapes.get(to))
+                    .map(String::as_str);
+                let src_label = endpoints
+                    .as_ref()
+                    .and_then(|(from, _)| node_label_boxes.get(from).copied());
+                let dst_label = endpoints
+                    .as_ref()
+                    .and_then(|(_, to)| node_label_boxes.get(to).copied());
+                d2_trace_route_ends(
+                    &mut route,
+                    src_shape,
+                    dst_shape,
+                    src_box,
+                    dst_box,
+                    src_label,
+                    dst_label,
+                );
+            }
             d2_label_midpoint = d2_route_midpoint(&route);
             let segments = d2_edge_segments(
                 &route,
@@ -6151,10 +6639,12 @@ pub fn materialize_diagram_draw_with_profile(
                 .map(str::to_string);
             if let (Some(icon), Some(mid)) = (edge_icon, d2_label_midpoint) {
                 let label_dims = d2_edge_label_size(op);
-                let (icon_x, icon_y) = if let Some((lw, _lh)) = label_dims {
-                    (mid.x - lw / 2.0 - 8.0 - 32.0, mid.y - 16.0)
+                let (icon_x, icon_y) = if let Some((lw, lh)) = label_dims {
+                    let tl_x = (mid.x - lw / 2.0).round();
+                    let tl_y = (mid.y - lh / 2.0).round();
+                    (tl_x - 8.0 - 32.0, tl_y + lh / 2.0 - 16.0)
                 } else {
-                    (mid.x - 16.0, mid.y - 16.0)
+                    ((mid.x - 16.0).round(), (mid.y - 16.0).round())
                 };
                 d2_emit_remote_image(
                     &mut builder,
@@ -6404,8 +6894,8 @@ pub fn materialize_diagram_draw_with_profile(
                 op.attrs.insert(
                     "mask".to_string(),
                     Attr::dict([
-                        ("x", Attr::float(0.0)),
-                        ("y", Attr::float(0.0)),
+                        ("x", Attr::float(view_x)),
+                        ("y", Attr::float(view_y)),
                         ("width", Attr::float(width)),
                         ("height", Attr::float(height)),
                         ("rects", Attr::Array(rects)),
@@ -6425,8 +6915,8 @@ pub fn materialize_diagram_draw_with_profile(
             root_half_sw
         };
         if let Some(Attr::Dict(geom)) = builder.children[*idx].attrs.get_mut("geometry") {
-            geom.insert("x".to_string(), Attr::float(inset));
-            geom.insert("y".to_string(), Attr::float(inset));
+            geom.insert("x".to_string(), Attr::float(inset + view_x));
+            geom.insert("y".to_string(), Attr::float(inset + view_y));
             geom.insert("width".to_string(), Attr::float(width - 2.0 * inset));
             geom.insert("height".to_string(), Attr::float(height - 2.0 * inset));
             if root_radius > 0.0 {
@@ -6434,11 +6924,23 @@ pub fn materialize_diagram_draw_with_profile(
             }
         }
     }
+    if profile == DialectProfile::D2 && !bg_indices.is_empty() {
+        for idx in &bg_indices {
+            if let Some(op) = builder.children.get_mut(*idx)
+                && op.name == "draw.shape"
+                && let Some(kind) = &root_fill_pattern
+            {
+                let mut map = BTreeMap::new();
+                map.insert("kind".to_string(), Attr::str(kind));
+                op.attrs.insert("pattern".to_string(), Attr::Dict(map));
+            }
+        }
+    }
     let canvas = Attr::dict([
         ("width", Attr::float(width)),
         ("height", Attr::float(height)),
         ("unit", Attr::str("px")),
-        ("viewBox", Attr::str(format!("0 0 {width} {height}"))),
+        ("viewBox", Attr::str(format!("{view_x} {view_y} {width} {height}"))),
     ]);
     let scene_id = builder.next;
     builder.next += 1;
