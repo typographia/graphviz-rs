@@ -31,6 +31,8 @@ pub struct IrPathSnapshot {
     pub plain_element_copies: u64,
     /// Explicit graph -> diagram chunk exports (`graph_to_diagram_chunk`).
     pub diagram_chunk_exports: u64,
+    /// Explicit attribute-table walks during diagram chunk export.
+    pub diagram_attr_table_walks: u64,
     /// Explicit diagram chunk -> graph reconstructions.
     pub diagram_chunk_reconstructions: u64,
     /// Explicit graph -> Drawing IR module projections.
@@ -56,6 +58,7 @@ thread_local! {
     static GRAPH_CONSTRUCTIONS: Cell<u64> = const { Cell::new(0) };
     static PLAIN_ELEMENT_COPIES: Cell<u64> = const { Cell::new(0) };
     static DIAGRAM_CHUNK_EXPORTS: Cell<u64> = const { Cell::new(0) };
+    static DIAGRAM_ATTR_TABLE_WALKS: Cell<u64> = const { Cell::new(0) };
     static DIAGRAM_CHUNK_RECONSTRUCTIONS: Cell<u64> = const { Cell::new(0) };
     static GRAPH_TO_MODULE_CALLS: Cell<u64> = const { Cell::new(0) };
     static MODULE_TO_GRAPH_CALLS: Cell<u64> = const { Cell::new(0) };
@@ -81,6 +84,7 @@ pub fn reset() {
     GRAPH_CONSTRUCTIONS.with(|count| count.set(0));
     PLAIN_ELEMENT_COPIES.with(|count| count.set(0));
     DIAGRAM_CHUNK_EXPORTS.with(|count| count.set(0));
+    DIAGRAM_ATTR_TABLE_WALKS.with(|count| count.set(0));
     DIAGRAM_CHUNK_RECONSTRUCTIONS.with(|count| count.set(0));
     GRAPH_TO_MODULE_CALLS.with(|count| count.set(0));
     MODULE_TO_GRAPH_CALLS.with(|count| count.set(0));
@@ -98,6 +102,7 @@ pub fn snapshot() -> IrPathSnapshot {
     snap.graph_constructions = GRAPH_CONSTRUCTIONS.with(Cell::get);
     snap.plain_element_copies = PLAIN_ELEMENT_COPIES.with(Cell::get);
     snap.diagram_chunk_exports = DIAGRAM_CHUNK_EXPORTS.with(Cell::get);
+    snap.diagram_attr_table_walks = DIAGRAM_ATTR_TABLE_WALKS.with(Cell::get);
     snap.diagram_chunk_reconstructions = DIAGRAM_CHUNK_RECONSTRUCTIONS.with(Cell::get);
     snap.graph_to_module_calls = GRAPH_TO_MODULE_CALLS.with(Cell::get);
     snap.module_to_graph_calls = MODULE_TO_GRAPH_CALLS.with(Cell::get);
@@ -131,6 +136,7 @@ pub fn note_chunk_attr_read() {
 pub fn note_diagram_chunk_read() {
     DIAGRAM_CHUNK_READS.with(|count| count.set(count.get() + 1));
     trace_first_chunk_read();
+    trace("diagram-chunk-read");
 }
 
 fn trace_first_chunk_read() {
@@ -171,6 +177,11 @@ pub fn note_diagram_chunk_direct() {
 /// Record an explicit `graph_to_diagram_chunk` export (not the parse path).
 pub fn note_diagram_chunk_export() {
     DIAGRAM_CHUNK_EXPORTS.with(|count| count.set(count.get() + 1));
+}
+
+/// Record a walk over a live attribute table while exporting a diagram chunk.
+pub fn note_diagram_attr_table_walk() {
+    DIAGRAM_ATTR_TABLE_WALKS.with(|count| count.set(count.get() + 1));
 }
 
 /// Record an explicit diagram-chunk reconstruction.

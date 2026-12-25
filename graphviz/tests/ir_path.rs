@@ -70,6 +70,10 @@ fn parsed_graph_publishes_diagram_chunk_without_graph_export() {
     assert!(graph.is_chunk_backed());
     let snap = ir_path::snapshot();
     assert_eq!(snap.diagram_chunk_exports, 0, "{snap:?}");
+    assert_eq!(
+        snap.diagram_attr_table_walks, 0,
+        "parser re-walked attribute tables at publish: {snap:?}"
+    );
     assert_eq!(snap.diagram_chunk_reconstructions, 0, "{snap:?}");
     assert_eq!(snap.graph_to_module_calls, 0, "{snap:?}");
     assert_eq!(snap.module_to_graph_calls, 0, "{snap:?}");
@@ -233,6 +237,10 @@ fn non_svg_formats_read_ir_storage() {
         assert_eq!(
             snap.layout_chunk_publishes, 0,
             "{name}: non-SVG format unexpectedly published a layout chunk: {snap:?}"
+        );
+        assert_eq!(
+            snap.layout_chunk_reads, 0,
+            "{name}: non-SVG format unexpectedly read a layout chunk: {snap:?}"
         );
         assert!(
             graph.is_chunk_backed(),
@@ -480,6 +488,14 @@ mod tools {
                 "T-113 blocker: {tag} never read diagram chunk storage; stderr:\n{}",
                 run.stderr
             );
+            if tag == "gvgen" {
+                let row_read = format!("tag={tag} event=diagram-chunk-read");
+                assert!(
+                    run.stderr.contains(&row_read),
+                    "T-113 blocker: {tag} never read diagram chunk rows; stderr:\n{}",
+                    run.stderr
+                );
+            }
         }
     }
 }

@@ -16,6 +16,7 @@ use drawing_ir::diagram_chunk::{
 use std::sync::Arc;
 
 fn fill_attrs(attrs: &AttrList, writer: &mut AttrTableWriter<'_>) -> Result<(), DiagramChunkError> {
+    crate::ir_path::note_diagram_attr_table_walk();
     attrs.try_for_each(|key, value, print, html| writer.row(key, value, print, html))
 }
 
@@ -130,20 +131,26 @@ pub fn graph_to_diagram_chunk(graph: &Graph) -> Result<DiagramChunk, DiagramChun
     builder.finish()
 }
 
+fn parsed_table(attrs: &AttrList) -> Result<u32, DiagramChunkError> {
+    attrs
+        .parsed_table()
+        .ok_or(DiagramChunkError::ParseStateMissing)
+}
+
 fn encode_parsed_nodes(
     graph: &Graph,
     builder: &mut DiagramChunkBuilder,
 ) -> Result<(), DiagramChunkError> {
-    for (id, node) in graph.iter_nodes() {
-        let range = builder.add_attr_table_ranged_with(|writer| fill_attrs(&node.attrs, writer))?;
-        let index = builder.push_node_with_table(&node.name, node.html, range.table)?;
-        if index as usize != id {
-            return Err(DiagramChunkError::CountMismatch {
-                what: "node table",
-                expected: id as u32,
-                actual: index,
-            });
-        }
+    for node in graph.iter_nodes().map(|(_, node)| node) {
+        let _ = parsed_table(&node.attrs)?;
+    }
+    let nodes = u32::try_from(graph.n_nodes()).map_err(|_| DiagramChunkError::InvalidAttrOrder)?;
+    if builder.node_rows() != nodes {
+        return Err(DiagramChunkError::CountMismatch {
+            what: "node table",
+            expected: nodes,
+            actual: builder.node_rows(),
+        });
     }
     Ok(())
 }
@@ -182,24 +189,20 @@ fn encode_parsed_graph_node(
 
     let edge_start = builder.edge_rows();
     for edge in &graph.edges {
-        let range = builder.add_attr_table_ranged_with(|writer| fill_attrs(&edge.attrs, writer))?;
+        let table = parsed_table(&edge.attrs)?;
         builder.push_edge_with_table(
             u32::try_from(edge.tail).map_err(|_| DiagramChunkError::InvalidAttrOrder)?,
             u32::try_from(edge.head).map_err(|_| DiagramChunkError::InvalidAttrOrder)?,
             &edge.key,
-            range.table,
+            table,
         )?;
     }
     let edge_count = builder.edge_rows() - edge_start;
 
-    let graph_range =
-        builder.add_attr_table_ranged_with(|writer| fill_attrs(&graph.attrs.graph, writer))?;
-    let node_range =
-        builder.add_attr_table_ranged_with(|writer| fill_attrs(&graph.attrs.node, writer))?;
-    let edge_range =
-        builder.add_attr_table_ranged_with(|writer| fill_attrs(&graph.attrs.edge, writer))?;
-    let own_range =
-        builder.add_attr_table_ranged_with(|writer| fill_attrs(&graph.attrs.own, writer))?;
+    let graph_attrs = parsed_table(&graph.attrs.graph)?;
+    let node_attrs = parsed_table(&graph.attrs.node)?;
+    let edge_attrs = parsed_table(&graph.attrs.edge)?;
+    let own_attrs = parsed_table(&graph.attrs.own)?;
 
     let index = builder.push_graph(&GraphRecord {
         parent,
@@ -210,10 +213,10 @@ fn encode_parsed_graph_node(
         seq: graph.seq,
         anon_seq: graph.anon_seq,
         graph_seq: graph.graph_seq,
-        graph_attrs: graph_range.table,
-        node_attrs: node_range.table,
-        edge_attrs: edge_range.table,
-        own_attrs: own_range.table,
+        graph_attrs,
+        node_attrs,
+        edge_attrs,
+        own_attrs,
         event_start,
         event_count,
         cmd_start,
@@ -240,7 +243,9 @@ fn set_chunk_attrs(
 }
 
 fn publish_parsed_diagram(graph: &mut Graph) -> Result<(), DiagramChunkError> {
-    let mut builder = DiagramChunkBuilder::new();
+    let mut builder = graph
+        .take_parse_builder()
+        .ok_or(DiagramChunkError::ParseStateMissing)?;
     encode_parsed_nodes(graph, &mut builder)?;
     encode_parsed_graph_node(graph, None, &mut builder)?;
     let chunk = Arc::new(builder.finish()?);

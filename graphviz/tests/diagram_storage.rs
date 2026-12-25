@@ -260,6 +260,32 @@ fn chunk_facade_streams_rows_and_isolates_overlay_writes() {
     );
 }
 #[test]
+fn parse_writes_attributes_into_chunk_builder_without_final_walk() {
+    graphviz::ir_path::reset();
+    let graph = parse_dot(SRC).expect("parse");
+    let snap = graphviz::ir_path::snapshot();
+    assert_eq!(snap.diagram_chunk_exports, 0, "{snap:?}");
+    assert_eq!(snap.diagram_attr_table_walks, 0, "{snap:?}");
+    assert!(graph.is_chunk_backed());
+    assert!(!graph.attrs.graph.is_parser_backed());
+    assert!(!graph.attrs.node.is_parser_backed());
+    assert!(!graph.attrs.edge.is_parser_backed());
+    assert!(!graph.attrs.own.is_parser_backed());
+    let chunk = graph.diagram_chunk().expect("diagram chunk");
+    fn total_edges(graph: &graphviz::cgraph::model::Graph) -> usize {
+        graph.edges.len() + graph.subgraphs.iter().map(total_edges).sum::<usize>()
+    }
+    assert_eq!(chunk.node_count().expect("nodes") as usize, graph.n_nodes());
+    assert_eq!(
+        chunk.edge_count().expect("edges") as usize,
+        total_edges(&graph)
+    );
+    let _ = graph_to_diagram_chunk(&graph).expect("explicit export");
+    let explicit = graphviz::ir_path::snapshot();
+    assert!(explicit.diagram_attr_table_walks > 0, "{explicit:?}");
+}
+
+#[test]
 fn post_parse_defaults_keep_chunk_backed_facade_and_roundtrip() {
     let source = r#"digraph G {
         a -> b;

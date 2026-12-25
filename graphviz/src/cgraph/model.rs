@@ -99,6 +99,7 @@ impl ChunkedAttrs {
 enum AttrBacking {
     Owned(Vec<AttrDef>),
     Chunked(ChunkedAttrs),
+    Parsed(u32),
 }
 
 #[derive(Clone)]
@@ -224,6 +225,17 @@ impl AttrList {
             })),
         })
     }
+    pub(crate) fn from_parsed(table: u32) -> Self {
+        AttrList {
+            backing: Arc::new(AttrBacking::Parsed(table)),
+        }
+    }
+    pub(crate) fn parsed_table(&self) -> Option<u32> {
+        match self.backing.as_ref() {
+            AttrBacking::Parsed(table) => Some(*table),
+            AttrBacking::Owned(_) | AttrBacking::Chunked(_) => None,
+        }
+    }
     pub(crate) fn replace_with_chunk(
         &mut self,
         chunk: Arc<drawing_ir::diagram_chunk::DiagramChunk>,
@@ -234,6 +246,7 @@ impl AttrList {
             let mut overlay = match slot {
                 AttrBacking::Owned(defs) => std::mem::take(defs),
                 AttrBacking::Chunked(attrs) => std::mem::take(&mut attrs.overlay),
+                AttrBacking::Parsed(_) => Vec::new(),
             };
             overlay.clear();
             *slot = AttrBacking::Chunked(ChunkedAttrs {
@@ -255,7 +268,7 @@ impl AttrList {
     }
     pub(crate) fn chunk(&self) -> Option<&Arc<drawing_ir::diagram_chunk::DiagramChunk>> {
         match self.backing.as_ref() {
-            AttrBacking::Owned(_) => None,
+            AttrBacking::Owned(_) | AttrBacking::Parsed(_) => None,
             AttrBacking::Chunked(c) => Some(&c.chunk),
         }
     }
@@ -264,6 +277,9 @@ impl AttrList {
     }
     pub fn is_owned_backed(&self) -> bool {
         matches!(self.backing.as_ref(), AttrBacking::Owned(_))
+    }
+    pub fn is_parser_backed(&self) -> bool {
+        matches!(self.backing.as_ref(), AttrBacking::Parsed(_))
     }
     pub fn get(&self, name: &str) -> Option<&str> {
         match self.backing.as_ref() {
@@ -277,6 +293,7 @@ impl AttrList {
                 }
                 c.base_value(name).map(|value| value.value)
             }
+            AttrBacking::Parsed(_) => panic!("parse attribute list read through AttrList"),
         }
     }
     pub fn contains(&self, name: &str) -> bool {
@@ -285,6 +302,7 @@ impl AttrList {
                 defs.binary_search_by(|d| d.name.as_str().cmp(name)).is_ok()
             }
             AttrBacking::Chunked(c) => c.overlay_pos(name).is_ok() || c.base_value(name).is_some(),
+            AttrBacking::Parsed(_) => panic!("parse attribute list read through AttrList"),
         }
     }
     pub fn def(&self, name: &str) -> Option<AttrDefRef<'_>> {
@@ -317,6 +335,7 @@ impl AttrList {
                     html: value.html,
                 })
             }
+            AttrBacking::Parsed(_) => panic!("parse attribute list read through AttrList"),
         }
     }
     pub fn set(&mut self, name: &str, val: &str) {
@@ -339,6 +358,7 @@ impl AttrList {
                     Some(&mut c.overlay[i])
                 }
             },
+            AttrBacking::Parsed(_) => panic!("parse attribute list mutated through AttrList"),
         }
     }
     fn set_with_html(&mut self, name: &str, val: &str, html: bool) {
@@ -381,6 +401,7 @@ impl AttrList {
                     }
                 }
             },
+            AttrBacking::Parsed(_) => panic!("parse attribute list mutated through AttrList"),
         }
     }
     pub fn is_html(&self, name: &str) -> bool {
@@ -402,12 +423,14 @@ impl AttrList {
                     }
                 }
             },
+            AttrBacking::Parsed(_) => panic!("parse attribute list mutated through AttrList"),
         }
     }
     pub fn len(&self) -> usize {
         match self.backing.as_ref() {
             AttrBacking::Owned(defs) => defs.len(),
             AttrBacking::Chunked(c) => c.base_len as usize + c.added,
+            AttrBacking::Parsed(_) => panic!("parse attribute list read through AttrList"),
         }
     }
     pub fn is_empty(&self) -> bool {
@@ -422,6 +445,7 @@ impl AttrList {
                     base: 0,
                     over: 0,
                 },
+                AttrBacking::Parsed(_) => panic!("parse attribute list read through AttrList"),
             },
         }
     }
@@ -522,6 +546,7 @@ pub struct Graph {
     pub layout: Layout,
     pub parse_events: Vec<ParseEvent>,
     pub cmd_graph_attrs: Vec<(String, String)>,
+    parse_state: Option<Box<drawing_ir::diagram_chunk::DiagramChunkBuilder>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParseEvent {
@@ -728,6 +753,7 @@ impl Clone for Graph {
             layout: self.layout.clone(),
             parse_events: self.parse_events.clone(),
             cmd_graph_attrs: self.cmd_graph_attrs.clone(),
+            parse_state: None,
         }
     }
 }
@@ -772,7 +798,43 @@ impl Graph {
             layout: Layout::default(),
             parse_events: Vec::new(),
             cmd_graph_attrs: Vec::new(),
+            parse_state: None,
         }
+    }
+    pub(crate) fn new_parsed_with_html(
+        kind: GraphKind,
+        name: &str,
+        name_html: bool,
+        strict: bool,
+    ) -> Self {
+        let mut graph = Graph::new_with_html(kind, name, name_html, strict);
+        let mut builder = Box::new(drawing_ir::diagram_chunk::DiagramChunkBuilder::new());
+        let graph_attrs = builder.create_attr_table();
+        let node_attrs = builder.create_attr_table();
+        let edge_attrs = builder.create_attr_table();
+        let own_attrs = builder.create_attr_table();
+        let _ = builder.table_set(node_attrs, "label", "\\N", false);
+        graph.attrs = AttrLists {
+            graph: AttrList::from_parsed(graph_attrs),
+            node: AttrList::from_parsed(node_attrs),
+            edge: AttrList::from_parsed(edge_attrs),
+            own: AttrList::from_parsed(own_attrs),
+        };
+        graph.parse_state = Some(builder);
+        graph
+    }
+    pub(crate) fn take_parse_builder(
+        &mut self,
+    ) -> Option<Box<drawing_ir::diagram_chunk::DiagramChunkBuilder>> {
+        self.parse_state.take()
+    }
+    fn parser_builder(&self) -> Option<&drawing_ir::diagram_chunk::DiagramChunkBuilder> {
+        self.parse_state.as_deref()
+    }
+    fn parser_builder_mut(
+        &mut self,
+    ) -> Option<&mut drawing_ir::diagram_chunk::DiagramChunkBuilder> {
+        self.parse_state.as_deref_mut()
     }
     pub fn is_anonymous(&self) -> bool {
         self.name.starts_with(LOCAL_NAME_PREFIX)
@@ -838,16 +900,48 @@ impl Graph {
         self.create_subgraph(parent, Some(name), name_html)
     }
 
+    fn parsed_table_chain(&self, path: &[usize], cat: AttrCat) -> Vec<u32> {
+        let mut chain = Vec::new();
+        for depth in 0..=path.len() {
+            let graph = self.subgraph(&path[..depth]);
+            let table = match cat {
+                AttrCat::Graph => &graph.attrs.graph,
+                AttrCat::Node => &graph.attrs.node,
+                AttrCat::Edge => &graph.attrs.edge,
+            };
+            if let Some(id) = table.parsed_table() {
+                chain.push(id);
+            }
+        }
+        chain
+    }
     fn create_subgraph(&mut self, parent: &[usize], name: Option<&str>, name_html: bool) -> usize {
         let name = match name {
             Some(nm) => nm.to_string(),
             None => self.fresh_anon_name(),
         };
-        let snapshot = self.default_attrs_html(parent, AttrCat::Graph);
-        let mut attrs = AttrLists::default();
-        for (n, v, html) in snapshot {
-            attrs.own.set_with_html(n, v, html);
-        }
+        let attrs = if self.parse_state.is_some() {
+            let chain = self.parsed_table_chain(parent, AttrCat::Graph);
+            let builder = self.parser_builder_mut().expect("parse builder");
+            let graph_attrs = builder.create_attr_table();
+            let node_attrs = builder.create_attr_table();
+            let edge_attrs = builder.create_attr_table();
+            let own_attrs = builder.create_attr_table();
+            let _ = builder.table_inherit(own_attrs, &chain);
+            AttrLists {
+                graph: AttrList::from_parsed(graph_attrs),
+                node: AttrList::from_parsed(node_attrs),
+                edge: AttrList::from_parsed(edge_attrs),
+                own: AttrList::from_parsed(own_attrs),
+            }
+        } else {
+            let snapshot = self.default_attrs_html(parent, AttrCat::Graph);
+            let mut attrs = AttrLists::default();
+            for (n, v, html) in snapshot {
+                attrs.own.set_with_html(n, v, html);
+            }
+            attrs
+        };
         let inherited = self.subgraph(parent);
         let kind = inherited.kind;
         let strict = inherited.strict;
@@ -871,6 +965,7 @@ impl Graph {
             graph_seq: 0,
             layout: Layout::default(),
             cmd_graph_attrs: Vec::new(),
+            parse_state: None,
         });
         parent_graph.subgraphs.len() - 1
     }
@@ -967,15 +1062,29 @@ impl Graph {
             return id;
         }
         let key = id_key(name, html);
-        let mut node = Node {
+        let id = self.node_table.len();
+        let attrs = if self.parse_state.is_some() {
+            let chain = self.parsed_table_chain(path, AttrCat::Node);
+            let builder = self.parser_builder_mut().expect("parse builder");
+            let table = builder.create_attr_table();
+            let _ = builder.table_inherit(table, &chain);
+            let index = builder
+                .push_node_with_table(name, html, table)
+                .expect("push parsed node record");
+            debug_assert_eq!(index as usize, id);
+            AttrList::from_parsed(table)
+        } else {
+            let mut attrs = AttrList::default();
+            for (n, v, html) in self.default_attrs_html(path, AttrCat::Node) {
+                attrs.set_with_html(n, v, html);
+            }
+            attrs
+        };
+        let node = Node {
             name: name.to_string(),
             html,
-            attrs: AttrList::default(),
+            attrs,
         };
-        for (n, v, html) in self.default_attrs_html(path, AttrCat::Node) {
-            node.attrs.set_with_html(n, v, html);
-        }
-        let id = self.node_table.len();
         self.node_table.push(node);
         for depth in (0..=path.len()).rev() {
             self.subgraph_mut(&path[..depth]).nodes.insert(&key, id);
@@ -1058,11 +1167,11 @@ impl Graph {
                 return EdgeSlot::Existing(i);
             }
             if let Some(i) = self.find_edge(&[], tail, head, key) {
-                let edge = self.edges[i].clone();
+                let edge = self.clone_edge_at(&[], i);
                 return EdgeSlot::Existing(self.install_edge_up(path, edge));
             }
             if undirected && let Some(i) = self.find_edge(&[], head, tail, key) {
-                let edge = self.edges[i].clone();
+                let edge = self.clone_edge_at(&[], i);
                 return EdgeSlot::Existing(self.install_edge_up(path, edge));
             }
         }
@@ -1073,16 +1182,35 @@ impl Graph {
             Some(k) => k.to_string(),
             None => self.fresh_anon_name(),
         };
-        let mut edge = Edge {
+        let attrs = if self.parse_state.is_some() {
+            let chain = self.parsed_table_chain(path, AttrCat::Edge);
+            let builder = self.parser_builder_mut().expect("parse builder");
+            let table = builder.create_attr_table();
+            let _ = builder.table_inherit(table, &chain);
+            AttrList::from_parsed(table)
+        } else {
+            let mut attrs = AttrList::default();
+            for (n, v, html) in self.default_attrs_html(path, AttrCat::Edge) {
+                attrs.set_with_html(n, v, html);
+            }
+            attrs
+        };
+        let edge = Edge {
             tail,
             head,
             key: key_owned,
-            attrs: AttrList::default(),
+            attrs,
         };
-        for (n, v, html) in self.default_attrs_html(path, AttrCat::Edge) {
-            edge.attrs.set_with_html(n, v, html);
-        }
         EdgeSlot::New(self.install_edge_up(path, edge))
+    }
+    fn clone_edge_at(&mut self, path: &[usize], index: usize) -> Edge {
+        let mut edge = self.subgraph(path).edges[index].clone();
+        if let Some(table) = edge.attrs.parsed_table() {
+            let builder = self.parser_builder_mut().expect("parse builder");
+            let cloned = builder.table_clone(table).expect("clone parse attr table");
+            edge.attrs = AttrList::from_parsed(cloned);
+        }
+        edge
     }
     fn install_edge_up(&mut self, path: &[usize], edge: Edge) -> usize {
         let depth = path.len();
@@ -1094,7 +1222,7 @@ impl Graph {
         g.push_edge(edge);
         let installed = self.subgraph(path).edges.len() - 1;
         for d in (0..depth).rev() {
-            let image = self.subgraph(path).edges[installed].clone();
+            let image = self.clone_edge_at(path, installed);
             let g = self.subgraph_mut(&path[..d]);
             if g.edge_position(tail, head, Some(&key)).is_some() {
                 break;
@@ -1118,7 +1246,65 @@ impl Graph {
     ) -> bool {
         self.set_attr_inner(path, cat, name, val, html, true)
     }
+    fn parsed_table_at(&self, path: &[usize], cat: AttrCat) -> Option<u32> {
+        let graph = self.subgraph(path);
+        match cat {
+            AttrCat::Graph => graph.attrs.graph.parsed_table(),
+            AttrCat::Node => graph.attrs.node.parsed_table(),
+            AttrCat::Edge => graph.attrs.edge.parsed_table(),
+        }
+    }
+    fn parsed_own_table(&self, path: &[usize]) -> Option<u32> {
+        self.subgraph(path).attrs.own.parsed_table()
+    }
+    fn graph_attr_span(&self, path: &[usize], name: &str) -> Option<(u32, u32, bool)> {
+        let store = self.parser_builder()?;
+        let own_span = self
+            .parsed_own_table(path)
+            .and_then(|table| store.table_row_span(table, name));
+        let mut value = own_span;
+        if value.is_none() {
+            for depth in (0..=path.len()).rev() {
+                if let Some(table) = self.parsed_table_at(&path[..depth], AttrCat::Graph)
+                    && let Some(span) = store.table_row_span(table, name)
+                {
+                    value = Some(span);
+                    break;
+                }
+            }
+        }
+        let value = value?;
+        Some((
+            value.start,
+            value.len,
+            own_span.is_some_and(|span| span.html),
+        ))
+    }
     pub fn xset_attr(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str) {
+        if self.parse_state.is_some() {
+            let (start, len) = {
+                let builder = self.parser_builder_mut().expect("parse builder");
+                builder.intern_value(val).expect("intern value")
+            };
+            if let Some(table) = self.parsed_own_table(path) {
+                let builder = self.parser_builder_mut().expect("parse builder");
+                let _ = builder.table_set_span(table, name, start, len, false);
+            }
+            if matches!(cat, AttrCat::Graph) {
+                if let Some(table) = self.parsed_table_at(path, AttrCat::Graph) {
+                    let has = self
+                        .parser_builder()
+                        .is_some_and(|b| b.table_row_span(table, name).is_some());
+                    let builder = self.parser_builder_mut().expect("parse builder");
+                    if has {
+                        let _ = builder.table_set_value_span(table, name, start, len);
+                    } else {
+                        let _ = builder.table_set_span(table, name, start, len, false);
+                    }
+                }
+            }
+            return;
+        }
         self.subgraph_mut(path)
             .attrs
             .own
@@ -1147,6 +1333,9 @@ impl Graph {
         html: bool,
         mark_print: bool,
     ) -> bool {
+        if self.parse_state.is_some() {
+            return self.set_attr_inner_parsed(path, cat, name, val, html, mark_print);
+        }
         let at_root = path.is_empty();
         let mut update_local = false;
         if self.subgraph(path).attrs.table(cat).def(name).is_some() {
@@ -1220,7 +1409,139 @@ impl Graph {
         }
         update_local
     }
+    fn set_attr_inner_parsed(
+        &mut self,
+        path: &[usize],
+        cat: AttrCat,
+        name: &str,
+        val: &str,
+        html: bool,
+        mark_print: bool,
+    ) -> bool {
+        let at_root = path.is_empty();
+        let mut update_local = false;
+        let local_table = self.parsed_table_at(path, cat);
+        let local_has = local_table
+            .and_then(|table| {
+                self.parser_builder()
+                    .and_then(|b| b.table_row_span(table, name))
+            })
+            .is_some();
+        let (start, len) = {
+            let builder = self.parser_builder_mut().expect("parse builder");
+            builder.intern_value(val).expect("intern value")
+        };
+        if local_has {
+            update_local = true;
+            if let Some(table) = local_table {
+                let builder = self.parser_builder_mut().expect("parse builder");
+                let _ = builder.table_set_span(table, name, start, len, html);
+            }
+            if matches!(cat, AttrCat::Graph) {
+                let n_subs = self.subgraph(path).subgraphs.len();
+                for i in 0..n_subs {
+                    let mut child = path.to_vec();
+                    child.push(i);
+                    let pinned = self.graph_attr_span(&child, name);
+                    let child_graph = self.parsed_table_at(&child, AttrCat::Graph);
+                    let has_def = child_graph
+                        .and_then(|table| {
+                            self.parser_builder()
+                                .and_then(|b| b.table_row_span(table, name))
+                        })
+                        .is_some();
+                    if !has_def && let Some(table) = child_graph {
+                        let (p_start, p_len, p_html) = match pinned {
+                            Some((start, len, html)) => (start, len, html),
+                            None => {
+                                let builder = self.parser_builder_mut().expect("parse builder");
+                                let (start, len) = builder.intern_value("").expect("intern value");
+                                (start, len, false)
+                            }
+                        };
+                        let builder = self.parser_builder_mut().expect("parse builder");
+                        let _ = builder.table_set_span(table, name, p_start, p_len, p_html);
+                    }
+                }
+            }
+        } else if self.attr_def(path, cat, name).is_some() {
+            if let Some(table) = local_table {
+                let builder = self.parser_builder_mut().expect("parse builder");
+                let _ = builder.table_set_span(table, name, start, len, html);
+            }
+        } else {
+            if let Some(table) = self.parsed_table_at(&[], cat) {
+                let builder = self.parser_builder_mut().expect("parse builder");
+                let _ = builder.table_set_span(table, name, start, len, html);
+            }
+            match cat {
+                AttrCat::Graph => {
+                    for sub in self.all_graph_paths() {
+                        if let Some(table) = self.parsed_own_table(&sub) {
+                            let builder = self.parser_builder_mut().expect("parse builder");
+                            let _ = builder.table_set_span(table, name, start, len, html);
+                        }
+                    }
+                }
+                AttrCat::Node => {
+                    for i in 0..self.node_table.len() {
+                        if let Some(table) = self.node_table[i].attrs.parsed_table() {
+                            let builder = self.parser_builder_mut().expect("parse builder");
+                            let _ = builder.table_set_span(table, name, start, len, html);
+                        }
+                    }
+                }
+                AttrCat::Edge => {
+                    for sub in self.all_graph_paths() {
+                        let count = self.subgraph(&sub).edges.len();
+                        for i in 0..count {
+                            if let Some(table) = self.subgraph(&sub).edges[i].attrs.parsed_table() {
+                                let builder = self.parser_builder_mut().expect("parse builder");
+                                let _ = builder.table_set_span(table, name, start, len, html);
+                            }
+                        }
+                    }
+                }
+            }
+            if matches!(cat, AttrCat::Graph) && !path.is_empty() {
+                if let Some(table) = self.parsed_table_at(path, AttrCat::Graph) {
+                    let builder = self.parser_builder_mut().expect("parse builder");
+                    let _ = builder.table_set_span(table, name, start, len, html);
+                }
+            }
+        }
+        if matches!(cat, AttrCat::Graph) {
+            if let Some(table) = self.parsed_own_table(path) {
+                let builder = self.parser_builder_mut().expect("parse builder");
+                let _ = builder.table_set_span(table, name, start, len, html);
+            }
+        }
+        if mark_print && at_root {
+            if let Some(table) = self.parsed_table_at(&[], cat) {
+                let builder = self.parser_builder_mut().expect("parse builder");
+                let _ = builder.table_mark_print(table, name, true);
+            }
+        }
+        update_local
+    }
     pub fn attr_def(&self, path: &[usize], cat: AttrCat, name: &str) -> Option<AttrDefRef<'_>> {
+        if self.parse_state.is_some() {
+            let store = self.parser_builder()?;
+            for depth in (0..=path.len()).rev() {
+                let Some(table) = self.parsed_table_at(&path[..depth], cat) else {
+                    continue;
+                };
+                if let Some(value) = store.table_get(table, name) {
+                    return Some(AttrDefRef {
+                        name: value.key,
+                        defval: value.value,
+                        print: value.print,
+                        html: value.html,
+                    });
+                }
+            }
+            return None;
+        }
         for depth in (0..=path.len()).rev() {
             if let Some(d) = self.subgraph(&path[..depth]).attrs.table(cat).def(name) {
                 return Some(d);
@@ -1235,6 +1556,27 @@ impl Graph {
     }
     fn default_attrs_html(&self, path: &[usize], cat: AttrCat) -> Vec<(&str, &str, bool)> {
         let mut merged: Vec<(&str, &str, bool)> = Vec::new();
+        if self.parse_state.is_some() {
+            let store = self.parser_builder().expect("parse builder");
+            for depth in 0..=path.len() {
+                let Some(table) = self.parsed_table_at(&path[..depth], cat) else {
+                    continue;
+                };
+                let mut index = 0;
+                while let Some(d) = store.table_at(table, index) {
+                    match merged.iter_mut().find(|(n, _, _)| *n == d.key) {
+                        Some(slot) => {
+                            slot.1 = d.value;
+                            slot.2 = d.html;
+                        }
+                        None => merged.push((d.key, d.value, d.html)),
+                    }
+                    index += 1;
+                }
+            }
+            crate::common::sort::sort_by(&mut merged, &mut |a, b| a.0.cmp(b.0));
+            return merged;
+        }
         for depth in 0..=path.len() {
             for d in self.subgraph(&path[..depth]).attrs.table(cat).iter() {
                 match merged.iter_mut().find(|(n, _, _)| *n == d.name) {
@@ -1250,6 +1592,15 @@ impl Graph {
         merged
     }
     pub fn attr(&self, path: &[usize], cat: AttrCat, name: &str) -> Option<&str> {
+        if self.parse_state.is_some() {
+            if matches!(cat, AttrCat::Graph)
+                && let Some(table) = self.parsed_own_table(path)
+                && let Some(value) = self.parser_builder().and_then(|b| b.table_get(table, name))
+            {
+                return Some(value.value);
+            }
+            return self.attr_def(path, cat, name).map(|d| d.defval);
+        }
         match cat {
             AttrCat::Graph => {
                 if let Some(v) = self.subgraph(path).attrs.own.get(name) {
@@ -1277,12 +1628,34 @@ impl Graph {
         }
     }
     pub fn node_attr(&self, id: NodeId, name: &str) -> Option<&str> {
+        if self.parse_state.is_some() {
+            let table = self.node_table[id].attrs.parsed_table()?;
+            return self
+                .parser_builder()?
+                .table_get(table, name)
+                .map(|value| value.value);
+        }
         self.node_table[id].attrs.get(name)
     }
     pub fn set_node_attr(&mut self, id: NodeId, name: &str, val: &str) -> bool {
         self.set_node_attr_html(id, name, val, false)
     }
     pub fn set_node_attr_html(&mut self, id: NodeId, name: &str, val: &str, html: bool) -> bool {
+        if self.parse_state.is_some() {
+            let has_def = self
+                .parsed_table_at(&[], AttrCat::Node)
+                .and_then(|table| self.parser_builder()?.table_row_span(table, name))
+                .is_some();
+            if !has_def {
+                return false;
+            }
+            let Some(table) = self.node_table[id].attrs.parsed_table() else {
+                return false;
+            };
+            let builder = self.parser_builder_mut().expect("parse builder");
+            let _ = builder.table_set(table, name, val, html);
+            return true;
+        }
         if self.attrs.node.def(name).is_none() {
             return false;
         }
@@ -1295,6 +1668,13 @@ impl Graph {
         true
     }
     pub fn edge_attr(&self, path: &[usize], idx: usize, name: &str) -> Option<&str> {
+        if self.parse_state.is_some() {
+            let table = self.subgraph(path).edges[idx].attrs.parsed_table()?;
+            return self
+                .parser_builder()?
+                .table_get(table, name)
+                .map(|value| value.value);
+        }
         self.subgraph(path).edges[idx].attrs.get(name)
     }
     pub fn set_edge_attr(&mut self, path: &[usize], idx: usize, name: &str, val: &str) -> bool {
@@ -1308,6 +1688,26 @@ impl Graph {
         val: &str,
         html: bool,
     ) -> bool {
+        if self.parse_state.is_some() {
+            let has_def = self
+                .parsed_table_at(&[], AttrCat::Edge)
+                .and_then(|table| self.parser_builder()?.table_row_span(table, name))
+                .is_some();
+            if !has_def {
+                return false;
+            }
+            let (tail, head, key) = {
+                let e = &self.subgraph(path).edges[idx];
+                (e.tail, e.head, e.key.clone())
+            };
+            let mut tables = Vec::new();
+            self.collect_edge_tables_parsed(tail, head, &key, &mut tables);
+            let builder = self.parser_builder_mut().expect("parse builder");
+            for table in tables {
+                let _ = builder.table_set(table, name, val, html);
+            }
+            return true;
+        }
         if self.attrs.edge.def(name).is_none() {
             return false;
         }
@@ -1317,6 +1717,22 @@ impl Graph {
         };
         self.set_edge_attr_rec(tail, head, &key, name, val, html);
         true
+    }
+    fn collect_edge_tables_parsed(
+        &self,
+        tail: NodeId,
+        head: NodeId,
+        key: &str,
+        out: &mut Vec<u32>,
+    ) {
+        if let Some(i) = self.edge_position(tail, head, Some(key))
+            && let Some(table) = self.edges[i].attrs.parsed_table()
+        {
+            out.push(table);
+        }
+        for subgraph in &self.subgraphs {
+            subgraph.collect_edge_tables_parsed(tail, head, key, out);
+        }
     }
     fn set_edge_attr_rec(
         &mut self,
@@ -1343,6 +1759,21 @@ impl Graph {
         format!("{LOCAL_NAME_PREFIX}{}", self.anon_seq)
     }
     pub fn set_local_graph_attr(&mut self, path: &[usize], name: &str, val: &str, html: bool) {
+        if self.parse_state.is_some() {
+            let (start, len) = {
+                let builder = self.parser_builder_mut().expect("parse builder");
+                builder.intern_value(val).expect("intern value")
+            };
+            if let Some(table) = self.parsed_table_at(path, AttrCat::Graph) {
+                let builder = self.parser_builder_mut().expect("parse builder");
+                let _ = builder.table_set_span(table, name, start, len, html);
+            }
+            if let Some(table) = self.parsed_own_table(path) {
+                let builder = self.parser_builder_mut().expect("parse builder");
+                let _ = builder.table_set_span(table, name, start, len, html);
+            }
+            return;
+        }
         let g = self.subgraph_mut(path);
         g.attrs.graph.set_with_html(name, val, html);
         g.attrs.own.set_with_html(name, val, html);

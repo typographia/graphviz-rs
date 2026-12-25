@@ -1803,7 +1803,7 @@ fn setup_node(
     );
     let scheme = &scheme;
     let font = text::node_font(graph, id);
-    let raw_label = graph.node_attr(id, "label").unwrap_or("").to_string();
+    let raw_label = graph.node_attr(id, "label").unwrap_or("");
     let is_html = graph.node(id).attrs.is_html("label") && !raw_label.is_empty();
     let shape_name = text::late_nnstring_node(graph, id, "shape", "ellipse");
     let shape_name = shape::effective_shape_name(graph, id, &shape_name);
@@ -1816,7 +1816,7 @@ fn setup_node(
     };
     if is_html {
         let mut diag = html::HtmlDiag::new(loud);
-        match html::parse(&raw_label, html::charset_to_str(graph), &mut diag) {
+        match html::parse(raw_label, html::charset_to_str(graph), &mut diag) {
             Some(mut parsed) => {
                 let env = html::Env {
                     size: font.size,
@@ -1845,7 +1845,7 @@ fn setup_node(
                 label.html = true;
                 label.html_label = Some(parsed);
                 label.dimen = dimen;
-                label.text.clone_from(&raw_label);
+                label.text = raw_label.to_string();
                 if matches!(label.html_label, Some(html::Label::Tbl(_))) {
                     label.text = "<TABLE>".to_string();
                 }
@@ -1855,7 +1855,7 @@ fn setup_node(
             }
             None => {
                 label.html = false;
-                label.text.clone_from(&raw_label);
+                label.text = raw_label.to_string();
                 diag.prev(&format!("in label of node {}\n", graph.node(id).name));
             }
         }
@@ -1863,9 +1863,9 @@ fn setup_node(
             *error_seen = true;
         }
     } else if is_record {
-        label.text = raw_label;
+        label.text = raw_label.to_string();
     } else {
-        label = text::make_plain_label(graph, id, &font, &raw_label, true, None);
+        label = text::make_plain_label(graph, id, &font, raw_label, true, None);
     }
     let xlabel_raw = graph.node_attr(id, "xlabel").unwrap_or("");
     let xlabel = if xlabel_raw.is_empty() {
@@ -2201,7 +2201,7 @@ fn setup_edge(
             .map(str::to_string)
             .unwrap_or_else(|| DEFAULT_COLOR.to_string()),
     };
-    let label_raw = e.attrs.get("label").unwrap_or("").to_string();
+    let label_raw = e.attrs.get("label").unwrap_or("");
     let label = if label_raw.is_empty() {
         None
     } else if e.attrs.is_html("label") {
@@ -2212,7 +2212,7 @@ fn setup_edge(
             ..TextLabel::default()
         };
         let mut diag = html::HtmlDiag::new(loud);
-        match html::parse(&label_raw, html::charset_to_str(graph), &mut diag) {
+        match html::parse(label_raw, html::charset_to_str(graph), &mut diag) {
             Some(mut parsed) => {
                 let env = html::Env {
                     size: font.size,
@@ -2243,7 +2243,7 @@ fn setup_edge(
                 lp.html = true;
                 lp.html_label = Some(parsed);
                 lp.dimen = dimen;
-                lp.text.clone_from(&label_raw);
+                lp.text = label_raw.to_string();
                 if matches!(lp.html_label, Some(html::Label::Tbl(_))) {
                     lp.text = "<TABLE>".to_string();
                 }
@@ -2254,7 +2254,7 @@ fn setup_edge(
             }
             None => {
                 lp.html = false;
-                lp.text.clone_from(&label_raw);
+                lp.text = label_raw.to_string();
                 diag.prev(&edge_continuation(graph, e));
                 *error_seen = true;
                 Some(lp)
@@ -2263,10 +2263,10 @@ fn setup_edge(
     } else {
         let mut quiet = html::HtmlDiag::new(false);
         Some(text::make_edge_label(
-            graph, e, &font, &label_raw, None, &mut quiet,
+            graph, e, &font, label_raw, None, &mut quiet,
         ))
     };
-    let xlabel_raw = e.attrs.get("xlabel").unwrap_or("").to_string();
+    let xlabel_raw = e.attrs.get("xlabel").unwrap_or("");
     let xlabel = if xlabel_raw.is_empty() {
         None
     } else {
@@ -2278,7 +2278,7 @@ fn setup_edge(
                 fontcolor: font.color.clone(),
                 ..TextLabel::default()
             };
-            match html::parse(&xlabel_raw, html::charset_to_str(graph), &mut quiet) {
+            match html::parse(xlabel_raw, html::charset_to_str(graph), &mut quiet) {
                 Some(mut parsed) => {
                     let env = html::Env {
                         size: font.size,
@@ -2309,7 +2309,7 @@ fn setup_edge(
                     lp.html = true;
                     lp.html_label = Some(parsed);
                     lp.dimen = dimen;
-                    lp.text.clone_from(&xlabel_raw);
+                    lp.text = xlabel_raw.to_string();
                     if matches!(lp.html_label, Some(html::Label::Tbl(_))) {
                         lp.text = "<TABLE>".to_string();
                     }
@@ -2320,7 +2320,7 @@ fn setup_edge(
                 }
                 None => {
                     lp.html = false;
-                    lp.text.clone_from(&xlabel_raw);
+                    lp.text = xlabel_raw.to_string();
                     quiet.prev(&edge_continuation(graph, e));
                     lp
                 }
@@ -2330,7 +2330,7 @@ fn setup_edge(
                 graph,
                 e,
                 &font,
-                &xlabel_raw,
+                xlabel_raw,
                 label.as_ref().map(|l| l.text.as_str()),
                 "xlabel",
                 &mut quiet,
@@ -2406,14 +2406,14 @@ fn setup_edge(
         attr("arrowhead"),
         attr("arrowtail"),
     );
-    let color_name = e.attrs.get("color").unwrap_or("").to_string();
+    let color_name = e.attrs.get("color").unwrap_or("");
     let numsemi = color_name.matches(';').count();
     let numc = color_name.matches(':').count();
     let multicolor = has_spl && numsemi > 0 && numc > 0;
     let mut multicolor_fallback = false;
     let mut multi_segs: Option<Vec<ColorSeg>> = None;
     if multicolor {
-        let (segs, rv) = parse_segs(&color_name);
+        let (segs, rv) = parse_segs(color_name);
         multi_segs = segs;
         multicolor_fallback = rv == 1 || rv == 2;
         if rv > 1 {
@@ -2433,7 +2433,7 @@ fn setup_edge(
     let stroke = if !has_spl || color_name.is_empty() || multicolor {
         to_paint(color::resolve(scheme, DEFAULT_COLOR))
     } else {
-        to_paint(color::resolve(scheme, &color_name))
+        to_paint(color::resolve(scheme, color_name))
     };
     let fill = if !has_spl || multi_segs.is_some() {
         Paint::Str(DEFAULT_FILL.into())

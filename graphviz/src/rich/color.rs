@@ -1,5 +1,6 @@
 //! Color resolution — port of `lib/common/colxlate.c` (`colorxlate`,
 use super::color_names::{COLOR_COUNT, color_name, color_rgba, svg_known};
+use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorKind {
     String,
@@ -71,12 +72,12 @@ fn color_lib_index(name: &str) -> Option<usize> {
 }
 #[derive(Clone, Default)]
 pub struct ColorScheme {
-    name: Option<Box<str>>,
+    name: Option<Arc<str>>,
     device: DeviceColors,
 }
 impl ColorScheme {
     pub fn set(&mut self, s: Option<&str>) {
-        self.name = s.map(Box::<str>::from);
+        self.name = s.map(Arc::<str>::from);
     }
     pub fn with_device(mut self, device: DeviceColors) -> ColorScheme {
         self.device = device;
