@@ -109,6 +109,8 @@ impl std::error::Error for SvgRenderError {}
 
 const DEFAULT_WIDTH: f64 = 640.0;
 const DEFAULT_HEIGHT: f64 = 480.0;
+const D2_DOTS_PATTERN_ID: &str = "d2-dots-pattern";
+const D2_DOTS_PATTERN: &str = r##"<pattern id="d2-dots-pattern" x="0" y="0" width="15" height="15" patternUnits="userSpaceOnUse"><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="2" y="2" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="12" y="2" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="12" y="12" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="2" y="12" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="2" y="7" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="12" y="7" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="7" y="2" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="7" y="12" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="7" y="7" width="1" height="1" fill="#0A0F25"/></g></pattern>"##;
 
 fn is_draw_canvas(name: &str) -> bool {
     matches!(op_kind(name), Some(OpKind::DrawScene | OpKind::DrawPage))
@@ -2464,8 +2466,56 @@ impl Renderer {
             push_attr(&mut attrs, "clip-path", clip);
         }
         push_layer_attrs(op, &raw_id, &mut attrs)?;
+        let pattern_overlay = match op.attrs.get("pattern") {
+            Some(Attr::Dict(map)) => match map.get("kind") {
+                Some(Attr::Str(kind)) if kind.trim().eq_ignore_ascii_case("dots") => {
+                    if !self
+                        .defs
+                        .iter()
+                        .any(|def| def.contains(&format!("id=\"{D2_DOTS_PATTERN_ID}\"")))
+                    {
+                        self.defs.push(D2_DOTS_PATTERN.to_string());
+                    }
+                    let mut overlay: Vec<(String, String)> = attrs
+                        .iter()
+                        .filter(|(key, _)| {
+                            !matches!(
+                                key.as_str(),
+                                "id" | "fill"
+                                    | "fill-opacity"
+                                    | "opacity"
+                                    | "stroke"
+                                    | "stroke-width"
+                                    | "stroke-opacity"
+                                    | "stroke-dasharray"
+                                    | "stroke-linecap"
+                                    | "stroke-linejoin"
+                                    | "stroke-miterlimit"
+                                    | "filter"
+                                    | "marker-start"
+                                    | "marker-end"
+                                    | "href"
+                                    | "xlink:href"
+                                    | "class"
+                            )
+                        })
+                        .cloned()
+                        .collect();
+                    overlay.push(("class".into(), "pattern-overlay".into()));
+                    overlay.push(("fill".into(), format!("url(#{D2_DOTS_PATTERN_ID})")));
+                    overlay.push(("stroke".into(), "none".into()));
+                    overlay.push(("style".into(), "mix-blend-mode:multiply".into()));
+                    Some(overlay)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
         let link = hyperlink_target(op, &raw_id)?;
         self.emit_leaf(indent, tag, attrs, None, link, out);
+        if let Some(overlay) = pattern_overlay {
+            self.emit_leaf(indent, tag, overlay, None, None, out);
+        }
         Ok(())
     }
 

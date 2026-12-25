@@ -162,7 +162,7 @@
 
 - [~] **A-13** D2 / Mermaid / PlantUML 的渲染 parity 走共享 phase 库 + `TextMetrics` profile 后端 + 共享 lowering（对接 `docs/CONFORMANCE.md` 里程碑），像素一致率 ratchet 进 CI — 规模 XL
   - 问题：当前 PlantUML 5/274，D2/Mermaid 0（`docs/CONFORMANCE.md`）；根因是 P10（缺少完整布局/主题/SVG 发射）。
-  - 验收：`tools/conformance/run.py` 报告的像素一致率只升不降并作为门禁；进展：T-133 conformance parse/pixel ratchet 门禁与基线已进 CI；共享 `DialectProfile` + 内置 DejaVu/Source 度量表、主题/形状/引擎偏好已接入 lowering；PlantUML latex/math/def/creole/dot 5 例逐像素相等并写入 baseline；本轮 D2 profile 补齐 Go 字体度量、根背景样式、边标签/字体/链接/图标、全部 shape 路径、class/sql_table、classes、multiple/3D/opacity/shadow、image/icon 与容器拟合，D2 pixel 19→61/306（Mermaid 0/78、PlantUML 5/274 复测无回退），D2/Mermaid 仍待 markdown/code、sequence/grid/near 与多板/sketch 语义。
+  - 验收：`tools/conformance/run.py` 报告的像素一致率只升不降并作为门禁；进展：T-133 conformance parse/pixel ratchet 门禁与基线已进 CI；共享 `DialectProfile` + 内置 DejaVu/Source 度量表、主题/形状/引擎偏好已接入 lowering；PlantUML latex/math/def/creole/dot 5 例逐像素相等并写入 baseline；本轮 D2 profile 补齐 Go 字体度量、根背景样式、边标签/字体/链接/图标、全部 shape 路径、class/sql_table、classes、multiple/3D/opacity/shadow、image/icon 与容器拟合，D2 pixel 19→61→83/306（本轮共享 SVG 发射 + D2 profile：参考 viewBox 原点/双 viewport、源码顺序节点/集群、非矩形边框追踪、外部标签/图标裁切、marker round、圆角分隔线、dots pattern overlay；Mermaid 0/78、PlantUML 5/274 复测无回退），D2/Mermaid 仍待 markdown/code、sequence/grid/near 与多板/sketch 语义。
   - 依赖：A-06、A-08、A-10、A-11。
 
 ## A-14 数据并行

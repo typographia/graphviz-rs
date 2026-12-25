@@ -57,21 +57,30 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 5/274 PlantUML, 0/78 Mermaid, 61/306 D2
+### 2. Pixel-level identical — 5/274 PlantUML, 0/78 Mermaid, 83/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
 mapping and per-profile layout-engine preference.  PlantUML `latex`, `math`,
 `def`, `creole` and suppressed-`dot` diagrams match pixel-for-pixel
-(5/274); all parse corpora remain 286/286, 1637/1637 and 363/363.  Mermaid
-and D2 still differ in canvas size/geometry; no fixture exceptions or
-hard-coded reference dimensions were added.
+(5/274); all parse corpora remain 286/286, 1637/1637 and 363/363.  D2
+improved from 61/306 to 83/306 via shared SVG emission and profile fixes:
+reference-coordinate viewport origin with the outer/inner viewport wrapper,
+source-order node/cluster emission, non-rectangular shape border tracing for
+edge endpoints, outside-label and connection-icon route clipping, marker
+round cap/join, border-radius clipping of class/table separators, and dot
+fill-pattern overlays in the shared SVG renderer.  Mermaid (0/78) and
+PlantUML (5/274) were re-measured after the shared changes with no
+regression; their remaining gaps are still layout/theme/CSS geometry rather
+than the D2 coordinate-frame/emission fixes, so those shared fixes do not
+move their pixel counts yet.  No fixture exceptions or hard-coded reference
+dimensions were added.
 
 Next milestones (must stay general, shared-pipeline based):
 
 1. **D2 render parity**: port complete D2 layout/theme/shape/font/sketch/
    SVG emission semantics into the shared IR/profile pipeline; verify
-   against the 306 reference SVGs pixel-exactly.
+   against the 306 reference SVGs pixel-exactly (currently 83/306).
 2. **Mermaid render parity**: port dagre/layout geometry, theme, label
    metrics and SVG emission for the 78 official reference pairs and the
    full fixture render-validity suite.
