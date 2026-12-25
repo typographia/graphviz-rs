@@ -312,6 +312,8 @@ fn assert_all_attrs_chunk_backed(graph: &graphviz::cgraph::model::Graph) {
 fn parsed_graph_records_are_written_directly_and_read_back_from_chunk() {
     let graph = parse_dot(SRC).expect("parse");
     assert_all_attrs_chunk_backed(&graph);
+    assert!(graph.parse_events_are_chunk_backed());
+    assert!(graph.cmd_graph_attrs_are_chunk_backed());
     let chunk = graph.diagram_chunk().expect("diagram chunk");
     let root = chunk.graph(0).expect("root graph");
     assert_eq!(root.name, "G");
@@ -343,6 +345,45 @@ fn parsed_graph_records_are_written_directly_and_read_back_from_chunk() {
     assert_eq!(
         chunk.graph_edges(1).expect("subgraph edges").len(),
         graph.subgraphs[0].edges.len()
+    );
+}
+
+#[test]
+fn reconstructed_events_and_cmd_attrs_stay_chunk_backed() {
+    let source = parse_dot(SRC).expect("parse");
+    let rebuilt =
+        graph_from_diagram_chunk(&Arc::new(graph_to_diagram_chunk(&source).expect("encode")))
+            .expect("decode");
+    assert!(rebuilt.parse_events_are_chunk_backed());
+    assert!(rebuilt.cmd_graph_attrs_are_chunk_backed());
+    assert_eq!(rebuilt.parse_events(), source.parse_events());
+    assert_eq!(rebuilt.cmd_graph_attrs(), source.cmd_graph_attrs());
+    let mut graph = rebuilt;
+    graph.push_cmd_graph_attr("rankdir", "TB");
+    assert_eq!(graph.proto_graph_attr("rankdir"), Some("TB"));
+    let with_cmd = graph.cmd_graph_attrs();
+    assert_eq!(
+        with_cmd.last(),
+        Some(&("rankdir".to_string(), "TB".to_string()))
+    );
+    graph.set_cmd_graph_attrs(vec![("only".to_string(), "1".to_string())]);
+    assert_eq!(
+        graph.cmd_graph_attrs(),
+        vec![("only".to_string(), "1".to_string())]
+    );
+    assert_eq!(graph.proto_graph_attr("only"), Some("1"));
+    assert_eq!(graph.proto_graph_attr("rankdir"), None);
+    let events = vec![graphviz::cgraph::model::ParseEvent::GraphOpen];
+    graph.set_parse_events(events.clone());
+    assert_eq!(graph.parse_events(), events);
+    let exported = graph_from_diagram_chunk(&Arc::new(
+        graph_to_diagram_chunk(&graph).expect("republish overlay"),
+    ))
+    .expect("decode overlay");
+    assert_eq!(exported.parse_events(), events);
+    assert_eq!(
+        exported.cmd_graph_attrs(),
+        vec![("only".to_string(), "1".to_string())]
     );
 }
 

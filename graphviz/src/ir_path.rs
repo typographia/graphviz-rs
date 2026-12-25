@@ -171,6 +171,7 @@ pub fn note_layout_chunk_read() {
 /// Record a full `LayoutStateData` table copy on the legacy conversion path.
 pub fn note_layout_state_full_copy() {
     with_thread(|state| state.layout_state_full_copies += 1);
+    trace("layout-state-full-copy");
 }
 
 /// Record that an operation read an IR-backed diagram chunk (used by the
@@ -187,6 +188,7 @@ pub fn note_diagram_chunk_direct() {
 /// Record an explicit `graph_to_diagram_chunk` export (not the parse path).
 pub fn note_diagram_chunk_export() {
     with_thread(|state| state.diagram_chunk_exports += 1);
+    trace("diagram-chunk-export");
 }
 
 /// Record a walk over a live attribute table while exporting a diagram chunk.
@@ -197,16 +199,19 @@ pub fn note_diagram_attr_table_walk() {
 /// Record an explicit diagram-chunk reconstruction.
 pub fn note_diagram_chunk_reconstruction() {
     with_thread(|state| state.diagram_chunk_reconstructions += 1);
+    trace("diagram-chunk-reconstruct");
 }
 
 /// Record an explicit `graph_to_module` projection.
 pub fn note_graph_to_module() {
     with_thread(|state| state.graph_to_module_calls += 1);
+    trace("graph-to-module");
 }
 
 /// Record an explicit `module_to_graph` reconstruction.
 pub fn note_module_to_graph() {
     with_thread(|state| state.module_to_graph_calls += 1);
+    trace("module-to-graph");
 }
 
 /// Record a successful DOT parse (graph-store read).

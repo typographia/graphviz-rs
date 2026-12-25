@@ -670,8 +670,10 @@ pub struct Graph {
     pub(crate) graph_seq: u64,
     pub layout: Layout,
     parse_events_owned: Vec<ParseEvent>,
+    parse_events_replaced: bool,
     cmd_graph_attrs_owned: Vec<(String, String)>,
     cmd_graph_attrs_overlay: Vec<(String, String)>,
+    cmd_graph_attrs_replaced: bool,
     pub(crate) parse_graph: Option<u32>,
     pub(crate) epsf: crate::common::epsf::Registry,
     parse_state: Option<Box<drawing_ir::diagram_chunk::DiagramChunkBuilder>>,
@@ -880,8 +882,10 @@ impl Clone for Graph {
             graph_seq: self.graph_seq,
             layout: self.layout.clone(),
             parse_events_owned: self.parse_events_owned.clone(),
+            parse_events_replaced: self.parse_events_replaced,
             cmd_graph_attrs_owned: self.cmd_graph_attrs_owned.clone(),
             cmd_graph_attrs_overlay: self.cmd_graph_attrs_overlay.clone(),
+            cmd_graph_attrs_replaced: self.cmd_graph_attrs_replaced,
             parse_graph: self.parse_graph,
             epsf: self.epsf.clone(),
             parse_state: None,
@@ -928,8 +932,10 @@ impl Graph {
             graph_seq: 0,
             layout: Layout::default(),
             parse_events_owned: Vec::new(),
+            parse_events_replaced: false,
             cmd_graph_attrs_owned: Vec::new(),
             cmd_graph_attrs_overlay: Vec::new(),
+            cmd_graph_attrs_replaced: false,
             parse_graph: None,
             epsf: crate::common::epsf::Registry::default(),
             parse_state: None,
@@ -998,11 +1004,24 @@ impl Graph {
         self.name.starts_with(LOCAL_NAME_PREFIX)
     }
     pub fn proto_graph_attr(&self, name: &str) -> Option<&str> {
-        if let (Some(chunk), Some(index)) = (self.attrs.graph.chunk(), self.parse_graph)
-            && let Ok(attrs) = chunk.graph_cmd_attrs(index)
-            && let Some((_, value)) = attrs.iter().rev().find(|(n, _)| *n == name)
+        if let Some(chunk) = self.attrs.graph.chunk()
+            && let Some(index) = self.parse_graph
         {
-            return Some(*value);
+            if let Some((_, value)) = self
+                .cmd_graph_attrs_overlay
+                .iter()
+                .rev()
+                .find(|(n, _)| n == name)
+            {
+                return Some(value.as_str());
+            }
+            if !self.cmd_graph_attrs_replaced
+                && let Ok(attrs) = chunk.graph_cmd_attrs(index)
+                && let Some((_, value)) = attrs.iter().rev().find(|(n, _)| *n == name)
+            {
+                return Some(*value);
+            }
+            return None;
         }
         self.cmd_graph_attrs_overlay
             .iter()
@@ -1016,11 +1035,23 @@ impl Graph {
             })
             .map(|(_, value)| value.as_str())
     }
+    pub fn parse_events_are_chunk_backed(&self) -> bool {
+        self.attrs.graph.chunk().is_some()
+            && self.parse_graph.is_some()
+            && self.parse_events_owned.is_empty()
+    }
+    pub fn cmd_graph_attrs_are_chunk_backed(&self) -> bool {
+        self.attrs.graph.chunk().is_some()
+            && self.parse_graph.is_some()
+            && self.cmd_graph_attrs_owned.is_empty()
+    }
     pub fn parse_events(&self) -> Vec<ParseEvent> {
-        if let (Some(chunk), Some(index)) = (self.attrs.graph.chunk(), self.parse_graph)
+        let mut out = if self.parse_events_replaced {
+            Vec::new()
+        } else if let (Some(chunk), Some(index)) = (self.attrs.graph.chunk(), self.parse_graph)
             && let Ok(events) = chunk.graph_events(index)
         {
-            return events
+            events
                 .into_iter()
                 .map(|event| match event {
                     drawing_ir::diagram_chunk::DiagramEvent::GraphOpen => ParseEvent::GraphOpen,
@@ -1031,12 +1062,21 @@ impl Graph {
                         ParseEvent::Node(id as NodeId)
                     }
                 })
-                .collect();
-        }
-        self.parse_events_owned.clone()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        out.extend_from_slice(&self.parse_events_owned);
+        out
     }
     pub fn set_parse_events(&mut self, events: Vec<ParseEvent>) {
-        self.parse_events_owned = events;
+        if self.attrs.graph.chunk().is_some() && self.parse_graph.is_some() {
+            self.parse_events_owned = events;
+            self.parse_events_replaced = true;
+        } else {
+            self.parse_events_owned = events;
+            self.parse_events_replaced = false;
+        }
     }
     pub(crate) fn push_parse_event(&mut self, event: ParseEvent) {
         if self.parse_state.is_some() {
@@ -1055,8 +1095,9 @@ impl Graph {
         }
     }
     pub fn cmd_graph_attrs(&self) -> Vec<(String, String)> {
-        let mut out = if let (Some(chunk), Some(index)) =
-            (self.attrs.graph.chunk(), self.parse_graph)
+        let mut out = if self.cmd_graph_attrs_replaced {
+            Vec::new()
+        } else if let (Some(chunk), Some(index)) = (self.attrs.graph.chunk(), self.parse_graph)
             && let Ok(attrs) = chunk.graph_cmd_attrs(index)
         {
             attrs
@@ -1085,8 +1126,15 @@ impl Graph {
         }
     }
     pub fn set_cmd_graph_attrs(&mut self, attrs: Vec<(String, String)>) {
-        self.cmd_graph_attrs_owned = attrs;
-        self.cmd_graph_attrs_overlay.clear();
+        if self.attrs.graph.chunk().is_some() && self.parse_graph.is_some() {
+            self.cmd_graph_attrs_owned.clear();
+            self.cmd_graph_attrs_overlay = attrs;
+            self.cmd_graph_attrs_replaced = true;
+        } else {
+            self.cmd_graph_attrs_owned = attrs;
+            self.cmd_graph_attrs_overlay.clear();
+            self.cmd_graph_attrs_replaced = false;
+        }
     }
     pub(crate) fn set_parse_graph_index(&mut self, index: u32) {
         self.parse_graph = Some(index);
@@ -1239,6 +1287,7 @@ impl Graph {
             nodes: Dict::new(),
             edges: Vec::new(),
             parse_events_owned: Vec::new(),
+            parse_events_replaced: false,
             subgraphs: Vec::new(),
             seq,
             attrs,
@@ -1249,6 +1298,7 @@ impl Graph {
             layout: Layout::default(),
             cmd_graph_attrs_owned: Vec::new(),
             cmd_graph_attrs_overlay: Vec::new(),
+            cmd_graph_attrs_replaced: false,
             parse_graph: graph_index,
             epsf: crate::common::epsf::Registry::default(),
             parse_state: None,
