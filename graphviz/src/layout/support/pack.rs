@@ -1404,6 +1404,65 @@ pub fn poly_graphs_nodes(graphs: &mut [NodePackGraph], pinfo: &mut PackInfo) -> 
     }
     Some(places)
 }
+/// Shift one component's routed splines and label anchor rows by a pack
+/// placement offset.  Missing label rows are materialized only when the edge
+/// actually declares the corresponding label, matching the component pack
+/// post-pass in neato/sfdp.
+pub struct EdgeShiftRows<'a> {
+    pub label: &'a mut [Option<Pt>],
+    pub head_label: &'a mut [Option<Pt>],
+    pub tail_label: &'a mut [Option<Pt>],
+    pub xlabel: Option<&'a mut [Option<Pt>]>,
+}
+
+fn shift_label_row(g: &Graph, ei: usize, name: &str, offset: Pt, row: &mut [Option<Pt>]) {
+    if ei >= row.len() {
+        return;
+    }
+    if row[ei].is_none() && crate::layout::support::nodeinit::edge_has_label_record(g, ei, name) {
+        row[ei] = Some((0.0, 0.0));
+    }
+    if let Some(p) = row[ei].as_mut() {
+        p.0 += offset.0;
+        p.1 += offset.1;
+    }
+}
+
+pub fn shift_edge_artifact(
+    g: &Graph,
+    ei: usize,
+    offset: Pt,
+    spline: &mut Option<Spline>,
+    rows: EdgeShiftRows<'_>,
+) {
+    shift_label_row(g, ei, "label", offset, rows.label);
+    shift_label_row(g, ei, "headlabel", offset, rows.head_label);
+    shift_label_row(g, ei, "taillabel", offset, rows.tail_label);
+    if let Some(xlabel) = rows.xlabel {
+        shift_label_row(g, ei, "xlabel", offset, xlabel);
+    }
+    if let Some(sp) = spline {
+        for bez in &mut sp.list {
+            for p in &mut bez.list {
+                p.0 += offset.0;
+                p.1 += offset.1;
+            }
+            bez.sp.0 += offset.0;
+            bez.sp.1 += offset.1;
+            bez.ep.0 += offset.0;
+            bez.ep.1 += offset.1;
+        }
+    }
+}
+
+pub fn shift_node_coords(coords: &mut [Pt], members: &[usize], offset: Pt) {
+    for &n in members {
+        if let Some(c) = coords.get_mut(n) {
+            c.0 += offset.0;
+            c.1 += offset.1;
+        }
+    }
+}
 #[cfg(test)]
 mod gate_tests {
     use super::compute_step;

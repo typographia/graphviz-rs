@@ -38,7 +38,9 @@ pub fn neato_layout_schedule() -> Schedule {
 pub(crate) fn neato_pack_component_schedule() -> Schedule {
     Schedule::new().with_nested(
         Anchor::component("components"),
-        Schedule::new().with_pass(drawing_ir::pass::Pass::new("neato.pack.component")),
+        Schedule::new()
+            .with_pass(drawing_ir::pass::Pass::new("neato.pack.component.layout"))
+            .with_pass(drawing_ir::pass::Pass::new("neato.pack.component.geometry")),
     )
 }
 
@@ -233,7 +235,6 @@ impl LayoutPass<NeatoScheduleScope<'_>> for NamedPhasePass {
                         crate::layout::neato::engine::restore_scaffold_hooks(graph, ctx, data);
                         let state = crate::layout::adapter::neato_post_to_layout_state(
                             problem.expect("checked"),
-                            graph,
                             &data.router_tables,
                             post,
                             edge_slots,
@@ -964,6 +965,10 @@ mod tests {
                 "disconnected",
                 r#"digraph G { start=1; overlap=true; a -> b; c -> d; e; }"#,
             ),
+            (
+                "pack",
+                r#"digraph G { start=1; overlap=true; pack=true; a -> b; c -> d; e; }"#,
+            ),
         ]
     }
 
@@ -982,6 +987,32 @@ mod tests {
                 atomic_g.layout, sched_g.layout,
                 "{name}: neato layout rows differ between atomic and scheduled paths"
             );
+        }
+    }
+
+    #[test]
+    fn pack_component_schedule_splits_layout_and_geometry() {
+        let schedule = neato_pack_component_schedule();
+        match &schedule.entries[0] {
+            drawing_ir::pass::Entry::Nested { anchor, schedule } => {
+                assert_eq!(anchor.kind(), drawing_ir::pass::AnchorKind::Component);
+                let names: Vec<&str> = schedule
+                    .entries
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        drawing_ir::pass::Entry::Pass(pass) => Some(pass.name.as_str()),
+                        drawing_ir::pass::Entry::Nested { .. } => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    names,
+                    [
+                        "neato.pack.component.layout",
+                        "neato.pack.component.geometry"
+                    ]
+                );
+            }
+            other => panic!("unexpected schedule entry: {other:?}"),
         }
     }
 
@@ -1194,6 +1225,16 @@ mod tests {
         cyclic.nodes[0].parent = Some(0);
         cyclic.rebuild_indexes();
         problems.push(cyclic);
+        problems.push(LayoutProblem {
+            nodes: vec![
+                node("a", 72.0, 36.0),
+                node("b", 72.0, 36.0),
+                node("c", 72.0, 36.0),
+                node("d", 72.0, 36.0),
+            ],
+            edges: vec![edge("ab", 0, 1), edge("cd", 2, 3)],
+            ..LayoutProblem::default()
+        });
 
         for (i, problem) in problems.iter().enumerate() {
             let mut options = LayoutEngineOptions::default();

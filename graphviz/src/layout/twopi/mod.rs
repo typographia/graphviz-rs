@@ -570,17 +570,19 @@ pub(crate) fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &Sp
     );
     for id in 0..n_nodes {
         let r = &rows.nodes[id];
-        if let Some(rects) = &r.record_rects {
-            g.layout.record_rects[id] = Some(rects.clone());
-        }
-        if let Some(verts) = &r.vertices {
-            g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
-                vertices: verts.clone(),
-                sides: r.poly.as_ref().map(|p| p.sides).unwrap_or(0),
-                width: r.width_in,
-                height: r.height_in,
-            });
-        }
+        neato_post::publish_node_shape(
+            g,
+            id,
+            r.record_rects.clone(),
+            r.vertices
+                .as_ref()
+                .map(|verts| crate::cgraph::model::PolyEmit {
+                    vertices: verts.clone(),
+                    sides: r.poly.as_ref().map(|p| p.sides).unwrap_or(0),
+                    width: r.width_in,
+                    height: r.height_in,
+                }),
+        );
     }
     for i in 0..n_edges {
         g.layout.splines[i] = st.edges[i].spl.as_ref().map(|list| Spline {

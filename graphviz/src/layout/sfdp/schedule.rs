@@ -50,7 +50,6 @@ impl FourPhaseEngine for SfdpPhases<'_> {
         if let (Some(problem), Some(state)) = (problem, state) {
             *state = crate::layout::adapter::post_state_to_layout_state(
                 problem,
-                self.graph,
                 post,
                 &[],
                 self.edge_slots,

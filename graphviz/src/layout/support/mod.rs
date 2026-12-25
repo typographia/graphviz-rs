@@ -6,6 +6,7 @@ pub mod nodeinit;
 pub(crate) mod ortho;
 pub mod pack;
 pub mod pathplan;
+pub(crate) mod postproc;
 pub(crate) mod router;
 pub mod routespl;
 pub mod spline_memo;

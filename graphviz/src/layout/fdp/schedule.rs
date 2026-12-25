@@ -53,7 +53,6 @@ impl FourPhaseEngine for FdpPhases<'_> {
             *state = match post.as_ref() {
                 Some(post) => crate::layout::adapter::post_state_to_layout_state(
                     problem,
-                    self.graph,
                     post,
                     &cluster_paths,
                     self.edge_slots,
@@ -196,6 +195,27 @@ mod tests {
                 "{name}: fdp layout rows differ between atomic and scheduled paths"
             );
         }
+    }
+
+    #[test]
+    fn fdp_schedule_preserves_routed_splines() {
+        let source = r#"digraph G { start=1; splines=true; a -> b -> c; }"#;
+        let mut direct = parse(source);
+        let mut direct_ctx = ctx_for(&direct);
+        crate::layout::fdp::fdp_layout_direct(&mut direct, &mut direct_ctx).expect("direct fdp");
+        let mut sched = parse(source);
+        let mut sched_ctx = ctx_for(&sched);
+        fdp_layout_via_schedule(&mut sched, &mut sched_ctx).expect("scheduled fdp");
+        assert_eq!(direct.layout, sched.layout);
+        assert!(
+            sched
+                .layout
+                .splines
+                .iter()
+                .flatten()
+                .any(|spline| !spline.list.is_empty()),
+            "fdp postprocess/publication dropped routed splines"
+        );
     }
 
     #[cfg(feature = "layout-fdp")]

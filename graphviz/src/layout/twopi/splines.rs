@@ -2,7 +2,6 @@
 use super::SplineOut;
 use super::init::{NodeRow, ShapeKind, Tables};
 use crate::cgraph::model::{AttrCat, Bezier, Graph, GraphKind, Spline};
-use crate::common::selfarc::{SelfArcParams, make_self_edge};
 use crate::common::shape::{self, PolyInfo, text};
 use crate::common::spline::EndShape;
 use crate::layout::neato::adjust::Expand;
@@ -12,9 +11,10 @@ use crate::layout::neato::state::{
 };
 use crate::layout::support::pathplan::{self, PPoly, RouteScratch};
 use crate::layout::support::router::{
-    ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode, chain_of,
-    clip_install_routed, edge_key, install_ortho_routes, make_obstacle as shared_obstacle,
-    port_label_placements, route_edge_chain, self_arc_chain,
+    ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode,
+    SelfArcShape, chain_of, clip_install_routed, edge_key, install_ortho_routes,
+    make_obstacle as shared_obstacle, port_label_placements, route_edge_chain, self_arc_chain,
+    self_arc_shape_edge,
 };
 use crate::layout::{DiagLevel, LayoutFailure};
 type Pt = (f64, f64);
@@ -644,20 +644,19 @@ fn self_edge_dispatch(
     let label_sizes: Vec<Option<(f64, f64)>> = chain
         .iter()
         .map_collect(|&i| rows.edges[i].label.as_ref().map(|l| l.dimen));
-    let params = SelfArcParams {
+    let request = SelfArcShape {
         coord: rows.nodes[e.tail].coord,
         lw: row.lw,
         rw: row.rw,
         ht: row.ht,
         shape: &shape,
-        member_flags: &member_flags,
-        cnt: chain.len(),
+        tail_port: &tail_port,
+        head_port: &head_port,
         stepx: nodesep as f64,
         penwidth,
         arrowsize,
-        label_sizes: &label_sizes,
     };
-    make_self_edge(&params, &tail_port, &head_port, bb)
+    self_arc_shape_edge(&request, &member_flags, &label_sizes, bb)
 }
 fn make_port_labels(
     g: &Graph,

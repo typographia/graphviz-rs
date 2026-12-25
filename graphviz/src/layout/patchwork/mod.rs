@@ -324,14 +324,19 @@ fn attach_rows(
     neato_post::publish_post_clusters(g, st, &graphs.paths[1..], false);
     for id in 0..n_nodes {
         if let Some(init) = &inits[id] {
-            if let Some(poly) = &init.poly {
-                g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
-                    vertices: poly.vertices.clone(),
-                    sides: poly.sides,
-                    width: init.poly_w,
-                    height: init.poly_h,
-                });
-            }
+            neato_post::publish_node_shape(
+                g,
+                id,
+                None,
+                init.poly
+                    .as_ref()
+                    .map(|poly| crate::cgraph::model::PolyEmit {
+                        vertices: poly.vertices.clone(),
+                        sides: poly.sides,
+                        width: init.poly_w,
+                        height: init.poly_h,
+                    }),
+            );
         }
     }
     Ok(())
