@@ -1708,7 +1708,11 @@ fn d2_path_number(tokens: &mut std::slice::Iter<'_, &str>) -> Option<f64> {
 fn d2_path_perimeter(
     shape: &str,
     bbox: (f64, f64, f64, f64),
-) -> (Vec<(Point, Point)>, Vec<[Point; 4]>, Option<(Point, f64, f64)>) {
+) -> (
+    Vec<(Point, Point)>,
+    Vec<[Point; 4]>,
+    Option<(Point, f64, f64)>,
+) {
     let (x, y, w, h) = bbox;
     if matches!(shape, "oval" | "circle") {
         return (
@@ -1850,14 +1854,8 @@ fn d2_ellipse_hits(center: Point, rx: f64, ry: f64, seg_a: Point, seg_b: Point) 
         return out;
     }
     let root = inner.max(0.0).sqrt();
-    let i1 = Point::new(
-        (-m * c * a2 + root) / denom,
-        (c * b2 + m * root) / denom,
-    );
-    let i2 = Point::new(
-        (-m * c * a2 - root) / denom,
-        (c * b2 - m * root) / denom,
-    );
+    let i1 = Point::new((-m * c * a2 + root) / denom, (c * b2 + m * root) / denom);
+    let i2 = Point::new((-m * c * a2 - root) / denom, (c * b2 - m * root) / denom);
     let is_on = |p: Point| {
         let dx = x2 - x1;
         let dy = y2 - y1;
@@ -2019,9 +2017,8 @@ fn d2_trace_route_ends(
         return;
     }
     let n = route.len();
-    let src_hit = src_label.and_then(|(bbox, pos)| {
-        d2_outer_label_hit(bbox, pos, route[1], route[0])
-    });
+    let src_hit =
+        src_label.and_then(|(bbox, pos)| d2_outer_label_hit(bbox, pos, route[1], route[0]));
     if let Some(p) = src_hit {
         route[0] = p;
     } else if let (Some(shape), Some(bbox)) = (src_shape, src_box)
@@ -2029,9 +2026,8 @@ fn d2_trace_route_ends(
     {
         route[0] = p;
     }
-    let dst_hit = dst_label.and_then(|(bbox, pos)| {
-        d2_outer_label_hit(bbox, pos, route[n - 2], route[n - 1])
-    });
+    let dst_hit =
+        dst_label.and_then(|(bbox, pos)| d2_outer_label_hit(bbox, pos, route[n - 2], route[n - 1]));
     if let Some(p) = dst_hit {
         route[n - 1] = p;
     } else if let (Some(shape), Some(bbox)) = (dst_shape, dst_box)
@@ -5124,13 +5120,19 @@ fn d2_build_plan(
                 .as_ref()
                 .and_then(|(src, _)| node_infos.get(src))
                 .and_then(|info| {
-                    d2_outside_label_box((info.rect.x, info.rect.y, info.rect.w, info.rect.h), info.label?)
+                    d2_outside_label_box(
+                        (info.rect.x, info.rect.y, info.rect.w, info.rect.h),
+                        info.label?,
+                    )
                 });
             let dst_label = endpoints
                 .as_ref()
                 .and_then(|(_, dst)| node_infos.get(dst))
                 .and_then(|info| {
-                    d2_outside_label_box((info.rect.x, info.rect.y, info.rect.w, info.rect.h), info.label?)
+                    d2_outside_label_box(
+                        (info.rect.x, info.rect.y, info.rect.w, info.rect.h),
+                        info.label?,
+                    )
                 });
             d2_trace_route_ends(
                 &mut route,
@@ -6431,9 +6433,16 @@ pub fn materialize_diagram_draw_with_profile(
             };
             let shape = node_shapes.get(id).map(String::as_str).unwrap_or("rect");
             let level = d2_node_level(Some(op), &d2_cluster_parent_map);
-            if let Some(label) =
-                d2_node_label_info(Some(op), shape, bbox.2, bbox.3, theme.font_size, &theme, false, level)
-                && let Some(box_) = d2_outside_label_box(*bbox, label)
+            if let Some(label) = d2_node_label_info(
+                Some(op),
+                shape,
+                bbox.2,
+                bbox.3,
+                theme.font_size,
+                &theme,
+                false,
+                level,
+            ) && let Some(box_) = d2_outside_label_box(*bbox, label)
             {
                 node_label_boxes.insert((*id).clone(), box_);
             }
@@ -6554,13 +6563,7 @@ pub fn materialize_diagram_draw_with_profile(
                     .as_ref()
                     .and_then(|(_, to)| node_label_boxes.get(to).copied());
                 d2_trace_route_ends(
-                    &mut route,
-                    src_shape,
-                    dst_shape,
-                    src_box,
-                    dst_box,
-                    src_label,
-                    dst_label,
+                    &mut route, src_shape, dst_shape, src_box, dst_box, src_label, dst_label,
                 );
             }
             d2_label_midpoint = d2_route_midpoint(&route);
@@ -6940,7 +6943,10 @@ pub fn materialize_diagram_draw_with_profile(
         ("width", Attr::float(width)),
         ("height", Attr::float(height)),
         ("unit", Attr::str("px")),
-        ("viewBox", Attr::str(format!("{view_x} {view_y} {width} {height}"))),
+        (
+            "viewBox",
+            Attr::str(format!("{view_x} {view_y} {width} {height}")),
+        ),
     ]);
     let scene_id = builder.next;
     builder.next += 1;
