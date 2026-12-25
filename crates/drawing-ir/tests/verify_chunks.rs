@@ -1,7 +1,8 @@
 use drawing_ir::{
-    Attr, ContainerView, Module, Operation, StorageModule, Type, VerifyError, VerifyScratch,
-    encode_container, verify_at_boundary, verify_container_at_boundary,
-    verify_container_with_scratch, verify_storage_at_boundary, verify_storage_with_scratch,
+    Attr, ContainerView, Module, Operation, Session, StorageModule, Type, VerifyError,
+    VerifyScratch, decode_bitcode, encode_bitcode, encode_container, verify_at_boundary,
+    verify_container_at_boundary, verify_container_with_scratch, verify_storage_at_boundary,
+    verify_storage_with_scratch,
 };
 
 fn normalize(result: Result<(), Vec<VerifyError>>) -> Vec<(String, String)> {
@@ -493,9 +494,14 @@ fn chunk_verifier_scratch_reuse_and_patch_fallback() {
     let mut scratch = VerifyScratch::default();
     for _ in 0..3 {
         verify_storage_with_scratch(&storage, &mut scratch).expect("valid storage");
+        storage
+            .verify_with_scratch(&mut scratch)
+            .expect("valid storage method");
         let bytes = encode_container(&storage);
         let view = ContainerView::parse(&bytes).expect("parse");
         verify_container_with_scratch(&view, &mut scratch).expect("valid container");
+        view.verify_with_scratch(&mut scratch)
+            .expect("valid container method");
     }
 
     let mut patched = Module::new(module.ops.clone());
@@ -533,5 +539,104 @@ fn chunk_verifier_scratch_reuse_and_patch_fallback() {
         expected,
         normalize(verify_container_at_boundary(&view)),
         "patched container parity"
+    );
+}
+
+fn valid_node_module() -> Module {
+    Module::new(vec![
+        Operation::new("diagram.node")
+            .with_attr("id", Attr::str("a"))
+            .with_attr("label", Attr::str("A"))
+            .with_result(0, Type::new("diagram.node")),
+        Operation::new("diagram.node")
+            .with_attr("id", Attr::str("b"))
+            .with_attr("label", Attr::str("B"))
+            .with_result(1, Type::new("diagram.node")),
+    ])
+}
+
+fn rendered_errors(result: Result<(), Vec<VerifyError>>) -> String {
+    match result {
+        Ok(()) => String::new(),
+        Err(errors) => errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; "),
+    }
+}
+
+#[test]
+fn session_boundary_verify_tracks_patched_revisions_with_exact_parity() {
+    let base = valid_node_module();
+    let mut session = Session::from_model(&base).expect("session");
+    session.verify_at_boundary().expect("base verifies");
+    let mut scratch = VerifyScratch::default();
+    session
+        .verify_with_scratch(&mut scratch)
+        .expect("base verifies with scratch");
+
+    let mut valid = base.clone();
+    valid.ops[0].attrs.insert("label".into(), Attr::str("A2"));
+    session.apply(&valid).expect("valid patch revision");
+    assert_eq!(
+        normalize(verify_at_boundary(&valid)),
+        normalize(session.verify_at_boundary()),
+        "session verification matches owned verification after an attr patch"
+    );
+    session
+        .verify_with_scratch(&mut scratch)
+        .expect("patched valid revision verifies");
+
+    let mut invalid = valid.clone();
+    invalid.ops[1].attrs.insert("label".into(), Attr::int(7));
+    session
+        .apply(&invalid)
+        .expect("invalid patch still encodes");
+    let expected = normalize(verify_at_boundary(&invalid));
+    assert!(!expected.is_empty(), "wrong attr type must be rejected");
+    assert_eq!(
+        expected,
+        normalize(session.verify_at_boundary()),
+        "session verification error parity on patched storage"
+    );
+    assert_eq!(
+        expected,
+        normalize(session.verify_with_scratch(&mut scratch)),
+        "warm-scratch session verification error parity"
+    );
+}
+
+#[test]
+fn bitcode_encode_and_decode_verify_through_chunk_storage() {
+    let valid = valid_node_module();
+    let bytes = encode_bitcode(&valid).expect("valid encode");
+    let decoded = decode_bitcode(&bytes).expect("valid decode");
+    assert_eq!(decoded, valid);
+
+    let invalid = Module::new(vec![
+        Operation::new("diagram.node")
+            .with_attr("id", Attr::str("a"))
+            .with_attr("bogus", Attr::str("x"))
+            .with_result(0, Type::new("diagram.node")),
+    ]);
+    let expected = rendered_errors(verify_at_boundary(&invalid));
+    assert!(!expected.is_empty());
+    assert_eq!(
+        encode_bitcode(&invalid).expect_err("invalid encode rejected"),
+        format!("refusing to encode invalid Drawing IR: {expected}")
+    );
+
+    let storage = StorageModule::from_model(&invalid).expect("raw encode skips verification");
+    let raw = encode_container(&storage);
+    let view = ContainerView::parse(&raw).expect("structural container parse");
+    assert_eq!(
+        rendered_errors(view.verify_at_boundary()),
+        expected,
+        "chunk verifier details match owned diagnostics"
+    );
+    assert_eq!(
+        decode_bitcode(&raw).expect_err("invalid decode rejected"),
+        format!("refusing to decode invalid Drawing IR: {expected}")
     );
 }

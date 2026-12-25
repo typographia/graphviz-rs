@@ -1,17 +1,22 @@
 //! T-022 verifier cost probe: wideflat-m module verification CPU time and
-//! allocation counts (warm reusable scratch) for the owned `Module` path, the
-//! chunk-backed `StorageModule` / `ContainerView` path, and a bare attribute
-//! walk floor for the owned `BTreeMap<String, Attr>` representation.
+//! allocation counts for the owned `Module` path, the chunk-backed
+//! `StorageModule` / `ContainerView` path, and a bare attribute walk floor for
+//! the owned `BTreeMap<String, Attr>` representation.
 //!
-//! Chunk verification runs on an already built `StorageModule` / parsed
-//! `ContainerView`; converting the owned module into chunks is reported only as
-//! container size and is not part of the verify measurement.
+//! Reports both the boundary entry points (`verify_at_boundary`, which own a
+//! fresh scratch) and the warm caller-owned [`VerifyScratch`] variants (zero
+//! allocations after warm-up).  Chunk verification runs on an already built
+//! `StorageModule` / parsed `ContainerView`; the owned-to-chunk build time is
+//! reported separately (`storage_build_cpu`) and is not part of the verify
+//! measurement.
 //!
 //! Built with `--features ir-stats` because the counting allocator lives in
 //! the shared perf toolbox; never part of default/wasm artifacts.
 
 use drawing_ir::{
-    Attr, ContainerView, Module, StorageModule, VerifyError, encode_container, verify_at_boundary,
+    Attr, ContainerView, Module, StorageModule, VerifyError, VerifyScratch, encode_container,
+    verify_at_boundary, verify_container_with_scratch, verify_storage_with_scratch,
+    verify_with_scratch,
 };
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::gvc::{self, Engine};
@@ -99,6 +104,37 @@ fn measure(
     (best, stats)
 }
 
+fn measure_warm_scratch(
+    rounds: usize,
+    scratch: &mut VerifyScratch,
+    mut verify: impl FnMut(&mut VerifyScratch) -> Result<(), Vec<VerifyError>>,
+) -> (u64, alloc_probe::Stats) {
+    verify(scratch).expect("warm-up verifies");
+    let mut best = u64::MAX;
+    for _ in 0..rounds {
+        let start = Timer::start();
+        verify(scratch).expect("module verifies");
+        best = best.min(start.elapsed_ns());
+    }
+    let before = alloc_probe::stats();
+    verify(scratch).expect("module verifies");
+    let stats = alloc_probe::stats().delta_since(&before);
+    (best, stats)
+}
+
+fn measure_build(rounds: usize, module: &Module) -> (u64, StorageModule) {
+    let mut best = u64::MAX;
+    let mut storage = None;
+    for _ in 0..rounds {
+        let start = Timer::start();
+        let built = StorageModule::from_model(module).expect("encode storage");
+        let elapsed = start.elapsed_ns();
+        best = best.min(elapsed);
+        storage = Some(built);
+    }
+    (best, storage.expect("at least one build round"))
+}
+
 fn main() {
     let path = std::env::args()
         .nth(1)
@@ -130,7 +166,19 @@ fn main() {
             stats.alloc_bytes,
             stats.realloc_count
         );
-        let storage = StorageModule::from_model(module).expect("encode storage");
+        let mut scratch = VerifyScratch::default();
+        let (owned_warm_ns, owned_warm_stats) = measure_warm_scratch(10, &mut scratch, |scratch| {
+            verify_with_scratch(module, scratch)
+        });
+        println!(
+            "{name}: owned_warm_cpu={:.2}ms allocs={} alloc_bytes={} reallocs={}",
+            owned_warm_ns as f64 / 1e6,
+            owned_warm_stats.alloc_count,
+            owned_warm_stats.alloc_bytes,
+            owned_warm_stats.realloc_count
+        );
+        let (build_ns, storage) = measure_build(3, module);
+        println!("{name}: storage_build_cpu={:.2}ms", build_ns as f64 / 1e6);
         let bytes = encode_container(&storage);
         let view = ContainerView::parse(&bytes).expect("parse container");
         let expected = normalize(verify_at_boundary(module));
@@ -152,6 +200,17 @@ fn main() {
             storage_stats.alloc_bytes,
             storage_stats.realloc_count
         );
+        let (storage_warm_ns, storage_warm_stats) =
+            measure_warm_scratch(10, &mut scratch, |scratch| {
+                verify_storage_with_scratch(&storage, scratch)
+            });
+        println!(
+            "{name}: storage_warm_cpu={:.2}ms allocs={} alloc_bytes={} reallocs={}",
+            storage_warm_ns as f64 / 1e6,
+            storage_warm_stats.alloc_count,
+            storage_warm_stats.alloc_bytes,
+            storage_warm_stats.realloc_count
+        );
         let (container_ns, container_stats) = measure(10, || view.verify_at_boundary());
         println!(
             "{name}: container_verify_cpu={:.2}ms allocs={} alloc_bytes={} reallocs={}",
@@ -159,6 +218,17 @@ fn main() {
             container_stats.alloc_count,
             container_stats.alloc_bytes,
             container_stats.realloc_count
+        );
+        let (container_warm_ns, container_warm_stats) =
+            measure_warm_scratch(10, &mut scratch, |scratch| {
+                verify_container_with_scratch(&view, scratch)
+            });
+        println!(
+            "{name}: container_warm_cpu={:.2}ms allocs={} alloc_bytes={} reallocs={}",
+            container_warm_ns as f64 / 1e6,
+            container_warm_stats.alloc_count,
+            container_warm_stats.alloc_bytes,
+            container_warm_stats.realloc_count
         );
         println!("{name}: container_bytes={}", bytes.len());
     }

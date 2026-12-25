@@ -335,13 +335,27 @@ slices for both chunks and the symbol strings (zero-copy `resolve_symbol`, no
 per-symbol `String` copy), and validates UTF-8 up front.  `to_canonical_container`
 re-encodes the live model in canonical order.
 
+`StorageModule::from_model` no longer retains a cloned owned model: dense
+numeric arrays are written straight into the attribute byte chunk, and
+`append_model` derives the previous revision by decoding unless the caller
+already owns it (`Session::apply` passes its current model directly).  On
+`perf-wideflat-m` this halves the storage build (about 199–277 ms with the old
+eager clone to 132–193 ms under local load); it is still far more expensive
+than verification itself, so hot paths verify chunk-backed artifacts directly
+instead of converting an owned `Module`.
+
 `StorageModule::append_model` is append-only: attribute-only edits of an
 existing tree append one `ElementPatch` chunk per changed element (generated
 `op_storage` columns plus a canonical extras dict for non-schema attributes)
 and update `Index::latest(ElementId -> RecordPtr)`; structural edits append a
 new manifest revision.  Old chunks are never rewritten, patch chunks before the
 latest manifest are ignored when decoding, and threshold regeneration collapses
-the log to the one-shot bytes.  Measured on `perf-wideflat-m` (perf profile,
+the log to the one-shot bytes.  `StorageModule`, `ContainerView`, and `Session`
+expose `verify_at_boundary` (owning an isolated scratch) and
+`verify_with_scratch` (zero allocations after warm-up); `bitcode::decode` and
+`ir-opt` verify a borrowed `ContainerView` before `to_model`, and patched
+storage falls back to the decoded verifier so error output matches
+`verify_at_boundary(Module)` exactly.  Measured on `perf-wideflat-m` (perf profile,
 wideflat-m layout module before the final record compaction): layout container
 64.7 MB -> 20.5 MB, encode 25.0 ms -> 5.6 ms, decode 15.0 ms -> 0.9 ms; text
 decode 39.4 ms -> 1.9 ms, draw decode 52.8 ms -> 2.4 ms.  The legacy-bitcode

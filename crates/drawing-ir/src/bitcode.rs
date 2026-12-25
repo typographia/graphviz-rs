@@ -13,6 +13,9 @@
 
 use crate::ir::{ContainerView, StorageModule};
 use crate::model::Module;
+use crate::verify::{
+    VerifyError, verify_at_boundary, verify_container_at_boundary, verify_storage_at_boundary,
+};
 
 /// Container magic (kept under the historical `bitcode::MAGIC` name).
 pub const MAGIC: [u8; 4] = *b"DRCN";
@@ -37,26 +40,45 @@ impl VersionPolicy {
 pub const VERSION_POLICY: VersionPolicy =
     VersionPolicy::new(FORMAT_VERSION, MIN_READ_FORMAT_VERSION);
 
-/// Serialize a module into the chunk container after boundary verification.
+fn invalid_ir(verb: &str, errors: &[VerifyError]) -> String {
+    format!(
+        "refusing to {verb} invalid Drawing IR: {}",
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ")
+    )
+}
+
+/// Serialize a module into the chunk container after chunk-backed boundary
+/// verification.  The flat chunk storage is validated directly instead of
+/// walking the owned attribute tree a second time.
 pub fn encode(module: &Module) -> Result<Vec<u8>, String> {
-    if let Err(errs) = crate::verify::verify_at_boundary(module) {
-        return Err(format!(
-            "refusing to encode invalid Drawing IR: {}",
-            errs.iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("; ")
-        ));
+    let storage = match StorageModule::from_model(module) {
+        Ok(storage) => storage,
+        Err(error) => {
+            if let Err(errors) = verify_at_boundary(module) {
+                return Err(invalid_ir("encode", &errors));
+            }
+            return Err(error.to_string());
+        }
+    };
+    if let Err(errors) = verify_storage_at_boundary(&storage) {
+        return Err(invalid_ir("encode", &errors));
     }
-    let storage = StorageModule::from_model(module).map_err(|error| error.to_string())?;
     Ok(storage.to_container())
 }
 
-/// Decode a chunk container back into an owned module.
+/// Decode a chunk container back into an owned module after chunk-backed
+/// boundary verification (fail-closed on semantically invalid containers).
 pub fn decode(bytes: &[u8]) -> Result<Module, String> {
     if bytes.len() < MAGIC.len() || bytes[..MAGIC.len()] != MAGIC {
         return Err("bitcode: bad magic".to_string());
     }
     let view = ContainerView::parse(bytes).map_err(|error| format!("bitcode: {error}"))?;
+    if let Err(errors) = verify_container_at_boundary(&view) {
+        return Err(invalid_ir("decode", &errors));
+    }
     view.to_model().map_err(|error| format!("bitcode: {error}"))
 }

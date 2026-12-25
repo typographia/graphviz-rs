@@ -1,6 +1,7 @@
 use drawing_ir::model::{Attr, Module, Operation, Type};
 use drawing_ir::pass::{
-    Anchor, AnchorKind, AtomicPass, ExecutionScope, PassContext, PassError, PassManager,
+    Anchor, AnchorKind, AtomicPass, ExecutionScope, Pass, PassContext, PassError, PassManager,
+    Schedule,
 };
 use drawing_ir::{ContainerView, StorageModule, parse_generic, print_generic, semantic_hash};
 use std::fs;
@@ -99,6 +100,30 @@ fn pipeline_roundtrip_through_container_is_identity() {
 
     let decoded = decode_container(&fs::read(&output).unwrap());
     assert_eq!(decoded, module);
+}
+
+#[test]
+fn invalid_semantic_container_is_rejected_at_decode_boundary() {
+    let dir = TempDir::new();
+    let input = dir.file("invalid.dirc");
+    let invalid = Module::new(vec![
+        Operation::new("diagram.node")
+            .with_attr("id", Attr::str("a"))
+            .with_attr("bogus", Attr::str("x"))
+            .with_result(0, Type::new("diagram.node")),
+    ]);
+    fs::write(&input, container_bytes(&invalid)).unwrap();
+    let result = run(&[
+        "--run-pass",
+        "noop",
+        "-o",
+        path_str(&dir.file("out.dirc")),
+        path_str(&input),
+    ]);
+    assert!(!result.status.success());
+    let message = stderr(&result);
+    assert!(message.contains("invalid chunk container"), "{message}");
+    assert!(message.contains("unknown attribute 'bogus'"), "{message}");
 }
 
 #[test]
@@ -251,7 +276,7 @@ fn nested_page_and_cluster_schedule_expands_per_anchor() {
 }
 
 #[test]
-fn verify_each_catches_an_invalid_module() {
+fn decode_boundary_catches_an_invalid_container() {
     let dir = TempDir::new();
     let input = dir.file("in.dirc");
     let invalid = Module::new(vec![
@@ -267,14 +292,52 @@ fn verify_each_catches_an_invalid_module() {
     let result = run(&[
         "--run-pass",
         "noop",
-        "--verify-each",
         "-o",
         path_str(&dir.file("out.dirc")),
         path_str(&input),
     ]);
     assert!(!result.status.success());
     let message = stderr(&result);
-    assert!(message.contains("verification failed"), "{message}");
+    assert!(message.contains("invalid chunk container"), "{message}");
+    assert!(message.contains("duplicate SSA value"), "{message}");
+}
+
+#[test]
+fn verify_each_catches_an_invalid_module_after_a_pass() {
+    struct BreakPass;
+
+    impl AtomicPass<Module> for BreakPass {
+        fn name(&self) -> &str {
+            "break"
+        }
+
+        fn run(
+            &mut self,
+            module: &mut Module,
+            _ctx: &mut PassContext<'_>,
+        ) -> Result<(), PassError> {
+            module.ops.push(
+                Operation::new("diagram.node")
+                    .with_attr("id", Attr::str("b"))
+                    .with_result(0, Type::new("diagram.node")),
+            );
+            Ok(())
+        }
+    }
+
+    let mut module = sample_module();
+    let mut manager = PassManager::<Module>::new();
+    manager.register(BreakPass);
+    manager.set_module_verifier();
+    manager.declare_trust_boundary("break");
+    let error = manager
+        .run(&mut module, &Schedule::new().with_pass(Pass::new("break")))
+        .expect_err("verify-each rejects invalid output");
+    let message = error.to_string();
+    assert!(
+        message.contains("verification failed after pass 'break'"),
+        "{message}"
+    );
     assert!(message.contains("duplicate SSA value"), "{message}");
 }
 
