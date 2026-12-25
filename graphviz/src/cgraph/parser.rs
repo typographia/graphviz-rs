@@ -339,10 +339,9 @@ impl<'a> Parser<'a> {
             Some((nm, html)) => (self.internal_name(IdKind::Graph, &nm), html),
             None => (self.fresh_identity(), false),
         };
-        let mut g = Graph::new_with_html(kind, &name, html, strict);
+        let mut g = Graph::new_parsed_with_html(kind, &name, html, strict);
         g.parse_events
             .push(crate::cgraph::model::ParseEvent::GraphOpen);
-        g.attrs.node.set("label", "\\N");
         self.root = Some(g);
         self.stack.push(Frame {
             path: Vec::new(),

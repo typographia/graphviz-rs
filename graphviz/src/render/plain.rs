@@ -664,17 +664,13 @@ fn bezier_clip(sp: &mut [Pt; 4], left_inside: bool, inside: &mut dyn FnMut(Pt) -
 fn arrow_flags(g: &Graph, eidx: usize) -> (u32, u32) {
     let attr = |name: &str| {
         let v = late_nnstring(g.edge_attr(&[], eidx, name), "");
-        if v.is_empty() {
-            None
-        } else {
-            Some(v.to_string())
-        }
+        if v.is_empty() { None } else { Some(v) }
     };
     let ((sflag, eflag), warn) = crate::common::spline::arrow_flags_warned(
         g.kind == GraphKind::Digraph,
-        attr("dir").as_deref(),
-        attr("arrowhead").as_deref(),
-        attr("arrowtail").as_deref(),
+        attr("dir"),
+        attr("arrowhead"),
+        attr("arrowtail"),
     );
     if let Some(w) = warn.as_deref() {
         crate::common::warn_stderr(w);

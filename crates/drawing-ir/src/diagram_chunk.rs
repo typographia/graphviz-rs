@@ -124,6 +124,7 @@ pub enum DiagramChunkError {
     InvalidAttrOrder,
     TableOutOfRange(u32),
     MissingRoot,
+    ParseStateMissing,
     InvalidGraphKind(u8),
     CountMismatch {
         what: &'static str,
@@ -163,6 +164,9 @@ impl fmt::Display for DiagramChunkError {
                 write!(f, "attribute table {id} does not exist")
             }
             DiagramChunkError::MissingRoot => write!(f, "diagram has no root graph"),
+            DiagramChunkError::ParseStateMissing => {
+                write!(f, "parser diagram chunk state is missing")
+            }
             DiagramChunkError::InvalidGraphKind(kind) => {
                 write!(f, "diagram graph kind {kind} is invalid")
             }
@@ -846,18 +850,99 @@ pub struct DiagramChunkBuilder {
     nodes: ChunkBuilder,
     edges: ChunkBuilder,
     dict: ChunkBuilder,
-    tables: ChunkBuilder,
-    attrs: ChunkBuilder,
     events: ChunkBuilder,
     cmd_attrs: ChunkBuilder,
+    attr_tables: Vec<MutableAttrTable>,
+    attr_rows_total: u32,
     blob: Vec<u8>,
     symbol_ids: BTreeMap<String, SymbolId>,
     symbol_offsets: Vec<(u32, u32)>,
     symbol_rows: u32,
 }
 
+const ATTR_ROW_LEN: usize = 14;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RowWire {
+    symbol: SymbolId,
+    value_start: u32,
+    value_len: u32,
+    print: bool,
+    html: bool,
+}
+
+impl RowWire {
+    fn encode(self) -> [u8; ATTR_ROW_LEN] {
+        let mut out = [0u8; ATTR_ROW_LEN];
+        out[0..4].copy_from_slice(&self.symbol.0.to_le_bytes());
+        out[4..8].copy_from_slice(&self.value_start.to_le_bytes());
+        out[8..12].copy_from_slice(&self.value_len.to_le_bytes());
+        out[12] = u8::from(self.print);
+        out[13] = u8::from(self.html);
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> RowWire {
+        RowWire {
+            symbol: SymbolId(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
+            value_start: u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+            value_len: u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
+            print: bytes[12] != 0,
+            html: bytes[13] != 0,
+        }
+    }
+}
+
+struct MutableAttrTable {
+    rows: Vec<u8>,
+}
+
+impl MutableAttrTable {
+    fn new() -> MutableAttrTable {
+        MutableAttrTable { rows: Vec::new() }
+    }
+
+    fn len(&self) -> u32 {
+        (self.rows.len() / ATTR_ROW_LEN) as u32
+    }
+
+    fn row(&self, index: usize) -> RowWire {
+        let at = index * ATTR_ROW_LEN;
+        RowWire::decode(&self.rows[at..at + ATTR_ROW_LEN])
+    }
+
+    fn row_mut_ptr(&mut self, index: usize) -> &mut [u8] {
+        let at = index * ATTR_ROW_LEN;
+        &mut self.rows[at..at + ATTR_ROW_LEN]
+    }
+
+    fn push(&mut self, row: RowWire) {
+        self.rows.extend_from_slice(&row.encode());
+    }
+
+    fn insert(&mut self, index: usize, row: RowWire) {
+        let at = index * ATTR_ROW_LEN;
+        self.rows.splice(at..at, row.encode());
+    }
+
+    fn replace_rows(&mut self, rows: Vec<u8>) {
+        debug_assert_eq!(rows.len() % ATTR_ROW_LEN, 0);
+        self.rows = rows;
+    }
+}
+
+/// Span/flag copy of an attribute row inside a mutable parse table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttrRowSpan {
+    pub start: u32,
+    pub len: u32,
+    pub print: bool,
+    pub html: bool,
+}
+
 pub struct AttrTableWriter<'a> {
     builder: &'a mut DiagramChunkBuilder,
+    table: u32,
     previous: Option<SymbolId>,
 }
 
@@ -878,13 +963,14 @@ impl AttrTableWriter<'_> {
         }
         let symbol = self.builder.intern(key)?;
         let (value_start, value_len) = self.builder.push_string(value)?;
-        self.builder.attrs.push_row(&[
-            Cell::Symbol(symbol),
-            Cell::U32(value_start),
-            Cell::U32(value_len),
-            Cell::Bool(print),
-            Cell::Bool(html),
-        ])?;
+        let row = RowWire {
+            symbol,
+            value_start,
+            value_len,
+            print,
+            html,
+        };
+        self.builder.push_table_row(self.table, row)?;
         self.previous = Some(symbol);
         Ok(())
     }
@@ -904,10 +990,10 @@ impl DiagramChunkBuilder {
             nodes: ChunkBuilder::new(ChunkKind::Element, NODE_COLUMNS),
             edges: ChunkBuilder::new(ChunkKind::Element, EDGE_COLUMNS),
             dict: ChunkBuilder::new(ChunkKind::Element, DICT_COLUMNS),
-            tables: ChunkBuilder::new(ChunkKind::Element, TABLE_COLUMNS),
-            attrs: ChunkBuilder::new(ChunkKind::Attribute, ATTR_COLUMNS),
             events: ChunkBuilder::new(ChunkKind::Element, EVENT_COLUMNS),
             cmd_attrs: ChunkBuilder::new(ChunkKind::Attribute, CMD_COLUMNS),
+            attr_tables: Vec::new(),
+            attr_rows_total: 0,
             blob: Vec::new(),
             symbol_ids: BTreeMap::new(),
             symbol_offsets: Vec::new(),
@@ -945,6 +1031,270 @@ impl DiagramChunkBuilder {
         Ok(id)
     }
 
+    /// Intern an attribute value in the shared byte blob, returning its span.
+    pub fn intern_value(&mut self, value: &str) -> Result<(u32, u32), DiagramChunkError> {
+        self.push_string(value)
+    }
+
+    fn symbol_key(&self, id: SymbolId) -> Option<&str> {
+        let (start, len) = *self.symbol_offsets.get(id.0 as usize)?;
+        std::str::from_utf8(self.blob.get(start as usize..(start + len) as usize)?).ok()
+    }
+
+    fn table_ref(&self, table: u32) -> Result<&MutableAttrTable, DiagramChunkError> {
+        self.attr_tables
+            .get(table as usize)
+            .ok_or(DiagramChunkError::TableOutOfRange(table))
+    }
+
+    fn find_key_row(&self, table: &MutableAttrTable, key: &str) -> Result<usize, usize> {
+        let mut lo = 0usize;
+        let mut hi = table.len() as usize;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let row = table.row(mid);
+            let mid_key = self.symbol_key(row.symbol).unwrap_or("");
+            match mid_key.as_bytes().cmp(key.as_bytes()) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => return Ok(mid),
+            }
+        }
+        Err(lo)
+    }
+
+    fn push_table_row(&mut self, table: u32, row: RowWire) -> Result<(), DiagramChunkError> {
+        if table as usize >= self.attr_tables.len() {
+            return Err(DiagramChunkError::TableOutOfRange(table));
+        }
+        self.attr_tables[table as usize].push(row);
+        self.attr_rows_total =
+            self.attr_rows_total
+                .checked_add(1)
+                .ok_or(DiagramChunkError::Chunk(ChunkError::LengthMismatch {
+                    expected: u32::MAX as usize,
+                    actual: u32::MAX as usize,
+                }))?;
+        Ok(())
+    }
+
+    /// Create an empty mutable attribute table owned by the builder.
+    pub fn create_attr_table(&mut self) -> u32 {
+        let id = self.attr_tables.len() as u32;
+        self.attr_tables.push(MutableAttrTable::new());
+        id
+    }
+
+    pub fn table_len(&self, table: u32) -> usize {
+        self.table_ref(table).map(|t| t.len() as usize).unwrap_or(0)
+    }
+
+    pub fn table_get(&self, table: u32, key: &str) -> Option<AttrValue<'_>> {
+        let table = self.table_ref(table).ok()?;
+        let index = self.find_key_row(table, key).ok()?;
+        let row = table.row(index);
+        let key = self.symbol_key(row.symbol)?;
+        let value = std::str::from_utf8(
+            self.blob
+                .get(row.value_start as usize..(row.value_start + row.value_len) as usize)?,
+        )
+        .ok()?;
+        Some(AttrValue {
+            key,
+            value,
+            print: row.print,
+            html: row.html,
+        })
+    }
+
+    pub fn table_at(&self, table: u32, index: usize) -> Option<AttrValue<'_>> {
+        let table = self.table_ref(table).ok()?;
+        if index >= table.len() as usize {
+            return None;
+        }
+        let row = table.row(index);
+        let key = self.symbol_key(row.symbol)?;
+        let value = std::str::from_utf8(
+            self.blob
+                .get(row.value_start as usize..(row.value_start + row.value_len) as usize)?,
+        )
+        .ok()?;
+        Some(AttrValue {
+            key,
+            value,
+            print: row.print,
+            html: row.html,
+        })
+    }
+
+    pub fn table_row_span(&self, table: u32, key: &str) -> Option<AttrRowSpan> {
+        let table = self.table_ref(table).ok()?;
+        let index = self.find_key_row(table, key).ok()?;
+        let row = table.row(index);
+        Some(AttrRowSpan {
+            start: row.value_start,
+            len: row.value_len,
+            print: row.print,
+            html: row.html,
+        })
+    }
+
+    /// Set one attribute row using an already interned value span.
+    ///
+    /// Updating an existing row preserves its `print` flag; inserting a new
+    /// row starts with `print = false`, matching `AttrList::set_with_html`.
+    pub fn table_set_span(
+        &mut self,
+        table: u32,
+        key: &str,
+        start: u32,
+        len: u32,
+        html: bool,
+    ) -> Result<(), DiagramChunkError> {
+        let symbol = self.intern(key)?;
+        let existing = {
+            let table_ref = self.table_ref(table)?;
+            self.find_key_row(table_ref, key).ok()
+        };
+        if let Some(index) = existing {
+            let row = self.attr_tables[table as usize].row_mut_ptr(index);
+            row[4..8].copy_from_slice(&start.to_le_bytes());
+            row[8..12].copy_from_slice(&len.to_le_bytes());
+            row[13] = u8::from(html);
+            return Ok(());
+        }
+        let table_ref = self.table_ref(table)?;
+        let index = self.find_key_row(table_ref, key).unwrap_err();
+        let row = RowWire {
+            symbol,
+            value_start: start,
+            value_len: len,
+            print: false,
+            html,
+        };
+        self.attr_tables[table as usize].insert(index, row);
+        self.attr_rows_total =
+            self.attr_rows_total
+                .checked_add(1)
+                .ok_or(DiagramChunkError::Chunk(ChunkError::LengthMismatch {
+                    expected: u32::MAX as usize,
+                    actual: u32::MAX as usize,
+                }))?;
+        Ok(())
+    }
+
+    pub fn table_set(
+        &mut self,
+        table: u32,
+        key: &str,
+        value: &str,
+        html: bool,
+    ) -> Result<(), DiagramChunkError> {
+        let (start, len) = self.push_string(value)?;
+        self.table_set_span(table, key, start, len, html)
+    }
+
+    /// Replace only the value of an existing row, preserving its flags.
+    pub fn table_set_value_span(
+        &mut self,
+        table: u32,
+        key: &str,
+        start: u32,
+        len: u32,
+    ) -> Result<(), DiagramChunkError> {
+        let table_ref = self.table_ref(table)?;
+        let index = self
+            .find_key_row(table_ref, key)
+            .map_err(|_| DiagramChunkError::InvalidAttrOrder)?;
+        let row = self.attr_tables[table as usize].row_mut_ptr(index);
+        row[4..8].copy_from_slice(&start.to_le_bytes());
+        row[8..12].copy_from_slice(&len.to_le_bytes());
+        Ok(())
+    }
+
+    pub fn table_mark_print(
+        &mut self,
+        table: u32,
+        key: &str,
+        print: bool,
+    ) -> Result<(), DiagramChunkError> {
+        let table_ref = self.table_ref(table)?;
+        let Ok(index) = self.find_key_row(table_ref, key) else {
+            return Ok(());
+        };
+        self.attr_tables[table as usize].row_mut_ptr(index)[12] = u8::from(print);
+        Ok(())
+    }
+
+    /// Clone a table's pre-encoded rows, sharing value spans in the blob.
+    pub fn table_clone(&mut self, src: u32) -> Result<u32, DiagramChunkError> {
+        let rows = self.table_ref(src)?.rows.clone();
+        let count = (rows.len() / ATTR_ROW_LEN) as u32;
+        let id = self.attr_tables.len() as u32;
+        self.attr_tables.push(MutableAttrTable { rows });
+        self.attr_rows_total =
+            self.attr_rows_total
+                .checked_add(count)
+                .ok_or(DiagramChunkError::Chunk(ChunkError::LengthMismatch {
+                    expected: u32::MAX as usize,
+                    actual: u32::MAX as usize,
+                }))?;
+        Ok(id)
+    }
+
+    /// Reset `dst` to the merged default rows of `chain` (root-first).
+    ///
+    /// Row bytes and value spans are copied directly; `print` starts false
+    /// exactly like copying inherited defaults through `set_with_html`.
+    pub fn table_inherit(&mut self, dst: u32, chain: &[u32]) -> Result<(), DiagramChunkError> {
+        if dst as usize >= self.attr_tables.len() {
+            return Err(DiagramChunkError::TableOutOfRange(dst));
+        }
+        let mut merged: Vec<RowWire> = Vec::new();
+        for &src in chain {
+            let table = self.table_ref(src)?;
+            for index in 0..table.len() as usize {
+                let row = table.row(index);
+                if let Some(slot) = merged.iter_mut().find(|slot| slot.symbol == row.symbol) {
+                    slot.value_start = row.value_start;
+                    slot.value_len = row.value_len;
+                    slot.html = row.html;
+                    slot.print = false;
+                } else {
+                    merged.push(RowWire {
+                        symbol: row.symbol,
+                        value_start: row.value_start,
+                        value_len: row.value_len,
+                        print: false,
+                        html: row.html,
+                    });
+                }
+            }
+        }
+        merged.sort_by(|a, b| {
+            self.symbol_key(a.symbol)
+                .unwrap_or("")
+                .as_bytes()
+                .cmp(self.symbol_key(b.symbol).unwrap_or("").as_bytes())
+        });
+        let mut rows = Vec::with_capacity(merged.len() * ATTR_ROW_LEN);
+        for row in merged {
+            rows.extend_from_slice(&row.encode());
+        }
+        let old = self.attr_tables[dst as usize].len();
+        let new = (rows.len() / ATTR_ROW_LEN) as u32;
+        self.attr_tables[dst as usize].replace_rows(rows);
+        self.attr_rows_total = self
+            .attr_rows_total
+            .saturating_sub(old)
+            .checked_add(new)
+            .ok_or(DiagramChunkError::Chunk(ChunkError::LengthMismatch {
+                expected: u32::MAX as usize,
+                actual: u32::MAX as usize,
+            }))?;
+        Ok(())
+    }
+
     pub fn add_attr_table_with<F>(&mut self, fill: F) -> Result<u32, DiagramChunkError>
     where
         F: FnOnce(&mut AttrTableWriter<'_>) -> Result<(), DiagramChunkError>,
@@ -960,18 +1310,17 @@ impl DiagramChunkBuilder {
     where
         F: FnOnce(&mut AttrTableWriter<'_>) -> Result<(), DiagramChunkError>,
     {
-        let start = self.attrs.rows();
+        let table = self.create_attr_table();
+        let start = self.attr_rows_total;
         {
             let mut writer = AttrTableWriter {
                 builder: self,
+                table,
                 previous: None,
             };
             fill(&mut writer)?;
         }
-        let count = self.attrs.rows() - start;
-        let table = self.tables.rows();
-        self.tables
-            .push_row(&[Cell::U32(start), Cell::U32(count)])?;
+        let count = self.attr_tables[table as usize].len();
         Ok(AttrTableRange {
             table,
             start,
@@ -1203,28 +1552,64 @@ impl DiagramChunkBuilder {
         self,
         threads: Option<usize>,
     ) -> Result<DiagramChunk, DiagramChunkError> {
-        let bytes = ChunkBuilder::from_u8_column(ChunkKind::Extension, "byte", self.blob)?;
+        let DiagramChunkBuilder {
+            symbols,
+            graphs,
+            nodes,
+            edges,
+            dict,
+            events,
+            cmd_attrs,
+            attr_tables,
+            attr_rows_total,
+            blob,
+            symbol_ids: _,
+            symbol_offsets: _,
+            symbol_rows,
+        } = self;
+        let bytes = ChunkBuilder::from_u8_column(ChunkKind::Extension, "byte", blob)?;
+        let mut tables_builder = ChunkBuilder::new(ChunkKind::Element, TABLE_COLUMNS);
+        let mut attr_rows = Vec::with_capacity(attr_rows_total as usize * ATTR_ROW_LEN);
+        let mut start = 0u32;
+        for table in &attr_tables {
+            let count = table.len();
+            tables_builder.push_row(&[Cell::U32(start), Cell::U32(count)])?;
+            attr_rows.extend_from_slice(&table.rows);
+            start = start.checked_add(count).ok_or(DiagramChunkError::Chunk(
+                ChunkError::LengthMismatch {
+                    expected: u32::MAX as usize,
+                    actual: u32::MAX as usize,
+                },
+            ))?;
+        }
+        if start != attr_rows_total {
+            return Err(DiagramChunkError::CountMismatch {
+                what: "attribute rows",
+                expected: attr_rows_total,
+                actual: start,
+            });
+        }
+        let attrs_chunk = Chunk::from_record_rows(
+            ChunkKind::Attribute,
+            ATTR_COLUMNS,
+            &attr_rows,
+            attr_rows_total,
+        )?;
+        let tables_chunk = tables_builder.finish()?;
+        let table_count = attr_tables.len() as u32;
         let mut header = ChunkBuilder::new(ChunkKind::Document, HEADER_COLUMNS);
         header.push_row(&[
             Cell::U32(HEADER_MAGIC),
             Cell::U32(FORMAT_VERSION),
-            Cell::U32(self.graphs.rows()),
-            Cell::U32(self.nodes.rows()),
-            Cell::U32(self.edges.rows()),
-            Cell::U32(self.symbol_rows),
-            Cell::U32(self.tables.rows()),
-            Cell::U32(self.attrs.rows()),
+            Cell::U32(graphs.rows()),
+            Cell::U32(nodes.rows()),
+            Cell::U32(edges.rows()),
+            Cell::U32(symbol_rows),
+            Cell::U32(table_count),
+            Cell::U32(attr_rows_total),
         ])?;
-        let builders: [&ChunkBuilder; 9] = [
-            &self.symbols,
-            &self.graphs,
-            &self.nodes,
-            &self.edges,
-            &self.dict,
-            &self.tables,
-            &self.attrs,
-            &self.events,
-            &self.cmd_attrs,
+        let builders: [&ChunkBuilder; 7] = [
+            &symbols, &graphs, &nodes, &edges, &dict, &events, &cmd_attrs,
         ];
         #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
         let results = match threads {
@@ -1252,18 +1637,22 @@ impl DiagramChunkBuilder {
         let mut tail = tail.into_iter();
         let mut chunks = Vec::with_capacity(CHUNK_COUNT);
         chunks.push(header.finish()?);
-        let symbols = match tail.next() {
-            Some(chunk) => chunk,
-            None => {
-                return Err(DiagramChunkError::UnexpectedChunkCount {
-                    expected: CHUNK_COUNT,
-                    actual: 2,
-                });
-            }
+        let next = |tail: &mut std::vec::IntoIter<Chunk>| {
+            tail.next().ok_or(DiagramChunkError::UnexpectedChunkCount {
+                expected: CHUNK_COUNT,
+                actual: 0,
+            })
         };
-        chunks.push(symbols);
+        chunks.push(next(&mut tail)?);
         chunks.push(bytes);
-        chunks.extend(tail);
+        chunks.push(next(&mut tail)?);
+        chunks.push(next(&mut tail)?);
+        chunks.push(next(&mut tail)?);
+        chunks.push(next(&mut tail)?);
+        chunks.push(tables_chunk);
+        chunks.push(attrs_chunk);
+        chunks.push(next(&mut tail)?);
+        chunks.push(next(&mut tail)?);
         DiagramChunk::from_chunks(chunks)
     }
 }

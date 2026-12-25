@@ -666,6 +666,38 @@ impl Chunk {
         Ok(Chunk { meta, bytes })
     }
 
+    /// Build a chunk directly from pre-encoded fixed-width rows.
+    pub fn from_record_rows(
+        kind: ChunkKind,
+        spec: &[ColumnSpec],
+        rows: &[u8],
+        record_count: u32,
+    ) -> Result<Chunk, ChunkError> {
+        let expected = record_count as usize * row_len(spec);
+        if rows.len() != expected {
+            return Err(ChunkError::LengthMismatch {
+                expected,
+                actual: rows.len(),
+            });
+        }
+        let mut out = Vec::with_capacity(HEADER_LEN + descriptor_len(spec) + rows.len());
+        out.extend_from_slice(&MAGIC);
+        out.extend_from_slice(&VERSION.to_le_bytes());
+        out.extend_from_slice(&kind.as_u16().to_le_bytes());
+        out.extend_from_slice(&record_count.to_le_bytes());
+        out.extend_from_slice(&(row_len(spec) as u32).to_le_bytes());
+        out.extend_from_slice(&(spec.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        for column in spec {
+            out.push(column.ty as u8);
+            out.push(column.ty.width() as u8);
+            out.push(column.name.len().min(u8::MAX as usize) as u8);
+            out.extend_from_slice(&column.name.as_bytes()[..column.name.len().min(255)]);
+        }
+        out.extend_from_slice(rows);
+        Chunk::from_bytes(out)
+    }
+
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }
