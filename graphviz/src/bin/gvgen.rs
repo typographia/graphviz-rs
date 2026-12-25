@@ -350,9 +350,8 @@ impl<W: Write> Emitter<W> {
             .map_err(map_err)?;
         let chunk = builder.finish().map_err(map_err)?;
         graphviz::ir_path::note_diagram_chunk_read();
-        let graph = chunk.graph(0).map_err(map_err)?;
-        for index in 0..graph.edge_count {
-            let edge = chunk.edge(graph.edge_start + index).map_err(map_err)?;
+        let edges = chunk.graph_edges(0).map_err(map_err)?;
+        for edge in edges {
             let tail = chunk.node(edge.tail).map_err(map_err)?.name;
             if edge.key == ISOLATED_NODE_KEY {
                 writeln!(self.out, "  {tail}")?;

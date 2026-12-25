@@ -298,6 +298,30 @@ fn plain_output_byte_snapshot_is_unchanged() {
 }
 
 #[test]
+fn plain_render_tracks_mutable_geometry_working_rows() {
+    let graph = laid_out();
+    ir_path::reset();
+    let mut out = Vec::new();
+    graphviz::render::plain::render_plain(&graph, &mut out, false, false).expect("render plain");
+    let snap = ir_path::snapshot();
+    let expected = graph.n_nodes() + graph.subgraph(&[]).edges.len();
+    assert!(
+        expected > 0,
+        "fixture must have nodes/edges for the copy tracker"
+    );
+    assert_eq!(
+        snap.plain_element_copies, expected as u64,
+        "plain renderer should only materialize one mutable geometry row per node/edge: {snap:?}"
+    );
+    assert!(
+        snap.chunk_attr_reads > 0,
+        "plain renderer must read chunk-backed attributes: {snap:?}"
+    );
+    assert_eq!(snap.diagram_chunk_exports, 0, "{snap:?}");
+    assert_eq!(snap.graph_constructions, 0, "{snap:?}");
+}
+
+#[test]
 #[ignore = "T-110/T-113: the plain renderer still materializes NodeGeom (440 B) /
             EdgeGeom (528 B) geometry working rows per element (labels, ports,
             resolved shapes, clipped splines); node names and shape/style/color
@@ -318,6 +342,7 @@ fn plain_render_does_not_copy_elements() {
 
 #[cfg(feature = "tools")]
 mod tools {
+    use super::{format_cases, svg_family};
     use std::io::Write as _;
     use std::process::{Command, Stdio};
 
@@ -436,10 +461,71 @@ mod tools {
                 "diagram-chunk-direct",
                 "read-chunk",
                 "read-format:svg",
+                "ir-projection:svg",
+                "layout-chunk-publish",
+                "layout-chunk-read",
             ],
             "dot",
         );
         assert!(run.stdout.contains("<svg"));
+    }
+
+    #[test]
+    fn dot_cli_every_format_reads_chunk_storage() {
+        let svg = svg_family();
+        for (_, name) in format_cases().into_iter().chain(svg.iter().copied()) {
+            let run = run(
+                env!("CARGO_BIN_EXE_dot"),
+                name,
+                &[&format!("-T{name}")],
+                super::SRC,
+            );
+            assert_eq!(run.code, 0, "dot -T{name}: nonzero; stderr={}", run.stderr);
+            assert!(!run.stdout.is_empty(), "dot -T{name}: empty output");
+            let required = [
+                "read-graph-store",
+                "diagram-chunk-direct",
+                "read-chunk",
+                "ir-projection",
+            ];
+            for event in required {
+                let needle = format!("tag={name} event={event}");
+                assert!(
+                    run.stderr.contains(&needle),
+                    "dot -T{name}: missing `{needle}`; stderr:\n{}",
+                    run.stderr
+                );
+            }
+            let format_read = format!("tag={name} event=read-format:{name}");
+            assert!(
+                run.stderr.contains(&format_read),
+                "dot -T{name}: missing format read trace; stderr:\n{}",
+                run.stderr
+            );
+            let format_projection = format!("tag={name} event=ir-projection:{name}");
+            assert!(
+                run.stderr.contains(&format_projection),
+                "dot -T{name}: missing format projection trace; stderr:\n{}",
+                run.stderr
+            );
+            let is_svg = svg.iter().any(|(_, svg_name)| *svg_name == name);
+            for event in ["layout-chunk-publish", "layout-chunk-read"] {
+                let needle = format!("tag={name} event={event}");
+                if is_svg {
+                    assert!(
+                        run.stderr.contains(&needle),
+                        "dot -T{name}: missing `{needle}`; stderr:\n{}",
+                        run.stderr
+                    );
+                } else {
+                    assert!(
+                        !run.stderr.contains(&needle),
+                        "dot -T{name}: unexpected `{needle}`; stderr:\n{}",
+                        run.stderr
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -50,8 +50,8 @@ fn encode_graph_node(
     let dict_count = builder.dict_rows() - dict_start;
 
     let event_start = builder.event_rows();
-    for event in &graph.parse_events {
-        builder.push_event(match *event {
+    for event in graph.parse_events() {
+        builder.push_event(match event {
             ParseEvent::GraphOpen => DiagramEvent::GraphOpen,
             ParseEvent::SubgraphOpen => DiagramEvent::SubgraphOpen,
             ParseEvent::Node(id) => DiagramEvent::Node(
@@ -62,8 +62,8 @@ fn encode_graph_node(
     let event_count = builder.event_rows() - event_start;
 
     let cmd_start = builder.cmd_rows();
-    for (name, value) in &graph.cmd_graph_attrs {
-        builder.push_cmd_attr(name, value)?;
+    for (name, value) in graph.cmd_graph_attrs() {
+        builder.push_cmd_attr(&name, &value)?;
     }
     let cmd_count = builder.cmd_rows() - cmd_start;
 
@@ -131,105 +131,24 @@ pub fn graph_to_diagram_chunk(graph: &Graph) -> Result<DiagramChunk, DiagramChun
     builder.finish()
 }
 
-fn parsed_table(attrs: &AttrList) -> Result<u32, DiagramChunkError> {
-    attrs
-        .parsed_table()
-        .ok_or(DiagramChunkError::ParseStateMissing)
-}
-
-fn encode_parsed_nodes(
+fn encode_parsed_dicts(
     graph: &Graph,
     builder: &mut DiagramChunkBuilder,
 ) -> Result<(), DiagramChunkError> {
-    for node in graph.iter_nodes().map(|(_, node)| node) {
-        let _ = parsed_table(&node.attrs)?;
-    }
-    let nodes = u32::try_from(graph.n_nodes()).map_err(|_| DiagramChunkError::InvalidAttrOrder)?;
-    if builder.node_rows() != nodes {
-        return Err(DiagramChunkError::CountMismatch {
-            what: "node table",
-            expected: nodes,
-            actual: builder.node_rows(),
-        });
-    }
-    Ok(())
-}
-
-fn encode_parsed_graph_node(
-    graph: &Graph,
-    parent: Option<u32>,
-    builder: &mut DiagramChunkBuilder,
-) -> Result<u32, DiagramChunkError> {
-    let dict_start = builder.dict_rows();
+    let index = graph
+        .parse_graph
+        .ok_or(DiagramChunkError::ParseStateMissing)?;
     for (key, id) in graph.nodes.iter() {
-        builder.push_dict_entry(
+        builder.push_dict_entry_for_graph(
+            index,
             key,
             u32::try_from(*id).map_err(|_| DiagramChunkError::InvalidAttrOrder)?,
         )?;
     }
-    let dict_count = builder.dict_rows() - dict_start;
-
-    let event_start = builder.event_rows();
-    for event in &graph.parse_events {
-        builder.push_event(match *event {
-            ParseEvent::GraphOpen => DiagramEvent::GraphOpen,
-            ParseEvent::SubgraphOpen => DiagramEvent::SubgraphOpen,
-            ParseEvent::Node(id) => DiagramEvent::Node(
-                u32::try_from(id).map_err(|_| DiagramChunkError::InvalidAttrOrder)?,
-            ),
-        })?;
-    }
-    let event_count = builder.event_rows() - event_start;
-
-    let cmd_start = builder.cmd_rows();
-    for (name, value) in &graph.cmd_graph_attrs {
-        builder.push_cmd_attr(name, value)?;
-    }
-    let cmd_count = builder.cmd_rows() - cmd_start;
-
-    let edge_start = builder.edge_rows();
-    for edge in &graph.edges {
-        let table = parsed_table(&edge.attrs)?;
-        builder.push_edge_with_table(
-            u32::try_from(edge.tail).map_err(|_| DiagramChunkError::InvalidAttrOrder)?,
-            u32::try_from(edge.head).map_err(|_| DiagramChunkError::InvalidAttrOrder)?,
-            &edge.key,
-            table,
-        )?;
-    }
-    let edge_count = builder.edge_rows() - edge_start;
-
-    let graph_attrs = parsed_table(&graph.attrs.graph)?;
-    let node_attrs = parsed_table(&graph.attrs.node)?;
-    let edge_attrs = parsed_table(&graph.attrs.edge)?;
-    let own_attrs = parsed_table(&graph.attrs.own)?;
-
-    let index = builder.push_graph(&GraphRecord {
-        parent,
-        kind: kind_u8(graph.kind),
-        name: &graph.name,
-        name_html: graph.name_html,
-        strict: graph.strict,
-        seq: graph.seq,
-        anon_seq: graph.anon_seq,
-        graph_seq: graph.graph_seq,
-        graph_attrs,
-        node_attrs,
-        edge_attrs,
-        own_attrs,
-        event_start,
-        event_count,
-        cmd_start,
-        cmd_count,
-        dict_start,
-        dict_count,
-        edge_start,
-        edge_count,
-    })?;
     for subgraph in &graph.subgraphs {
-        encode_parsed_graph_node(subgraph, Some(index), builder)?;
+        encode_parsed_dicts(subgraph, builder)?;
     }
-    Ok(index)
+    Ok(())
 }
 
 fn set_chunk_attrs(
@@ -246,23 +165,23 @@ fn publish_parsed_diagram(graph: &mut Graph) -> Result<(), DiagramChunkError> {
     let mut builder = graph
         .take_parse_builder()
         .ok_or(DiagramChunkError::ParseStateMissing)?;
-    encode_parsed_nodes(graph, &mut builder)?;
-    encode_parsed_graph_node(graph, None, &mut builder)?;
-    let chunk = Arc::new(builder.finish()?);
-    for id in 0..graph.n_nodes() {
-        let record = chunk.node(id as u32)?;
-        let attrs = &mut graph.node_mut(id).attrs;
-        set_chunk_attrs(attrs, &chunk, record.attrs)?;
-    }
-    let mut next = 0u32;
-    attach_graph(graph, &chunk, &mut next)?;
-    let graphs = chunk.graph_count()?;
-    if next != graphs {
+    let cell = graph
+        .attrs
+        .graph
+        .parse_cell()
+        .ok_or(DiagramChunkError::ParseStateMissing)?;
+    let nodes = u32::try_from(graph.n_nodes()).map_err(|_| DiagramChunkError::InvalidAttrOrder)?;
+    if builder.node_rows() != nodes {
         return Err(DiagramChunkError::CountMismatch {
-            what: "graphs",
-            expected: graphs,
-            actual: next,
+            what: "node table",
+            expected: nodes,
+            actual: builder.node_rows(),
         });
+    }
+    encode_parsed_dicts(graph, &mut builder)?;
+    let chunk = Arc::new(builder.finish()?);
+    if !cell.set(chunk) {
+        return Err(DiagramChunkError::ParseStateMissing);
     }
     Ok(())
 }
@@ -286,8 +205,8 @@ fn attach_graph(
     set_chunk_attrs(&mut graph.attrs.node, chunk, record.node_attrs)?;
     set_chunk_attrs(&mut graph.attrs.edge, chunk, record.edge_attrs)?;
     set_chunk_attrs(&mut graph.attrs.own, chunk, record.own_attrs)?;
-    for (local, edge) in graph.edges.iter_mut().enumerate() {
-        let edge_record = chunk.edge(record.edge_start + local as u32)?;
+    let edges = chunk.graph_edges(index)?;
+    for (edge, edge_record) in graph.edges.iter_mut().zip(edges.iter()) {
         set_chunk_attrs(&mut edge.attrs, chunk, edge_record.attrs)?;
     }
     for subgraph in &mut graph.subgraphs {
@@ -333,8 +252,15 @@ fn check_graph_match(
             actual: graph.edges.len() as u32,
         });
     }
-    for (local, edge) in graph.edges.iter().enumerate() {
-        let edge_record = chunk.edge(record.edge_start + local as u32)?;
+    let edges = chunk.graph_edges(index)?;
+    if edges.len() != graph.edges.len() {
+        return Err(DiagramChunkError::CountMismatch {
+            what: "graph edges",
+            expected: record.edge_count,
+            actual: edges.len() as u32,
+        });
+    }
+    for (local, (edge, edge_record)) in graph.edges.iter().zip(edges.iter()).enumerate() {
         if edge_record.tail != edge.tail as u32
             || edge_record.head != edge.head as u32
             || edge_record.key != edge.key
@@ -346,9 +272,17 @@ fn check_graph_match(
             });
         }
     }
+    let dict = chunk.graph_dict_entries(index)?;
+    if dict.len() != record.dict_count as usize {
+        return Err(DiagramChunkError::CountMismatch {
+            what: "graph dict",
+            expected: record.dict_count,
+            actual: dict.len() as u32,
+        });
+    }
     let mut dict_len = 0usize;
     for (id, &node) in graph.nodes.iter() {
-        let (key, node_id) = chunk.dict_entry(record.dict_start + dict_len as u32)?;
+        let (key, node_id) = dict[dict_len];
         if key != id || node_id != node as u32 {
             return Err(DiagramChunkError::CountMismatch {
                 what: "graph dict",
@@ -357,13 +291,6 @@ fn check_graph_match(
             });
         }
         dict_len += 1;
-    }
-    if dict_len as u32 != record.dict_count {
-        return Err(DiagramChunkError::CountMismatch {
-            what: "graph dict",
-            expected: record.dict_count,
-            actual: dict_len as u32,
-        });
     }
     for subgraph in &graph.subgraphs {
         check_graph_match(subgraph, chunk, next, Some(index))?;
@@ -441,6 +368,7 @@ struct ChunkGraphParts {
 
 fn decode_graph_parts(
     chunk: &Arc<DiagramChunk>,
+    graph_index: u32,
     record: &drawing_ir::diagram_chunk::DiagramGraph<'_>,
 ) -> Result<ChunkGraphParts, DiagramChunkError> {
     if record.edge_start as usize + record.edge_count as usize > chunk.edge_count()? as usize {
@@ -451,8 +379,7 @@ fn decode_graph_parts(
         });
     }
     let mut edges = Vec::with_capacity(record.edge_count as usize);
-    for local in 0..record.edge_count {
-        let edge = chunk.edge(record.edge_start + local)?;
+    for edge in chunk.graph_edges(graph_index)? {
         edges.push(Edge {
             tail: edge.tail as NodeId,
             head: edge.head as NodeId,
@@ -461,21 +388,19 @@ fn decode_graph_parts(
         });
     }
     let mut dict_entries = Vec::with_capacity(record.dict_count as usize);
-    for local in 0..record.dict_count {
-        let (key, node) = chunk.dict_entry(record.dict_start + local)?;
+    for (key, node) in chunk.graph_dict_entries(graph_index)? {
         dict_entries.push((key.to_string(), node as NodeId));
     }
     let mut events = Vec::with_capacity(record.event_count as usize);
-    for local in 0..record.event_count {
-        events.push(match chunk.event(record.event_start + local)? {
+    for event in chunk.graph_events(graph_index)? {
+        events.push(match event {
             DiagramEvent::GraphOpen => ParseEvent::GraphOpen,
             DiagramEvent::SubgraphOpen => ParseEvent::SubgraphOpen,
             DiagramEvent::Node(id) => ParseEvent::Node(id as NodeId),
         });
     }
     let mut cmd_attrs = Vec::with_capacity(record.cmd_count as usize);
-    for local in 0..record.cmd_count {
-        let (name, value) = chunk.cmd_attr(record.cmd_start + local)?;
+    for (name, value) in chunk.graph_cmd_attrs(graph_index)? {
         cmd_attrs.push((name.to_string(), value.to_string()));
     }
     let attrs = AttrLists {
@@ -519,7 +444,7 @@ pub fn graph_from_diagram_chunk(chunk: &Arc<DiagramChunk>) -> Result<Graph, Diag
         facade.graph_mut().node_mut(node_id).attrs = attrs;
     }
 
-    let root_parts = decode_graph_parts(chunk, &root_record)?;
+    let root_parts = decode_graph_parts(chunk, 0, &root_record)?;
     {
         let root = facade.graph_mut();
         root.kind = root_kind;
@@ -532,8 +457,9 @@ pub fn graph_from_diagram_chunk(chunk: &Arc<DiagramChunk>) -> Result<Graph, Diag
         root.attrs = root_parts.attrs;
         root.nodes = root_parts.nodes;
         root.edges = root_parts.edges;
-        root.parse_events = root_parts.events;
-        root.cmd_graph_attrs = root_parts.cmd_attrs;
+        root.set_parse_events(root_parts.events);
+        root.set_cmd_graph_attrs(root_parts.cmd_attrs);
+        root.set_parse_graph_index(0);
     }
     let mut paths: Vec<Vec<usize>> = vec![Vec::new()];
     for index in 1..graph_count {
@@ -542,7 +468,7 @@ pub fn graph_from_diagram_chunk(chunk: &Arc<DiagramChunk>) -> Result<Graph, Diag
         if parent >= index {
             return Err(DiagramChunkError::InvalidParent(parent as i32));
         }
-        let parts = decode_graph_parts(chunk, &record)?;
+        let parts = decode_graph_parts(chunk, index, &record)?;
         let path = facade.append_cluster_at(&paths[parent as usize], record.name, record.name_html);
         {
             let graph = facade.graph_mut().subgraph_mut(&path);
@@ -556,8 +482,9 @@ pub fn graph_from_diagram_chunk(chunk: &Arc<DiagramChunk>) -> Result<Graph, Diag
             graph.attrs = parts.attrs;
             graph.nodes = parts.nodes;
             graph.edges = parts.edges;
-            graph.parse_events = parts.events;
-            graph.cmd_graph_attrs = parts.cmd_attrs;
+            graph.set_parse_events(parts.events);
+            graph.set_cmd_graph_attrs(parts.cmd_attrs);
+            graph.set_parse_graph_index(index);
         }
         paths.push(path);
     }

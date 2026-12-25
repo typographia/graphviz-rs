@@ -178,9 +178,14 @@ fn compare_graphs(a: &Graph, b: &Graph, where_: &str) {
     assert_eq!(a.name_html, b.name_html, "name_html at {where_}");
     assert_eq!(a.strict, b.strict, "strict at {where_}");
     assert_eq!(a.seq, b.seq, "seq at {where_}");
-    assert_eq!(a.parse_events, b.parse_events, "parse_events at {where_}");
     assert_eq!(
-        a.cmd_graph_attrs, b.cmd_graph_attrs,
+        a.parse_events(),
+        b.parse_events(),
+        "parse_events at {where_}"
+    );
+    assert_eq!(
+        a.cmd_graph_attrs(),
+        b.cmd_graph_attrs(),
         "cmd attrs at {where_}"
     );
     compare_attrlist(&a.attrs.graph, &b.attrs.graph, &format!("{where_}.graph"));

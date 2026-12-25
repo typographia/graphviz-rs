@@ -223,7 +223,8 @@ pub(crate) struct FdpPrep {
 pub(crate) fn fdp_prepare(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<FdpPrep, LayoutFailure> {
     let mut st = Fdp::new(ctx.fdp_parms.clone());
     let mut streams = ProcessStreams::take();
-    cshadow::replay(&g.parse_events);
+    let events = g.parse_events();
+    cshadow::replay(&events);
     let (root_label, root_label_pos, has_labels, sink) = root_graph_label(g);
     st.root_label = root_label;
     st.root_label_pos = root_label_pos;

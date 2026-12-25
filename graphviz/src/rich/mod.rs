@@ -1102,7 +1102,7 @@ pub struct NodeRt {
     pub gradient: Option<Gradient>,
     pub scheme: color::ColorScheme,
     pub xlabel: Option<TextLabel>,
-    pub fill_name: String,
+    pub fill_name: Option<String>,
     pub image: Option<NodeImage>,
     pub epsf: Option<crate::common::epsf::Desc>,
     pub tala_lines: Vec<(Pt, Pt)>,
@@ -1112,6 +1112,9 @@ pub struct NodeRt {
     pub label_anchor: Option<LabelAnchor>,
 }
 impl NodeRt {
+    fn fill_name(&self) -> &str {
+        self.fill_name.as_deref().unwrap_or(DEFAULT_FILL)
+    }
     /// Reconstruct the shape dimension view from the node fields.
     ///
     /// `NodeDims` used to be stored as a duplicate copy of `width`, `height`,
@@ -1435,17 +1438,17 @@ fn is_pen_style_word(word: &str) -> bool {
             | "tapered"
     )
 }
-fn find_fill(graph: &Graph, id: NodeId) -> String {
-    let fillcolor = text::late_nnstring_node(graph, id, "fillcolor", "");
+fn find_fill<'a>(graph: &'a Graph, id: NodeId) -> Option<&'a str> {
+    let fillcolor = match graph.node_attr(id, "fillcolor") {
+        Some(value) if !value.is_empty() => value,
+        _ => "",
+    };
     if !fillcolor.is_empty() {
-        fillcolor
-    } else {
-        let c = text::late_nnstring_node(graph, id, "color", "");
-        if c.is_empty() {
-            DEFAULT_FILL.to_string()
-        } else {
-            c
-        }
+        return Some(fillcolor).filter(|name| *name != DEFAULT_FILL);
+    }
+    match graph.node_attr(id, "color") {
+        Some(value) if !value.is_empty() => Some(value).filter(|name| *name != DEFAULT_FILL),
+        _ => None,
     }
 }
 fn node_pencolor(graph: &Graph, id: NodeId, scheme: &color::ColorScheme) -> Paint {
@@ -1838,16 +1841,20 @@ fn setup_node(
     let font = text::node_font(graph, id);
     let raw_label = graph.node_attr(id, "label").unwrap_or("");
     let is_html = graph.node(id).attrs.is_html("label") && !raw_label.is_empty();
-    let shape_name = text::late_nnstring_node(graph, id, "shape", "ellipse");
-    let shape_name = shape::effective_shape_name(graph, id, &shape_name);
-    let is_record = shape_name == "record" || shape_name == "Mrecord";
-    let mut label = text::TextLabel {
-        fontsize: font.size,
-        fontname: font.name.clone(),
-        fontcolor: font.color.clone(),
-        ..TextLabel::default()
+    let raw_shape = match graph.node_attr(id, "shape") {
+        Some(value) if !value.is_empty() => value,
+        _ => "ellipse",
     };
+    let shape_name = shape::effective_shape_name(graph, id, raw_shape);
+    let is_record = shape_name == "record" || shape_name == "Mrecord";
+    let mut label;
     if is_html {
+        label = text::TextLabel {
+            fontsize: font.size,
+            fontname: font.name.clone(),
+            fontcolor: font.color.clone(),
+            ..TextLabel::default()
+        };
         let mut diag = html::HtmlDiag::new(loud);
         match html::parse(raw_label, html::charset_to_str(graph), &mut diag) {
             Some(mut parsed) => {
@@ -1897,7 +1904,13 @@ fn setup_node(
             error_seen = true;
         }
     } else if is_record {
-        label.text = raw_label.to_string();
+        label = text::TextLabel {
+            text: raw_label.to_string(),
+            fontsize: font.size,
+            fontname: font.name.clone(),
+            fontcolor: font.color.clone(),
+            ..TextLabel::default()
+        };
     } else {
         label = text::make_plain_label(graph, id, &font, raw_label, true, None);
     }
@@ -2082,9 +2095,9 @@ fn setup_node(
     let mut gradient: Option<Gradient> = None;
     let invisible = style.invisible;
     let fill_name = if style.filled || style.striped || style.wedged {
-        find_fill(graph, id)
+        find_fill(graph, id).map(str::to_string)
     } else {
-        String::new()
+        None
     };
     let fill = if invisible {
         Paint::Str(DEFAULT_FILL.into())
@@ -2100,7 +2113,8 @@ fn setup_node(
     } else if style.striped || style.wedged {
         page_fill.clone()
     } else if style.filled {
-        match find_stop_color(&fill_name, Some(render)) {
+        let fill_name = fill_name.as_deref().unwrap_or(DEFAULT_FILL);
+        match find_stop_color(fill_name, Some(render)) {
             Some((c0, c1, frac)) => {
                 let fill = to_paint(color::resolve(scheme, &c0));
                 gradient = Some(Gradient {
@@ -2114,7 +2128,7 @@ fn setup_node(
                 });
                 fill
             }
-            None => to_paint(color::resolve(scheme, &fill_name)),
+            None => to_paint(color::resolve(scheme, fill_name)),
         }
     } else {
         Paint::Str(DEFAULT_FILL.into())
@@ -2226,7 +2240,7 @@ fn setup_edge(
     );
     let scheme = &scheme;
     let attr = |name: &str| -> Option<&str> { e.attrs.get(name).filter(|v| !v.is_empty()) };
-    let font = text::FontInfo {
+    let make_font = || text::FontInfo {
         size: attr("fontsize")
             .and_then(text::c_atof)
             .map(|v| v.max(1.0))
@@ -2239,9 +2253,15 @@ fn setup_edge(
             .unwrap_or_else(|| DEFAULT_COLOR.to_string()),
     };
     let label_raw = e.attrs.get("label").unwrap_or("");
-    let label = if label_raw.is_empty() {
+    let xlabel_raw = e.attrs.get("xlabel").unwrap_or("");
+    let has_label = !label_raw.is_empty();
+    let has_xlabel = !xlabel_raw.is_empty();
+    let has_exterior = attr("headlabel").is_some() || attr("taillabel").is_some();
+    let font = (has_label || has_xlabel || has_exterior).then(make_font);
+    let label = if !has_label {
         None
     } else if e.attrs.is_html("label") {
+        let font = font.as_ref().expect("edge font");
         let mut lp = text::TextLabel {
             fontsize: font.size,
             fontname: font.name.clone(),
@@ -2299,15 +2319,16 @@ fn setup_edge(
             }
         }
     } else {
+        let font = font.as_ref().expect("edge font");
         let mut quiet = html::HtmlDiag::new(false);
         Some(text::make_edge_label(
-            graph, e, &font, label_raw, None, &mut quiet,
+            graph, e, font, label_raw, None, &mut quiet,
         ))
     };
-    let xlabel_raw = e.attrs.get("xlabel").unwrap_or("");
-    let xlabel = if xlabel_raw.is_empty() {
+    let xlabel = if !has_xlabel {
         None
     } else {
+        let font = font.as_ref().expect("edge font");
         let mut quiet = html::HtmlDiag::new(loud);
         let lp = if e.attrs.is_html("xlabel") {
             let mut lp = text::TextLabel {
@@ -2368,7 +2389,7 @@ fn setup_edge(
             text::make_edge_label_named(
                 graph,
                 e,
-                &font,
+                font,
                 xlabel_raw,
                 label.as_ref().map(|l| l.text.as_str()),
                 "xlabel",
@@ -2377,34 +2398,38 @@ fn setup_edge(
         };
         Some(lp)
     };
-    let lfi = text::FontInfo {
-        size: attr("labelfontsize")
-            .and_then(text::c_atof)
-            .map(|v| v.max(1.0))
-            .unwrap_or(font.size),
-        name: attr("labelfontname")
-            .map(str::to_string)
-            .unwrap_or_else(|| font.name.clone()),
-        color: attr("labelfontcolor")
-            .map(str::to_string)
-            .unwrap_or_else(|| font.color.clone()),
+    let (head_label, tail_label) = if has_exterior {
+        let font = font.as_ref().expect("edge font");
+        let lfi = text::FontInfo {
+            size: attr("labelfontsize")
+                .and_then(text::c_atof)
+                .map(|v| v.max(1.0))
+                .unwrap_or(font.size),
+            name: attr("labelfontname")
+                .map(str::to_string)
+                .unwrap_or_else(|| font.name.clone()),
+            color: attr("labelfontcolor")
+                .map(str::to_string)
+                .unwrap_or_else(|| font.color.clone()),
+        };
+        let exterior = |name: &str| -> Option<TextLabel> {
+            let raw = e.attrs.get(name).filter(|v| !v.is_empty())?;
+            let mut quiet = html::HtmlDiag::new(loud);
+            let l = text::make_edge_label_named(
+                graph,
+                e,
+                &lfi,
+                raw,
+                label.as_ref().map(|l| l.text.as_str()),
+                name,
+                &mut quiet,
+            );
+            Some(l)
+        };
+        (exterior("headlabel"), exterior("taillabel"))
+    } else {
+        (None, None)
     };
-    let exterior = |name: &str| -> Option<TextLabel> {
-        let raw = e.attrs.get(name).filter(|v| !v.is_empty())?;
-        let mut quiet = html::HtmlDiag::new(loud);
-        let l = text::make_edge_label_named(
-            graph,
-            e,
-            &lfi,
-            raw,
-            label.as_ref().map(|l| l.text.as_str()),
-            name,
-            &mut quiet,
-        );
-        Some(l)
-    };
-    let head_label = exterior("headlabel");
-    let tail_label = exterior("taillabel");
     let (style_words, style_error) = parse_style(e.attrs.get("style").unwrap_or(""));
     let style = NodeStyle::from_words(&style_words);
     if let Some(err) = &style_error {
@@ -6270,11 +6295,11 @@ fn emit_node_prims(
                 if sides <= 2 {
                     let p0 = ((pts[0].0 + pts[1].0) / 2.0, (pts[0].1 + pts[1].1) / 2.0);
                     let p1 = pts[1];
-                    if n.style.wedged && !is_point && j == 0 && n.fill_name.contains(':') {
+                    if n.style.wedged && !is_point && j == 0 && n.fill_name().contains(':') {
                         let rv = wedged_ellipse(
                             &mut out,
                             [pts[0], pts[1]],
-                            &n.fill_name,
+                            n.fill_name(),
                             &n.scheme,
                             &shape_style(),
                             Some(ctx.render),
@@ -6297,7 +6322,7 @@ fn emit_node_prims(
                 } else if n.style.striped {
                     if j == 0 {
                         let af = [pts[0], pts[1], pts[2], pts[3]];
-                        let (segs, rv) = striped_segs(&n.fill_name, &n.scheme, Some(ctx.render));
+                        let (segs, rv) = striped_segs(n.fill_name(), &n.scheme, Some(ctx.render));
                         striped_box(&mut out, af, &segs, &shape_style(), true);
                         if rv > 1 {
                             crate::common::prev_stderr(&format!("in node {name}\n"));
