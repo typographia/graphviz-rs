@@ -303,6 +303,7 @@ pub fn layout_from_state(state: &LayoutStateData) -> Result<Layout, String> {
             .into_iter()
             .collect(),
         bb: state_box(state.bb),
+        dagre_height: None,
         clusters: clusters.into_iter().collect(),
         root_label_pos: state.root_label_pos.map(state_point),
         root_label_dimen: state.root_label_dimen.map(state_point),

@@ -299,7 +299,7 @@ fn spline_from_polyline(pts: &[Pt]) -> Option<Spline> {
 /// Build the dagre layout graph, run the pipeline, and publish geometry into
 /// pos_by_id / SuppliedRoutes for the neato geometry scaffold.
 pub(crate) fn dagre_solve(
-    g: &Graph,
+    g: &mut Graph,
     tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
@@ -540,6 +540,9 @@ pub(crate) fn dagre_solve(
     run_dagre_layout(&mut graph);
 
     let height = graph.graph.height.unwrap_or(0.0);
+    if height.is_finite() {
+        g.layout.dagre_height = Some(height);
+    }
     let to_gv = |p: Pt| -> Pt { (p.0, height - p.1) };
 
     // Node positions (in points, graphviz y-up), converted to inches.

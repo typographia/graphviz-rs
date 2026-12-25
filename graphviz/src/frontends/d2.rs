@@ -1484,10 +1484,31 @@ impl<'a> Lowerer<'a> {
             if raw == "classes" {
                 if let Some(block) = &entry.block {
                     for class_entry in block.entries() {
+                        let class_raw = class_entry.key.raw();
                         if let Some(class_block) = &class_entry.block {
                             let mut props = BTreeMap::new();
-                            flatten_into(class_block, "", &mut props, &|s| self.substitute(s));
-                            self.classes.insert(class_entry.key.raw(), props);
+                            if let Some((class_name, prop_prefix)) = class_raw.split_once('.') {
+                                flatten_into(class_block, prop_prefix, &mut props, &|s| {
+                                    self.substitute(s)
+                                });
+                                self.classes
+                                    .entry(class_name.to_string())
+                                    .or_default()
+                                    .extend(props);
+                            } else {
+                                flatten_into(class_block, "", &mut props, &|s| self.substitute(s));
+                                self.classes.insert(class_raw, props);
+                            }
+                        } else if let Some(label) = &class_entry.label
+                            && let Some((class_name, prop)) = class_raw.split_once('.')
+                            && !class_name.is_empty()
+                            && !prop.is_empty()
+                        {
+                            let value = self.substitute(&label.text);
+                            self.classes
+                                .entry(class_name.to_string())
+                                .or_default()
+                                .insert(prop.to_string(), value);
                         }
                     }
                 }
@@ -1903,10 +1924,14 @@ impl<'a> Lowerer<'a> {
         } else {
             return true;
         }
+        let (new_props, new_classes) = self.merge_classes(&new_props);
         match binding {
             ObjBinding::Node(idx) => {
                 for (k, v) in &new_props {
                     self.nodes[idx].props.insert(k.clone(), v.clone());
+                }
+                if !new_classes.is_empty() {
+                    self.nodes[idx].classes = new_classes;
                 }
                 if let Some(label) = new_props.get("label") {
                     self.nodes[idx].label = label.clone();
@@ -2720,6 +2745,50 @@ fn edge_style_string(props: &BTreeMap<String, String>) -> Option<String> {
     }
 }
 
+fn d2_link_is_remote(raw: &str) -> bool {
+    if raw.starts_with('/') {
+        return true;
+    }
+    let bytes = raw.as_bytes();
+    if bytes.is_empty() || !bytes[0].is_ascii_alphabetic() {
+        return false;
+    }
+    let mut i = 1;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b':' {
+            return true;
+        }
+        if !(b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.') {
+            break;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn normalize_and_validate_d2_link(raw: &str) -> Option<String> {
+    let val = raw.trim();
+    if val.is_empty() {
+        return None;
+    }
+    let normalized = if d2_link_is_remote(val) {
+        val.to_string()
+    } else {
+        let first = val.split('.').next().unwrap_or("");
+        if matches!(first, "layers" | "scenarios" | "steps") {
+            format!("root.{val}")
+        } else {
+            val.to_string()
+        }
+    };
+    if d2_link_is_remote(&normalized) {
+        return Some(normalized);
+    }
+    let first = normalized.split('.').next().unwrap_or("");
+    (first == "root").then_some(normalized)
+}
+
 fn build_module(lower: &Lowerer<'_>) -> Module {
     let page_id = "page:0";
     let canvas = default_canvas(lower.width, lower.height);
@@ -2850,8 +2919,10 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
         if let Some(tooltip) = node.props.get("tooltip") {
             metadata.insert("tooltip".to_string(), Attr::str(tooltip.clone()));
         }
-        if let Some(link) = node.props.get("link") {
-            metadata.insert("URL".to_string(), Attr::str(link.clone()));
+        if let Some(link) = node.props.get("link")
+            && let Some(link) = normalize_and_validate_d2_link(link)
+        {
+            metadata.insert("URL".to_string(), Attr::str(link));
         }
         if !metadata.is_empty() {
             op = op.with_attr("metadata", Attr::Dict(metadata));

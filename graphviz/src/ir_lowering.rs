@@ -2426,8 +2426,31 @@ fn d2_shift_trace_box(
     }
 }
 
+fn d2_point_in_box(p: Point, bbox: (f64, f64, f64, f64)) -> bool {
+    let (x, y, w, h) = bbox;
+    !(p.x < x || x + w < p.x || p.y < y || y + h < p.y)
+}
+
+fn d2_shift_label_box(
+    label: Option<((f64, f64, f64, f64), &str)>,
+    shape_box: Option<(f64, f64, f64, f64)>,
+    modifier: (f64, f64),
+    endpoint: Point,
+) -> Option<((f64, f64, f64, f64), &str)> {
+    let (bbox, pos) = label?;
+    let (dx, dy) = modifier;
+    let shifted = shape_box.is_some_and(|shape| {
+        (dx != 0.0 || dy != 0.0) && endpoint.x > shape.0 + dx && endpoint.y < shape.1 + shape.3 - dy
+    });
+    if shifted {
+        Some(((bbox.0 + dx, bbox.1 - dy, bbox.2, bbox.3), pos))
+    } else {
+        Some((bbox, pos))
+    }
+}
+
 fn d2_trace_route_ends(
-    route: &mut [Point],
+    route: &mut Vec<Point>,
     src_shape: Option<&str>,
     dst_shape: Option<&str>,
     src_box: Option<(f64, f64, f64, f64)>,
@@ -2440,7 +2463,7 @@ fn d2_trace_route_ends(
     if route.len() < 2 {
         return;
     }
-    let n = route.len();
+    let src_label = d2_shift_label_box(src_label, src_box, src_modifier, route[0]);
     let src_hit =
         src_label.and_then(|(bbox, pos)| d2_outer_label_hit(bbox, pos, route[1], route[0]));
     if let Some(p) = src_hit {
@@ -2461,6 +2484,28 @@ fn d2_trace_route_ends(
             route[0] = p;
         }
     }
+    let last = route.len() - 1;
+    let dst_label = d2_shift_label_box(dst_label, dst_box, dst_modifier, route[last]);
+    if let Some((bbox, pos)) = dst_label {
+        let mut end_idx = route.len() - 1;
+        while end_idx > 1 && d2_point_in_box(route[end_idx - 1], bbox) {
+            end_idx -= 1;
+        }
+        if let Some(p) = d2_outer_label_hit(bbox, pos, route[end_idx - 1], route[end_idx]) {
+            route[end_idx] = p;
+            if end_idx > 1 {
+                let dx = route[end_idx - 1].x - p.x;
+                let dy = route[end_idx - 1].y - p.y;
+                if (dx * dx + dy * dy).sqrt() < 10.0 {
+                    route[end_idx - 1] = p;
+                    end_idx -= 1;
+                }
+            }
+            route.truncate(end_idx + 1);
+            return;
+        }
+    }
+    let n = route.len();
     let dst_hit =
         dst_label.and_then(|(bbox, pos)| d2_outer_label_hit(bbox, pos, route[n - 2], route[n - 1]));
     if let Some(p) = dst_hit {
@@ -2480,6 +2525,26 @@ fn d2_trace_route_ends(
         {
             route[n - 1] = p;
         }
+    }
+}
+
+fn d2_adjust_cluster_route_point(
+    p: &mut Point,
+    raw: (f64, f64, f64, f64),
+    fitted: (f64, f64, f64, f64),
+) {
+    let (rx, ry, rw, rh) = raw;
+    let (fx, fy, fw, fh) = fitted;
+    let eps = 1.0;
+    if (p.y - ry).abs() <= eps {
+        p.y += fy - ry;
+    } else if (p.y - (ry + rh)).abs() <= eps {
+        p.y += (fy + fh) - (ry + rh);
+    }
+    if (p.x - rx).abs() <= eps {
+        p.x += fx - rx;
+    } else if (p.x - (rx + rw)).abs() <= eps {
+        p.x += (fx + fw) - (rx + rw);
     }
 }
 
@@ -4922,12 +4987,57 @@ fn d2_icon_id(raw: &str) -> String {
         .collect()
 }
 
+fn d2_clean_link(raw: &str) -> Option<String> {
+    let val = raw.trim();
+    if val.is_empty() {
+        return None;
+    }
+    let is_remote = |s: &str| -> bool {
+        if s.starts_with('/') {
+            return true;
+        }
+        let bytes = s.as_bytes();
+        if bytes.is_empty() || !bytes[0].is_ascii_alphabetic() {
+            return false;
+        }
+        let mut i = 1;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b':' {
+                return true;
+            }
+            if !(b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.') {
+                break;
+            }
+            i += 1;
+        }
+        false
+    };
+    let normalized = if is_remote(val) {
+        val.to_string()
+    } else {
+        let first = val.split('.').next().unwrap_or("");
+        if matches!(first, "layers" | "scenarios" | "steps") {
+            format!("root.{val}")
+        } else {
+            val.to_string()
+        }
+    };
+    if is_remote(&normalized) {
+        return Some(normalized);
+    }
+    let first = normalized.split('.').next().unwrap_or("");
+    (first == "root").then_some(normalized)
+}
+
 fn d2_emit_appendix(
-    builder: &mut DrawBuilder,
+    appendix: &mut Vec<Operation>,
     op: Option<&Operation>,
     x: f64,
     y: f64,
     width: f64,
+    height: f64,
+    shape: &str,
     id: &str,
 ) {
     let Some(op) = op else {
@@ -4938,42 +5048,86 @@ fn d2_emit_appendix(
         .filter(|value| !value.is_empty());
     let link = attr_str_opt_from_opt_metadata(op, "URL")
         .or_else(|| d2_node_prop(op, "link"))
-        .filter(|value| !value.is_empty());
+        .filter(|value| !value.is_empty())
+        .and_then(d2_clean_link);
     if tooltip.is_none() && link.is_none() {
         return;
     }
-    let suffix = d2_icon_id(id);
-    let push_icon = |builder: &mut DrawBuilder, name: &str, template: &str, ix: f64, iy: f64| {
-        let svg = template
-            .replace("%[1]s", "d2icons")
-            .replace("%[2]s", &suffix);
-        let image = Operation::new("draw.image")
-            .with_attr("id", Attr::str(format!("appendix-{name}:{id}")))
-            .with_attr("source", Attr::str(format!("{name}.svg")))
-            .with_attr("embedded", Attr::Bytes(svg.into_bytes()))
-            .with_attr(
-                "bbox",
-                Attr::dict([
-                    ("x", Attr::float(ix)),
-                    ("y", Attr::float(iy)),
-                    ("w", Attr::float(32.0)),
-                    ("h", Attr::float(32.0)),
-                ]),
-            );
-        builder.push(image, "draw.image");
+    let both_icons = tooltip.is_some() && link.is_some();
+    let mut corner = Point::new(x + width, y);
+    let mut center = Point::new(x + width / 2.0, y + height / 2.0);
+    let offset = (-32.0, 0.0);
+    let mut left_on_shape = false;
+    match shape {
+        "step" | "hexagon" | "queue" | "page" => {
+            center.y = y;
+        }
+        "package" => {
+            center.x = x + width;
+        }
+        "circle" | "oval" | "diamond" | "person" | "cloud" | "cylinder" if both_icons => {
+            left_on_shape = true;
+            corner.x += offset.0;
+            corner.y += offset.1;
+        }
+        _ => {}
+    }
+    let v1 = (corner.x - center.x, corner.y - center.y);
+    let end = Point::new(corner.x + v1.0, corner.y + v1.1);
+    let bbox = (x, y, width, height);
+    let p1 = if d2_trace_shape_is_rect(shape) {
+        corner
+    } else {
+        d2_trace_to_shape_border(shape, bbox, corner, end).unwrap_or(corner)
     };
-    let corner_x = x + width - 16.0;
-    let corner_y = y - 16.0;
+    let p2 = if both_icons {
+        if left_on_shape {
+            Some(Point::new(p1.x - offset.0, p1.y - offset.1))
+        } else {
+            Some(Point::new(p1.x + offset.0, p1.y + offset.1))
+        }
+    } else {
+        None
+    };
+    let (tooltip_p, link_p) = if both_icons && left_on_shape {
+        (p2.unwrap_or(p1), p1)
+    } else {
+        (p1, p2.unwrap_or(p1))
+    };
+    let suffix = d2_icon_id(id);
+    let push_icon =
+        |appendix: &mut Vec<Operation>, name: &str, template: &str, px: f64, py: f64| {
+            let svg = template
+                .replace("%[1]s", "d2icons")
+                .replace("%[2]s", &suffix);
+            let ix = px.ceil() - 16.0;
+            let iy = py.ceil() - 16.0;
+            let image = Operation::new("draw.image")
+                .with_attr("id", Attr::str(format!("appendix-{name}:{id}")))
+                .with_attr("source", Attr::str(format!("{name}.svg")))
+                .with_attr("embedded", Attr::Bytes(svg.into_bytes()))
+                .with_attr(
+                    "bbox",
+                    Attr::dict([
+                        ("x", Attr::float(ix)),
+                        ("y", Attr::float(iy)),
+                        ("w", Attr::float(32.0)),
+                        ("h", Attr::float(32.0)),
+                    ]),
+                );
+            appendix.push(image);
+        };
     if tooltip.is_some() {
-        push_icon(builder, "tooltip", D2_TOOLTIP_SVG, corner_x, corner_y);
+        push_icon(
+            appendix,
+            "tooltip",
+            D2_TOOLTIP_SVG,
+            tooltip_p.x,
+            tooltip_p.y,
+        );
     }
     if link.is_some() {
-        let lx = if tooltip.is_some() {
-            corner_x - 32.0
-        } else {
-            corner_x
-        };
-        push_icon(builder, "link", D2_LINK_SVG, lx, corner_y);
+        push_icon(appendix, "link", D2_LINK_SVG, link_p.x, link_p.y);
     }
 }
 
@@ -6012,6 +6166,9 @@ fn d2_adjust_cross_rank_spacing(nodes: &mut [D2AdjNode], edges: &mut [D2AdjEdge]
 }
 
 fn d2_flip_height(layout: &LayoutResult) -> f64 {
+    if layout.graph_size.y.is_finite() && layout.graph_size.y > 0.0 {
+        return layout.graph_size.y;
+    }
     let mut min_top = f64::INFINITY;
     let mut max_bottom = f64::NEG_INFINITY;
     for node in &layout.nodes {
@@ -6534,6 +6691,25 @@ fn d2_build_plan(
             },
         );
     }
+    let mut endpoint_boxes: BTreeMap<String, (f64, f64, f64, f64)> = node_infos
+        .iter()
+        .map(|(id, info)| {
+            (
+                id.clone(),
+                (info.rect.x, info.rect.y, info.rect.w, info.rect.h),
+            )
+        })
+        .collect();
+    for (id, box_) in &raw_cluster_boxes {
+        endpoint_boxes.insert(id.clone(), (box_.x, box_.y, box_.w, box_.h));
+    }
+    let mut endpoint_shapes: BTreeMap<String, String> = node_infos
+        .iter()
+        .map(|(id, info)| (id.clone(), info.shape.clone()))
+        .collect();
+    for (id, info) in &cluster_infos {
+        endpoint_shapes.insert(id.clone(), info.shape.clone());
+    }
     let value_ids = drawing_ir::semantics::value_id_map(module);
     let mut plan_edges: Vec<D2PlanEdge> = Vec::new();
     for edge in &layout.edges {
@@ -6550,11 +6726,11 @@ fn d2_build_plan(
             .collect();
         if points.len() < 2
             && let Some((src, dst)) = endpoints.as_ref()
-            && let (Some(a), Some(b)) = (node_infos.get(src), node_infos.get(dst))
+            && let (Some(a), Some(b)) = (endpoint_boxes.get(src), endpoint_boxes.get(dst))
         {
             points = vec![
-                Point::new(a.rect.x + a.rect.w / 2.0, a.rect.y + a.rect.h / 2.0),
-                Point::new(b.rect.x + b.rect.w / 2.0, b.rect.y + b.rect.h / 2.0),
+                Point::new(a.0 + a.2 / 2.0, a.1 + a.3 / 2.0),
+                Point::new(b.0 + b.2 / 2.0, b.1 + b.3 / 2.0),
             ];
         }
         if points.len() < 2 {
@@ -6565,17 +6741,13 @@ fn d2_build_plan(
         }
         let src_box = endpoints
             .as_ref()
-            .and_then(|(src, _)| node_infos.get(src))
-            .map(|info| info.rect);
+            .and_then(|(src, _)| endpoint_boxes.get(src).copied());
         let dst_box = endpoints
             .as_ref()
-            .and_then(|(_, dst)| node_infos.get(dst))
-            .map(|info| info.rect);
+            .and_then(|(_, dst)| endpoint_boxes.get(dst).copied());
         let same = endpoints.as_ref().is_some_and(|(src, dst)| src == dst);
         let mut route = match (src_box, dst_box) {
-            (Some(a), Some(b)) => {
-                d2_postprocess_route(&points, (a.x, a.y, a.w, a.h), (b.x, b.y, b.w, b.h), same)
-            }
+            (Some(a), Some(b)) => d2_postprocess_route(&points, a, b, same),
             _ => d2_simplify_route(&points),
         };
         if route.len() < 2 {
@@ -6584,30 +6756,42 @@ fn d2_build_plan(
         if !same {
             let src_shape = endpoints
                 .as_ref()
-                .and_then(|(src, _)| node_infos.get(src))
-                .map(|info| info.shape.as_str());
+                .and_then(|(src, _)| endpoint_shapes.get(src))
+                .map(String::as_str);
             let dst_shape = endpoints
                 .as_ref()
-                .and_then(|(_, dst)| node_infos.get(dst))
-                .map(|info| info.shape.as_str());
-            let src_label = endpoints
-                .as_ref()
-                .and_then(|(src, _)| node_infos.get(src))
-                .and_then(|info| {
-                    d2_outside_label_box(
-                        (info.rect.x, info.rect.y, info.rect.w, info.rect.h),
-                        info.label?,
-                    )
-                });
-            let dst_label = endpoints
-                .as_ref()
-                .and_then(|(_, dst)| node_infos.get(dst))
-                .and_then(|info| {
-                    d2_outside_label_box(
-                        (info.rect.x, info.rect.y, info.rect.w, info.rect.h),
-                        info.label?,
-                    )
-                });
+                .and_then(|(_, dst)| endpoint_shapes.get(dst))
+                .map(String::as_str);
+            let src_label = endpoints.as_ref().and_then(|(src, _)| {
+                node_infos
+                    .get(src)
+                    .and_then(|info| {
+                        d2_outside_label_box(
+                            (info.rect.x, info.rect.y, info.rect.w, info.rect.h),
+                            info.label?,
+                        )
+                    })
+                    .or_else(|| {
+                        let info = cluster_infos.get(src)?;
+                        let box_ = endpoint_boxes.get(src)?;
+                        d2_outside_label_box(*box_, info.label?)
+                    })
+            });
+            let dst_label = endpoints.as_ref().and_then(|(_, dst)| {
+                node_infos
+                    .get(dst)
+                    .and_then(|info| {
+                        d2_outside_label_box(
+                            (info.rect.x, info.rect.y, info.rect.w, info.rect.h),
+                            info.label?,
+                        )
+                    })
+                    .or_else(|| {
+                        let info = cluster_infos.get(dst)?;
+                        let box_ = endpoint_boxes.get(dst)?;
+                        d2_outside_label_box(*box_, info.label?)
+                    })
+            });
             let src_modifier = endpoints
                 .as_ref()
                 .and_then(|(src, _)| node_ops.get(src))
@@ -6622,8 +6806,8 @@ fn d2_build_plan(
                 &mut route,
                 src_shape,
                 dst_shape,
-                src_box.map(|b| (b.x, b.y, b.w, b.h)),
-                dst_box.map(|b| (b.x, b.y, b.w, b.h)),
+                src_box,
+                dst_box,
                 src_label,
                 dst_label,
                 src_modifier,
@@ -7243,8 +7427,79 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                 .unwrap_or(0.0)
                 .min(cw.min(ch) / 2.0);
             let cluster_shape_start = builder.children.len();
-            let cluster_paths = d2_shape_paths(&shape, x, y, cw, ch);
-            if matches!(shape.as_str(), "circle" | "oval") {
+            let cluster_three_dee = d2_style_flag(op, "3d");
+            let cluster_multiple = d2_style_flag(op, "multiple");
+            let cluster_double_border = d2_style_flag(op, "double-border");
+            let cluster_3d_shape = cluster_three_dee
+                && matches!(
+                    shape.as_str(),
+                    "" | "rect" | "rectangle" | "square" | "hexagon"
+                );
+            let cluster_paths = if cluster_3d_shape {
+                Vec::new()
+            } else {
+                d2_shape_paths(&shape, x, y, cw, ch)
+            };
+            if cluster_3d_shape {
+                let mask =
+                    d2_border_mask_attr(&shape, x, y, cw, ch, stroke_width, dash_attr.as_deref());
+                if shape == "hexagon" {
+                    d2_emit_3d_hexagon(
+                        &mut builder,
+                        &format!("cluster-shape:{}", cluster.id),
+                        x,
+                        y,
+                        cw,
+                        ch,
+                        fill.as_ref(),
+                        stroke.as_ref(),
+                        stroke_width,
+                        &stroke_extra,
+                        &mask,
+                    );
+                } else {
+                    d2_emit_3d_rect(
+                        &mut builder,
+                        &format!("cluster-shape:{}", cluster.id),
+                        x,
+                        y,
+                        cw,
+                        ch,
+                        fill.as_ref(),
+                        stroke.as_ref(),
+                        stroke_width,
+                        &stroke_extra,
+                        &mask,
+                    );
+                }
+            } else if cluster_double_border
+                && matches!(shape.as_str(), "" | "rect" | "rectangle" | "square")
+            {
+                builder.shape_typed_styled(
+                    format!("cluster-shape:{}", cluster.id),
+                    "rect",
+                    x,
+                    y,
+                    cw,
+                    ch,
+                    fill.as_ref(),
+                    stroke.as_ref(),
+                    stroke_width,
+                    &stroke_extra,
+                );
+                builder.shape_typed_styled(
+                    format!("cluster-shape:{}:inner", cluster.id),
+                    "rect",
+                    x + 5.0,
+                    y + 5.0,
+                    (cw - 10.0).max(0.0),
+                    (ch - 10.0).max(0.0),
+                    "transparent",
+                    stroke.as_ref(),
+                    stroke_width,
+                    &stroke_extra,
+                );
+            } else if matches!(shape.as_str(), "circle" | "oval") {
                 builder.shape_typed_styled(
                     format!("cluster-shape:{}", cluster.id),
                     "ellipse",
@@ -7333,7 +7588,24 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                     } else {
                         "OUTSIDE_TOP_CENTER"
                     });
-                let (ltx, lty) = d2_label_top_left(pos, x, y, cw, ch, lw, lh);
+                let (mut ltx, mut lty) = d2_label_top_left(pos, x, y, cw, ch, lw, lh);
+                if cluster_three_dee {
+                    let offset = if shape == "hexagon" { 7.5 } else { 15.0 };
+                    if pos.starts_with("OUTSIDE_RIGHT") {
+                        ltx += offset;
+                    }
+                    if pos.starts_with("OUTSIDE_TOP") {
+                        lty -= offset;
+                    }
+                }
+                if cluster_multiple {
+                    if pos.starts_with("OUTSIDE_RIGHT") {
+                        ltx += 10.0;
+                    }
+                    if pos.starts_with("OUTSIDE_TOP") {
+                        lty -= 10.0;
+                    }
+                }
                 let _ = builder.text_styled_italic(
                     format!("cluster-label:{}", cluster.id),
                     ltx + lw / 2.0,
@@ -7413,11 +7685,74 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
         }
     }
 
+    let mut d2_pending_appendix: Vec<Operation> = Vec::new();
     let mut node_boxes: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
     let mut node_stroke_widths: BTreeMap<String, f64> = BTreeMap::new();
     let mut node_shapes: BTreeMap<String, String> = BTreeMap::new();
     let mut node_label_boxes: BTreeMap<String, ((f64, f64, f64, f64), &'static str)> =
         BTreeMap::new();
+    let mut cluster_boxes: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
+    let mut cluster_raw_boxes: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
+    let mut cluster_stroke_widths: BTreeMap<String, f64> = BTreeMap::new();
+    let mut cluster_shapes: BTreeMap<String, String> = BTreeMap::new();
+    let mut cluster_label_boxes: BTreeMap<String, ((f64, f64, f64, f64), &'static str)> =
+        BTreeMap::new();
+    if profile == DialectProfile::D2 {
+        for cluster in &layout.clusters {
+            cluster_raw_boxes.insert(
+                cluster.id.clone(),
+                (
+                    cluster.x + ox,
+                    flip_y(cluster.y + cluster.height) + oy,
+                    cluster.width.max(1.0),
+                    cluster.height.max(1.0),
+                ),
+            );
+        }
+        if let Some(plan) = &d2_plan {
+            for (id, box_) in &plan.clusters {
+                cluster_boxes.insert(
+                    id.clone(),
+                    (box_.x + ox, box_.y + oy, box_.w.max(1.0), box_.h.max(1.0)),
+                );
+            }
+        }
+        for (id, op) in &cluster_ops {
+            let stroke_width = op
+                .attrs
+                .get("style")
+                .and_then(|style| match style {
+                    Attr::Dict(map) => match map.get("stroke-width") {
+                        Some(Attr::Float(v)) => Some(*v),
+                        Some(Attr::Int(v)) => Some(*v as f64),
+                        Some(Attr::Str(s)) => s.trim().parse::<f64>().ok(),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(theme.stroke_width);
+            cluster_stroke_widths.insert((*id).clone(), stroke_width);
+            let shape = d2_cluster_shape(Some(op));
+            cluster_shapes.insert((*id).clone(), shape.clone());
+            if let Some(bbox) = cluster_boxes.get(id.as_str()).copied() {
+                let level = d2_cluster_level(id, &d2_cluster_parent_map);
+                if let Some(label) = d2_node_label_info(
+                    Some(op),
+                    &shape,
+                    bbox.2,
+                    bbox.3,
+                    theme.font_size,
+                    &theme,
+                    true,
+                    level,
+                ) && let Some(box_) = d2_outside_label_box(bbox, label)
+                {
+                    cluster_label_boxes.insert((*id).clone(), box_);
+                }
+            }
+        }
+    }
     for node in &layout.nodes {
         let node_start = builder.children.len();
         let op = node_ops.get(&node.id).copied();
@@ -8033,7 +8368,16 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
             }
         }
         if profile == DialectProfile::D2 {
-            d2_emit_appendix(&mut builder, op, x, y, width, &node.id);
+            d2_emit_appendix(
+                &mut d2_pending_appendix,
+                op,
+                x,
+                y,
+                width,
+                height,
+                shape_key,
+                &node.id,
+            );
             if !is_image_shape
                 && let Some(icon) = op
                     .and_then(|op| attr_str_opt(op, "icon"))
@@ -8112,10 +8456,16 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                 endpoints = Some((from.to_string(), to.to_string()));
             }
         }
+        let endpoint_box = |id: &str| -> Option<(f64, f64, f64, f64)> {
+            node_boxes
+                .get(id)
+                .copied()
+                .or_else(|| cluster_boxes.get(id).copied())
+        };
         if points.len() < 2
             && let Some((from, to)) = endpoints.as_ref()
-            && let (Some(&(fx, fy, fw, fh)), Some(&(tx, ty, tw, th))) =
-                (node_boxes.get(from), node_boxes.get(to))
+            && let (Some((fx, fy, fw, fh)), Some((tx, ty, tw, th))) =
+                (endpoint_box(from), endpoint_box(to))
         {
             points = vec![
                 Point::new(fx + fw / 2.0, fy + fh / 2.0),
@@ -8193,51 +8543,101 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
             let dst_arrow = !dst_arrowhead.is_none();
             let src_shape_stroke = endpoints
                 .as_ref()
-                .and_then(|(from, _)| node_stroke_widths.get(from).copied())
+                .and_then(|(from, _)| {
+                    node_stroke_widths
+                        .get(from)
+                        .or_else(|| cluster_stroke_widths.get(from))
+                        .copied()
+                })
                 .unwrap_or(theme.stroke_width);
             let dst_shape_stroke = endpoints
                 .as_ref()
-                .and_then(|(_, to)| node_stroke_widths.get(to).copied())
+                .and_then(|(_, to)| {
+                    node_stroke_widths
+                        .get(to)
+                        .or_else(|| cluster_stroke_widths.get(to))
+                        .copied()
+                })
                 .unwrap_or(theme.stroke_width);
-            let src_box = endpoints
-                .as_ref()
-                .and_then(|(from, _)| node_boxes.get(from).copied());
-            let dst_box = endpoints
-                .as_ref()
-                .and_then(|(_, to)| node_boxes.get(to).copied());
+            let src_box = endpoints.as_ref().and_then(|(from, _)| endpoint_box(from));
+            let dst_box = endpoints.as_ref().and_then(|(_, to)| endpoint_box(to));
             if points.len() >= 4 && (points.len() - 1) % 3 == 0 {
                 points = points.into_iter().step_by(3).collect();
             }
             let same_edge = endpoints.as_ref().is_some_and(|(from, to)| from == to);
-            let mut route = match (src_box, dst_box) {
+            let raw_endpoint_box = |id: &str| -> Option<(f64, f64, f64, f64)> {
+                node_boxes
+                    .get(id)
+                    .copied()
+                    .or_else(|| cluster_raw_boxes.get(id).copied())
+            };
+            let src_raw_box = endpoints
+                .as_ref()
+                .and_then(|(from, _)| raw_endpoint_box(from));
+            let dst_raw_box = endpoints.as_ref().and_then(|(_, to)| raw_endpoint_box(to));
+            let mut route = match (src_raw_box, dst_raw_box) {
                 (Some(src_box), Some(dst_box)) => {
                     d2_postprocess_route(&points, src_box, dst_box, same_edge)
                 }
                 _ => d2_simplify_route(&points),
             };
+            if let Some((from, to)) = endpoints.as_ref() {
+                if let Some(raw) = cluster_raw_boxes.get(from)
+                    && let Some(fitted) = cluster_boxes.get(from)
+                    && let Some(p) = route.first_mut()
+                {
+                    d2_adjust_cluster_route_point(p, *raw, *fitted);
+                }
+                if let Some(raw) = cluster_raw_boxes.get(to)
+                    && let Some(fitted) = cluster_boxes.get(to)
+                    && let Some(p) = route.last_mut()
+                {
+                    d2_adjust_cluster_route_point(p, *raw, *fitted);
+                }
+            }
             if !same_edge {
-                let src_shape = endpoints
-                    .as_ref()
-                    .and_then(|(from, _)| node_shapes.get(from))
-                    .map(String::as_str);
-                let dst_shape = endpoints
-                    .as_ref()
-                    .and_then(|(_, to)| node_shapes.get(to))
-                    .map(String::as_str);
-                let src_label = endpoints
-                    .as_ref()
-                    .and_then(|(from, _)| node_label_boxes.get(from).copied());
-                let dst_label = endpoints
-                    .as_ref()
-                    .and_then(|(_, to)| node_label_boxes.get(to).copied());
+                let src_shape = endpoints.as_ref().and_then(|(from, _)| {
+                    node_shapes
+                        .get(from)
+                        .or_else(|| cluster_shapes.get(from))
+                        .map(String::as_str)
+                });
+                let dst_shape = endpoints.as_ref().and_then(|(_, to)| {
+                    node_shapes
+                        .get(to)
+                        .or_else(|| cluster_shapes.get(to))
+                        .map(String::as_str)
+                });
+                let src_label = endpoints.as_ref().and_then(|(from, _)| {
+                    node_label_boxes
+                        .get(from)
+                        .or_else(|| cluster_label_boxes.get(from))
+                        .copied()
+                });
+                let dst_label = endpoints.as_ref().and_then(|(_, to)| {
+                    node_label_boxes
+                        .get(to)
+                        .or_else(|| cluster_label_boxes.get(to))
+                        .copied()
+                });
                 let src_modifier = endpoints
                     .as_ref()
-                    .and_then(|(from, _)| node_ops.get(from))
+                    .and_then(|(from, _)| {
+                        node_ops
+                            .get(from)
+                            .copied()
+                            .or_else(|| cluster_ops.get(from).copied())
+                    })
                     .map(|op| d2_modifier_offset(Some(op)))
                     .unwrap_or((0.0, 0.0));
                 let dst_modifier = endpoints
                     .as_ref()
-                    .and_then(|(_, to)| node_ops.get(to))
+                    .and_then(|(_, to)| {
+                        node_ops
+                            .get(to)
+                            .copied()
+                            .or_else(|| cluster_ops.get(to).copied())
+                    })
                     .map(|op| d2_modifier_offset(Some(op)))
                     .unwrap_or((0.0, 0.0));
                 d2_trace_route_ends(
@@ -8552,6 +8952,10 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                 false,
             );
         }
+    }
+
+    for op in d2_pending_appendix {
+        builder.push(op, "draw.image");
     }
 
     let mut width;

@@ -806,6 +806,9 @@ pub struct Layout {
     pub node_xlabel_pos: Column<Option<Pt>>,
     pub edge_xlabel_pos: Column<Option<Pt>>,
     pub bb: Boxf,
+    /// Height of the dagre working graph after `translate_graph`, exposed
+    /// for callers (the D2 profile) that reconstruct dagre's y-down frame.
+    pub dagre_height: Option<f64>,
     pub clusters: Column<ClusterGeom>,
     pub root_label_pos: Option<Pt>,
     pub root_label_dimen: Option<Pt>,
