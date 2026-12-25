@@ -80,9 +80,221 @@ impl ModuleBuilder {
     }
 }
 
+struct ParsedGradient {
+    kind: &'static str,
+    stops: Vec<(String, f64)>,
+    coords: [(&'static str, String); 4],
+}
+
+fn parse_gradient_params(params: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut buf = String::new();
+    let mut nesting = 0i32;
+    for ch in params.chars() {
+        match ch {
+            ',' if nesting == 0 => {
+                parts.push(buf.clone());
+                buf.clear();
+                continue;
+            }
+            '(' => nesting += 1,
+            ')' if nesting > 0 => nesting -= 1,
+            _ => {}
+        }
+        buf.push(ch);
+    }
+    if !buf.is_empty() {
+        parts.push(buf);
+    }
+    parts
+}
+
+fn parse_gradient_stops(params: &[String]) -> Vec<(String, f64)> {
+    let mut out = Vec::new();
+    let mut positions: Vec<(String, Option<f64>)> = Vec::new();
+    for p in params {
+        let parts: Vec<&str> = p.split_whitespace().collect();
+        match parts.len() {
+            1 => positions.push((parts[0].to_string(), None)),
+            2 => {
+                let pos = parts[1].trim().strip_suffix('%');
+                let value = pos
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .map(|v| v / 100.0)
+                    .unwrap_or(0.0);
+                positions.push((parts[0].to_string(), Some(value)));
+            }
+            _ => continue,
+        }
+    }
+    let count = positions.len();
+    for (idx, (color, pos)) in positions.into_iter().enumerate() {
+        let offset = pos.unwrap_or_else(|| {
+            if count <= 1 {
+                0.0
+            } else {
+                idx as f64 / (count - 1) as f64
+            }
+        });
+        out.push((color, offset));
+    }
+    out
+}
+
+fn parse_linear_gradient_coords(direction: &str) -> [(&'static str, String); 4] {
+    let direction = direction.trim();
+    if let Some(dir) = direction.strip_prefix("to ") {
+        let parts: Vec<&str> = dir.split_whitespace().collect();
+        let (mut x_start, mut y_start) = ("50%".to_string(), "50%".to_string());
+        let (mut x_end, mut y_end) = ("50%".to_string(), "50%".to_string());
+        let mut x_set = false;
+        let mut y_set = false;
+        for part in &parts {
+            match *part {
+                "left" => {
+                    x_start = "100%".to_string();
+                    x_end = "0%".to_string();
+                    x_set = true;
+                }
+                "right" => {
+                    x_start = "0%".to_string();
+                    x_end = "100%".to_string();
+                    x_set = true;
+                }
+                "top" => {
+                    y_start = "100%".to_string();
+                    y_end = "0%".to_string();
+                    y_set = true;
+                }
+                "bottom" => {
+                    y_start = "0%".to_string();
+                    y_end = "100%".to_string();
+                    y_set = true;
+                }
+                _ => {}
+            }
+        }
+        if !x_set {
+            x_start = "50%".to_string();
+            x_end = "50%".to_string();
+        }
+        if !y_set {
+            y_start = "50%".to_string();
+            y_end = "50%".to_string();
+        }
+        return [("x1", x_start), ("y1", y_start), ("x2", x_end), ("y2", y_end)];
+    }
+    let angle = direction
+        .strip_suffix("deg")
+        .and_then(|v| v.trim().parse::<f64>().ok());
+    if let Some(angle) = angle {
+        let svg_angle = (90.0 - angle) * (std::f64::consts::PI / 180.0);
+        let x1 = 50.0;
+        let y1 = 50.0;
+        let x2 = x1 + 50.0 * svg_angle.cos();
+        let y2 = y1 + 50.0 * svg_angle.sin();
+        return [
+            ("x1", format!("{x1:.2}%")),
+            ("y1", format!("{y1:.2}%")),
+            ("x2", format!("{x2:.2}%")),
+            ("y2", format!("{y2:.2}%")),
+        ];
+    }
+    [
+        ("x1", "0%".to_string()),
+        ("y1", "0%".to_string()),
+        ("x2", "0%".to_string()),
+        ("y2", "100%".to_string()),
+    ]
+}
+
+fn parse_gradient(css: &str) -> Option<ParsedGradient> {
+    let css = css.trim();
+    let (kind, params) = if let Some(rest) = css.strip_prefix("linear-gradient(") {
+        ("linear", rest.strip_suffix(')')?)
+    } else if let Some(rest) = css.strip_prefix("radial-gradient(") {
+        ("radial", rest.strip_suffix(')')?)
+    } else {
+        return None;
+    };
+    let list = parse_gradient_params(params);
+    if list.is_empty() {
+        return None;
+    }
+    let first = list[0].trim();
+    let has_direction = (kind == "linear" && (first.ends_with("deg") || first.starts_with("to ")))
+        || (kind == "radial" && (first == "circle" || first == "ellipse"));
+    let (direction, stops_raw) = if has_direction {
+        (first, &list[1..])
+    } else {
+        ("", &list[..])
+    };
+    if stops_raw.is_empty() {
+        return None;
+    }
+    let stops = parse_gradient_stops(stops_raw);
+    if stops.is_empty() {
+        return None;
+    }
+    let coords = if kind == "linear" {
+        parse_linear_gradient_coords(direction)
+    } else {
+        [
+            ("x1", String::new()),
+            ("y1", String::new()),
+            ("x2", String::new()),
+            ("y2", String::new()),
+        ]
+    };
+    Some(ParsedGradient { kind, stops, coords })
+}
+
+fn gradient_attr(css: &str) -> Option<Attr> {
+    let grad = parse_gradient(css)?;
+    let mut map = BTreeMap::new();
+    map.insert("kind".to_string(), Attr::str(grad.kind));
+    map.insert(
+        "stops".to_string(),
+        Attr::Array(
+            grad.stops
+                .into_iter()
+                .map(|(color, offset)| {
+                    Attr::dict([
+                        ("color", Attr::str(color)),
+                        ("offset", Attr::float(offset)),
+                    ])
+                })
+                .collect(),
+        ),
+    );
+    if grad.kind == "linear" {
+        for (key, value) in grad.coords {
+            map.insert(key.to_string(), Attr::str(value));
+        }
+    }
+    Some(Attr::Dict(map))
+}
+
+fn fill_attr(color: &str) -> Option<Attr> {
+    if color == "none" {
+        return None;
+    }
+    if let Some(attr) = gradient_attr(color) {
+        return Some(attr);
+    }
+    Some(Attr::dict([
+        ("kind", Attr::str("solid")),
+        ("color", Attr::str(color)),
+    ]))
+}
+
 fn stroke_dict(color: &str, width: f64, extra: &[(&str, &str)]) -> Attr {
     let mut map = BTreeMap::new();
-    map.insert("color".to_string(), Attr::str(color));
+    if let Some(Attr::Dict(grad)) = gradient_attr(color) {
+        map.extend(grad);
+    } else {
+        map.insert("color".to_string(), Attr::str(color));
+    }
     map.insert("width".to_string(), Attr::float(width));
     for (key, value) in extra {
         map.insert((*key).to_string(), Attr::str(*value));
@@ -179,11 +391,8 @@ impl DrawBuilder {
                 ]),
             )
             .with_attr("stroke", stroke_dict(stroke, stroke_width, stroke_extra));
-        if fill != "none" {
-            op = op.with_attr(
-                "fill",
-                Attr::dict([("kind", Attr::str("solid")), ("color", Attr::str(fill))]),
-            );
+        if let Some(attr) = fill_attr(fill) {
+            op = op.with_attr("fill", attr);
         }
         self.push(op, "draw.shape")
     }
@@ -202,13 +411,35 @@ impl DrawBuilder {
             .with_attr("id", Attr::str(id))
             .with_attr("geometry", Attr::Dict(geometry))
             .with_attr("stroke", stroke_dict(stroke, stroke_width, stroke_extra));
-        if fill != "none" {
-            op = op.with_attr(
-                "fill",
-                Attr::dict([("kind", Attr::str("solid")), ("color", Attr::str(fill))]),
-            );
+        if let Some(attr) = fill_attr(fill) {
+            op = op.with_attr("fill", attr);
         }
         self.push(op, "draw.shape")
+    }
+
+    pub(crate) fn group_since(
+        &mut self,
+        start: usize,
+        id: String,
+        opacity: Option<f64>,
+        shadow: bool,
+    ) -> Option<ValueId> {
+        if start >= self.children.len() {
+            return None;
+        }
+        let children: Vec<Operation> = self.children.drain(start..).collect();
+        let mut op = Operation::new("draw.group")
+            .with_attr("id", Attr::str(id))
+            .with_region(children);
+        if let Some(opacity) = opacity.filter(|value| *value < 1.0) {
+            op = op.with_attr("opacity", Attr::float(opacity));
+        }
+        if shadow {
+            let mut map = BTreeMap::new();
+            map.insert("shadow".to_string(), Attr::str("true"));
+            op = op.with_attr("effect", Attr::Dict(map));
+        }
+        Some(self.push(op, "draw.group"))
     }
 
     pub(crate) fn path_styled(

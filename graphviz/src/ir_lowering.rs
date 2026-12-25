@@ -156,12 +156,21 @@ fn sanitize_ops(ops: &[Operation]) -> (Vec<Operation>, bool) {
 fn layout_input_module(module: &Module, profile: DialectProfile) -> Option<Module> {
     if profile == DialectProfile::D2 {
         let mut ops = module.ops.clone();
-        let profile_changed = prepare_profile_ops(&mut ops, profile);
+        let doc_theme = d2_doc_theme(module);
+        let mut profile_changed = prepare_profile_ops(&mut ops, profile, Some(&doc_theme));
+        let gaps = d2_parallel_edge_gaps(module);
+        if !gaps.is_empty() {
+            let horizontal = matches!(
+                d2_root_rankdir(module),
+                Some(RankDir::Lr | RankDir::Rl)
+            );
+            profile_changed |= apply_d2_parallel_edge_gaps(&mut ops, &gaps, horizontal);
+        }
         let (ops, sanitized) = sanitize_ops(&ops);
         return (profile_changed || sanitized).then(|| Module::new(ops));
     }
     let (mut ops, changed) = sanitize_ops(&module.ops);
-    let profile_changed = prepare_profile_ops(&mut ops, profile);
+    let profile_changed = prepare_profile_ops(&mut ops, profile, None);
     (changed || profile_changed).then(|| Module::new(ops))
 }
 
@@ -179,12 +188,15 @@ fn ensure_dict_entry(op: &mut Operation, attr: &str, key: &str, value: Attr) -> 
     true
 }
 
-fn d2_font_from_style(op: &Operation) -> (&'static str, i32, bool, bool) {
+fn d2_font_from_style<'a>(
+    op: &'a Operation,
+    default_family: &'a str,
+) -> (&'a str, i32, bool, bool) {
     let family = match edge_style_raw(op, "font-family").or_else(|| edge_style_raw(op, "font")) {
         Some(font) if font.eq_ignore_ascii_case("mono") || font.contains("Source Code Pro") => {
             "Source Code Pro"
         }
-        _ => "Source Sans Pro",
+        _ => default_family,
     };
     let size = edge_style_f64(op, "font-size")
         .filter(|v| *v > 0.0)
@@ -528,7 +540,7 @@ fn d2_sql_table_size(
     )
 }
 
-fn d2_node_size(op: &Operation) -> Option<(f64, f64)> {
+fn d2_node_size(op: &Operation, default_family: &str) -> Option<(f64, f64)> {
     let raw_shape = op
         .attrs
         .get("shape")
@@ -593,7 +605,7 @@ fn d2_node_size(op: &Operation) -> Option<(f64, f64)> {
             },
         ));
     }
-    let (family, size, style_bold, style_italic) = d2_font_from_style(op);
+    let (family, size, style_bold, style_italic) = d2_font_from_style(op, default_family);
     let bold = shape != "text" || style_bold;
     let metrics = DialectProfile::D2.metrics();
     let (tw, th) = metrics.measure_d2_go(label, family, size, bold, style_italic);
@@ -681,12 +693,12 @@ fn attr_str_opt_from_opt_metadata<'a>(op: &'a Operation, key: &str) -> Option<&'
     })
 }
 
-fn d2_edge_label_size(op: &Operation) -> Option<(f64, f64)> {
+fn d2_edge_label_size(op: &Operation, default_family: &str) -> Option<(f64, f64)> {
     let label = attr_str_opt(op, "label")?;
     if label.is_empty() {
         return None;
     }
-    let (family, size, style_bold, style_italic) = d2_font_from_style(op);
+    let (family, size, style_bold, style_italic) = d2_font_from_style(op, default_family);
     let italic = match op_style(op, "italic") {
         Some(Attr::Str(v)) => v.eq_ignore_ascii_case("true"),
         Some(Attr::Bool(v)) => *v,
@@ -697,11 +709,101 @@ fn d2_edge_label_size(op: &Operation) -> Option<(f64, f64)> {
     Some((w as f64, h as f64))
 }
 
-fn prepare_profile_ops(ops: &mut [Operation], profile: DialectProfile) -> bool {
+const D2_EDGE_LABEL_GAP: f64 = 20.0;
+
+fn collect_d2_edge_endpoints<'a>(
+    ops: &'a [Operation],
+    value_ids: &'a BTreeMap<drawing_ir::ValueId, String>,
+    out: &mut Vec<(String, String, String)>,
+) {
+    for op in ops {
+        if op.name == "diagram.edge"
+            && let Some(id) = attr_str_opt(op, "id")
+            && let (Some(src), Some(dst)) = (
+                drawing_ir::semantics::edge_endpoint_id(op, 0, value_ids),
+                drawing_ir::semantics::edge_endpoint_id(op, 1, value_ids),
+            )
+        {
+            out.push((id.to_string(), src.to_string(), dst.to_string()));
+        }
+        for region in &op.regions {
+            collect_d2_edge_endpoints(&region.ops, value_ids, out);
+        }
+    }
+}
+
+fn d2_parallel_edge_gaps(module: &Module) -> BTreeMap<String, f64> {
+    let value_ids = drawing_ir::semantics::value_id_map(module);
+    let mut edges = Vec::new();
+    collect_d2_edge_endpoints(&module.ops, &value_ids, &mut edges);
+    let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for (_, src, dst) in &edges {
+        if src == dst {
+            *counts.entry((src.clone(), dst.clone())).or_insert(0) += 1;
+        } else {
+            let key = if src <= dst {
+                (src.clone(), dst.clone())
+            } else {
+                (dst.clone(), src.clone())
+            };
+            *counts.entry(key).or_insert(0) += 1;
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (id, src, dst) in edges {
+        let key = if src <= dst {
+            (src.clone(), dst.clone())
+        } else {
+            (dst.clone(), src.clone())
+        };
+        if counts.get(&key).copied().unwrap_or(0) > 1 {
+            out.insert(id, D2_EDGE_LABEL_GAP);
+        }
+    }
+    out
+}
+
+fn apply_d2_parallel_edge_gaps(
+    ops: &mut [Operation],
+    gaps: &BTreeMap<String, f64>,
+    horizontal: bool,
+) -> bool {
+    let mut changed = false;
+    for op in ops.iter_mut() {
+        if op.name == "diagram.edge"
+            && let Some(id) = attr_str_opt(op, "id").map(str::to_string)
+            && let Some(gap) = gaps.get(&id)
+            && let Some(Attr::Dict(meta)) = op.attrs.get_mut("metadata")
+            && let Some(Attr::Dict(size)) = meta.get_mut("ir_label_size")
+        {
+            let (key, other) = if horizontal {
+                ("height", "width")
+            } else {
+                ("width", "height")
+            };
+            if size.get(other).is_some()
+                && let Some(Attr::Float(value)) = size.get_mut(key)
+            {
+                *value += *gap;
+                changed = true;
+            }
+        }
+        for region in op.regions.iter_mut() {
+            changed |= apply_d2_parallel_edge_gaps(&mut region.ops, gaps, horizontal);
+        }
+    }
+    changed
+}
+
+fn prepare_profile_ops(
+    ops: &mut [Operation],
+    profile: DialectProfile,
+    d2_theme: Option<&D2DocTheme>,
+) -> bool {
     let mut changed = false;
     for op in ops.iter_mut() {
         for region in op.regions.iter_mut() {
-            changed |= prepare_profile_ops(&mut region.ops, profile);
+            changed |= prepare_profile_ops(&mut region.ops, profile, d2_theme);
         }
         if profile != DialectProfile::D2 {
             continue;
@@ -711,7 +813,16 @@ fn prepare_profile_ops(ops: &mut [Operation], profile: DialectProfile) -> bool {
                 if op.attrs.contains_key("geometry") {
                     continue;
                 }
-                if let Some((w, h)) = d2_node_size(op) {
+                let family = d2_theme
+                    .map(|theme| {
+                        if theme.palette.mono {
+                            "Source Code Pro"
+                        } else {
+                            "Source Sans Pro"
+                        }
+                    })
+                    .unwrap_or("Source Sans Pro");
+                if let Some((w, h)) = d2_node_size(op, family) {
                     let size = Attr::dict([("width", Attr::float(w)), ("height", Attr::float(h))]);
                     if op.attrs.get("size") != Some(&size) {
                         op.attrs.insert("size".to_string(), size);
@@ -720,7 +831,16 @@ fn prepare_profile_ops(ops: &mut [Operation], profile: DialectProfile) -> bool {
                 }
             }
             "diagram.edge" => {
-                if let Some((w, h)) = d2_edge_label_size(op) {
+                let family = d2_theme
+                    .map(|theme| {
+                        if theme.palette.mono {
+                            "Source Code Pro"
+                        } else {
+                            "Source Sans Pro"
+                        }
+                    })
+                    .unwrap_or("Source Sans Pro");
+                if let Some((w, h)) = d2_edge_label_size(op, family) {
                     changed |= ensure_dict_entry(
                         op,
                         "metadata",
@@ -783,7 +903,15 @@ fn max_edge_label_size(module: &Module, profile: DialectProfile) -> (f64, f64) {
             continue;
         }
         let size = match profile {
-            DialectProfile::D2 => d2_edge_label_size(op),
+            DialectProfile::D2 => {
+                let doc_theme = d2_doc_theme(module);
+                let family = if doc_theme.palette.mono {
+                    "Source Code Pro"
+                } else {
+                    "Source Sans Pro"
+                };
+                d2_edge_label_size(op, family)
+            }
             _ => None,
         };
         if let Some((w, h)) = size {
@@ -810,6 +938,10 @@ fn profile_layout_options(
             );
             options.engine_specific.insert(
                 "fixed_node_sizes".to_string(),
+                drawing_ir::EngineValue::Bool(true),
+            );
+            options.engine_specific.insert(
+                "d2_cluster_order".to_string(),
                 drawing_ir::EngineValue::Bool(true),
             );
             if let Some(rankdir) = d2_root_rankdir(module) {
@@ -874,9 +1006,16 @@ pub fn lower_diagram_module_with_profile(
     let layout_module_source = layout_input.as_ref().unwrap_or(module);
     let output = layout_diagram_module(&driver, layout_module_source, &options, None)
         .map_err(|err| DiagramLoweringError::Layout(err.to_string()))?;
-    let draw_module = materialize_diagram_draw_with_profile(module, &output.result, profile)?;
+    let mut result = output.result;
+    let d2_flip = (profile == DialectProfile::D2 && !result.nodes.is_empty())
+        .then(|| d2_flip_height(&result));
+    if let Some(flip_height) = d2_flip {
+        d2_adjust_layout_result(module, profile, &mut result, flip_height);
+    }
+    let draw_module =
+        materialize_diagram_draw_with_flip(module, &result, profile, d2_flip)?;
     Ok(LoweredDiagram {
-        layout: output.result,
+        layout: result,
         layout_module: output.layout_module,
         draw_module,
     })
@@ -2004,6 +2143,31 @@ fn d2_outer_label_hit(
     sorted.first().copied()
 }
 
+fn d2_modifier_offset(op: Option<&Operation>) -> (f64, f64) {
+    let mut offset = 0.0;
+    if d2_style_flag(op, "3d") {
+        offset += 15.0;
+    }
+    if d2_style_flag(op, "multiple") {
+        offset += 10.0;
+    }
+    (offset, offset)
+}
+
+fn d2_shift_trace_box(
+    bbox: (f64, f64, f64, f64),
+    modifier: (f64, f64),
+    endpoint: Point,
+) -> Option<(f64, f64, f64, f64)> {
+    let (dx, dy) = modifier;
+    let (x, y, w, h) = bbox;
+    if (dx != 0.0 || dy != 0.0) && endpoint.x > x + dx && endpoint.y < y + h - dy {
+        Some((x + dx, y - dy, w, h))
+    } else {
+        None
+    }
+}
+
 fn d2_trace_route_ends(
     route: &mut [Point],
     src_shape: Option<&str>,
@@ -2012,6 +2176,8 @@ fn d2_trace_route_ends(
     dst_box: Option<(f64, f64, f64, f64)>,
     src_label: Option<((f64, f64, f64, f64), &str)>,
     dst_label: Option<((f64, f64, f64, f64), &str)>,
+    src_modifier: (f64, f64),
+    dst_modifier: (f64, f64),
 ) {
     if route.len() < 2 {
         return;
@@ -2021,19 +2187,41 @@ fn d2_trace_route_ends(
         src_label.and_then(|(bbox, pos)| d2_outer_label_hit(bbox, pos, route[1], route[0]));
     if let Some(p) = src_hit {
         route[0] = p;
-    } else if let (Some(shape), Some(bbox)) = (src_shape, src_box)
-        && let Some(p) = d2_trace_to_shape_border(shape, bbox, route[0], route[1])
-    {
-        route[0] = p;
+    } else {
+        let mut src_trace_box = src_box;
+        if let Some(bbox) = src_box
+            && let Some(shifted) = d2_shift_trace_box(bbox, src_modifier, route[0])
+        {
+            if let Some(p) = d2_box_intersections(shifted, route[1], route[0]).first() {
+                route[0] = *p;
+            }
+            src_trace_box = Some(shifted);
+        }
+        if let (Some(shape), Some(bbox)) = (src_shape, src_trace_box)
+            && let Some(p) = d2_trace_to_shape_border(shape, bbox, route[0], route[1])
+        {
+            route[0] = p;
+        }
     }
     let dst_hit =
         dst_label.and_then(|(bbox, pos)| d2_outer_label_hit(bbox, pos, route[n - 2], route[n - 1]));
     if let Some(p) = dst_hit {
         route[n - 1] = p;
-    } else if let (Some(shape), Some(bbox)) = (dst_shape, dst_box)
-        && let Some(p) = d2_trace_to_shape_border(shape, bbox, route[n - 1], route[n - 2])
-    {
-        route[n - 1] = p;
+    } else {
+        let mut dst_trace_box = dst_box;
+        if let Some(bbox) = dst_box
+            && let Some(shifted) = d2_shift_trace_box(bbox, dst_modifier, route[n - 1])
+        {
+            if let Some(p) = d2_box_intersections(shifted, route[n - 2], route[n - 1]).first() {
+                route[n - 1] = *p;
+            }
+            dst_trace_box = Some(shifted);
+        }
+        if let (Some(shape), Some(bbox)) = (dst_shape, dst_trace_box)
+            && let Some(p) = d2_trace_to_shape_border(shape, bbox, route[n - 1], route[n - 2])
+        {
+            route[n - 1] = p;
+        }
     }
 }
 
@@ -2793,20 +2981,187 @@ fn escape_marker_attr(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-const D2_N1: &str = "#0A0F25";
-const D2_N2: &str = "#676C7E";
-const D2_N4: &str = "#CFD2DD";
-const D2_N5: &str = "#DEE1EB";
-const D2_N7: &str = "#FFFFFF";
-const D2_B1: &str = "#0D32B2";
-const D2_B3: &str = "#E3E9FD";
-const D2_B4: &str = "#E3E9FD";
-const D2_B5: &str = "#EDF0FD";
-const D2_B6: &str = "#F7F8FE";
-const D2_AA4: &str = "#EDF0FD";
-const D2_AA5: &str = "#F7F8FE";
-const D2_AB4: &str = "#EDF0FD";
-const D2_AB5: &str = "#F7F8FE";
+#[derive(Clone)]
+struct D2Palette {
+    n1: String,
+    n2: String,
+    n3: String,
+    n4: String,
+    n5: String,
+    n6: String,
+    n7: String,
+    b1: String,
+    b2: String,
+    b3: String,
+    b4: String,
+    b5: String,
+    b6: String,
+    aa2: String,
+    aa4: String,
+    aa5: String,
+    ab4: String,
+    ab5: String,
+    mono: bool,
+    _caps_lock: bool,
+    _no_corner_radius: bool,
+    _outer_container_double_border: bool,
+    container_dots: bool,
+    all_paper: bool,
+}
+
+impl D2Palette {
+    fn catalog(theme_id: i64) -> Self {
+        let (
+            n1,
+            n2,
+            n3,
+            n4,
+            n5,
+            n6,
+            n7,
+            b1,
+            b2,
+            b3,
+            b4,
+            b5,
+            b6,
+            aa2,
+            aa4,
+            aa5,
+            ab4,
+            ab5,
+            mono,
+            caps_lock,
+            no_corner_radius,
+            outer_container_double_border,
+            container_dots,
+            all_paper,
+        ) = match theme_id {
+            300 => (
+                "#000410", "#0000B8", "#9499AB", "#CFD2DD", "#C3DEF3", "#EEF1F8", "#FFFFFF",
+                "#000410", "#0000E4", "#5AA4DC", "#E7E9EE", "#F5F6F9", "#FFFFFF", "#008566",
+                "#45BBA5", "#7ACCBD", "#F1C759", "#F9E088", true, true, true, true, true, false,
+            ),
+            301 => (
+                "#000410", "#000410", "#9499AB", "#FFFFFF", "#FFFFFF", "#EEF1F8", "#FFFFFF",
+                "#000410", "#000410", "#FFFFFF", "#E7E9EE", "#F5F6F9", "#FFFFFF", "#6D7284",
+                "#F5F6F9", "#FFFFFF", "#F5F6F9", "#FFFFFF", true, true, true, true, true, false,
+            ),
+            302 => (
+                "#170206", "#6F0019", "#FFFFFF", "#E07088", "#D2B098", "#FFFFFF", "#FFFFFF",
+                "#170206", "#A62543", "#E07088", "#F3E0D2", "#FAF1E6", "#FFFBF8", "#0A4EA6",
+                "#3182CD", "#68A8E4", "#E07088", "#F19CAE", false, false, true, true, false, true,
+            ),
+            201 => (
+                "#F4F6FA", "#BBBEC9", "#868A96", "#676D7D", "#3A3D49", "#191C28", "#000410",
+                "#F4F6FA", "#6B8AFB", "#3733E9", "#070B67", "#0B1197", "#3733E9", "#8B5DEE",
+                "#4918B1", "#7240DD", "#00607C", "#01799D", false, false, false, false, false,
+                false,
+            ),
+            _ => (
+                "#0A0F25", "#676C7E", "#9499AB", "#CFD2DD", "#DEE1EB", "#EEF1F8", "#FFFFFF",
+                "#0D32B2", "#0D32B2", "#E3E9FD", "#E3E9FD", "#EDF0FD", "#F7F8FE", "#4A6FF3",
+                "#EDF0FD", "#F7F8FE", "#EDF0FD", "#F7F8FE", false, false, false, false, false,
+                false,
+            ),
+        };
+        Self {
+            n1: n1.to_string(),
+            n2: n2.to_string(),
+            n3: n3.to_string(),
+            n4: n4.to_string(),
+            n5: n5.to_string(),
+            n6: n6.to_string(),
+            n7: n7.to_string(),
+            b1: b1.to_string(),
+            b2: b2.to_string(),
+            b3: b3.to_string(),
+            b4: b4.to_string(),
+            b5: b5.to_string(),
+            b6: b6.to_string(),
+            aa2: aa2.to_string(),
+            aa4: aa4.to_string(),
+            aa5: aa5.to_string(),
+            ab4: ab4.to_string(),
+            ab5: ab5.to_string(),
+            mono,
+            _caps_lock: caps_lock,
+            _no_corner_radius: no_corner_radius,
+            _outer_container_double_border: outer_container_double_border,
+            container_dots,
+            all_paper,
+        }
+    }
+
+    fn apply_overrides(&mut self, map: &BTreeMap<String, Attr>) {
+        for (key, value) in map {
+            let Some(text) = (match value {
+                Attr::Str(text) => Some(text.as_str()),
+                _ => None,
+            }) else {
+                continue;
+            };
+            match key.trim().to_ascii_lowercase().as_str() {
+                "n1" => self.n1 = text.to_string(),
+                "n2" => self.n2 = text.to_string(),
+                "n3" => self.n3 = text.to_string(),
+                "n4" => self.n4 = text.to_string(),
+                "n5" => self.n5 = text.to_string(),
+                "n6" => self.n6 = text.to_string(),
+                "n7" => self.n7 = text.to_string(),
+                "b1" => self.b1 = text.to_string(),
+                "b2" => self.b2 = text.to_string(),
+                "b3" => self.b3 = text.to_string(),
+                "b4" => self.b4 = text.to_string(),
+                "b5" => self.b5 = text.to_string(),
+                "b6" => self.b6 = text.to_string(),
+                "aa2" => self.aa2 = text.to_string(),
+                "aa4" => self.aa4 = text.to_string(),
+                "aa5" => self.aa5 = text.to_string(),
+                "ab4" => self.ab4 = text.to_string(),
+                "ab5" => self.ab5 = text.to_string(),
+                _ => {}
+            }
+        }
+    }
+}
+
+struct D2DocTheme {
+    palette: D2Palette,
+}
+
+impl D2DocTheme {
+    fn apply_to_theme(&self, theme: &mut DialectTheme) {
+        if self.palette.mono {
+            theme.font_family = "Source Code Pro";
+        }
+    }
+}
+
+fn d2_doc_theme(module: &Module) -> D2DocTheme {
+    let mut ops = Vec::new();
+    collect_ops(&module.ops, &mut ops);
+    let config = ops
+        .iter()
+        .find(|op| op.name == "d2.metadata")
+        .and_then(|op| attr_dict(op, "metadata"))
+        .and_then(|meta| attr_dict_from(meta, "vars"))
+        .and_then(|vars| attr_dict_from(vars, "d2-config"));
+    let mut palette = D2Palette::catalog(0);
+    if let Some(config) = config {
+        let theme_id = match config.get("theme-id") {
+            Some(Attr::Int(value)) => *value,
+            Some(Attr::Float(value)) => *value as i64,
+            Some(Attr::Str(text)) => text.trim().parse::<i64>().unwrap_or(0),
+            _ => 0,
+        };
+        palette = D2Palette::catalog(theme_id);
+        if let Some(Attr::Dict(map)) = config.get("theme-overrides") {
+            palette.apply_overrides(map);
+        }
+    }
+    D2DocTheme { palette }
+}
 
 fn d2_cluster_shape(op: Option<&Operation>) -> String {
     let Some(op) = op else {
@@ -2864,43 +3219,44 @@ fn d2_fill_for<'a>(
     level: u32,
     is_container: bool,
     fallback: &'a str,
+    palette: &'a D2Palette,
 ) -> std::borrow::Cow<'a, str> {
     if let Some(fill) = op.and_then(|op| style_color_cow(op, "fill")) {
         return fill;
     }
     let token = match shape {
-        "sql_table" | "class" => D2_N7,
+        "sql_table" | "class" => palette.n7.as_str(),
         "" | "rect" | "rectangle" | "square" | "circle" | "oval" | "hierarchy" => match level {
             1 => {
                 if is_container {
-                    D2_B4
+                    palette.b4.as_str()
                 } else {
-                    D2_B6
+                    palette.b6.as_str()
                 }
             }
-            2 => D2_B5,
-            3 => D2_B6,
-            _ => D2_N7,
+            2 => palette.b5.as_str(),
+            3 => palette.b6.as_str(),
+            _ => palette.n7.as_str(),
         },
         "cylinder" | "stored_data" | "package" => {
             if level == 1 {
-                D2_AA4
+                palette.aa4.as_str()
             } else {
-                D2_AA5
+                palette.aa5.as_str()
             }
         }
         "step" | "page" | "document" => {
             if level == 1 {
-                D2_AB4
+                palette.ab4.as_str()
             } else {
-                D2_AB5
+                palette.ab5.as_str()
             }
         }
-        "person" | "c4-person" | "c4_person" => D2_B3,
-        "diamond" => D2_N4,
-        "cloud" | "callout" => D2_N7,
-        "queue" | "parallelogram" | "hexagon" => D2_N5,
-        "sequence_diagram" | "text" => D2_N7,
+        "person" | "c4-person" | "c4_person" => palette.b3.as_str(),
+        "diamond" => palette.n4.as_str(),
+        "cloud" | "callout" => palette.n7.as_str(),
+        "queue" | "parallelogram" | "hexagon" => palette.n5.as_str(),
+        "sequence_diagram" | "text" => palette.n7.as_str(),
         _ => fallback,
     };
     std::borrow::Cow::Borrowed(token)
@@ -2911,15 +3267,16 @@ fn d2_stroke_for<'a>(
     shape: &str,
     stroke_dash: Option<f64>,
     fallback: &'a str,
+    palette: &'a D2Palette,
 ) -> std::borrow::Cow<'a, str> {
     if let Some(stroke) = op.and_then(|op| style_color_cow(op, "stroke")) {
         return stroke;
     }
     if matches!(shape, "code" | "text" | "class" | "sql_table") {
-        return std::borrow::Cow::Borrowed(D2_N1);
+        return std::borrow::Cow::Borrowed(palette.n1.as_str());
     }
     if stroke_dash.is_some() {
-        return std::borrow::Cow::Borrowed(D2_B1);
+        return std::borrow::Cow::Borrowed(palette.b1.as_str());
     }
     std::borrow::Cow::Borrowed(fallback)
 }
@@ -2980,12 +3337,13 @@ fn d2_text_color<'a>(
     op: Option<&'a Operation>,
     italic: bool,
     theme_color: &'a str,
+    palette: &'a D2Palette,
 ) -> std::borrow::Cow<'a, str> {
     if let Some(color) = op.and_then(|op| style_color_cow(op, "font-color")) {
         return color;
     }
     if italic {
-        return std::borrow::Cow::Borrowed(D2_N2);
+        return std::borrow::Cow::Borrowed(palette.n2.as_str());
     }
     std::borrow::Cow::Borrowed(theme_color)
 }
@@ -3782,6 +4140,7 @@ fn d2_emit_class_or_table(
     w: f64,
     h: f64,
     theme: &DialectTheme,
+    palette: &D2Palette,
 ) -> Option<f64> {
     if !matches!(shape, "class" | "sql_table") {
         return None;
@@ -3789,10 +4148,10 @@ fn d2_emit_class_or_table(
     let metrics = DialectProfile::D2.metrics();
     let fill_color = op
         .and_then(|op| style_color_cow(op, "fill"))
-        .unwrap_or(std::borrow::Cow::Borrowed(D2_N1));
+        .unwrap_or(std::borrow::Cow::Borrowed(palette.n1.as_str()));
     let stroke_color = op
         .and_then(|op| style_color_cow(op, "stroke"))
-        .unwrap_or(std::borrow::Cow::Borrowed(D2_N7));
+        .unwrap_or(std::borrow::Cow::Borrowed(palette.n7.as_str()));
     let stroke_width = op
         .and_then(|op| style_f64(op, "stroke-width"))
         .filter(|v| v.is_finite() && *v >= 0.0)
@@ -3913,7 +4272,7 @@ fn d2_emit_class_or_table(
                 &[(*token).to_string()],
                 "start",
                 font_size,
-                D2_B1,
+                palette.b1.as_str(),
                 Some("Source Code Pro"),
                 false,
             );
@@ -3970,7 +4329,7 @@ fn d2_emit_class_or_table(
                 &[(*token).to_string()],
                 "start",
                 font_size,
-                D2_B1,
+                palette.b1.as_str(),
                 Some("Source Code Pro"),
                 false,
             );
@@ -4061,7 +4420,7 @@ fn d2_emit_class_or_table(
                 std::slice::from_ref(name),
                 "start",
                 font_size,
-                D2_B1,
+                palette.b1.as_str(),
                 Some("Source Sans Pro"),
                 false,
             );
@@ -4074,7 +4433,7 @@ fn d2_emit_class_or_table(
                 std::slice::from_ref(ty),
                 "start",
                 font_size,
-                "#676C7E",
+                palette.n2.as_str(),
                 Some("Source Sans Pro"),
                 false,
             );
@@ -4333,6 +4692,98 @@ fn d2_darken_color(color: &str) -> String {
     format!("#{:02x}{:02x}{:02x}", to_u8(nr), to_u8(ng), to_u8(nb))
 }
 
+fn d2_border_mask_attr(
+    shape: &str,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    stroke_width: f64,
+    dash: Option<&str>,
+) -> Attr {
+    let px = x as i64;
+    let py = y as i64;
+    let wi = w as i64;
+    let hi = h as i64;
+    let off = 15i64;
+    let d = if shape == "hexagon" {
+        let wi_i = wi as i32;
+        let hi_i = hi as i32;
+        let off_i = off as i32;
+        let y_off = off_i / 2;
+        let half_y_factor = 43.6f64 / 87.3f64;
+        let sc = |v: i32, f: f64| (v as f64 * f) as i32;
+        let mut segments: Vec<String> = Vec::new();
+        let move_to = |mx: i32, my: i32| format!("M{},{}", mx + px as i32, my + py as i32);
+        let line_to = |mx: i32, my: i32| format!("L{},{}", mx + px as i32, my + py as i32);
+        segments.push(move_to(sc(wi_i, 0.25), 0));
+        for (mx, my) in [
+            (sc(wi_i, 0.25) + off_i, -y_off),
+            (sc(wi_i, 0.75) + off_i, -y_off),
+            (wi_i + off_i, sc(hi_i, half_y_factor) - y_off),
+            (sc(wi_i, 0.75) + off_i, hi_i - y_off),
+            (sc(wi_i, 0.75), hi_i),
+            (sc(wi_i, 0.25), hi_i),
+            (0, sc(hi_i, half_y_factor)),
+            (sc(wi_i, 0.25), 0),
+            (sc(wi_i, 0.75), 0),
+            (wi_i, sc(hi_i, half_y_factor)),
+            (sc(wi_i, 0.75), hi_i),
+        ] {
+            segments.push(line_to(mx, my));
+        }
+        for (mx, my) in [
+            (sc(wi_i, 0.75), 0),
+            (wi_i, sc(hi_i, half_y_factor)),
+            (sc(wi_i, 0.75), hi_i),
+        ] {
+            segments.push(move_to(mx, my));
+            segments.push(line_to(mx + off_i, my - y_off));
+        }
+        segments.join("")
+    } else {
+        format!(
+            "M{},{}L{},{}L{},{}L{},{}L{},{}L{},{}L{},{}L{},{}L{},{}M{},{}L{},{}",
+            px,
+            py,
+            px + off,
+            py - off,
+            px + wi + off,
+            py - off,
+            px + wi + off,
+            py + hi - off,
+            px + wi,
+            py + hi,
+            px,
+            py + hi,
+            px,
+            py,
+            px + wi,
+            py,
+            px + wi,
+            py + hi,
+            px + wi,
+            py,
+            px + wi + off,
+            py - off,
+        )
+    };
+    let mut path = BTreeMap::new();
+    path.insert("d".to_string(), Attr::str(d));
+    path.insert("stroke_width".to_string(), Attr::float(stroke_width));
+    if let Some(dash) = dash {
+        path.insert("dash".to_string(), Attr::str(dash));
+    }
+    path.insert("linejoin".to_string(), Attr::str("round"));
+    Attr::dict([
+        ("x", Attr::float(px as f64)),
+        ("y", Attr::float((py - off) as f64)),
+        ("width", Attr::float((wi + off) as f64)),
+        ("height", Attr::float((hi + off) as f64)),
+        ("paths", Attr::Array(vec![Attr::Dict(path)])),
+    ])
+}
+
 fn d2_emit_3d_rect(
     builder: &mut DrawBuilder,
     id: &str,
@@ -4344,6 +4795,7 @@ fn d2_emit_3d_rect(
     stroke: &str,
     stroke_width: f64,
     stroke_extra: &[(&str, &str)],
+    mask: &Attr,
 ) {
     let px = x as i64;
     let py = y as i64;
@@ -4370,6 +4822,9 @@ fn d2_emit_3d_rect(
     geometry.insert("shape".to_string(), Attr::str("path"));
     geometry.insert("d".to_string(), Attr::str(side_d));
     builder.shape_geometry_styled(format!("{id}-3d-side"), geometry, &darker, "none", 0.0, &[]);
+    if let Some(op) = builder.children.last_mut() {
+        op.attrs.insert("mask".to_string(), mask.clone());
+    }
     let mut main_geom = BTreeMap::new();
     main_geom.insert("shape".to_string(), Attr::str("rect"));
     main_geom.insert("x".to_string(), Attr::float(px as f64));
@@ -4377,6 +4832,9 @@ fn d2_emit_3d_rect(
     main_geom.insert("width".to_string(), Attr::float(wi as f64));
     main_geom.insert("height".to_string(), Attr::float(hi as f64));
     builder.shape_geometry_styled(format!("{id}-3d-main"), main_geom, fill, "none", 0.0, &[]);
+    if let Some(op) = builder.children.last_mut() {
+        op.attrs.insert("mask".to_string(), mask.clone());
+    }
     let border_d = format!(
         "M {},{} L {},{} L {},{} L {},{} L {},{} L {},{} L {},{} L {},{} L {},{} M {},{} L {},{}",
         px,
@@ -4426,6 +4884,7 @@ fn d2_emit_3d_hexagon(
     stroke: &str,
     stroke_width: f64,
     stroke_extra: &[(&str, &str)],
+    mask: &Attr,
 ) {
     let px = x as i32;
     let py = y as i32;
@@ -4456,6 +4915,9 @@ fn d2_emit_3d_hexagon(
     geom.insert("shape".to_string(), Attr::str("path"));
     geom.insert("d".to_string(), Attr::str(main_d));
     builder.shape_geometry_styled(format!("{id}-3d-main"), geom, fill, "none", 0.0, &[]);
+    if let Some(op) = builder.children.last_mut() {
+        op.attrs.insert("mask".to_string(), mask.clone());
+    }
     let side_pts = [
         (sc(wi, 0.25) + off, -y_off),
         (sc(wi, 0.75) + off, -y_off),
@@ -4478,6 +4940,9 @@ fn d2_emit_3d_hexagon(
     geom.insert("shape".to_string(), Attr::str("path"));
     geom.insert("d".to_string(), Attr::str(side_d));
     builder.shape_geometry_styled(format!("{id}-3d-side"), geom, &darker, "none", 0.0, &[]);
+    if let Some(op) = builder.children.last_mut() {
+        op.attrs.insert("mask".to_string(), mask.clone());
+    }
     let mut border_segments: Vec<String> = Vec::new();
     let abs = |mx: i32, my: i32| (mx + px, my + py);
     let first = abs(sc(wi, 0.25), 0);
@@ -4545,31 +5010,30 @@ fn d2_emit_remote_image(
     builder.push(image, "draw.image");
 }
 
-fn d2_apply_shape_opacity(builder: &mut DrawBuilder, start: usize, opacity: f64) {
-    if opacity >= 1.0 {
-        return;
-    }
-    for op in &mut builder.children[start..] {
-        if op.name != "draw.shape" {
-            continue;
-        }
-        if let Some(Attr::Dict(fill)) = op.attrs.get_mut("fill") {
-            fill.insert("opacity".to_string(), Attr::float(opacity));
-        }
-        if let Some(Attr::Dict(stroke)) = op.attrs.get_mut("stroke") {
-            stroke.insert("opacity".to_string(), Attr::float(opacity));
-        }
-    }
-}
-
-fn d2_fill_pattern(op: Option<&Operation>) -> Option<String> {
+fn d2_effective_fill_pattern(
+    op: Option<&Operation>,
+    is_container: bool,
+    palette: &D2Palette,
+) -> Option<String> {
     let raw = op.and_then(|op| {
         style_str(op, "fill-pattern")
             .or_else(|| d2_node_prop(op, "fill-pattern"))
             .or_else(|| d2_object_prop(op, "fill-pattern"))
-    })?;
-    let kind = raw.trim().to_ascii_lowercase();
-    (!kind.is_empty() && kind != "none").then_some(kind)
+    });
+    if let Some(raw) = raw {
+        let kind = raw.trim().to_ascii_lowercase();
+        if kind.is_empty() || kind == "none" {
+            return None;
+        }
+        return Some(kind);
+    }
+    if palette.container_dots && is_container {
+        Some("dots".to_string())
+    } else if palette.all_paper {
+        Some("paper".to_string())
+    } else {
+        None
+    }
 }
 
 fn d2_apply_shape_pattern(builder: &mut DrawBuilder, start: usize, pattern: Option<&str>) {
@@ -4580,20 +5044,24 @@ fn d2_apply_shape_pattern(builder: &mut DrawBuilder, start: usize, pattern: Opti
         if op.name != "draw.shape" {
             continue;
         }
+        let id = op
+            .attrs
+            .get("id")
+            .and_then(|value| match value {
+                Attr::Str(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .unwrap_or("");
+        if id.starts_with("node-inner-border:")
+            || id.starts_with("node-shape-multiple:")
+            || id.ends_with("-3d-side")
+            || id.ends_with("-3d-border")
+        {
+            continue;
+        }
         let mut map = BTreeMap::new();
         map.insert("kind".to_string(), Attr::str(kind));
         op.attrs.insert("pattern".to_string(), Attr::Dict(map));
-    }
-}
-
-fn d2_apply_shape_shadow(builder: &mut DrawBuilder, start: usize) {
-    for op in &mut builder.children[start..] {
-        if op.name != "draw.shape" {
-            continue;
-        }
-        let mut eff = BTreeMap::new();
-        eff.insert("shadow".to_string(), Attr::str("true"));
-        op.attrs.insert("effect".to_string(), Attr::Dict(eff));
     }
 }
 
@@ -4605,7 +5073,7 @@ struct D2Box {
     h: f64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct D2Margin {
     top: f64,
     bottom: f64,
@@ -4657,6 +5125,570 @@ struct D2Plan {
 
 fn d2_style_flag(op: Option<&Operation>, key: &str) -> bool {
     op.is_some_and(|op| edge_style_bool(op, key, false))
+}
+
+fn d2_icon_position(
+    op: Option<&Operation>,
+    shape: &str,
+    is_container: bool,
+) -> Option<&'static str> {
+    let op = op?;
+    if shape == "image" {
+        return None;
+    }
+    let has_icon = attr_str_opt(op, "icon").is_some() || d2_object_prop(op, "icon").is_some();
+    if !has_icon {
+        return None;
+    }
+    if let Some(pos) = d2_object_prop(op, "icon.near").and_then(d2_near_to_position) {
+        return Some(pos);
+    }
+    if is_container || matches!(shape, "class" | "sql_table" | "code" | "text") {
+        Some("OUTSIDE_TOP_LEFT")
+    } else {
+        Some("INSIDE_MIDDLE_CENTER")
+    }
+}
+
+fn d2_icon_size(shape: &str, width: f64, height: f64, pos: &str) -> f64 {
+    let (_, _, inner_w, inner_h) = d2_inner_box(shape, 0.0, 0.0, width, height);
+    let min_dim = inner_w.min(inner_h) as i32;
+    let half_min = (0.5 * min_dim as f64).ceil() as i32;
+    let mut size = if pos == "INSIDE_MIDDLE_CENTER" {
+        half_min
+    } else {
+        min_dim.min(32.max(half_min))
+    };
+    size = size.min(64);
+    if !pos.starts_with("OUTSIDE") {
+        let cap_w = (inner_w as i32 - 10).max(0);
+        let cap_h = (inner_h as i32 - 10).max(0);
+        size = size.min(cap_w.min(cap_h));
+    }
+    size.max(0) as f64
+}
+
+fn d2_spacing_for(
+    op: Option<&Operation>,
+    shape: &str,
+    width: f64,
+    height: f64,
+    theme: &DialectTheme,
+    is_container: bool,
+    level: u32,
+) -> (D2Margin, D2Margin) {
+    let mut margin = D2Margin::default();
+    let mut padding = D2Margin::default();
+    let has_label_shape = !matches!(shape, "text" | "class" | "sql_table" | "code");
+    if has_label_shape
+        && let Some((lw, lh, pos)) =
+            d2_node_label_info(op, shape, width, height, theme.font_size, theme, is_container, level)
+    {
+        let w = lw + 10.0;
+        let h = lh + 10.0;
+        if pos.starts_with("OUTSIDE_TOP") {
+            margin.top = margin.top.max(h);
+        } else if pos.starts_with("OUTSIDE_BOTTOM") {
+            margin.bottom = margin.bottom.max(h);
+        } else if pos.starts_with("OUTSIDE_LEFT") {
+            margin.left = margin.left.max(w);
+        } else if pos.starts_with("OUTSIDE_RIGHT") {
+            margin.right = margin.right.max(w);
+        } else if pos.starts_with("INSIDE_TOP") {
+            padding.top = padding.top.max(h);
+        } else if pos.starts_with("INSIDE_BOTTOM") {
+            padding.bottom = padding.bottom.max(h);
+        } else if pos == "INSIDE_MIDDLE_LEFT" {
+            padding.left = padding.left.max(w);
+        } else if pos == "INSIDE_MIDDLE_RIGHT" {
+            padding.right = padding.right.max(w);
+        }
+    }
+    if let Some(pos) = d2_icon_position(op, shape, is_container) {
+        let side = 74.0;
+        if pos.starts_with("OUTSIDE_TOP") {
+            margin.top = margin.top.max(side);
+        } else if pos.starts_with("OUTSIDE_BOTTOM") {
+            margin.bottom = margin.bottom.max(side);
+        } else if pos.starts_with("OUTSIDE_LEFT") {
+            margin.left = margin.left.max(side);
+        } else if pos.starts_with("OUTSIDE_RIGHT") {
+            margin.right = margin.right.max(side);
+        } else if pos.starts_with("INSIDE_TOP") {
+            padding.top = padding.top.max(side);
+        } else if pos.starts_with("INSIDE_BOTTOM") {
+            padding.bottom = padding.bottom.max(side);
+        } else if pos == "INSIDE_MIDDLE_LEFT" {
+            padding.left = padding.left.max(side);
+        } else if pos == "INSIDE_MIDDLE_RIGHT" {
+            padding.right = padding.right.max(side);
+        }
+    }
+    let (dx, dy) = d2_modifier_offset(op);
+    margin.right += dx;
+    margin.top += dy;
+    (margin, padding)
+}
+
+struct D2AdjNode {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    margin: D2Margin,
+    padding: D2Margin,
+}
+
+struct D2AdjEdge {
+    src: Option<usize>,
+    dst: Option<usize>,
+    points: Vec<Point>,
+}
+
+fn d2_shift_axis(
+    nodes: &mut [D2AdjNode],
+    edges: &mut [D2AdjEdge],
+    start_idx: usize,
+    start: f64,
+    distance: f64,
+    shift_x: bool,
+    is_margin: bool,
+) -> Vec<usize> {
+    let n = nodes.len();
+    let mut needs_move = vec![false; n];
+    let mut seen = vec![false; n];
+    let mut shifted = vec![false; n];
+    let mut shifted_edges = vec![false; edges.len()];
+    let mut q = vec![start_idx];
+    let mut head = 0usize;
+    while head < q.len() {
+        let curr = q[head];
+        head += 1;
+        if seen[curr] {
+            continue;
+        }
+        let curr_coord = if shift_x { nodes[curr].x } else { nodes[curr].y };
+        if curr != start_idx && !needs_move[curr] && curr_coord < start {
+            continue;
+        }
+        let shift = needs_move[curr]
+            || if is_margin {
+                start <= curr_coord
+            } else {
+                start < curr_coord
+            };
+        if shift {
+            if shift_x {
+                nodes[curr].x += distance;
+            } else {
+                nodes[curr].y += distance;
+            }
+            shifted[curr] = true;
+        }
+        seen[curr] = true;
+        let curr_x = nodes[curr].x;
+        let curr_y = nodes[curr].y;
+        let curr_w = nodes[curr].w;
+        let curr_h = nodes[curr].h;
+        for ei in 0..edges.len() {
+            if shifted_edges[ei] {
+                continue;
+            }
+            let src = edges[ei].src;
+            let dst = edges[ei].dst;
+            if src == Some(curr) && dst == Some(curr) {
+                for p in &mut edges[ei].points {
+                    if shift_x {
+                        p.x += distance;
+                    } else {
+                        p.y += distance;
+                    }
+                }
+                shifted_edges[ei] = true;
+                continue;
+            }
+            if src == Some(curr) {
+                let Some(d) = dst else {
+                    continue;
+                };
+                let (dx, dy, dw, dh) = (nodes[d].x, nodes[d].y, nodes[d].w, nodes[d].h);
+                if let Some(last) = edges[ei].points.last() {
+                    let cond = if shift_x {
+                        start <= last.x && dx + dw < last.x + distance
+                    } else {
+                        start <= last.y && dy + dh < last.y + distance
+                    };
+                    if cond {
+                        needs_move[d] = true;
+                    }
+                }
+                if !seen[d] {
+                    q.push(d);
+                }
+                let was_shifted = shifted[curr];
+                let curr_c = if shift_x { curr_x } else { curr_y };
+                let mut begin = 0usize;
+                if was_shifted
+                    && let Some(first) = edges[ei].points.first_mut()
+                {
+                    let fc = if shift_x { first.x } else { first.y };
+                    if fc < curr_c && fc < start {
+                        if shift_x {
+                            first.x += distance;
+                        } else {
+                            first.y += distance;
+                        }
+                        begin = 1;
+                    }
+                }
+                for p in edges[ei].points.iter_mut().skip(begin) {
+                    let pc = if shift_x { p.x } else { p.y };
+                    if start <= pc {
+                        if shift_x {
+                            p.x += distance;
+                        } else {
+                            p.y += distance;
+                        }
+                    }
+                }
+                shifted_edges[ei] = true;
+                continue;
+            }
+            if dst == Some(curr) {
+                let Some(s) = src else {
+                    continue;
+                };
+                let (sx, sy, sw, sh) = (nodes[s].x, nodes[s].y, nodes[s].w, nodes[s].h);
+                if let Some(first) = edges[ei].points.first() {
+                    let cond = if shift_x {
+                        start <= first.x && sx + sw < first.x + distance
+                    } else {
+                        start <= first.y && sy + sh < first.y + distance
+                    };
+                    if cond {
+                        needs_move[s] = true;
+                    }
+                }
+                if !seen[s] {
+                    q.push(s);
+                }
+                let was_shifted = shifted[curr];
+                let curr_c = if shift_x { curr_x } else { curr_y };
+                let mut end = edges[ei].points.len();
+                if was_shifted
+                    && let Some(last) = edges[ei].points.last_mut()
+                {
+                    let lc = if shift_x { last.x } else { last.y };
+                    if lc < curr_c && lc < start {
+                        if shift_x {
+                            last.x += distance;
+                        } else {
+                            last.y += distance;
+                        }
+                        end = end.saturating_sub(1);
+                    }
+                }
+                for p in edges[ei].points.iter_mut().take(end) {
+                    let pc = if shift_x { p.x } else { p.y };
+                    if start <= pc {
+                        if shift_x {
+                            p.x += distance;
+                        } else {
+                            p.y += distance;
+                        }
+                    }
+                }
+                shifted_edges[ei] = true;
+            }
+        }
+        if shift_x {
+            let mut original_right = curr_x + curr_w;
+            if shifted[curr] {
+                original_right -= distance;
+            }
+            for o in 0..n {
+                if o == curr {
+                    continue;
+                }
+                if original_right < nodes[o].x
+                    && nodes[o].x < original_right + distance + 100.0
+                    && curr_y < nodes[o].y + nodes[o].h
+                    && nodes[o].y < curr_y + curr_h
+                    && !seen[o]
+                {
+                    q.push(o);
+                }
+            }
+        } else {
+            let mut original_bottom = curr_y + curr_h;
+            if shifted[curr] {
+                original_bottom -= distance;
+            }
+            for o in 0..n {
+                if o == curr {
+                    continue;
+                }
+                if original_bottom < nodes[o].y
+                    && nodes[o].y < original_bottom + distance + 100.0
+                    && curr_x < nodes[o].x + nodes[o].w
+                    && nodes[o].x < curr_x + curr_w
+                    && !seen[o]
+                {
+                    q.push(o);
+                }
+            }
+        }
+    }
+    let moved: Vec<usize> = (0..n).filter(|i| shifted[*i]).collect();
+    let mut out = Vec::new();
+    for &m in &moved {
+        let mut counts = true;
+        for &o in &moved {
+            if o == m {
+                continue;
+            }
+            if shift_x {
+                if nodes[o].y + nodes[o].h < nodes[m].y || nodes[m].y + nodes[m].h < nodes[o].y {
+                    continue;
+                }
+                if nodes[o].x < nodes[m].x && nodes[m].x < nodes[o].x + nodes[o].w + 100.0 {
+                    counts = false;
+                    break;
+                }
+            } else {
+                if nodes[o].x + nodes[o].w < nodes[m].x || nodes[m].x + nodes[m].w < nodes[o].x {
+                    continue;
+                }
+                if nodes[o].y < nodes[m].y && nodes[m].y < nodes[o].y + nodes[o].h + 100.0 {
+                    counts = false;
+                    break;
+                }
+            }
+        }
+        if counts {
+            out.push(m);
+        }
+    }
+    out
+}
+
+fn d2_adjust_cross_rank_spacing(nodes: &mut [D2AdjNode], edges: &mut [D2AdjEdge], shift_x: bool) {
+    let n = nodes.len();
+    let mut prev_lower = vec![0.0f64; n];
+    let mut has_lower = vec![false; n];
+    let mut prev_upper = vec![0.0f64; n];
+    let mut has_upper = vec![false; n];
+    for i in 0..n {
+        let margin = nodes[i].margin;
+        let padding = nodes[i].padding;
+        if !shift_x {
+            let mut mb = margin.bottom;
+            if has_lower[i] {
+                mb -= prev_lower[i];
+            }
+            if mb > 0.0 {
+                let start = nodes[i].y + nodes[i].h;
+                let inc = d2_shift_axis(nodes, edges, i, start, mb, false, true);
+                for o in inc {
+                    if !has_lower[o] || prev_lower[o] < mb {
+                        prev_lower[o] = mb;
+                        has_lower[o] = true;
+                    }
+                }
+            }
+            if padding.bottom > 0.0 {
+                let start = nodes[i].y + nodes[i].h;
+                d2_shift_axis(nodes, edges, i, start, padding.bottom, false, false);
+                nodes[i].h += padding.bottom;
+            }
+            let mut mt = margin.top;
+            if has_upper[i] {
+                mt -= prev_upper[i];
+            }
+            if mt > 0.0 {
+                let start = nodes[i].y;
+                let inc = d2_shift_axis(nodes, edges, i, start, mt, false, true);
+                for o in inc {
+                    if !has_upper[o] || prev_upper[o] < mt {
+                        prev_upper[o] = mt;
+                        has_upper[o] = true;
+                    }
+                }
+            }
+            if padding.top > 0.0 {
+                let start = nodes[i].y;
+                d2_shift_axis(nodes, edges, i, start, padding.top, false, false);
+                nodes[i].h += padding.top;
+            }
+        } else {
+            let mut mr = margin.right;
+            if has_lower[i] {
+                mr -= prev_lower[i];
+            }
+            if mr > 0.0 {
+                let start = nodes[i].x + nodes[i].w;
+                let inc = d2_shift_axis(nodes, edges, i, start, mr, true, true);
+                for o in inc {
+                    if !has_lower[o] || prev_lower[o] < mr {
+                        prev_lower[o] = mr;
+                        has_lower[o] = true;
+                    }
+                }
+            }
+            if padding.right > 0.0 {
+                let start = nodes[i].x + nodes[i].w;
+                d2_shift_axis(nodes, edges, i, start, padding.right, true, false);
+                nodes[i].w += padding.right;
+            }
+            let mut ml = margin.left;
+            if has_upper[i] {
+                ml -= prev_upper[i];
+            }
+            if ml > 0.0 {
+                let start = nodes[i].x;
+                let inc = d2_shift_axis(nodes, edges, i, start, ml, true, true);
+                for o in inc {
+                    if !has_upper[o] || prev_upper[o] < ml {
+                        prev_upper[o] = ml;
+                        has_upper[o] = true;
+                    }
+                }
+            }
+            if padding.left > 0.0 {
+                let start = nodes[i].x;
+                d2_shift_axis(nodes, edges, i, start, padding.left, true, false);
+                nodes[i].w += padding.left;
+            }
+        }
+    }
+}
+
+fn d2_flip_height(layout: &LayoutResult) -> f64 {
+    let mut min_top = f64::INFINITY;
+    let mut max_bottom = f64::NEG_INFINITY;
+    for node in &layout.nodes {
+        let half = node.height / 2.0;
+        min_top = min_top.min(node.y - half);
+        max_bottom = max_bottom.max(node.y + half);
+    }
+    if !min_top.is_finite() || !max_bottom.is_finite() {
+        return 0.0;
+    }
+    (min_top + max_bottom).round()
+}
+
+fn d2_adjust_layout_result(
+    module: &Module,
+    profile: DialectProfile,
+    layout: &mut LayoutResult,
+    flip_height: f64,
+) {
+    if profile != DialectProfile::D2 || layout.nodes.is_empty() {
+        return;
+    }
+    let mut ops = Vec::new();
+    collect_ops(&module.ops, &mut ops);
+    let mut node_ops: BTreeMap<String, &Operation> = BTreeMap::new();
+    let mut cluster_ops: BTreeMap<String, &Operation> = BTreeMap::new();
+    let mut edge_ops: BTreeMap<String, &Operation> = BTreeMap::new();
+    for op in &ops {
+        let Some(id) = attr_str_opt(op, "id") else {
+            continue;
+        };
+        match op.name.as_str() {
+            "diagram.node" => {
+                node_ops.insert(id.to_string(), op);
+            }
+            "diagram.cluster" => {
+                cluster_ops.insert(id.to_string(), op);
+            }
+            "diagram.edge" => {
+                edge_ops.insert(id.to_string(), op);
+            }
+            _ => {}
+        }
+    }
+    let cluster_parents = d2_cluster_parents(&cluster_ops);
+    let d2_doc = d2_doc_theme(module);
+    let mut theme = profile.theme();
+    d2_doc.apply_to_theme(&mut theme);
+    let flip = flip_height > 0.0;
+    let map_y = |y: f64| if flip { flip_height - y } else { y };
+    let mut id_to_idx: BTreeMap<String, usize> = BTreeMap::new();
+    for (idx, node) in layout.nodes.iter().enumerate() {
+        id_to_idx.insert(node.id.clone(), idx);
+    }
+    let mut adj_nodes = Vec::with_capacity(layout.nodes.len());
+    for node in &layout.nodes {
+        let op = node_ops.get(&node.id).copied();
+        let raw_shape = op
+            .and_then(|op| attr_str_opt(op, "shape"))
+            .unwrap_or("rect");
+        let shape_key = match raw_shape.trim().to_ascii_lowercase().as_str() {
+            "" => "rect".to_string(),
+            "sql-table" => "sql_table".to_string(),
+            other => other.to_string(),
+        };
+        let level = d2_node_level(op, &cluster_parents);
+        let (margin, padding) = d2_spacing_for(
+            op,
+            &shape_key,
+            node.width,
+            node.height,
+            &theme,
+            false,
+            level,
+        );
+        adj_nodes.push(D2AdjNode {
+            x: (node.x - node.width / 2.0).round(),
+            y: (map_y(node.y) - node.height / 2.0).round(),
+            w: node.width,
+            h: node.height,
+            margin,
+            padding,
+        });
+    }
+    let value_ids = drawing_ir::semantics::value_id_map(module);
+    let mut adj_edges = Vec::with_capacity(layout.edges.len());
+    for edge in &layout.edges {
+        let op = edge_ops.get(&edge.id).copied();
+        let mut src = None;
+        let mut dst = None;
+        if let Some(op) = op {
+            if let (Some(s), Some(d)) = (
+                drawing_ir::semantics::edge_endpoint_id(op, 0, &value_ids),
+                drawing_ir::semantics::edge_endpoint_id(op, 1, &value_ids),
+            ) {
+                src = id_to_idx.get(s).copied();
+                dst = id_to_idx.get(d).copied();
+            }
+        }
+        adj_edges.push(D2AdjEdge {
+            src,
+            dst,
+            points: edge
+                .points
+                .iter()
+                .map(|p| Point::new(p.x, map_y(p.y)))
+                .collect(),
+        });
+    }
+    let dir = d2_root_rankdir(module).unwrap_or(RankDir::Tb);
+    let shift_x = !matches!(dir, RankDir::Lr | RankDir::Rl);
+    d2_adjust_cross_rank_spacing(&mut adj_nodes, &mut adj_edges, shift_x);
+    for (node, adj) in layout.nodes.iter_mut().zip(adj_nodes.iter()) {
+        node.width = adj.w;
+        node.height = adj.h;
+        node.x = adj.x + adj.w / 2.0;
+        node.y = map_y(adj.y + adj.h / 2.0);
+    }
+    for (edge, adj) in layout.edges.iter_mut().zip(adj_edges.iter()) {
+        edge.points = adj
+            .points
+            .iter()
+            .map(|p| Point::new(p.x, map_y(p.y)))
+            .collect();
+    }
 }
 
 fn d2_apply_icon_margin(margin: &mut D2Margin, pos: &str) {
@@ -4828,9 +5860,7 @@ fn d2_extend_shape_bbox(
         *y1 = (*y1).min((head_top - stroke_width as i64) as f64);
     }
     if let Some(pos) = icon_pos.filter(|pos| pos.starts_with("OUTSIDE")) {
-        let min_dim = width.min(height) as i32;
-        let half_min = (0.5 * min_dim as f64).ceil() as i32;
-        let side = min_dim.min(32.max(half_min)).min(64) as i64;
+        let side = d2_icon_size(shape, rect.w, rect.h, pos) as i64;
         if pos.starts_with("OUTSIDE_TOP") {
             *y1 = (*y1).min((pos_y - 5 - side) as f64);
         } else if pos.starts_with("OUTSIDE_BOTTOM") {
@@ -4898,8 +5928,15 @@ fn d2_build_plan(
     cluster_parents: &BTreeMap<String, String>,
     theme: &DialectTheme,
     root_shift: f64,
+    d2_flip: Option<f64>,
 ) -> Option<D2Plan> {
-    let flip_height = layout.graph_size.y;
+    let flip_height = d2_flip.unwrap_or_else(|| {
+        if layout.nodes.is_empty() {
+            0.0
+        } else {
+            d2_flip_height(layout)
+        }
+    });
     let flip_y = |y: f64| {
         if flip_height > 0.0 {
             flip_height - y
@@ -4962,17 +5999,8 @@ fn d2_build_plan(
             op.and_then(|op| attr_str_opt(op, "icon"))
                 .filter(|icon| !icon.is_empty())
                 .map(|url| {
-                    let pos = op
-                        .and_then(|op| d2_node_prop(op, "icon.near"))
-                        .and_then(d2_near_to_position)
-                        .unwrap_or(
-                            if matches!(shape_key.as_str(), "class" | "sql_table" | "code" | "text")
-                            {
-                                "OUTSIDE_TOP_LEFT"
-                            } else {
-                                "INSIDE_MIDDLE_CENTER"
-                            },
-                        );
+                    let pos = d2_icon_position(op, &shape_key, false)
+                        .unwrap_or("INSIDE_MIDDLE_CENTER");
                     (pos, url.to_string())
                 })
         };
@@ -5023,9 +6051,7 @@ fn d2_build_plan(
         let icon = d2_object_prop(op, "icon")
             .filter(|icon| !icon.is_empty())
             .map(|url| {
-                let pos = d2_object_prop(op, "icon.near")
-                    .and_then(d2_near_to_position)
-                    .unwrap_or("OUTSIDE_TOP_LEFT");
+                let pos = d2_icon_position(Some(op), &shape, true).unwrap_or("OUTSIDE_TOP_LEFT");
                 (pos, url.to_string())
             });
         let mut margin = d2_label_margin(label, false);
@@ -5134,6 +6160,16 @@ fn d2_build_plan(
                         info.label?,
                     )
                 });
+            let src_modifier = endpoints
+                .as_ref()
+                .and_then(|(src, _)| node_ops.get(src))
+                .map(|op| d2_modifier_offset(Some(op)))
+                .unwrap_or((0.0, 0.0));
+            let dst_modifier = endpoints
+                .as_ref()
+                .and_then(|(_, dst)| node_ops.get(dst))
+                .map(|op| d2_modifier_offset(Some(op)))
+                .unwrap_or((0.0, 0.0));
             d2_trace_route_ends(
                 &mut route,
                 src_shape,
@@ -5142,14 +6178,17 @@ fn d2_build_plan(
                 dst_box.map(|b| (b.x, b.y, b.w, b.h)),
                 src_label,
                 dst_label,
+                src_modifier,
+                dst_modifier,
             );
         }
+        let (curve_route, _) = d2_curve_route(&route);
         let stroke_width = op
             .and_then(|op| edge_style_f64(op, "stroke-width"))
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(theme.edge_width);
-        let label_dims = op.and_then(d2_edge_label_size);
-        let label_mid = d2_route_midpoint(&route);
+        let label_dims = op.and_then(|op| d2_edge_label_size(op, theme.font_family));
+        let label_mid = d2_route_midpoint(&curve_route);
         plan_edges.push(D2PlanEdge {
             src: endpoints
                 .as_ref()
@@ -5159,7 +6198,7 @@ fn d2_build_plan(
                 .as_ref()
                 .map(|(_, dst)| dst.clone())
                 .unwrap_or_default(),
-            route,
+            route: curve_route,
             label_mid,
             label_dims,
             stroke_width,
@@ -5395,10 +6434,65 @@ pub fn materialize_diagram_draw(
 
 /// Materialize a verified DrawIR `draw.scene` using an explicit dialect
 /// profile (theme defaults, font metrics and profile text lowering).
+fn d2_apply_edge_masks(
+    ops: &mut [Operation],
+    cutouts: &[(String, Vec<(f64, f64, f64, f64)>)],
+    view_x: f64,
+    view_y: f64,
+    width: f64,
+    height: f64,
+) {
+    for op in ops.iter_mut() {
+        let path_id = op.attrs.get("id").and_then(|v| match v {
+            Attr::Str(id) => Some(id.as_str()),
+            _ => None,
+        });
+        if op.name == "draw.path"
+            && let Some(id) = path_id
+            && let Some((_, rects)) = cutouts.iter().find(|(key, _)| key == id)
+            && !op.attrs.contains_key("mask")
+        {
+            let rects = rects
+                .iter()
+                .map(|(x, y, w, h)| {
+                    Attr::dict([
+                        ("x", Attr::float(*x)),
+                        ("y", Attr::float(*y)),
+                        ("width", Attr::float(*w)),
+                        ("height", Attr::float(*h)),
+                    ])
+                })
+                .collect::<Vec<_>>();
+            op.attrs.insert(
+                "mask".to_string(),
+                Attr::dict([
+                    ("x", Attr::float(view_x)),
+                    ("y", Attr::float(view_y)),
+                    ("width", Attr::float(width)),
+                    ("height", Attr::float(height)),
+                    ("rects", Attr::Array(rects)),
+                ]),
+            );
+        }
+        for region in op.regions.iter_mut() {
+            d2_apply_edge_masks(&mut region.ops, cutouts, view_x, view_y, width, height);
+        }
+    }
+}
+
 pub fn materialize_diagram_draw_with_profile(
     module: &Module,
     layout: &LayoutResult,
     profile: DialectProfile,
+) -> Result<Module, DiagramLoweringError> {
+    materialize_diagram_draw_with_flip(module, layout, profile, None)
+}
+
+fn materialize_diagram_draw_with_flip(
+    module: &Module,
+    layout: &LayoutResult,
+    profile: DialectProfile,
+    d2_flip: Option<f64>,
 ) -> Result<Module, DiagramLoweringError> {
     drawing_ir::verify_at_boundary(module).map_err(|errors| {
         DiagramLoweringError::Draw(
@@ -5438,14 +6532,23 @@ pub fn materialize_diagram_draw_with_profile(
 
     let document = ops.iter().find(|op| op.name == "diagram.document").copied();
     let doc_metadata = document.and_then(|op| attr_dict(op, "metadata")).cloned();
-    let theme = profile.theme();
+    let d2_doc = d2_doc_theme(module);
+    let d2_palette = &d2_doc.palette;
+    let mut theme = profile.theme();
+    if profile == DialectProfile::D2 {
+        d2_doc.apply_to_theme(&mut theme);
+    }
     let metrics = MemoizedMetrics::new(profile.metrics());
     let font = FontSpec::new(theme.font_family, theme.font_size, theme.text_bold, false)
         .map_err(|err| DiagramLoweringError::Draw(err.to_string()))?;
     let mut builder = DrawBuilder::new(0);
     let mut max_x = 0.0f64;
     let mut max_y = 0.0f64;
-    let mut background_fill = theme.background.to_string();
+    let mut background_fill = if profile == DialectProfile::D2 {
+        d2_palette.n7.clone()
+    } else {
+        theme.background.to_string()
+    };
     let mut background_stroke = "none".to_string();
     let mut root_stroke_width = 0.0f64;
     let mut root_stroke_dash: Option<f64> = None;
@@ -5505,7 +6608,13 @@ pub fn materialize_diagram_draw_with_profile(
     } else {
         2.0 * root_half_sw
     };
-    let flip_height = layout.graph_size.y;
+    let flip_height = d2_flip.unwrap_or_else(|| {
+        if layout.nodes.is_empty() {
+            0.0
+        } else {
+            d2_flip_height(layout)
+        }
+    });
     let flip = flip_height > 0.0;
     let flip_y = |y: f64| if flip { flip_height - y } else { y };
 
@@ -5537,6 +6646,7 @@ pub fn materialize_diagram_draw_with_profile(
             &d2_cluster_parent_map,
             &theme,
             root_shift,
+            d2_flip,
         )
     } else {
         None
@@ -5644,8 +6754,8 @@ pub fn materialize_diagram_draw_with_profile(
             let stroke_dash = op
                 .and_then(|op| style_f64(op, "stroke-dash"))
                 .filter(|v| v.is_finite() && *v > 0.0);
-            let fill = d2_fill_for(op, &shape, level, true, theme.fill);
-            let stroke = d2_stroke_for(op, &shape, stroke_dash, theme.stroke);
+            let fill = d2_fill_for(op, &shape, level, true, d2_palette.b6.as_str(), d2_palette);
+            let stroke = d2_stroke_for(op, &shape, stroke_dash, d2_palette.b1.as_str(), d2_palette);
             let stroke_width = op
                 .and_then(|op| style_f64(op, "stroke-width"))
                 .filter(|v| v.is_finite() && *v >= 0.0)
@@ -5664,6 +6774,7 @@ pub fn materialize_diagram_draw_with_profile(
                 .filter(|v| v.is_finite() && *v >= 0.0)
                 .unwrap_or(0.0)
                 .min(cw.min(ch) / 2.0);
+            let cluster_shape_start = builder.children.len();
             let cluster_paths = d2_shape_paths(&shape, x, y, cw, ch);
             if !cluster_paths.is_empty() {
                 for (idx, d) in cluster_paths.into_iter().enumerate() {
@@ -5714,6 +6825,8 @@ pub fn materialize_diagram_draw_with_profile(
                     &stroke_extra,
                 );
             }
+            let cluster_pattern = d2_effective_fill_pattern(op, true, d2_palette);
+            d2_apply_shape_pattern(&mut builder, cluster_shape_start, cluster_pattern.as_deref());
             max_x = max_x.max(x + cw);
             max_y = max_y.max(y + ch);
             if let Some(label) = label.filter(|l| !l.is_empty()) {
@@ -5722,7 +6835,7 @@ pub fn materialize_diagram_draw_with_profile(
                 let size = d2_font_size_for(op, &shape, true, level, theme.font_size);
                 let bold = d2_text_bold(op, &shape, true);
                 let italic = d2_text_italic(op);
-                let color = d2_text_color(op, italic, theme.text_color);
+                let color = d2_text_color(op, italic, d2_palette.n1.as_str(), d2_palette);
                 let (lw, lh) = d2_label_size(label, family, size, bold, italic);
                 let has_icon = op.is_some_and(|op| {
                     attr_str_opt(op, "icon").is_some() || d2_object_prop(op, "icon").is_some()
@@ -5755,30 +6868,14 @@ pub fn materialize_diagram_draw_with_profile(
                 .and_then(|op| attr_str_opt(op, "icon").or_else(|| d2_object_prop(op, "icon")))
                 .filter(|icon| !icon.is_empty())
             {
-                let pos = op
-                    .and_then(|op| d2_object_prop(op, "icon.near"))
-                    .and_then(d2_near_to_position)
-                    .unwrap_or("OUTSIDE_TOP_LEFT");
-                let (bx, by, bw, bh) = if pos.starts_with("OUTSIDE") {
-                    (x, y, cw, ch)
+                let pos = d2_icon_position(op, &shape, true).unwrap_or("OUTSIDE_TOP_LEFT");
+                let size_f = d2_icon_size(&shape, cw, ch, pos);
+                let (ix, iy) = if pos.starts_with("OUTSIDE") {
+                    d2_label_top_left(pos, x, y, cw, ch, size_f, size_f)
                 } else {
-                    d2_inner_box(&shape, x, y, cw, ch)
+                    let (bx, by, bw, bh) = d2_inner_box(&shape, x, y, cw, ch);
+                    d2_label_top_left(pos, bx, by, bw, bh, size_f, size_f)
                 };
-                let min_dim = bw.min(bh) as i32;
-                let half_min = (0.5 * min_dim as f64).ceil() as i32;
-                let mut size = if !pos.starts_with("OUTSIDE") {
-                    half_min
-                } else {
-                    min_dim.min(32.max(half_min))
-                };
-                size = size.min(64);
-                if !pos.starts_with("OUTSIDE") {
-                    let w_cap = (bw as i32 - 10).max(0);
-                    let h_cap = (bh as i32 - 10).max(0);
-                    size = size.min(w_cap.min(h_cap));
-                }
-                let size_f = size.max(0) as f64;
-                let (ix, iy) = d2_label_top_left(pos, bx, by, bw, bh, size_f, size_f);
                 d2_emit_remote_image(
                     &mut builder,
                     format!("cluster-icon:{}", cluster.id),
@@ -5837,6 +6934,7 @@ pub fn materialize_diagram_draw_with_profile(
     let mut node_label_boxes: BTreeMap<String, ((f64, f64, f64, f64), &'static str)> =
         BTreeMap::new();
     for node in &layout.nodes {
+        let node_start = builder.children.len();
         let op = node_ops.get(&node.id).copied();
         let lines = op.map(label_lines).unwrap_or_default();
         let geom = op.and_then(|op| attr_dict(op, "geometry"));
@@ -5868,7 +6966,7 @@ pub fn materialize_diagram_draw_with_profile(
             let size = d2_font_size_for(op, shape_key, false, d2_level, theme.font_size);
             let bold = d2_text_bold(op, shape_key, false);
             let italic = d2_text_italic(op);
-            let color = d2_text_color(op, italic, theme.text_color);
+            let color = d2_text_color(op, italic, d2_palette.n1.as_str(), d2_palette);
             (size, family, bold, italic, color)
         } else {
             let style_font_size = op.and_then(|op| style_f64(op, "font-size"));
@@ -5905,7 +7003,7 @@ pub fn materialize_diagram_draw_with_profile(
         } else {
             1.0
         };
-        let node_text_opacity = (node_opacity < 1.0).then_some(node_opacity);
+        let node_text_opacity: Option<f64> = None;
 
         if raw_shape.eq_ignore_ascii_case("text") {
             let (center_x, center_y) = if let Some(map) = geom.as_ref() {
@@ -5991,6 +7089,14 @@ pub fn materialize_diagram_draw_with_profile(
             }
             max_x = max_x.max(center_x + width / 2.0);
             max_y = max_y.max(center_y + height / 2.0);
+            if profile == DialectProfile::D2 && node_opacity < 1.0 {
+                builder.group_since(
+                    node_start,
+                    format!("node-group:{}", node.id),
+                    Some(node_opacity),
+                    false,
+                );
+            }
             continue;
         }
 
@@ -6036,11 +7142,29 @@ pub fn materialize_diagram_draw_with_profile(
         node_boxes.insert(node.id.clone(), (x, y, width, height));
         if profile == DialectProfile::D2 && matches!(shape_key, "class" | "sql_table") {
             let stroke_width =
-                d2_emit_class_or_table(&mut builder, op, shape_key, x, y, width, height, &theme)
+                d2_emit_class_or_table(
+                    &mut builder,
+                    op,
+                    shape_key,
+                    x,
+                    y,
+                    width,
+                    height,
+                    &theme,
+                    d2_palette,
+                )
                     .unwrap_or(theme.stroke_width);
             node_stroke_widths.insert(node.id.clone(), stroke_width);
             max_x = max_x.max(x + width);
             max_y = max_y.max(y + height);
+            if profile == DialectProfile::D2 && node_opacity < 1.0 {
+                builder.group_since(
+                    node_start,
+                    format!("node-group:{}", node.id),
+                    Some(node_opacity),
+                    false,
+                );
+            }
             continue;
         }
         let shape = profile.node_shape(raw_shape);
@@ -6049,8 +7173,21 @@ pub fn materialize_diagram_draw_with_profile(
                 .and_then(|op| style_f64(op, "stroke-dash"))
                 .filter(|v| v.is_finite() && *v > 0.0);
             (
-                d2_fill_for(op, shape_key, d2_level, false, theme.fill),
-                d2_stroke_for(op, shape_key, bump_dash, theme.stroke),
+                d2_fill_for(
+                    op,
+                    shape_key,
+                    d2_level,
+                    false,
+                    d2_palette.b6.as_str(),
+                    d2_palette,
+                ),
+                d2_stroke_for(
+                    op,
+                    shape_key,
+                    bump_dash,
+                    d2_palette.b1.as_str(),
+                    d2_palette,
+                ),
                 op.and_then(|op| style_f64(op, "stroke-width"))
                     .filter(|v| v.is_finite() && *v >= 0.0)
                     .unwrap_or(theme.stroke_width),
@@ -6162,6 +7299,15 @@ pub fn materialize_diagram_draw_with_profile(
         }
         if is_3d_shape {
             let id = format!("node-shape:{}", node.id);
+            let mask = d2_border_mask_attr(
+                shape_key,
+                x,
+                y,
+                width,
+                height,
+                stroke_width,
+                dash_attr.as_deref(),
+            );
             if shape_key == "hexagon" {
                 d2_emit_3d_hexagon(
                     &mut builder,
@@ -6174,6 +7320,7 @@ pub fn materialize_diagram_draw_with_profile(
                     stroke.as_ref(),
                     stroke_width,
                     &stroke_extra,
+                    &mask,
                 );
             } else {
                 d2_emit_3d_rect(
@@ -6187,6 +7334,7 @@ pub fn materialize_diagram_draw_with_profile(
                     stroke.as_ref(),
                     stroke_width,
                     &stroke_extra,
+                    &mask,
                 );
             }
         } else if is_image_shape {
@@ -6278,14 +7426,15 @@ pub fn materialize_diagram_draw_with_profile(
             let inner_y = y + inset;
             let inner_w = (width - 2.0 * inset).max(0.0);
             let inner_h = (height - 2.0 * inset).max(0.0);
-            if radius > 0.0 {
+            let inner_radius = radius.min(inner_w.min(inner_h) / 2.0);
+            if inner_radius > 0.0 {
                 let mut geometry = BTreeMap::new();
                 geometry.insert("shape".to_string(), Attr::str("rect"));
                 geometry.insert("x".to_string(), Attr::float(inner_x));
                 geometry.insert("y".to_string(), Attr::float(inner_y));
                 geometry.insert("width".to_string(), Attr::float(inner_w));
                 geometry.insert("height".to_string(), Attr::float(inner_h));
-                geometry.insert("rx".to_string(), Attr::float(radius));
+                geometry.insert("rx".to_string(), Attr::float(inner_radius));
                 builder.shape_geometry_styled(
                     format!("node-inner-border:{}", node.id),
                     geometry,
@@ -6310,13 +7459,17 @@ pub fn materialize_diagram_draw_with_profile(
             }
         }
         if profile == DialectProfile::D2 {
-            d2_apply_shape_opacity(&mut builder, shape_start, node_opacity);
-            let pattern = d2_fill_pattern(op);
+            let pattern = d2_effective_fill_pattern(op, false, d2_palette);
             d2_apply_shape_pattern(&mut builder, shape_start, pattern.as_deref());
             if d2_style_flag(op, "shadow")
                 && !matches!(shape_key, "text" | "code" | "class" | "sql_table")
             {
-                d2_apply_shape_shadow(&mut builder, shape_start);
+                builder.group_since(
+                    shape_start,
+                    format!("node-shape-group:{}", node.id),
+                    None,
+                    true,
+                );
             }
         }
         max_x = max_x.max(x + width);
@@ -6385,30 +7538,14 @@ pub fn materialize_diagram_draw_with_profile(
                     .and_then(|op| attr_str_opt(op, "icon"))
                     .filter(|icon| !icon.is_empty())
             {
-                let outside = matches!(shape_key, "class" | "sql_table" | "code" | "text");
-                let (bx, by, bw, bh) = if outside {
-                    (x, y, width, height)
+                let icon_pos = d2_icon_position(op, shape_key, false)
+                    .unwrap_or("INSIDE_MIDDLE_CENTER");
+                let size_f = d2_icon_size(shape_key, width, height, icon_pos);
+                let (ix, iy) = if icon_pos.starts_with("OUTSIDE") {
+                    d2_label_top_left(icon_pos, x, y, width, height, size_f, size_f)
                 } else {
-                    d2_inner_box(shape_key, x, y, width, height)
-                };
-                let min_dim = bw.min(bh) as i32;
-                let half_min = (0.5 * min_dim as f64).ceil() as i32;
-                let mut size = if outside {
-                    min_dim.min(32.max(half_min))
-                } else {
-                    half_min
-                };
-                size = size.min(64);
-                if !outside {
-                    let w_cap = (bw as i32 - 10).max(0);
-                    let h_cap = (bh as i32 - 10).max(0);
-                    size = size.min(w_cap.min(h_cap));
-                }
-                let size_f = size.max(0) as f64;
-                let (ix, iy) = if outside {
-                    (bx - 5.0 - size_f, by - 5.0 - size_f)
-                } else {
-                    (bx + bw / 2.0 - size_f / 2.0, by + bh / 2.0 - size_f / 2.0)
+                    let (bx, by, bw, bh) = d2_inner_box(shape_key, x, y, width, height);
+                    d2_label_top_left(icon_pos, bx, by, bw, bh, size_f, size_f)
                 };
                 d2_emit_remote_image(
                     &mut builder,
@@ -6421,11 +7558,19 @@ pub fn materialize_diagram_draw_with_profile(
                 );
             }
         }
+        if profile == DialectProfile::D2 && node_opacity < 1.0 {
+            builder.group_since(
+                node_start,
+                format!("node-group:{}", node.id),
+                Some(node_opacity),
+                false,
+            );
+        }
     }
 
     let value_ids = drawing_ir::semantics::value_id_map(module);
-    let mut d2_mask_cutouts: Vec<(usize, Vec<(f64, f64, f64, f64)>)> = Vec::new();
-    let mut last_d2_path_index: Option<usize> = None;
+    let mut d2_mask_cutouts: Vec<(String, Vec<(f64, f64, f64, f64)>)> = Vec::new();
+    let mut last_d2_path_id: Option<String> = None;
     if profile == DialectProfile::D2 {
         for (id, bbox) in &node_boxes {
             let Some(op) = node_ops.get(id).copied() else {
@@ -6449,6 +7594,7 @@ pub fn materialize_diagram_draw_with_profile(
         }
     }
     for edge in &layout.edges {
+        let edge_start = builder.children.len();
         let op = edge_ops.get(&edge.id).copied();
         let mut points: Vec<Point> = edge
             .points
@@ -6478,7 +7624,11 @@ pub fn materialize_diagram_draw_with_profile(
             continue;
         }
         let stroke = op.and_then(|op| edge_style_raw(op, "stroke"));
-        let stroke = stroke.as_deref().unwrap_or(theme.edge_color);
+        let stroke = stroke.as_deref().unwrap_or(if profile == DialectProfile::D2 {
+            d2_palette.b1.as_str()
+        } else {
+            theme.edge_color
+        });
         let edge_stroke_width = op
             .and_then(|op| edge_style_f64(op, "stroke-width"))
             .filter(|v| v.is_finite() && *v > 0.0)
@@ -6490,9 +7640,21 @@ pub fn materialize_diagram_draw_with_profile(
         } else {
             1.0
         };
-        let d2_edge_marker_opacity =
-            (profile == DialectProfile::D2 && edge_opacity < 1.0).then_some(edge_opacity);
-        let edge_extra = theme_stroke_extra(&theme, true, true);
+        let mut edge_extra = theme_stroke_extra(&theme, true, true);
+        let d2_edge_dash = if profile == DialectProfile::D2 {
+            op.and_then(|op| edge_style_f64(op, "stroke-dash"))
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|dash| {
+                    let scale = (-0.6 * edge_stroke_width + 10.6).log10() * 0.5 + 0.5;
+                    let scaled = edge_stroke_width * dash;
+                    format!("{:.6}, {:.6}", scaled, scale * scaled)
+                })
+        } else {
+            None
+        };
+        if let Some(dash) = &d2_edge_dash {
+            edge_extra.push(("dash", dash.as_str()));
+        }
         let mut d2_label_midpoint: Option<Point> = None;
         if profile == DialectProfile::D2 {
             let d2_edge = op.and_then(|op| attr_dict(op, "d2_edge"));
@@ -6562,11 +7724,30 @@ pub fn materialize_diagram_draw_with_profile(
                 let dst_label = endpoints
                     .as_ref()
                     .and_then(|(_, to)| node_label_boxes.get(to).copied());
+                let src_modifier = endpoints
+                    .as_ref()
+                    .and_then(|(from, _)| node_ops.get(from))
+                    .map(|op| d2_modifier_offset(Some(op)))
+                    .unwrap_or((0.0, 0.0));
+                let dst_modifier = endpoints
+                    .as_ref()
+                    .and_then(|(_, to)| node_ops.get(to))
+                    .map(|op| d2_modifier_offset(Some(op)))
+                    .unwrap_or((0.0, 0.0));
                 d2_trace_route_ends(
-                    &mut route, src_shape, dst_shape, src_box, dst_box, src_label, dst_label,
+                    &mut route,
+                    src_shape,
+                    dst_shape,
+                    src_box,
+                    dst_box,
+                    src_label,
+                    dst_label,
+                    src_modifier,
+                    dst_modifier,
                 );
             }
-            d2_label_midpoint = d2_route_midpoint(&route);
+            let (curve_route, _) = d2_curve_route(&route);
+            d2_label_midpoint = d2_route_midpoint(&curve_route);
             let segments = d2_edge_segments(
                 &route,
                 src_arrow,
@@ -6587,7 +7768,7 @@ pub fn materialize_diagram_draw_with_profile(
                         src_arrowhead,
                         stroke,
                         edge_stroke_width,
-                        d2_edge_marker_opacity,
+                        None,
                     ),
                 );
             }
@@ -6599,29 +7780,23 @@ pub fn materialize_diagram_draw_with_profile(
                         dst_arrowhead,
                         stroke,
                         edge_stroke_width,
-                        d2_edge_marker_opacity,
+                        None,
                     ),
                 );
             }
             let markers = (!marker_map.is_empty()).then_some(Attr::Dict(marker_map));
             let segments = d2_round_segments(&segments);
+            let path_id = format!("edge-path:{}", edge.id);
             builder.path_styled_marked(
-                format!("edge-path:{}", edge.id),
+                path_id.clone(),
                 &segments,
                 stroke,
                 edge_stroke_width,
                 &edge_extra,
                 markers,
             );
-            let path_index = builder.children.len() - 1;
-            if edge_opacity < 1.0
-                && let Some(Attr::Dict(stroke_attr)) =
-                    builder.children[path_index].attrs.get_mut("stroke")
-            {
-                stroke_attr.insert("opacity".to_string(), Attr::float(edge_opacity));
-            }
-            d2_mask_cutouts.push((path_index, Vec::new()));
-            last_d2_path_index = Some(path_index);
+            d2_mask_cutouts.push((path_id.clone(), Vec::new()));
+            last_d2_path_id = Some(path_id);
         } else {
             builder.path_styled(
                 format!("edge-path:{}", edge.id),
@@ -6641,7 +7816,7 @@ pub fn materialize_diagram_draw_with_profile(
                 .filter(|icon| !icon.is_empty())
                 .map(str::to_string);
             if let (Some(icon), Some(mid)) = (edge_icon, d2_label_midpoint) {
-                let label_dims = d2_edge_label_size(op);
+                let label_dims = d2_edge_label_size(op, theme.font_family);
                 let (icon_x, icon_y) = if let Some((lw, lh)) = label_dims {
                     let tl_x = (mid.x - lw / 2.0).round();
                     let tl_y = (mid.y - lh / 2.0).round();
@@ -6663,10 +7838,10 @@ pub fn materialize_diagram_draw_with_profile(
                     let tl_y = (mid.y - lh / 2.0).round();
                     d2_edge_icon_mask =
                         Some((tl_x - 8.0 - 32.0 - 2.0, tl_y, lw + 8.0 + 32.0 + 4.0, lh));
-                } else if let Some(path_index) = last_d2_path_index
+                } else if let Some(path_id) = &last_d2_path_id
                     && let Some((_, rects)) = d2_mask_cutouts
                         .iter_mut()
-                        .find(|(idx, _)| *idx == path_index)
+                        .find(|(id, _)| id == path_id)
                 {
                     rects.push((icon_x - 2.0, icon_y, 36.0, 32.0));
                 }
@@ -6702,9 +7877,9 @@ pub fn materialize_diagram_draw_with_profile(
                     let color = if explicit.is_some() {
                         explicit.unwrap().into_owned()
                     } else if label_italic {
-                        D2_N2.to_string()
+                        d2_palette.n2.clone()
                     } else {
-                        D2_N1.to_string()
+                        d2_palette.n1.clone()
                     };
                     (label_size, label_bold, label_italic, label_family, color)
                 } else {
@@ -6743,7 +7918,7 @@ pub fn materialize_diagram_draw_with_profile(
                 .map_err(|err| DiagramLoweringError::Draw(err.to_string()))?;
             let extent = measure_label_lines(&metrics, &label_font, &lines);
             let d2_label_dims = if profile == DialectProfile::D2 {
-                d2_edge_label_size(op)
+                d2_edge_label_size(op, theme.font_family)
             } else {
                 None
             };
@@ -6785,14 +7960,14 @@ pub fn materialize_diagram_draw_with_profile(
                         0.0,
                         &[],
                     );
-                    d2_apply_shape_opacity(&mut builder, bg_start, edge_opacity);
+                    let _ = bg_start;
                 }
                 max_x = max_x.max(tl_x + label_w - ox);
                 max_y = max_y.max(tl_y + label_h - oy);
-                if let Some(path_index) = last_d2_path_index
+                if let Some(path_id) = &last_d2_path_id
                     && let Some((_, rects)) = d2_mask_cutouts
                         .iter_mut()
-                        .find(|(idx, _)| *idx == path_index)
+                        .find(|(id, _)| id == path_id)
                 {
                     if let Some(mask_rect) = d2_edge_icon_mask {
                         rects.push(mask_rect);
@@ -6834,7 +8009,15 @@ pub fn materialize_diagram_draw_with_profile(
                 label_italic,
                 label_underline,
                 label_link.as_deref(),
-                (profile == DialectProfile::D2 && edge_opacity < 1.0).then_some(edge_opacity),
+                None,
+            );
+        }
+        if profile == DialectProfile::D2 && edge_opacity < 1.0 {
+            builder.group_since(
+                edge_start,
+                format!("edge-group:{}", edge.id),
+                Some(edge_opacity),
+                false,
             );
         }
     }
@@ -6871,41 +8054,14 @@ pub fn materialize_diagram_draw_with_profile(
         height = height.max(1.0);
     }
     if profile == DialectProfile::D2 && has_content {
-        for (index, op) in builder.children.iter_mut().enumerate() {
-            let is_edge_path = matches!(
-                op.attrs.get("id"),
-                Some(Attr::Str(id)) if id.starts_with("edge-path:")
-            );
-            if is_edge_path && op.name == "draw.path" && !op.attrs.contains_key("mask") {
-                let rects = d2_mask_cutouts
-                    .iter()
-                    .find(|(idx, _)| *idx == index)
-                    .map(|(_, rects)| {
-                        rects
-                            .iter()
-                            .map(|(x, y, w, h)| {
-                                Attr::dict([
-                                    ("x", Attr::float(*x)),
-                                    ("y", Attr::float(*y)),
-                                    ("width", Attr::float(*w)),
-                                    ("height", Attr::float(*h)),
-                                ])
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                op.attrs.insert(
-                    "mask".to_string(),
-                    Attr::dict([
-                        ("x", Attr::float(view_x)),
-                        ("y", Attr::float(view_y)),
-                        ("width", Attr::float(width)),
-                        ("height", Attr::float(height)),
-                        ("rects", Attr::Array(rects)),
-                    ]),
-                );
-            }
-        }
+        d2_apply_edge_masks(
+            &mut builder.children,
+            &d2_mask_cutouts,
+            view_x,
+            view_y,
+            width,
+            height,
+        );
     }
     for (position, idx) in bg_indices.iter().enumerate() {
         let inset = if root_double_border {

@@ -483,8 +483,9 @@ pub(crate) fn inject_edge_label_proxies(graph: &mut DagGraph, state: &mut RunSta
         if is_truthy_num(label.width.unwrap_or(0.0)) && is_truthy_num(label.height.unwrap_or(0.0)) {
             let v_rank = graph.node(&e.v).rank.unwrap_or(0.0);
             let w_rank = graph.node(&e.w).rank.unwrap_or(0.0);
+            let mid_rank = ((w_rank - v_rank) / 2.0).trunc() + v_rank;
             let label_node = NodeLabel {
-                rank: Some((w_rank - v_rank) / 2.0 + v_rank),
+                rank: Some(mid_rank),
                 e: Some(e.clone()),
                 ..NodeLabel::default()
             };

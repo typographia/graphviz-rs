@@ -639,6 +639,15 @@ impl DagGraph {
         }
     }
 
+    pub fn reorder_compound_children(&mut self, keys: &HashMap<String, usize>) {
+        self.root_children
+            .sort_by_key(|name| keys.get(name).copied().unwrap_or(usize::MAX));
+        for slot in self.nodes.iter_mut().flatten() {
+            slot.children
+                .sort_by_key(|name| keys.get(name).copied().unwrap_or(usize::MAX));
+        }
+    }
+
     pub fn remove_node(&mut self, v: &str) {
         let Some(id) = self.node_id(v) else {
             return;
