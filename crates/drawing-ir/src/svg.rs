@@ -777,13 +777,14 @@ fn marker_definition(
         if !raw.trim_end().ends_with('>') {
             body.push_str(" />");
         }
+        let body_num = |v: f64| crate::emit::format_number(v, crate::emit::DRAWIR_NUMBER);
         return Ok(format!(
             "<marker id=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" refX=\"{}\" refY=\"{}\" viewBox=\"{}\" orient=\"{}\" markerUnits=\"{}\">{} </marker>",
             escape_attr(marker_id),
-            format_finite_unchecked(width),
-            format_finite_unchecked(height),
-            format_finite_unchecked(ref_x),
-            format_finite_unchecked(ref_y),
+            body_num(width),
+            body_num(height),
+            body_num(ref_x),
+            body_num(ref_y),
             escape_attr(&view_box),
             escape_attr(&orient),
             escape_attr(&units),

@@ -220,6 +220,17 @@ impl LayoutAlgorithm for GraphvizAlgorithm {
         gvc::layout(&mut cgraph, self.engine)
             .map_err(|err| LayoutError::Engine(format!("{err:?}")))?;
         *state = crate::layout::adapter::publish_state(&cgraph, problem, &edge_slots);
+        #[cfg(feature = "layout-dagre")]
+        if self.engine == Engine::Dagre
+            && options
+                .engine_specific
+                .get("d2_cluster_order")
+                .is_some_and(|value| matches!(value, drawing_ir::EngineValue::Bool(true)))
+            && let Some(height) = cgraph.layout.dagre_height
+            && height.is_finite()
+        {
+            state.graph_height = height;
+        }
         Ok(())
     }
 

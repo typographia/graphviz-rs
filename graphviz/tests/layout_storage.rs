@@ -65,6 +65,7 @@ fn channels_anchors_and_geometry_columns_round_trip() {
         node_xlabel_pos: vec![Some((9.0, 10.0))].into(),
         edge_xlabel_pos: vec![None].into(),
         bb: ((-1.0, -2.0), (3.0, 4.0)),
+        dagre_height: None,
         clusters: vec![ClusterGeom {
             bb: ((1.0, 2.0), (3.0, 4.0)),
             label_pos: Some((2.0, 3.0)),

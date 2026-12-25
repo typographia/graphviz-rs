@@ -32,6 +32,239 @@ fn is_tala_engine(engine: Engine) -> bool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+enum LayoutObj {
+    Node(usize),
+    Cluster(u32),
+}
+
+fn layout_obj_parent(problem: &LayoutProblem, obj: LayoutObj) -> Option<LayoutObj> {
+    match obj {
+        LayoutObj::Node(n) => {
+            let node = problem.nodes.get(n)?;
+            if let Some(parent) = node.parent_node {
+                Some(LayoutObj::Node(parent as usize))
+            } else {
+                node.parent.map(LayoutObj::Cluster)
+            }
+        }
+        LayoutObj::Cluster(c) => problem
+            .clusters
+            .get(c as usize)
+            .and_then(|cluster| cluster.parent)
+            .map(LayoutObj::Cluster),
+    }
+}
+
+fn layout_in_container(
+    problem: &LayoutProblem,
+    obj: LayoutObj,
+    container: LayoutObj,
+) -> Option<LayoutObj> {
+    if obj == container {
+        return Some(obj);
+    }
+    let mut cur = obj;
+    for _ in 0..100 {
+        let parent = layout_obj_parent(problem, cur)?;
+        if parent == container {
+            return Some(cur);
+        }
+        cur = parent;
+    }
+    None
+}
+
+fn layout_cluster_children(problem: &LayoutProblem, cluster: u32) -> Vec<LayoutObj> {
+    let mut out = Vec::new();
+    for (i, node) in problem.nodes.iter().enumerate() {
+        if node.parent == Some(cluster) && node.parent_node.is_none() {
+            out.push(LayoutObj::Node(i));
+        }
+    }
+    for (i, child) in problem.clusters.iter().enumerate() {
+        if i as u32 != cluster && child.parent == Some(cluster) {
+            out.push(LayoutObj::Cluster(i as u32));
+        }
+    }
+    out
+}
+
+fn layout_endpoint_obj(endpoint: LayoutEndpoint) -> LayoutObj {
+    match endpoint {
+        LayoutEndpoint::Node(i) => LayoutObj::Node(i as usize),
+        LayoutEndpoint::Cluster(c) => LayoutObj::Cluster(c),
+    }
+}
+
+fn layout_chain_head(problem: &LayoutProblem, container: u32) -> LayoutObj {
+    let children = layout_cluster_children(problem, container);
+    if children.is_empty() {
+        return LayoutObj::Cluster(container);
+    }
+    let container_obj = LayoutObj::Cluster(container);
+    let mut rank: BTreeMap<LayoutObj, i32> = BTreeMap::new();
+    let mut chain_length: BTreeMap<LayoutObj, i32> = BTreeMap::new();
+    for &child in &children {
+        let mut is_head = true;
+        for edge in &problem.edges {
+            let src = layout_endpoint_obj(edge.source);
+            let dst = layout_endpoint_obj(edge.target);
+            if layout_in_container(problem, src, container_obj).is_some()
+                && layout_in_container(problem, dst, child).is_some()
+            {
+                is_head = false;
+                break;
+            }
+        }
+        if !is_head {
+            continue;
+        }
+        rank.insert(child, 1);
+        chain_length.insert(child, 1);
+        let mut queue = vec![child];
+        let mut visited = std::collections::HashSet::new();
+        while !queue.is_empty() {
+            let curr = queue.remove(0);
+            if !visited.insert(curr) {
+                continue;
+            }
+            for edge in &problem.edges {
+                let dst = layout_endpoint_obj(edge.target);
+                let src = layout_endpoint_obj(edge.source);
+                let dst_child = layout_in_container(problem, dst, container_obj);
+                if dst_child == Some(curr) {
+                    continue;
+                }
+                if let Some(dc) = dst_child
+                    && layout_in_container(problem, src, curr).is_some()
+                {
+                    let new_rank = rank.get(&curr).copied().unwrap_or(0) + 1;
+                    if new_rank > rank.get(&dc).copied().unwrap_or(0) {
+                        rank.insert(dc, new_rank);
+                        let cl = chain_length.entry(child).or_insert(0);
+                        *cl = (*cl).max(new_rank);
+                    }
+                    queue.push(dc);
+                }
+            }
+        }
+    }
+    let max_chain = children
+        .iter()
+        .filter_map(|c| chain_length.get(c))
+        .copied()
+        .max()
+        .unwrap_or(0);
+    let heads: Vec<LayoutObj> = children
+        .iter()
+        .filter(|&&c| {
+            rank.get(&c).copied().unwrap_or(0) == 1
+                && chain_length.get(&c).copied().unwrap_or(0) == max_chain
+        })
+        .copied()
+        .collect();
+    if !heads.is_empty() {
+        heads[heads.len() / 2]
+    } else {
+        children[0]
+    }
+}
+
+fn layout_chain_tail(problem: &LayoutProblem, container: u32) -> LayoutObj {
+    let children = layout_cluster_children(problem, container);
+    if children.is_empty() {
+        return LayoutObj::Cluster(container);
+    }
+    let container_obj = LayoutObj::Cluster(container);
+    let mut rank: BTreeMap<LayoutObj, i32> = BTreeMap::new();
+    for &child in &children {
+        let mut is_head = true;
+        for edge in &problem.edges {
+            let src = layout_endpoint_obj(edge.source);
+            let dst = layout_endpoint_obj(edge.target);
+            if layout_in_container(problem, src, container_obj).is_some()
+                && layout_in_container(problem, dst, child).is_some()
+            {
+                is_head = false;
+                break;
+            }
+        }
+        if !is_head {
+            continue;
+        }
+        rank.insert(child, 1);
+        let mut queue = vec![child];
+        let mut visited = std::collections::HashSet::new();
+        while !queue.is_empty() {
+            let curr = queue.remove(0);
+            if !visited.insert(curr) {
+                continue;
+            }
+            for edge in &problem.edges {
+                let dst = layout_endpoint_obj(edge.target);
+                let src = layout_endpoint_obj(edge.source);
+                let dst_child = layout_in_container(problem, dst, container_obj);
+                if dst_child == Some(curr) {
+                    continue;
+                }
+                if let Some(dc) = dst_child
+                    && layout_in_container(problem, src, curr).is_some()
+                {
+                    let new_rank = rank.get(&curr).copied().unwrap_or(0) + 1;
+                    let old = rank.get(&dc).copied().unwrap_or(0);
+                    rank.insert(dc, old.max(new_rank));
+                    queue.push(dc);
+                }
+            }
+        }
+    }
+    let max_rank = children
+        .iter()
+        .filter_map(|c| rank.get(c))
+        .copied()
+        .max()
+        .unwrap_or(0);
+    let tails: Vec<LayoutObj> = children
+        .iter()
+        .filter(|&&c| rank.get(&c).copied().unwrap_or(0) == max_rank)
+        .copied()
+        .collect();
+    if !tails.is_empty() {
+        tails[tails.len() / 2]
+    } else {
+        children[0]
+    }
+}
+
+fn layout_resolve_endpoint(
+    problem: &LayoutProblem,
+    endpoint: LayoutEndpoint,
+    use_tail: bool,
+) -> Option<LayoutEndpoint> {
+    let mut obj = layout_endpoint_obj(endpoint);
+    let mut guard = 0usize;
+    while let LayoutObj::Cluster(c) = obj {
+        guard += 1;
+        if guard > 100 {
+            return None;
+        }
+        let next = if use_tail {
+            layout_chain_tail(problem, c)
+        } else {
+            layout_chain_head(problem, c)
+        };
+        if next == obj {
+            return None;
+        }
+        obj = next;
+    }
+    match obj {
+        LayoutObj::Node(n) => Some(LayoutEndpoint::Node(n as u32)),
+        LayoutObj::Cluster(_) => None,
+    }
+}
+
 pub(crate) fn prepare_cgraph(
     engine: Engine,
     problem: &LayoutProblem,
@@ -169,13 +402,15 @@ pub(crate) fn prepare_cgraph(
 
     let mut edge_slots: Vec<Option<usize>> = vec![None; problem.edges.len()];
     for (ei, edge) in problem.edges.iter().enumerate() {
-        let tail = match edge.source {
-            LayoutEndpoint::Node(i) => node_ids.get(i as usize).copied().flatten(),
-            LayoutEndpoint::Cluster(_) => None,
+        let source = layout_resolve_endpoint(problem, edge.source, true);
+        let target = layout_resolve_endpoint(problem, edge.target, false);
+        let tail = match source {
+            Some(LayoutEndpoint::Node(i)) => node_ids.get(i as usize).copied().flatten(),
+            _ => None,
         };
-        let head = match edge.target {
-            LayoutEndpoint::Node(i) => node_ids.get(i as usize).copied().flatten(),
-            LayoutEndpoint::Cluster(_) => None,
+        let head = match target {
+            Some(LayoutEndpoint::Node(i)) => node_ids.get(i as usize).copied().flatten(),
+            _ => None,
         };
         let (Some(tail), Some(head)) = (tail, head) else {
             continue;
