@@ -17,7 +17,7 @@
 //! the direct-rich baseline.  Per-thread counters keep the instrumentation
 //! allocation-free; the default path is single-threaded.
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// IR-only phases recorded on the default SVG path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,9 +46,7 @@ pub const PHASE_NAMES: [&str; PHASE_COUNT] = [
     "reconstruct",
 ];
 
-thread_local! {
-    static PHASES_NS: Cell<[u64; PHASE_COUNT]> = const { Cell::new([0; PHASE_COUNT]) };
-}
+static PHASES_NS: [AtomicU64; PHASE_COUNT] = [const { AtomicU64::new(0) }; PHASE_COUNT];
 
 #[inline]
 fn index(phase: Phase) -> usize {
@@ -61,24 +59,25 @@ fn index(phase: Phase) -> usize {
     }
 }
 
-/// Zero all phase counters on the current thread.
 pub fn reset() {
-    PHASES_NS.with(|cell| cell.set([0; PHASE_COUNT]));
+    for slot in &PHASES_NS {
+        slot.store(0, Ordering::Relaxed);
+    }
 }
 
 /// Add elapsed nanoseconds to one phase.
 #[inline]
 pub fn add(phase: Phase, elapsed_ns: u64) {
-    PHASES_NS.with(|cell| {
-        let mut values = cell.get();
-        values[index(phase)] = values[index(phase)].saturating_add(elapsed_ns);
-        cell.set(values);
-    });
+    PHASES_NS[index(phase)].fetch_add(elapsed_ns, Ordering::Relaxed);
 }
 
 /// Current per-phase nanoseconds, index-aligned with [`PHASE_NAMES`].
 pub fn snapshot_ns() -> [u64; PHASE_COUNT] {
-    PHASES_NS.with(Cell::get)
+    let mut out = [0; PHASE_COUNT];
+    for (slot, value) in PHASES_NS.iter().zip(out.iter_mut()) {
+        *value = slot.load(Ordering::Relaxed);
+    }
+    out
 }
 
 /// Total IR-only nanoseconds across all phases.

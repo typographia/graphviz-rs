@@ -76,12 +76,22 @@ pub(crate) fn raw_stderr(text: &str) {
     stderr_sanitized(text, &mut buf);
     let _ = std::io::stderr().write_all(&buf);
 }
-thread_local! { static FILEPATH: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
+fn filepath_slot() -> &'static std::sync::Mutex<Option<String>> {
+    static FILEPATH: std::sync::OnceLock<std::sync::Mutex<Option<String>>> =
+        std::sync::OnceLock::new();
+    FILEPATH.get_or_init(|| std::sync::Mutex::new(None))
+}
 pub(crate) fn set_filepath(path: Option<&str>) {
-    FILEPATH.with(|p| *p.borrow_mut() = path.map(str::to_string));
+    let mut slot = filepath_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *slot = path.map(str::to_string);
 }
 pub(crate) fn filepath() -> Option<String> {
-    FILEPATH.with(|p| p.borrow().clone())
+    filepath_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 pub(crate) fn c_unreachable(file: &str, line: u32) -> ! {
     panic!("{file}:{line}: claimed unreachable code was reached")
@@ -98,23 +108,32 @@ pub(crate) fn c_assert_fail(file: &str, line: u32, func: &str, expr: &str) -> ! 
         .unwrap_or_else(|| "dot".to_string());
     panic!("{prog}: {file}:{line}: {func}: Assertion `{expr}' failed.")
 }
-pub fn bump_max_error() {
-    RENDER_ERROR.with(|e| e.set(true));
+fn graph_once_slot() -> &'static std::sync::Mutex<crate::common::ordered::OrderedSet<String>> {
+    static GRAPH_ONCE: std::sync::OnceLock<
+        std::sync::Mutex<crate::common::ordered::OrderedSet<String>>,
+    > = std::sync::OnceLock::new();
+    GRAPH_ONCE.get_or_init(|| std::sync::Mutex::new(crate::common::ordered::OrderedSet::new()))
 }
-pub fn take_max_error() -> bool {
-    RENDER_ERROR.with(|e| e.replace(false))
-}
-thread_local! { static RENDER_ERROR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub(crate) fn begin_graph_epoch() {
-    GRAPH_ONCE.with(|seen| seen.borrow_mut().clear());
+    graph_once_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
 }
 pub(crate) fn graph_once(key: &str) -> bool {
-    GRAPH_ONCE.with(|seen| seen.borrow_mut().insert(key.to_string()))
+    graph_once_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(key.to_string())
 }
-thread_local! {
-static GRAPH_ONCE: std::cell::RefCell<crate::common::ordered::OrderedSet<String>> = const { std::cell::RefCell::new(crate::common::ordered::OrderedSet::new()) }; }
+fn once_slot() -> &'static std::sync::Mutex<crate::common::ordered::OrderedSet<String>> {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<crate::common::ordered::OrderedSet<String>>> =
+        std::sync::OnceLock::new();
+    SEEN.get_or_init(|| std::sync::Mutex::new(crate::common::ordered::OrderedSet::new()))
+}
 pub(crate) fn once(key: &str) -> bool {
-    use std::cell::RefCell;
-    thread_local! { static SEEN: RefCell<crate::common::ordered::OrderedSet<String>> = const { RefCell::new(crate::common::ordered::OrderedSet::new()) }; }
-    SEEN.with(|seen| seen.borrow_mut().insert(key.to_string()))
+    once_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(key.to_string())
 }

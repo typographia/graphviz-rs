@@ -2,6 +2,7 @@
 use super::Pt;
 use crate::cgraph::model::Graph;
 use crate::common::textspan::{Font, textspan_size_from_bytes};
+use std::cell::Cell as StdCell;
 pub const UNSET_ALIGN: u8 = 0;
 const DEFAULT_BORDER: u8 = 1;
 const DEFAULT_CELLPADDING: u8 = 2;
@@ -229,18 +230,20 @@ pub struct HtmlDiag {
     raises: u32,
     pub error: bool,
     pub loud: bool,
+    sizing_raised: StdCell<bool>,
 }
 impl HtmlDiag {
     pub fn new(loud: bool) -> Self {
-        if !loud {
-            QUIET_PASSES.with(|q| q.set(q.get() + 1));
-        }
         HtmlDiag {
             warn: false,
             error: false,
             raises: 0,
             loud,
+            sizing_raised: StdCell::new(false),
         }
+    }
+    fn note_sizing(&self) {
+        self.sizing_raised.set(true);
     }
     fn warn(&mut self, text: &str) {
         self.warn = true;
@@ -277,13 +280,13 @@ impl HtmlDiag {
         }
     }
     pub fn raised(&self) -> bool {
-        self.error || self.warn || SIZING_RAISED.with(|r| r.replace(false))
+        self.error || self.warn || self.sizing_raised.replace(false)
     }
     pub fn mark(&self) -> u32 {
         self.raises
     }
     pub fn since(&self, mark: u32) -> bool {
-        self.raises != mark || SIZING_RAISED.with(|r| r.replace(false))
+        self.raises != mark || self.sizing_raised.replace(false)
     }
     pub fn rv(&self) -> i32 {
         if self.error {
@@ -295,20 +298,9 @@ impl HtmlDiag {
         }
     }
 }
-impl Drop for HtmlDiag {
-    fn drop(&mut self) {
-        if !self.loud {
-            QUIET_PASSES.with(|q| q.set(q.get() - 1));
-        }
-    }
-}
-thread_local! {
-static QUIET_PASSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
-thread_local! { static SIZING_RAISED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-fn sizing_warn(text: &str) {
-    SIZING_RAISED.with(|r| r.set(true));
-    if QUIET_PASSES.with(|q| q.get()) == 0 {
+fn sizing_warn(env: &Env<'_>, text: &str) {
+    env.diag.note_sizing();
+    if env.diag.loud {
         crate::common::warn_stderr(text);
     }
 }
@@ -1921,6 +1913,7 @@ pub struct Env<'a> {
     pub color: String,
     pub subst: SubstCtx,
     pub graph: &'a Graph,
+    pub diag: &'a HtmlDiag,
 }
 #[derive(Clone, Default)]
 pub struct SubstCtx {
@@ -2169,12 +2162,12 @@ pub fn size_html_tbl(tbl: &mut Tbl, env: &Env<'_>) {
                     || (tbl.cells[i].data.height as f64) < sz.1
                 {
                     if !matches!(tbl.cells[i].child, Label::Img(_)) {
-                        sizing_warn("cell size too small for content\n");
+                        sizing_warn(env, "cell size too small for content\n");
                     }
                 }
                 sz = (0.0, 0.0);
             } else {
-                sizing_warn("fixed cell size with unspecified width or height\n");
+                sizing_warn(env, "fixed cell size with unspecified width or height\n");
             }
         }
         tbl.cells[i].data.b.1 = (
@@ -2203,12 +2196,12 @@ pub fn size_html_tbl(tbl: &mut Tbl, env: &Env<'_>) {
     if tbl.data.flags & FIXED_FLAG != 0 {
         if tbl.data.width != 0 && tbl.data.height != 0 {
             if ((tbl.data.width as f64) < wd) || ((tbl.data.height as f64) < ht) {
-                sizing_warn("table size too small for content\n");
+                sizing_warn(env, "table size too small for content\n");
             }
             wd = 0.0;
             ht = 0.0;
         } else {
-            sizing_warn("fixed table size with unspecified width or height\n");
+            sizing_warn(env, "fixed table size with unspecified width or height\n");
         }
     }
     tbl.data.b.1 = (

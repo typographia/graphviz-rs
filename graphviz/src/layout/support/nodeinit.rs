@@ -15,32 +15,12 @@ pub struct CommonInit {
     pub ht: f64,
     pub outline: (f64, f64),
 }
-thread_local! { static SILENT_INIT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
-pub struct SilentGuard(());
-impl SilentGuard {
-    pub fn new() -> Self {
-        SILENT_INIT.with(|s| s.set(s.get() + 1));
-        SilentGuard(())
-    }
-}
-impl Default for SilentGuard {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-impl Drop for SilentGuard {
-    fn drop(&mut self) {
-        SILENT_INIT.with(|s| s.set(s.get() - 1));
-    }
-}
-fn silent() -> bool {
-    SILENT_INIT.with(|s| s.get() != 0)
-}
 pub fn common_init_node(
     g: &mut Graph,
     id: NodeId,
     diag: &mut Diagnostics,
     shape_override: Option<&str>,
+    silent: bool,
 ) -> CommonInit {
     let width = text::late_double_node(
         g,
@@ -71,7 +51,7 @@ pub fn common_init_node(
     };
     let is_html = g.node(id).attrs.is_html("label") && !raw_label.is_empty();
     if is_html {
-        let mut html_diag = shape::html::HtmlDiag::new(!silent());
+        let mut html_diag = shape::html::HtmlDiag::new(!silent);
         match shape::html::parse(&raw_label, shape::html::charset_to_str(g), &mut html_diag) {
             Some(mut parsed) => {
                 let env = shape::html::Env {
@@ -80,6 +60,7 @@ pub fn common_init_node(
                     color: font.color.clone(),
                     subst: shape::html::SubstCtx::node(&g.name, &g.node(id).name),
                     graph: g,
+                    diag: &html_diag,
                 };
                 let dimen = match &mut parsed {
                     shape::html::Label::Txt(t) => {
@@ -127,7 +108,7 @@ pub fn common_init_node(
     {
         g.layout.has_labels |= crate::cgraph::model::has_labels::NODE_XLABEL;
         let raw_x = g.node_attr(id, "xlabel").unwrap_or("").to_string();
-        let mut xl_diag = crate::common::shape::html::HtmlDiag::new(!silent());
+        let mut xl_diag = crate::common::shape::html::HtmlDiag::new(!silent);
         xlabel = Some(text::make_node_xlabel(
             g,
             id,
@@ -144,7 +125,7 @@ pub fn common_init_node(
     let (poly_w, poly_h, poly, record, outline) = if is_record {
         let (w, h, field, bad) = shape::init_record(g, id, &label, &label.text);
         if bad {
-            if !silent() {
+            if !silent {
                 crate::common::err_stderr(&format!("bad label format {}\n", label.text));
             }
             diag.record_count_only(DiagLevel::Err);

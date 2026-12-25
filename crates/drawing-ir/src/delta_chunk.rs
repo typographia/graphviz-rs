@@ -9,7 +9,7 @@ use crate::delta::{ElementDelta, ElementGeometry, ElementKind, LayoutDelta};
 use crate::ir::{Chunk, ChunkBuilder, ChunkKind, ChunkRef, ColumnSpec, ColumnType};
 use crate::layout_chunk::{LayoutChunk, LayoutChunkError};
 use crate::layout_problem::Point;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 const CHUNK_COUNT: usize = 5;
 const FLAG_ADDED: u8 = 1;
@@ -80,7 +80,7 @@ const ELEMENT_COLUMNS: &[ColumnSpec] = &[
 #[derive(Default)]
 struct StringTable {
     values: Vec<String>,
-    lookup: BTreeMap<String, u32>,
+    lookup: HashMap<String, u32>,
 }
 
 impl StringTable {
@@ -92,6 +92,12 @@ impl StringTable {
         self.values.push(value.to_string());
         self.lookup.insert(value.to_string(), id);
         id
+    }
+    fn with_capacity(capacity: usize) -> Self {
+        StringTable {
+            values: Vec::with_capacity(capacity),
+            lookup: HashMap::with_capacity(capacity),
+        }
     }
 }
 
@@ -487,7 +493,7 @@ impl LayoutDeltaChunk {
         delta: &LayoutDelta,
         threads: Option<usize>,
     ) -> Result<LayoutDeltaChunk, LayoutChunkError> {
-        let mut strings = StringTable::default();
+        let mut strings = StringTable::with_capacity(delta.elements.len());
         let mut element_ids = Vec::with_capacity(delta.elements.len());
         for element in &delta.elements {
             element_ids.push(strings.intern(&element.id));

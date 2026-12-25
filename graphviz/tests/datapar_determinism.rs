@@ -113,6 +113,50 @@ fn svg_emission_and_layout_chunk_output_is_identical_at_1_2_4_threads() {
     }
 }
 
+fn rich_parallel_graph() -> String {
+    let mut source = String::from("digraph rich_parallel {\n");
+    for c in 0..10 {
+        source.push_str(&format!(
+            "  subgraph cluster_{c} {{\n    label=\"cluster {c}\";\n"
+        ));
+        for i in 0..4 {
+            let n = c * 4 + i;
+            source.push_str(&format!(
+                "    n{n} [style=filled, fillcolor=\"red:blue\", label=<<TABLE HREF=\"u{n}\"><TR><TD>n{n}</TD><TD>v{c}-{i}</TD></TR></TABLE>>];\n"
+            ));
+            if i > 0 {
+                source.push_str(&format!("    n{} -> n{n};\n", n - 1));
+            }
+        }
+        source.push_str("  }\n");
+    }
+    for i in 0..9 {
+        source.push_str(&format!("  n{} -> n{};\n", i * 4 + 3, (i + 1) * 4));
+    }
+    source.push_str("}\n");
+    source
+}
+
+#[test]
+fn rich_parallel_construction_output_is_identical_at_1_2_4_threads() {
+    let graph = rich_parallel_graph();
+    let reference = run_dot_with_threads(&["-Kdot", "-Tsvg"], &graph, 1);
+    let text = String::from_utf8_lossy(&reference);
+    assert!(
+        text.contains("<linearGradient"),
+        "graph must emit gradients"
+    );
+    assert!(text.contains("cluster_0"), "graph must emit clusters");
+    assert!(text.contains("node"), "graph must emit nodes");
+    for threads in [2, 4] {
+        assert_eq!(
+            run_dot_with_threads(&["-Kdot", "-Tsvg"], &graph, threads),
+            reference,
+            "thread count {threads} changed rich SVG output"
+        );
+    }
+}
+
 #[cfg(feature = "layout-tala")]
 #[test]
 fn tala_component_layout_output_is_identical_at_1_2_4_threads() {

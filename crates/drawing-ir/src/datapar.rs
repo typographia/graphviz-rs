@@ -84,7 +84,11 @@ where
 {
     #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
     {
-        parallel_map(items, threads, f)
+        if threads <= 1 || items.len() <= 2 {
+            serial_map(items, f)
+        } else {
+            parallel_map(items, threads, f)
+        }
     }
     #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
     {
@@ -93,7 +97,6 @@ where
     }
 }
 
-#[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
 fn serial_map<T, R, F>(items: &[T], f: &F) -> Vec<R>
 where
     F: Fn(usize, &T) -> R,

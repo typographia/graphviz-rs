@@ -698,10 +698,6 @@ impl Job {
         result
     }
     pub fn render(&self, g: &mut Graph, w: &mut dyn io::Write) -> io::Result<()> {
-        crate::ir_path::note_format_read(self.format.name());
-        if g.has_diagram_chunk() {
-            crate::ir_path::note_format_ir_projection(self.format.name());
-        }
         let (known, kind, truecolor, no_white_bg) = match self.format {
             Format::Svg | Format::SvgInline | Format::Svgz => (
                 Some(crate::rich::color::KnownColors::Svg),
@@ -730,7 +726,6 @@ impl Job {
             ),
             _ => (None, crate::rich::color::ColorKind::RgbaByte, false, false),
         };
-        crate::rich::layers::Layers::announce(g);
         let mut render_ctx = crate::rich::RenderContext::default();
         render_ctx.colors = crate::rich::color::DeviceColors { known, kind };
         render_ctx.truecolor = truecolor;
@@ -767,6 +762,25 @@ impl Job {
             Format::Svg | Format::SvgInline | Format::Svgz | Format::Pov
         );
         render_ctx.langname = self.format.name().to_string();
+        let result = self.render_configured(g, w, &render_ctx);
+        if render_ctx.max_error() {
+            self.diagnostics
+                .borrow_mut()
+                .record_count_only(crate::layout::DiagLevel::Err);
+        }
+        result
+    }
+    fn render_configured(
+        &self,
+        g: &mut Graph,
+        w: &mut dyn io::Write,
+        render_ctx: &crate::rich::RenderContext,
+    ) -> io::Result<()> {
+        crate::ir_path::note_format_read(self.format.name());
+        if g.has_diagram_chunk() {
+            crate::ir_path::note_format_ir_projection(self.format.name());
+        }
+        crate::rich::layers::Layers::announce(g);
         let mode = match self.format {
             Format::Canon => write::Mode::Canon,
             Format::Dot | Format::Gv => {
@@ -823,6 +837,9 @@ impl Job {
                 xdot_ctx.layers = render_ctx.layers;
                 xdot_ctx.langname = "xdot".to_string();
                 self.json_clone_pass(g, &xdot_ctx);
+                if xdot_ctx.max_error() {
+                    render_ctx.note_max_error(true);
+                }
                 self.attach_xdot(g, None, &render_ctx)?;
                 return crate::render::json::render_json(g, w, true);
             }
@@ -955,10 +972,7 @@ impl Job {
         write::agwrite_mode(g, w, mode)
     }
     fn plain_quiet(&self, g: &Graph, w: &mut dyn io::Write, ext: bool, pad: f64) -> io::Result<()> {
-        let prev = crate::common::spline::suppress_arrow_warnings(true);
-        let out = crate::render::plain::render_plain_with_pad(g, w, self.y_invert, ext, pad);
-        crate::common::spline::suppress_arrow_warnings(prev);
-        out
+        crate::render::plain::render_plain_with_pad_mode(g, w, self.y_invert, ext, pad, true)
     }
     fn json_clone_pass(&self, g: &Graph, render_ctx: &crate::rich::RenderContext) {
         if g.layout.nop_level == 0 {

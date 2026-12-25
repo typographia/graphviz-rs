@@ -23,7 +23,7 @@ use crate::ir::{Chunk, ChunkBuilder, ChunkError, ChunkKind, ChunkRef, ColumnSpec
 use crate::layout_problem::{
     LayoutPort, LayoutResult, LayoutSize, PlacedCluster, PlacedEdge, PlacedNode, Point, SplineKind,
 };
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fmt;
 
 const NO_STRING: u32 = u32::MAX;
@@ -694,7 +694,7 @@ fn spline_from_u8(value: u8) -> Result<Option<SplineKind>, LayoutChunkError> {
 #[derive(Default)]
 struct StringTable<'a> {
     values: Vec<&'a str>,
-    lookup: BTreeMap<&'a str, u32>,
+    lookup: HashMap<&'a str, u32>,
 }
 
 impl<'a> StringTable<'a> {
