@@ -81,7 +81,7 @@ pub(crate) fn fdp_init_node_edge(
 ) -> Result<(), LayoutFailure> {
     super::clustmap::process_cluster_edges(g, st, ctx)?;
     let table_len = g.iter_nodes().map(|(id, _)| id).max().unwrap_or(0) + 1;
-    super::cshadow::nlist_alloc(table_len);
+    st.cshadow.nlist_alloc(table_len);
     st.nlist = Vec::new();
     st.pos = vec![[0.0; 2]; table_len];
     st.pinned = vec![0; table_len];
@@ -116,7 +116,7 @@ pub(crate) fn fdp_init_node_edge(
         .iter()
         .filter(|id| g.node_attr(**id, "label").unwrap_or("").is_empty())
         .count();
-    crate::layout::fdp::cshadow::empty_label_consolidate(empty_label_nodes);
+    st.cshadow.empty_label_consolidate(empty_label_nodes);
     for id in ids {
         let raw_label = g.node_attr(id, "label").unwrap_or("");
         let fontname = {
@@ -129,7 +129,8 @@ pub(crate) fn fdp_init_node_edge(
         };
         let font_estimate =
             !raw_label.is_empty() && !crate::common::textspan::font_family_is_known(&fontname);
-        crate::layout::fdp::cshadow::init_node_stream(raw_label.len(), font_estimate, first_node);
+        st.cshadow
+            .init_node_stream(raw_label.len(), font_estimate, first_node);
         first_node = false;
         rows.push((id, init_node(g, id, ctx, st)));
     }

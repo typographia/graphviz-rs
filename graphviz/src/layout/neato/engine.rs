@@ -56,19 +56,7 @@ use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 type Pt = (f64, f64);
 const CC_PFX: &str = "_neato_cc";
 const CL_OFFSET: i32 = 8;
-pub(crate) struct ProcessStreams {
-    pub(crate) drand48: Lcg48,
-    rand: GlibcRand,
-}
-impl ProcessStreams {
-    pub(crate) fn take() -> Self {
-        let (drand48, rand) = crate::common::rng::take_process_streams();
-        ProcessStreams { drand48, rand }
-    }
-    pub(crate) fn store(&self) {
-        crate::common::rng::store_process_streams(&self.drand48, &self.rand);
-    }
-}
+pub(crate) use crate::common::rng::ProcessStreams;
 #[allow(
     clippy::too_many_arguments,
     reason = "direct scaffold entry mirrors the scheduled phase arguments"
@@ -80,7 +68,7 @@ fn scaffold_direct(
     overlap_default: Option<&'static str>,
     force_notranslate: bool,
 ) -> Result<(), LayoutFailure> {
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -89,7 +77,7 @@ fn scaffold_direct(
         overlap_default,
         force_notranslate,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[allow(

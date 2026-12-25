@@ -102,10 +102,10 @@ impl DerivedGraph {
         v.extend(ins);
         v
     }
-    fn mk_derive_node(&mut self, name: &str) -> usize {
+    fn mk_derive_node(&mut self, name: &str, cshadow: &mut super::cshadow::Scratch) -> usize {
         let id = self.g.add_node(&[], name);
         if id == self.dn.len() {
-            let addr = super::cshadow::derive_node();
+            let addr = cshadow.derive_node();
             self.dn.push(Dn {
                 addr,
                 ..Dn::default()
@@ -264,8 +264,8 @@ pub(crate) fn fdp_layout_body(
     st: &mut Fdp,
     streams: &mut ProcessStreams,
 ) -> Result<bool, LayoutFailure> {
-    REAL_TAIL.with(|c| *c.borrow_mut() = g.edges.iter().map_collect(|e| e.tail));
-    REAL_HEAD.with(|c| *c.borrow_mut() = g.edges.iter().map_collect(|e| e.head));
+    st.real_tail = g.edges.iter().map_collect(|e| e.tail);
+    st.real_head = g.edges.iter().map_collect(|e| e.head);
     let mut info = init_info(g, st);
     let mut counter: usize = 0;
     let r = do_layout(
@@ -297,12 +297,22 @@ fn do_layout(
     ctx: &mut LayoutCtx,
     counter: &mut usize,
 ) -> Result<i32, LayoutFailure> {
-    let prev_epoch = LEVEL_EPOCH.with(|c| {
-        let prev = c.get();
-        c.set(prev + 1);
-        prev
-    });
-    let _epoch_guard = EpochGuard(prev_epoch);
+    let prev_epoch = st.level_epoch;
+    st.level_epoch = prev_epoch + 1;
+    let result = do_layout_inner(g, path, gref, info, st, streams, ctx, counter);
+    st.level_epoch = prev_epoch;
+    result
+}
+fn do_layout_inner(
+    g: &mut Graph,
+    path: &[usize],
+    gref: &GraphRef,
+    info: &mut LayoutInfo,
+    st: &mut Fdp,
+    streams: &mut ProcessStreams,
+    ctx: &mut LayoutCtx,
+    counter: &mut usize,
+) -> Result<i32, LayoutFailure> {
     for (n, _) in g.iter_local_nodes(path) {
         st.dnode[n] = None;
         st.dnode_gen[n] = None;
@@ -316,9 +326,9 @@ fn do_layout(
     for ci in 0..cc.len() {
         let members = cc[ci].members.clone();
         let mut xpms = XParams::default();
-        super::cshadow::grid_open(members.len());
+        st.cshadow.grid_open(members.len());
         super::tlayout::fdp_t_layout(&mut dg, &members, &mut xpms, st, streams, ci == 0);
-        super::cshadow::grid_close();
+        st.cshadow.grid_close();
         let mut delete: Vec<usize> = Vec::new();
         for &n in members.iter() {
             if let Some(sg) = dg.dn[n].clust.clone() {
@@ -337,7 +347,7 @@ fn do_layout(
                 dg.dn[n].lw = pt.0 / 2.0;
                 dg.dn[n].ht = pt.1;
             } else if dg.is_port(n) {
-                super::cshadow::free_derive_node(dg.dn[n].addr);
+                st.cshadow.free_derive_node(dg.dn[n].addr);
                 deleted_ports.insert(n);
                 delete.push(n);
             }
@@ -390,7 +400,7 @@ fn do_layout(
         };
         info.pack.fixed = bp;
         dg.cc_bb = cc.iter().map_collect(|c| compute_bb_component(&dg, c));
-        super::cshadow::put_graphs();
+        st.cshadow.put_graphs();
         pts = put_graphs(&dg, &cc, &info.pack);
         info.pack.fixed = None;
     } else {
@@ -418,7 +428,7 @@ fn do_layout(
         .into_iter()
         .filter(|n| !deleted_ports.contains(n))
         .map_collect(|n| dg.dn[n].addr);
-    super::cshadow::free_derive_nodes(&addrs);
+    st.cshadow.free_derive_nodes(&addrs);
     Ok(0)
 }
 fn derive_graph(
@@ -430,7 +440,7 @@ fn derive_graph(
     ctx: &mut LayoutCtx,
 ) -> Option<DerivedGraph> {
     let n_clusters = st.clust_list.get(path).map(Vec::len).unwrap_or(0);
-    super::cshadow::open_derived(n_clusters);
+    st.cshadow.open_derived(n_clusters);
     let mut dg = DerivedGraph::new();
     for name in ["overlap", "sep", "K"] {
         if let Some(v) = g.attr(path, AttrCat::Graph, name) {
@@ -467,14 +477,14 @@ fn derive_graph(
             st.border.insert(sg.clone(), slots);
         }
         let name = g.subgraph(&sg).name.clone();
-        let dn = dg.mk_derive_node(&name);
+        let dn = dg.mk_derive_node(&name, &mut st.cshadow);
         dg.dn[dn].clust = Some(sg.clone());
         dg.dn[dn].id = id;
         id += 1;
         if info.g_coord {
             chk_pos(g, &sg, &mut dg, dn, &mut fix_bb, st, info);
         }
-        let ep = level_epoch();
+        let ep = st.level_epoch;
         for (m, _) in g.iter_local_nodes(&sg) {
             st.dnode[m] = Some(dn);
             st.dnode_gen[m] = Some(ep);
@@ -502,9 +512,9 @@ fn derive_graph(
             if st.clust_node.get(n).copied().unwrap_or(false) {
                 continue;
             }
-            let dn = dg.mk_derive_node(&g.node(n).name);
+            let dn = dg.mk_derive_node(&g.node(n).name, &mut st.cshadow);
             st.dnode[n] = Some(dn);
-            st.dnode_gen[n] = Some(level_epoch());
+            st.dnode_gen[n] = Some(st.level_epoch);
             dg.dn[dn].id = id;
             id += 1;
             dg.dn[dn].width = st.width[n];
@@ -564,7 +574,7 @@ fn derive_graph(
                 continue;
             };
             let pname = port_name(&graph_name(g, path), st, pp);
-            let dn = dg.mk_derive_node(&pname);
+            let dn = dg.mk_derive_node(&pname, &mut st.cshadow);
             sz += 1;
             dg.dn[dn].id = id;
             id += 1;
@@ -606,8 +616,8 @@ fn map_local_edge(g: &Graph, path: &[usize], li: usize) -> usize {
         .expect("every subgraph image has a root edge")
 }
 fn port_name(gname: &str, st: &Fdp, pp: &Port) -> String {
-    let t = REAL_TAIL.with(|c| c.borrow().get(pp.e).copied().unwrap_or(0));
-    let h = REAL_HEAD.with(|c| c.borrow().get(pp.e).copied().unwrap_or(0));
+    let t = st.real_tail.get(pp.e).copied().unwrap_or(0);
+    let h = st.real_head.get(pp.e).copied().unwrap_or(0);
     format!(
         "_port_{}_({})_({})_{}",
         gname,
@@ -840,11 +850,11 @@ fn set_clust_nodes(g: &mut Graph, st: &mut Fdp) {
         }
     }
 }
-fn expand_cluster(dg: &DerivedGraph, st: &Fdp, n: usize) -> Vec<Port> {
+fn expand_cluster(dg: &DerivedGraph, st: &mut Fdp, n: usize) -> Vec<Port> {
     let sz = dg.dn[n].wdeg;
     let mut pp: Vec<Port> = Vec::new();
     if sz != 0 {
-        super::cshadow::port_array(sz as usize);
+        st.cshadow.port_array(sz as usize);
         let es = get_edge_list(dg, n);
         let mut idx = 0usize;
         for i in 0..es.len() {
@@ -972,7 +982,8 @@ fn gen_ports(
     }
     for j in 0..cnt {
         let el = dg.de_real[e][j];
-        let (et, eh) = (real_tail(el), real_head(el));
+        let et = st.real_tail.get(el).copied().unwrap_or(0);
+        let eh = st.real_head.get(el).copied().unwrap_or(0);
         let pn = if dnode_is(st, et, n) { et } else { eh };
         pp[i] = Port {
             e: el,
@@ -984,27 +995,9 @@ fn gen_ports(
     }
     idx + cnt
 }
-fn real_tail(el: usize) -> NodeId {
-    REAL_TAIL.with(|c| c.borrow().get(el).copied().unwrap_or(0))
-}
-fn real_head(el: usize) -> NodeId {
-    REAL_HEAD.with(|c| c.borrow().get(el).copied().unwrap_or(0))
-}
-thread_local! { static REAL_TAIL: std::cell::RefCell<Vec<NodeId>> = const { std::cell::RefCell::new(Vec::new()) };
-static REAL_HEAD: std::cell::RefCell<Vec<NodeId>> = const { std::cell::RefCell::new(Vec::new()) }; static LEVEL_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-struct EpochGuard(u64);
-impl Drop for EpochGuard {
-    fn drop(&mut self) {
-        LEVEL_EPOCH.with(|c| c.set(self.0));
-    }
-}
-fn level_epoch() -> u64 {
-    LEVEL_EPOCH.with(|c| c.get())
-}
 fn dnode_is(st: &Fdp, real: NodeId, dn: usize) -> bool {
     st.dnode.get(real).copied().flatten() == Some(dn)
-        && st.dnode_gen.get(real).copied().flatten() == Some(level_epoch())
+        && st.dnode_gen.get(real).copied().flatten() == Some(st.level_epoch)
 }
 fn put_graphs(
     dg: &DerivedGraph,

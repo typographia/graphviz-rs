@@ -157,6 +157,54 @@ fn rich_parallel_construction_output_is_identical_at_1_2_4_threads() {
     }
 }
 
+fn nop_geometry_graph() -> String {
+    let mut source = String::from(
+        "digraph nop_geometry {\n  overlap=false;\n  node [shape=box];\n  edge [label=\"e\", headlabel=\"H\", taillabel=\"T\", labelangle=25, labeldistance=2];\n",
+    );
+    for row in 0..4 {
+        for col in 0..4 {
+            let n = row * 4 + col;
+            source.push_str(&format!(
+                "  n{n} [pos=\"{},{}\", xlabel=\"x{n}\"];\n",
+                col * 100,
+                row * 100
+            ));
+        }
+    }
+    for row in 0..4 {
+        for col in 0..4 {
+            let n = row * 4 + col;
+            if col + 1 < 4 {
+                source.push_str(&format!("  n{n} -> n{};\n", n + 1));
+            }
+            if row + 1 < 4 {
+                source.push_str(&format!("  n{n} -> n{};\n", n + 4));
+            }
+            if row + 1 < 4 && col + 1 < 4 {
+                source.push_str(&format!("  n{n} -> n{};\n", (row + 1) * 4 + col + 1));
+            }
+        }
+    }
+    source.push_str("}\n");
+    source
+}
+
+#[test]
+fn rich_nop_geometry_and_emission_output_is_identical_at_1_2_4_threads() {
+    let graph = nop_geometry_graph();
+    let reference = run_dot_with_threads(&["-Knop1", "-Tsvg"], &graph, 1);
+    let text = String::from_utf8_lossy(&reference);
+    assert!(text.contains("node"), "graph must emit nodes");
+    assert!(text.contains("polygon"), "graph must emit edge arrows");
+    for threads in [2, 4] {
+        assert_eq!(
+            run_dot_with_threads(&["-Knop1", "-Tsvg"], &graph, threads),
+            reference,
+            "thread count {threads} changed rich nop SVG output"
+        );
+    }
+}
+
 #[cfg(feature = "layout-tala")]
 #[test]
 fn tala_component_layout_output_is_identical_at_1_2_4_threads() {

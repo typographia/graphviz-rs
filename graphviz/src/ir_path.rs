@@ -12,8 +12,9 @@
 //! render path reads that IR-backed graph, and the SVG family additionally
 //! publishes the layout chunk through the IR pipeline.
 
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, OnceLock};
+use std::thread::ThreadId;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IrPathSnapshot {
@@ -53,25 +54,35 @@ pub struct IrPathSnapshot {
     pub tool_invocations: BTreeMap<String, u64>,
 }
 
-thread_local! {
-    static STATE: RefCell<IrPathSnapshot> = RefCell::new(IrPathSnapshot::default());
-    static GRAPH_CONSTRUCTIONS: Cell<u64> = const { Cell::new(0) };
-    static PLAIN_ELEMENT_COPIES: Cell<u64> = const { Cell::new(0) };
-    static DIAGRAM_CHUNK_EXPORTS: Cell<u64> = const { Cell::new(0) };
-    static DIAGRAM_ATTR_TABLE_WALKS: Cell<u64> = const { Cell::new(0) };
-    static DIAGRAM_CHUNK_RECONSTRUCTIONS: Cell<u64> = const { Cell::new(0) };
-    static GRAPH_TO_MODULE_CALLS: Cell<u64> = const { Cell::new(0) };
-    static MODULE_TO_GRAPH_CALLS: Cell<u64> = const { Cell::new(0) };
-    static CHUNK_ATTR_READS: Cell<u64> = const { Cell::new(0) };
-    static DIAGRAM_CHUNK_READS: Cell<u64> = const { Cell::new(0) };
-    static LAYOUT_CHUNK_PUBLISHES: Cell<u64> = const { Cell::new(0) };
-    static LAYOUT_CHUNK_READS: Cell<u64> = const { Cell::new(0) };
-    static LAYOUT_STATE_FULL_COPIES: Cell<u64> = const { Cell::new(0) };
-    static TRACE_CHUNK_READ: Cell<bool> = const { Cell::new(false) };
+#[derive(Default)]
+struct ThreadState {
+    snapshot: IrPathSnapshot,
+    graph_constructions: u64,
+    plain_element_copies: u64,
+    diagram_chunk_exports: u64,
+    diagram_attr_table_walks: u64,
+    diagram_chunk_reconstructions: u64,
+    graph_to_module_calls: u64,
+    module_to_graph_calls: u64,
+    chunk_attr_reads: u64,
+    diagram_chunk_reads: u64,
+    layout_chunk_publishes: u64,
+    layout_chunk_reads: u64,
+    layout_state_full_copies: u64,
+    trace_chunk_read: bool,
 }
 
-fn with_state<R>(f: impl FnOnce(&mut IrPathSnapshot) -> R) -> R {
-    STATE.with(|state| f(&mut state.borrow_mut()))
+fn state_slot() -> &'static Mutex<HashMap<ThreadId, ThreadState>> {
+    static STATES: OnceLock<Mutex<HashMap<ThreadId, ThreadState>>> = OnceLock::new();
+    STATES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn with_thread<R>(f: impl FnOnce(&mut ThreadState) -> R) -> R {
+    let mut states = state_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let state = states.entry(std::thread::current().id()).or_default();
+    f(state)
 }
 
 fn bump(map: &mut BTreeMap<String, u64>, key: &str) {
@@ -80,89 +91,86 @@ fn bump(map: &mut BTreeMap<String, u64>, key: &str) {
 
 /// Reset all observation counters on the current thread.
 pub fn reset() {
-    with_state(|state| *state = IrPathSnapshot::default());
-    GRAPH_CONSTRUCTIONS.with(|count| count.set(0));
-    PLAIN_ELEMENT_COPIES.with(|count| count.set(0));
-    DIAGRAM_CHUNK_EXPORTS.with(|count| count.set(0));
-    DIAGRAM_ATTR_TABLE_WALKS.with(|count| count.set(0));
-    DIAGRAM_CHUNK_RECONSTRUCTIONS.with(|count| count.set(0));
-    GRAPH_TO_MODULE_CALLS.with(|count| count.set(0));
-    MODULE_TO_GRAPH_CALLS.with(|count| count.set(0));
-    CHUNK_ATTR_READS.with(|count| count.set(0));
-    DIAGRAM_CHUNK_READS.with(|count| count.set(0));
-    LAYOUT_CHUNK_PUBLISHES.with(|count| count.set(0));
-    LAYOUT_CHUNK_READS.with(|count| count.set(0));
-    LAYOUT_STATE_FULL_COPIES.with(|count| count.set(0));
-    TRACE_CHUNK_READ.with(|flag| flag.set(false));
+    let mut states = state_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    states.insert(std::thread::current().id(), ThreadState::default());
 }
 
 /// Snapshot the counters observed on the current thread.
 pub fn snapshot() -> IrPathSnapshot {
-    let mut snap = with_state(|state| state.clone());
-    snap.graph_constructions = GRAPH_CONSTRUCTIONS.with(Cell::get);
-    snap.plain_element_copies = PLAIN_ELEMENT_COPIES.with(Cell::get);
-    snap.diagram_chunk_exports = DIAGRAM_CHUNK_EXPORTS.with(Cell::get);
-    snap.diagram_attr_table_walks = DIAGRAM_ATTR_TABLE_WALKS.with(Cell::get);
-    snap.diagram_chunk_reconstructions = DIAGRAM_CHUNK_RECONSTRUCTIONS.with(Cell::get);
-    snap.graph_to_module_calls = GRAPH_TO_MODULE_CALLS.with(Cell::get);
-    snap.module_to_graph_calls = MODULE_TO_GRAPH_CALLS.with(Cell::get);
-    snap.chunk_attr_reads = CHUNK_ATTR_READS.with(Cell::get);
-    snap.diagram_chunk_reads = DIAGRAM_CHUNK_READS.with(Cell::get);
-    snap.layout_chunk_publishes = LAYOUT_CHUNK_PUBLISHES.with(Cell::get);
-    snap.layout_chunk_reads = LAYOUT_CHUNK_READS.with(Cell::get);
-    snap.layout_state_full_copies = LAYOUT_STATE_FULL_COPIES.with(Cell::get);
-    snap
+    with_thread(|state| {
+        let mut snap = state.snapshot.clone();
+        snap.graph_constructions = state.graph_constructions;
+        snap.plain_element_copies = state.plain_element_copies;
+        snap.diagram_chunk_exports = state.diagram_chunk_exports;
+        snap.diagram_attr_table_walks = state.diagram_attr_table_walks;
+        snap.diagram_chunk_reconstructions = state.diagram_chunk_reconstructions;
+        snap.graph_to_module_calls = state.graph_to_module_calls;
+        snap.module_to_graph_calls = state.module_to_graph_calls;
+        snap.chunk_attr_reads = state.chunk_attr_reads;
+        snap.diagram_chunk_reads = state.diagram_chunk_reads;
+        snap.layout_chunk_publishes = state.layout_chunk_publishes;
+        snap.layout_chunk_reads = state.layout_chunk_reads;
+        snap.layout_state_full_copies = state.layout_state_full_copies;
+        snap
+    })
 }
 
 /// Record that a render entry point read the graph store for `format`.
 pub fn note_format_read(format: &str) {
-    with_state(|state| bump(&mut state.format_reads, format));
+    with_thread(|state| bump(&mut state.snapshot.format_reads, format));
     trace(&format!("read-format:{format}"));
 }
 
 /// Record that `format`'s default path projected the graph through IR.
 pub fn note_format_ir_projection(format: &str) {
-    with_state(|state| bump(&mut state.format_ir_reads, format));
+    with_thread(|state| bump(&mut state.snapshot.format_ir_reads, format));
     trace(&format!("ir-projection:{format}"));
 }
 
 /// Record a read served by a chunk-backed attribute table.
 pub fn note_chunk_attr_read() {
-    CHUNK_ATTR_READS.with(|count| count.set(count.get() + 1));
+    with_thread(|state| state.chunk_attr_reads += 1);
     trace_first_chunk_read();
 }
 
 /// Record an explicit diagram-chunk record read by a tool.
 pub fn note_diagram_chunk_read() {
-    DIAGRAM_CHUNK_READS.with(|count| count.set(count.get() + 1));
+    with_thread(|state| state.diagram_chunk_reads += 1);
     trace_first_chunk_read();
     trace("diagram-chunk-read");
 }
 
 fn trace_first_chunk_read() {
-    TRACE_CHUNK_READ.with(|traced| {
-        if !traced.get() {
-            traced.set(true);
-            trace("read-chunk");
+    let first = with_thread(|state| {
+        if state.trace_chunk_read {
+            false
+        } else {
+            state.trace_chunk_read = true;
+            true
         }
     });
+    if first {
+        trace("read-chunk");
+    }
 }
 
 /// Record a layout-state chunk publish on the default SVG path.
 pub fn note_layout_chunk_publish() {
-    LAYOUT_CHUNK_PUBLISHES.with(|count| count.set(count.get() + 1));
+    with_thread(|state| state.layout_chunk_publishes += 1);
     trace("layout-chunk-publish");
 }
 
 /// Record a layout-state chunk view constructed for rendering.
 pub fn note_layout_chunk_read() {
-    LAYOUT_CHUNK_READS.with(|count| count.set(count.get() + 1));
+    with_thread(|state| state.layout_chunk_reads += 1);
     trace("layout-chunk-read");
 }
 
 /// Record a full `LayoutStateData` table copy on the legacy conversion path.
 pub fn note_layout_state_full_copy() {
-    LAYOUT_STATE_FULL_COPIES.with(|count| count.set(count.get() + 1));
+    with_thread(|state| state.layout_state_full_copies += 1);
 }
 
 /// Record that an operation read an IR-backed diagram chunk (used by the
@@ -178,54 +186,54 @@ pub fn note_diagram_chunk_direct() {
 
 /// Record an explicit `graph_to_diagram_chunk` export (not the parse path).
 pub fn note_diagram_chunk_export() {
-    DIAGRAM_CHUNK_EXPORTS.with(|count| count.set(count.get() + 1));
+    with_thread(|state| state.diagram_chunk_exports += 1);
 }
 
 /// Record a walk over a live attribute table while exporting a diagram chunk.
 pub fn note_diagram_attr_table_walk() {
-    DIAGRAM_ATTR_TABLE_WALKS.with(|count| count.set(count.get() + 1));
+    with_thread(|state| state.diagram_attr_table_walks += 1);
 }
 
 /// Record an explicit diagram-chunk reconstruction.
 pub fn note_diagram_chunk_reconstruction() {
-    DIAGRAM_CHUNK_RECONSTRUCTIONS.with(|count| count.set(count.get() + 1));
+    with_thread(|state| state.diagram_chunk_reconstructions += 1);
 }
 
 /// Record an explicit `graph_to_module` projection.
 pub fn note_graph_to_module() {
-    GRAPH_TO_MODULE_CALLS.with(|count| count.set(count.get() + 1));
+    with_thread(|state| state.graph_to_module_calls += 1);
 }
 
 /// Record an explicit `module_to_graph` reconstruction.
 pub fn note_module_to_graph() {
-    MODULE_TO_GRAPH_CALLS.with(|count| count.set(count.get() + 1));
+    with_thread(|state| state.module_to_graph_calls += 1);
 }
 
 /// Record a successful DOT parse (graph-store read).
 pub fn note_graph_store_read() {
-    with_state(|state| state.graph_store_reads += 1);
+    with_thread(|state| state.snapshot.graph_store_reads += 1);
     trace("read-graph-store");
 }
 
 /// Record a graph-store write (canonical/DOT emitter).
 pub fn note_graph_store_write() {
-    with_state(|state| state.graph_store_writes += 1);
+    with_thread(|state| state.snapshot.graph_store_writes += 1);
     trace("write-graph-store");
 }
 
 /// Record construction of a `Graph` value.
 pub fn note_graph_constructed() {
-    GRAPH_CONSTRUCTIONS.with(|count| count.set(count.get() + 1));
+    with_thread(|state| state.graph_constructions += 1);
 }
 
 /// Record `n` owned per-element plain-renderer structures.
 pub fn note_plain_element_copies(n: usize) {
-    PLAIN_ELEMENT_COPIES.with(|count| count.set(count.get() + n as u64));
+    with_thread(|state| state.plain_element_copies += n as u64);
 }
 
 /// Record that a CLI tool was entered.
 pub fn note_tool_invocation(tool: &str) {
-    with_state(|state| bump(&mut state.tool_invocations, tool));
+    with_thread(|state| bump(&mut state.snapshot.tool_invocations, tool));
     trace(&format!("tool:{tool}"));
 }
 

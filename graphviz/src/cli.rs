@@ -820,7 +820,6 @@ fn run_inner(argv: &[String], subgraph_layouts: bool) -> i32 {
         );
         return EXIT_USAGE;
     }
-    crate::common::rng::reset_process_streams();
 
     let argv0 = argv.first().map(String::as_str);
     let mut warnings = Vec::new();

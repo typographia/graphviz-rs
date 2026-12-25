@@ -68,7 +68,7 @@ fn clust_node(
         st.clust_node.resize(cn + 1, false);
     }
     st.clust_node[cn] = true;
-    super::cshadow::new_node(cn);
+    st.cshadow.new_node(cn);
     for (attr, val) in [("label", ""), ("style", "invis"), ("shape", "box")] {
         if g.attr_def(&[], AttrCat::Node, attr).is_none() {
             g.declare_attr(&[], AttrCat::Node, attr);
@@ -99,7 +99,7 @@ pub(crate) fn process_cluster_edges(
     st: &mut Fdp,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    super::cshadow::process_cluster_edges();
+    st.cshadow.process_cluster_edges();
     let mut cmap = crate::cdt::Dict::new();
     mk_clust_map(g, &[], &mut cmap, st, ctx);
     let mut map: crate::common::fxhash::FxHashMap<(NodeId, NodeId), (NodeId, NodeId)> =
@@ -134,7 +134,7 @@ pub(crate) fn process_cluster_edges(
         }
     }
     for n in originals {
-        super::cshadow::del_node(n);
+        st.cshadow.del_node(n);
         g.delete_node_everywhere(n);
     }
     g.delete_subgraph_at(&clg);

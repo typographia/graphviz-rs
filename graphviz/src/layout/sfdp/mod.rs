@@ -8,7 +8,7 @@ pub mod schedule;
 pub(crate) mod sparse;
 pub(crate) mod spring_electrical;
 use crate::cgraph::model::{AttrCat, Graph};
-use crate::common::rng::{GlibcRand, Lcg48, store_process_streams, take_process_streams};
+use crate::common::rng::{GlibcRand, Lcg48, ProcessStreams};
 use crate::layout::neato::adjust::{self, AdjustData};
 use crate::layout::neato::engine::{
     GeometryOutcome, NodeInit, compute_bb_at, edge_key_map, geometry_stage, get_pack_mode_info,
@@ -346,7 +346,8 @@ pub(crate) fn sfdp_prepare(g: &mut Graph, ctx: &mut LayoutCtx) -> SfdpPrep {
     let n_total = g.iter_nodes().count();
     let pos: Vec<Vec<f64>> = vec![vec![0.0; ndim.max(2)]; n_total];
     let mut do_adjust = ndim == 2;
-    let (drand48, rand) = take_process_streams();
+    let streams = ProcessStreams::take_from(&mut ctx.process_streams);
+    let (drand48, rand) = (streams.drand48, streams.rand);
     let non_empty = g.iter_nodes().next().is_some();
     let coords: Vec<Pt> = vec![(0.0, 0.0); n_total];
     let mut ctrl = None;
@@ -497,7 +498,10 @@ pub(crate) fn sfdp_layout_core(
             g.subgraphs.remove(i);
         }
     }
-    store_process_streams(drand48, rand);
+    ctx.process_streams = ProcessStreams {
+        drand48: Lcg48::clone(drand48),
+        rand: GlibcRand::clone(rand),
+    };
     let merged = merge_outcomes(g, outcomes);
     data.merged = Some(merged);
     Ok(())

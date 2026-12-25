@@ -69,6 +69,11 @@ impl Default for GlibcRand {
 pub struct Lcg48 {
     x: u64,
 }
+impl Default for Lcg48 {
+    fn default() -> Self {
+        Self::unseeded()
+    }
+}
 impl Lcg48 {
     pub fn new(seed: i64) -> Self {
         let seed = (seed as u64) & 0xffff_ffff;
@@ -166,36 +171,16 @@ impl RkState {
     }
 }
 const RK_STATE_LEN: usize = 624;
-use std::cell::RefCell;
-thread_local! { static DRAND48: RefCell<Lcg48> = RefCell::new(Lcg48::unseeded());
-static GLIBC_RAND: RefCell<GlibcRand> = RefCell::new(GlibcRand::default()); }
-pub fn process_drand48() -> f64 {
-    DRAND48.with(|s| s.borrow_mut().next_f64())
+#[derive(Clone, Default)]
+pub struct ProcessStreams {
+    pub drand48: Lcg48,
+    pub rand: GlibcRand,
 }
-pub fn process_srand48(seed: i64) {
-    DRAND48.with(|s| *s.borrow_mut() = Lcg48::new(seed));
-}
-pub fn process_rand() -> i32 {
-    GLIBC_RAND.with(|s| s.borrow_mut().rand())
-}
-pub fn reset_process_streams() {
-    DRAND48.with(|s| *s.borrow_mut() = Lcg48::unseeded());
-    GLIBC_RAND.with(|s| *s.borrow_mut() = GlibcRand::default());
-}
-pub fn take_process_streams() -> (Lcg48, GlibcRand) {
-    let d = DRAND48.with(|s| {
-        let old = s.borrow_mut().clone();
-        *s.borrow_mut() = Lcg48::unseeded();
-        old
-    });
-    let r = GLIBC_RAND.with(|s| {
-        let old = s.borrow().clone();
-        *s.borrow_mut() = GlibcRand::default();
-        old
-    });
-    (d, r)
-}
-pub fn store_process_streams(drand48: &Lcg48, rand: &GlibcRand) {
-    DRAND48.with(|s| *s.borrow_mut() = drand48.clone());
-    GLIBC_RAND.with(|s| *s.borrow_mut() = rand.clone());
+impl ProcessStreams {
+    pub fn take_from(slot: &mut ProcessStreams) -> ProcessStreams {
+        std::mem::take(slot)
+    }
+    pub fn store_to(&self, slot: &mut ProcessStreams) {
+        *slot = self.clone();
+    }
 }

@@ -916,10 +916,30 @@ struct Solve3Line {
     roots: [f64; 3],
 }
 const SOLVE3_MEMO_BITS: u32 = 14;
-thread_local! { static MEMO: std::cell::RefCell<Vec<Solve3Line>> = std::cell::RefCell::new(
-std::iter::repeat_with(|| Solve3Line { valid: false, key: [0; 4], rootn: 0, roots: [0.0; 3], }) .take(1 << SOLVE3_MEMO_BITS) .collect_vec(), ); }
+fn solve3_memo_slot() -> &'static std::sync::Mutex<Vec<Solve3Line>> {
+    static MEMO: std::sync::OnceLock<std::sync::Mutex<Vec<Solve3Line>>> =
+        std::sync::OnceLock::new();
+    MEMO.get_or_init(|| {
+        std::sync::Mutex::new(
+            std::iter::repeat_with(|| Solve3Line {
+                valid: false,
+                key: [0; 4],
+                rootn: 0,
+                roots: [0.0; 3],
+            })
+            .take(1 << SOLVE3_MEMO_BITS)
+            .collect_vec(),
+        )
+    })
+}
 pub fn solve3(coeff: &[f64]) -> (i32, [f64; 3]) {
-    MEMO.with(|m| solve3_memo(coeff, &mut m.borrow_mut()))
+    match solve3_memo_slot().try_lock() {
+        Ok(mut memo) => solve3_memo(coeff, &mut memo),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+            solve3_memo(coeff, &mut poisoned.into_inner())
+        }
+        Err(std::sync::TryLockError::WouldBlock) => solve3_cold(coeff),
+    }
 }
 fn solve3_memo(coeff: &[f64], memo: &mut Vec<Solve3Line>) -> (i32, [f64; 3]) {
     if memo.is_empty() {

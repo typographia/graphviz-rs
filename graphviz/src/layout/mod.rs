@@ -391,6 +391,7 @@ pub struct LayoutCtx {
     pub psinputscale: f64,
     /// `-x` reduce pass requested by the CLI (T-054).
     pub reduce: bool,
+    pub(crate) process_streams: crate::common::rng::ProcessStreams,
     /// Dagre edge-label anchors consumed by the neato scaffold wrapper
     /// (T-054).
     #[cfg_attr(

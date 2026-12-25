@@ -6,35 +6,38 @@
 //! with `assign_vec` reuses the existing allocation when it is large enough.
 
 use std::any::{Any, TypeId};
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
+use std::sync::{Mutex, OnceLock};
 
 const MAX_CACHED_BYTES: usize = 256 * 1024;
 const MAX_CACHED_PER_TYPE: usize = 16;
 
-thread_local! {
-    static POOL: RefCell<HashMap<TypeId, Vec<Box<dyn Any>>>> = RefCell::new(HashMap::new());
+type Pool = HashMap<TypeId, Vec<Box<dyn Any + Send>>>;
+
+fn pool() -> &'static Mutex<Pool> {
+    static POOL: OnceLock<Mutex<Pool>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn take_vec<T: 'static>() -> Vec<T> {
-    POOL.with(|pool| {
-        let mut pool = pool.borrow_mut();
-        let Some(entries) = pool.get_mut(&TypeId::of::<T>()) else {
-            return Vec::new();
-        };
-        while let Some(entry) = entries.pop() {
-            if let Ok(mut vec) = entry.downcast::<Vec<T>>() {
-                vec.clear();
-                return *vec;
-            }
+fn take_vec<T: 'static + Send>() -> Vec<T> {
+    let mut pool = pool()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(entries) = pool.get_mut(&TypeId::of::<T>()) else {
+        return Vec::new();
+    };
+    while let Some(entry) = entries.pop() {
+        if let Ok(mut vec) = entry.downcast::<Vec<T>>() {
+            vec.clear();
+            return *vec;
         }
-        Vec::new()
-    })
+    }
+    Vec::new()
 }
 
-fn recycle_vec<T: 'static>(mut vec: Vec<T>) {
+fn recycle_vec<T: 'static + Send>(mut vec: Vec<T>) {
     if vec.capacity() == 0 {
         return;
     }
@@ -43,21 +46,21 @@ fn recycle_vec<T: 'static>(mut vec: Vec<T>) {
     if bytes > MAX_CACHED_BYTES {
         return;
     }
-    POOL.with(|pool| {
-        let mut pool = pool.borrow_mut();
-        let entries = pool.entry(TypeId::of::<T>()).or_default();
-        if entries.len() < MAX_CACHED_PER_TYPE {
-            entries.push(Box::new(vec));
-        }
-    });
+    let mut pool = pool()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entries = pool.entry(TypeId::of::<T>()).or_default();
+    if entries.len() < MAX_CACHED_PER_TYPE {
+        entries.push(Box::new(vec));
+    }
 }
 
 /// Typed layout working column backed by a reusable pool allocation.
-pub struct Column<T: 'static> {
+pub struct Column<T: 'static + Send> {
     data: Vec<T>,
 }
 
-impl<T: 'static> Column<T> {
+impl<T: 'static + Send> Column<T> {
     pub fn new() -> Column<T> {
         Column {
             data: take_vec::<T>(),
@@ -133,13 +136,13 @@ impl<T: 'static> Column<T> {
     }
 }
 
-impl<T: 'static> Default for Column<T> {
+impl<T: 'static + Send> Default for Column<T> {
     fn default() -> Column<T> {
         Column { data: Vec::new() }
     }
 }
 
-impl<T: 'static + Clone> Clone for Column<T> {
+impl<T: 'static + Send + Clone> Clone for Column<T> {
     fn clone(&self) -> Column<T> {
         let mut column = Column::with_capacity(self.data.len());
         column.data.extend_from_slice(&self.data);
@@ -147,28 +150,28 @@ impl<T: 'static + Clone> Clone for Column<T> {
     }
 }
 
-impl<T: 'static + fmt::Debug> fmt::Debug for Column<T> {
+impl<T: 'static + Send + fmt::Debug> fmt::Debug for Column<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.data.fmt(f)
     }
 }
 
-impl<T: 'static + PartialEq> PartialEq for Column<T> {
+impl<T: 'static + Send + PartialEq> PartialEq for Column<T> {
     fn eq(&self, other: &Column<T>) -> bool {
         self.data == other.data
     }
 }
 
-impl<T: 'static> Eq for Column<T> where T: Eq {}
+impl<T: 'static + Send> Eq for Column<T> where T: Eq {}
 
-impl<T: 'static> Drop for Column<T> {
+impl<T: 'static + Send> Drop for Column<T> {
     fn drop(&mut self) {
         let data = std::mem::take(&mut self.data);
         recycle_vec(data);
     }
 }
 
-impl<T: 'static> Deref for Column<T> {
+impl<T: 'static + Send> Deref for Column<T> {
     type Target = Vec<T>;
 
     fn deref(&self) -> &Vec<T> {
@@ -176,19 +179,19 @@ impl<T: 'static> Deref for Column<T> {
     }
 }
 
-impl<T: 'static> DerefMut for Column<T> {
+impl<T: 'static + Send> DerefMut for Column<T> {
     fn deref_mut(&mut self) -> &mut Vec<T> {
         &mut self.data
     }
 }
 
-impl<T: 'static> From<Vec<T>> for Column<T> {
+impl<T: 'static + Send> From<Vec<T>> for Column<T> {
     fn from(data: Vec<T>) -> Column<T> {
         Column { data }
     }
 }
 
-impl<T: 'static> FromIterator<T> for Column<T> {
+impl<T: 'static + Send> FromIterator<T> for Column<T> {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Column<T> {
         let mut column = Column::new();
         column.data.extend(iter);
@@ -196,13 +199,13 @@ impl<T: 'static> FromIterator<T> for Column<T> {
     }
 }
 
-impl<T: 'static> AsRef<[T]> for Column<T> {
+impl<T: 'static + Send> AsRef<[T]> for Column<T> {
     fn as_ref(&self) -> &[T] {
         &self.data
     }
 }
 
-impl<T: 'static> IntoIterator for Column<T> {
+impl<T: 'static + Send> IntoIterator for Column<T> {
     type Item = T;
     type IntoIter = std::vec::IntoIter<T>;
 
@@ -211,7 +214,7 @@ impl<T: 'static> IntoIterator for Column<T> {
     }
 }
 
-impl<'a, T: 'static> IntoIterator for &'a Column<T> {
+impl<'a, T: 'static + Send> IntoIterator for &'a Column<T> {
     type Item = &'a T;
     type IntoIter = std::slice::Iter<'a, T>;
 
@@ -220,7 +223,7 @@ impl<'a, T: 'static> IntoIterator for &'a Column<T> {
     }
 }
 
-impl<'a, T: 'static> IntoIterator for &'a mut Column<T> {
+impl<'a, T: 'static + Send> IntoIterator for &'a mut Column<T> {
     type Item = &'a mut T;
     type IntoIter = std::slice::IterMut<'a, T>;
 
