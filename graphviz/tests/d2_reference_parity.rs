@@ -12,7 +12,9 @@ fn count(svg: &str, needle: &str) -> usize {
 }
 
 fn element<'a>(svg: &'a str, needle: &str) -> &'a str {
-    let start = svg.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
+    let start = svg
+        .find(needle)
+        .unwrap_or_else(|| panic!("missing {needle}"));
     let rest = &svg[start..];
     let end = rest.find('>').map(|idx| idx + 1).unwrap_or(rest.len());
     &rest[..end]

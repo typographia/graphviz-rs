@@ -2706,7 +2706,11 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
     let mut node_ssa: Vec<ValueId> = vec![0; lower.nodes.len()];
     let mut node_order: Vec<usize> = (0..lower.nodes.len()).collect();
     node_order.sort_by_key(|&i| {
-        (lower.nodes[i].encounter, lower.nodes[i].line, lower.nodes[i].col)
+        (
+            lower.nodes[i].encounter,
+            lower.nodes[i].line,
+            lower.nodes[i].col,
+        )
     });
     for ni in node_order {
         let node = &lower.nodes[ni];

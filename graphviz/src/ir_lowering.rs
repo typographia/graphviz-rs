@@ -170,10 +170,7 @@ fn layout_input_module(module: &Module, profile: DialectProfile) -> Option<Modul
         let mut profile_changed = prepare_profile_ops(&mut ops, profile, Some(&doc_theme));
         let gaps = d2_parallel_edge_gaps(module);
         if !gaps.is_empty() {
-            let horizontal = matches!(
-                d2_root_rankdir(module),
-                Some(RankDir::Lr | RankDir::Rl)
-            );
+            let horizontal = matches!(d2_root_rankdir(module), Some(RankDir::Lr | RankDir::Rl));
             profile_changed |= apply_d2_parallel_edge_gaps(&mut ops, &gaps, horizontal);
         }
         let (ops, sanitized) = sanitize_ops(&ops);
@@ -1058,10 +1055,7 @@ pub fn lower_diagram_module_with_profile(
         d2_adjust_layout_result(module, profile, &mut result, flip_height);
     }
     let draw_module = materialize_diagram_draw_verified_with_profile_and_flip(
-        &verified,
-        &result,
-        profile,
-        d2_flip,
+        &verified, &result, profile, d2_flip,
     )?;
     Ok(LoweredDiagram {
         layout: result,
@@ -1109,12 +1103,8 @@ pub fn lower_verified_diagram_module_with_profile(
     if let Some(flip_height) = d2_flip {
         d2_adjust_layout_result(module_ref, profile, &mut result, flip_height);
     }
-    let draw_module = materialize_diagram_draw_verified_with_profile_and_flip(
-        module,
-        &result,
-        profile,
-        d2_flip,
-    )?;
+    let draw_module =
+        materialize_diagram_draw_verified_with_profile_and_flip(module, &result, profile, d2_flip)?;
     Ok(VerifiedLoweredDiagram {
         layout: result,
         layout_module: output.layout_module,
@@ -5293,8 +5283,16 @@ fn d2_spacing_for(
     let mut padding = D2Margin::default();
     let has_label_shape = !matches!(shape, "text" | "class" | "sql_table" | "code");
     if has_label_shape
-        && let Some((lw, lh, pos)) =
-            d2_node_label_info(op, shape, width, height, theme.font_size, theme, is_container, level)
+        && let Some((lw, lh, pos)) = d2_node_label_info(
+            op,
+            shape,
+            width,
+            height,
+            theme.font_size,
+            theme,
+            is_container,
+            level,
+        )
     {
         let w = lw + 10.0;
         let h = lh + 10.0;
@@ -5379,7 +5377,11 @@ fn d2_shift_axis(
         if seen[curr] {
             continue;
         }
-        let curr_coord = if shift_x { nodes[curr].x } else { nodes[curr].y };
+        let curr_coord = if shift_x {
+            nodes[curr].x
+        } else {
+            nodes[curr].y
+        };
         if curr != start_idx && !needs_move[curr] && curr_coord < start {
             continue;
         }
@@ -5440,9 +5442,7 @@ fn d2_shift_axis(
                 let was_shifted = shifted[curr];
                 let curr_c = if shift_x { curr_x } else { curr_y };
                 let mut begin = 0usize;
-                if was_shifted
-                    && let Some(first) = edges[ei].points.first_mut()
-                {
+                if was_shifted && let Some(first) = edges[ei].points.first_mut() {
                     let fc = if shift_x { first.x } else { first.y };
                     if fc < curr_c && fc < start {
                         if shift_x {
@@ -5487,9 +5487,7 @@ fn d2_shift_axis(
                 let was_shifted = shifted[curr];
                 let curr_c = if shift_x { curr_x } else { curr_y };
                 let mut end = edges[ei].points.len();
-                if was_shifted
-                    && let Some(last) = edges[ei].points.last_mut()
-                {
+                if was_shifted && let Some(last) = edges[ei].points.last_mut() {
                     let lc = if shift_x { last.x } else { last.y };
                     if lc < curr_c && lc < start {
                         if shift_x {
@@ -6111,8 +6109,8 @@ fn d2_build_plan(
             op.and_then(|op| attr_str_opt(op, "icon"))
                 .filter(|icon| !icon.is_empty())
                 .map(|url| {
-                    let pos = d2_icon_position(op, &shape_key, false)
-                        .unwrap_or("INSIDE_MIDDLE_CENTER");
+                    let pos =
+                        d2_icon_position(op, &shape_key, false).unwrap_or("INSIDE_MIDDLE_CENTER");
                     (pos, url.to_string())
                 })
         };
@@ -6954,7 +6952,11 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                 );
             }
             let cluster_pattern = d2_effective_fill_pattern(op, true, d2_palette);
-            d2_apply_shape_pattern(&mut builder, cluster_shape_start, cluster_pattern.as_deref());
+            d2_apply_shape_pattern(
+                &mut builder,
+                cluster_shape_start,
+                cluster_pattern.as_deref(),
+            );
             max_x = max_x.max(x + cw);
             max_y = max_y.max(y + ch);
             if let Some(label) = label.filter(|l| !l.is_empty()) {
@@ -7269,19 +7271,18 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
         };
         node_boxes.insert(node.id.clone(), (x, y, width, height));
         if profile == DialectProfile::D2 && matches!(shape_key, "class" | "sql_table") {
-            let stroke_width =
-                d2_emit_class_or_table(
-                    &mut builder,
-                    op,
-                    shape_key,
-                    x,
-                    y,
-                    width,
-                    height,
-                    &theme,
-                    d2_palette,
-                )
-                    .unwrap_or(theme.stroke_width);
+            let stroke_width = d2_emit_class_or_table(
+                &mut builder,
+                op,
+                shape_key,
+                x,
+                y,
+                width,
+                height,
+                &theme,
+                d2_palette,
+            )
+            .unwrap_or(theme.stroke_width);
             node_stroke_widths.insert(node.id.clone(), stroke_width);
             max_x = max_x.max(x + width);
             max_y = max_y.max(y + height);
@@ -7309,13 +7310,7 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                     d2_palette.b6.as_str(),
                     d2_palette,
                 ),
-                d2_stroke_for(
-                    op,
-                    shape_key,
-                    bump_dash,
-                    d2_palette.b1.as_str(),
-                    d2_palette,
-                ),
+                d2_stroke_for(op, shape_key, bump_dash, d2_palette.b1.as_str(), d2_palette),
                 op.and_then(|op| style_f64(op, "stroke-width"))
                     .filter(|v| v.is_finite() && *v >= 0.0)
                     .unwrap_or(theme.stroke_width),
@@ -7666,8 +7661,8 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                     .and_then(|op| attr_str_opt(op, "icon"))
                     .filter(|icon| !icon.is_empty())
             {
-                let icon_pos = d2_icon_position(op, shape_key, false)
-                    .unwrap_or("INSIDE_MIDDLE_CENTER");
+                let icon_pos =
+                    d2_icon_position(op, shape_key, false).unwrap_or("INSIDE_MIDDLE_CENTER");
                 let size_f = d2_icon_size(shape_key, width, height, icon_pos);
                 let (ix, iy) = if icon_pos.starts_with("OUTSIDE") {
                     d2_label_top_left(icon_pos, x, y, width, height, size_f, size_f)
@@ -7752,11 +7747,13 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
             continue;
         }
         let stroke = op.and_then(|op| edge_style_raw(op, "stroke"));
-        let stroke = stroke.as_deref().unwrap_or(if profile == DialectProfile::D2 {
-            d2_palette.b1.as_str()
-        } else {
-            theme.edge_color
-        });
+        let stroke = stroke
+            .as_deref()
+            .unwrap_or(if profile == DialectProfile::D2 {
+                d2_palette.b1.as_str()
+            } else {
+                theme.edge_color
+            });
         let edge_stroke_width = op
             .and_then(|op| edge_style_f64(op, "stroke-width"))
             .filter(|v| v.is_finite() && *v > 0.0)
@@ -7891,25 +7888,13 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
             if !src_arrowhead.is_none() {
                 marker_map.insert(
                     "start".to_string(),
-                    d2_marker_attr(
-                        false,
-                        src_arrowhead,
-                        stroke,
-                        edge_stroke_width,
-                        None,
-                    ),
+                    d2_marker_attr(false, src_arrowhead, stroke, edge_stroke_width, None),
                 );
             }
             if !dst_arrowhead.is_none() {
                 marker_map.insert(
                     "end".to_string(),
-                    d2_marker_attr(
-                        true,
-                        dst_arrowhead,
-                        stroke,
-                        edge_stroke_width,
-                        None,
-                    ),
+                    d2_marker_attr(true, dst_arrowhead, stroke, edge_stroke_width, None),
                 );
             }
             let markers = (!marker_map.is_empty()).then_some(Attr::Dict(marker_map));
@@ -7967,9 +7952,8 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                     d2_edge_icon_mask =
                         Some((tl_x - 8.0 - 32.0 - 2.0, tl_y, lw + 8.0 + 32.0 + 4.0, lh));
                 } else if let Some(path_id) = &last_d2_path_id
-                    && let Some((_, rects)) = d2_mask_cutouts
-                        .iter_mut()
-                        .find(|(id, _)| id == path_id)
+                    && let Some((_, rects)) =
+                        d2_mask_cutouts.iter_mut().find(|(id, _)| id == path_id)
                 {
                     rects.push((icon_x - 2.0, icon_y, 36.0, 32.0));
                 }
@@ -8093,9 +8077,8 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                 max_x = max_x.max(tl_x + label_w - ox);
                 max_y = max_y.max(tl_y + label_h - oy);
                 if let Some(path_id) = &last_d2_path_id
-                    && let Some((_, rects)) = d2_mask_cutouts
-                        .iter_mut()
-                        .find(|(id, _)| id == path_id)
+                    && let Some((_, rects)) =
+                        d2_mask_cutouts.iter_mut().find(|(id, _)| id == path_id)
                 {
                     if let Some(mask_rect) = d2_edge_icon_mask {
                         rects.push(mask_rect);

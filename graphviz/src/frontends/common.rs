@@ -182,7 +182,12 @@ fn parse_linear_gradient_coords(direction: &str) -> [(&'static str, String); 4] 
             y_start = "50%".to_string();
             y_end = "50%".to_string();
         }
-        return [("x1", x_start), ("y1", y_start), ("x2", x_end), ("y2", y_end)];
+        return [
+            ("x1", x_start),
+            ("y1", y_start),
+            ("x2", x_end),
+            ("y2", y_end),
+        ];
     }
     let angle = direction
         .strip_suffix("deg")
@@ -246,7 +251,11 @@ fn parse_gradient(css: &str) -> Option<ParsedGradient> {
             ("y2", String::new()),
         ]
     };
-    Some(ParsedGradient { kind, stops, coords })
+    Some(ParsedGradient {
+        kind,
+        stops,
+        coords,
+    })
 }
 
 fn gradient_attr(css: &str) -> Option<Attr> {
@@ -259,10 +268,7 @@ fn gradient_attr(css: &str) -> Option<Attr> {
             grad.stops
                 .into_iter()
                 .map(|(color, offset)| {
-                    Attr::dict([
-                        ("color", Attr::str(color)),
-                        ("offset", Attr::float(offset)),
-                    ])
+                    Attr::dict([("color", Attr::str(color)), ("offset", Attr::float(offset))])
                 })
                 .collect(),
         ),

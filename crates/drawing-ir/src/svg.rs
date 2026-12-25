@@ -133,9 +133,7 @@ fn d2_pattern_definition(kind: &str) -> Option<(&'static str, String)> {
         "paper" => ("paper-d2pat", include_str!("d2_patterns/paper.txt")),
         _ => return None,
     };
-    let rendered = template
-        .replace("%[1]s", suffix)
-        .replace("%s", suffix);
+    let rendered = template.replace("%[1]s", suffix).replace("%s", suffix);
     Some((id, rendered))
 }
 
@@ -960,10 +958,7 @@ fn mask_definition(
             else {
                 return Err(err_attr(op, id, "mask.paths.d", "expected string"));
             };
-            let width = map
-                .get("stroke_width")
-                .and_then(attr_number)
-                .unwrap_or(1.0);
+            let width = map.get("stroke_width").and_then(attr_number).unwrap_or(1.0);
             if !width.is_finite() || width < 0.0 {
                 return Err(err_attr(
                     op,
@@ -2099,10 +2094,7 @@ impl Renderer {
                         escape_attr(&stop.color)
                     ));
                     if let Some(o) = stop.opacity {
-                        def.push_str(&format!(
-                            " stop-opacity=\"{}\"",
-                            format_finite_unchecked(o)
-                        ));
+                        def.push_str(&format!(" stop-opacity=\"{}\"", format_finite_unchecked(o)));
                     }
                     def.push_str("/>");
                 }
@@ -2704,43 +2696,43 @@ impl Renderer {
             Some(Attr::Dict(map)) => match map.get("kind") {
                 Some(Attr::Str(kind)) => match d2_pattern_definition(kind) {
                     Some((pattern_id, def)) => {
-                    if !self
-                        .defs
-                        .iter()
-                        .any(|existing| existing.contains(&format!("id=\"{pattern_id}\"")))
-                    {
-                        self.defs.push(def);
-                    }
-                    let mut overlay: Vec<(String, String)> = attrs
-                        .iter()
-                        .filter(|(key, _)| {
-                            !matches!(
-                                key.as_str(),
-                                "id" | "fill"
-                                    | "fill-opacity"
-                                    | "opacity"
-                                    | "stroke"
-                                    | "stroke-width"
-                                    | "stroke-opacity"
-                                    | "stroke-dasharray"
-                                    | "stroke-linecap"
-                                    | "stroke-linejoin"
-                                    | "stroke-miterlimit"
-                                    | "filter"
-                                    | "marker-start"
-                                    | "marker-end"
-                                    | "href"
-                                    | "xlink:href"
-                                    | "class"
-                            )
-                        })
-                        .cloned()
-                        .collect();
-                    overlay.push(("class".into(), "pattern-overlay".into()));
-                    overlay.push(("fill".into(), format!("url(#{pattern_id})")));
-                    overlay.push(("stroke".into(), "none".into()));
-                    overlay.push(("style".into(), "mix-blend-mode:multiply".into()));
-                    Some(overlay)
+                        if !self
+                            .defs
+                            .iter()
+                            .any(|existing| existing.contains(&format!("id=\"{pattern_id}\"")))
+                        {
+                            self.defs.push(def);
+                        }
+                        let mut overlay: Vec<(String, String)> = attrs
+                            .iter()
+                            .filter(|(key, _)| {
+                                !matches!(
+                                    key.as_str(),
+                                    "id" | "fill"
+                                        | "fill-opacity"
+                                        | "opacity"
+                                        | "stroke"
+                                        | "stroke-width"
+                                        | "stroke-opacity"
+                                        | "stroke-dasharray"
+                                        | "stroke-linecap"
+                                        | "stroke-linejoin"
+                                        | "stroke-miterlimit"
+                                        | "filter"
+                                        | "marker-start"
+                                        | "marker-end"
+                                        | "href"
+                                        | "xlink:href"
+                                        | "class"
+                                )
+                            })
+                            .cloned()
+                            .collect();
+                        overlay.push(("class".into(), "pattern-overlay".into()));
+                        overlay.push(("fill".into(), format!("url(#{pattern_id})")));
+                        overlay.push(("stroke".into(), "none".into()));
+                        overlay.push(("style".into(), "mix-blend-mode:multiply".into()));
+                        Some(overlay)
                     }
                     None => None,
                 },

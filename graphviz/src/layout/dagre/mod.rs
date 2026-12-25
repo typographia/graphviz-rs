@@ -352,7 +352,9 @@ pub(crate) fn dagre_solve(
     for ci in 0..clusters.len() {
         let mut cname = format!("__dagre_cluster_{ci}");
         let mut suffix = 0usize;
-        while name_of.iter().flatten().any(|n| n == &cname) || cluster_names.iter().any(|n| n == &cname) {
+        while name_of.iter().flatten().any(|n| n == &cname)
+            || cluster_names.iter().any(|n| n == &cname)
+        {
             suffix += 1;
             cname = format!("__dagre_cluster_{ci}_{suffix}");
         }
