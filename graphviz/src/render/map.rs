@@ -209,6 +209,7 @@ fn walk_one(p: &Prim, ctx: &Ctx<'_>, out: &mut String) {
             target,
             map: Some(area),
             children,
+            ..
         } => {
             if area.last {
                 walk(children, ctx, out);

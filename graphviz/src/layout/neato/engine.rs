@@ -56,27 +56,15 @@ use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 type Pt = (f64, f64);
 const CC_PFX: &str = "_neato_cc";
 const CL_OFFSET: i32 = 8;
-pub(crate) struct ProcessStreams {
-    pub(crate) drand48: Lcg48,
-    rand: GlibcRand,
-}
-impl ProcessStreams {
-    pub(crate) fn take() -> Self {
-        let (drand48, rand) = crate::common::rng::take_process_streams();
-        ProcessStreams { drand48, rand }
-    }
-    pub(crate) fn store(&self) {
-        crate::common::rng::store_process_streams(&self.drand48, &self.rand);
-    }
-}
+pub(crate) use crate::common::rng::ProcessStreams;
 #[allow(
     dead_code,
     reason = "direct phase entry used by the wasm path and schedule equivalence gates"
 )]
 pub(crate) fn neato_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(g, ctx, &mut streams, None, None, false);
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 pub(crate) fn neato_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -147,7 +135,7 @@ pub(crate) fn grid_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -156,7 +144,7 @@ pub(crate) fn grid_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
         overlap_default,
         false,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-structured")]
@@ -179,9 +167,9 @@ fn elk_pack_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), 
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(g, ctx, &mut streams, Some(mode), overlap_default, false);
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-elk-pack")]
@@ -347,7 +335,7 @@ pub(crate) fn sequence_layout_direct(
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -356,7 +344,7 @@ pub(crate) fn sequence_layout_direct(
         overlap_default,
         false,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-structured")]
@@ -386,7 +374,7 @@ pub(crate) fn sequence2_layout_direct(
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -395,7 +383,7 @@ pub(crate) fn sequence2_layout_direct(
         overlap_default,
         false,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-sequence2")]
@@ -509,7 +497,7 @@ fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(),
     // not guarantee separation, so its default is overlap=false (run the
     // overlap adjust); an explicit graph `overlap` attribute still wins.
     let overlap_default = "true";
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -518,7 +506,7 @@ fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(),
         Some(overlap_default),
         false,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 /// Near engine: constant-near placement around the main graph's bounds
@@ -529,9 +517,9 @@ fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(),
     reason = "direct phase entry used by the wasm path and schedule equivalence gates"
 )]
 pub(crate) fn near_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_NEAR), Some("true"), false);
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-near")]
@@ -562,7 +550,7 @@ pub(crate) fn tala_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
         None => None,
     };
     let no_translate = tala::continuity_notranslate(g);
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -571,7 +559,7 @@ pub(crate) fn tala_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
         Some("true"),
         no_translate,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r?;
     if let (Some(req), Some(prev)) = (tween, prev.as_ref()) {
         tala::apply_saved_tween(g, prev, req)?;
@@ -617,7 +605,7 @@ pub(crate) fn elk_layered_layout_direct(
         g.set_edge_attr(&[], ei, "headport", "");
     }
     let saved_port_ends = ctx.port_ends.replace(ends.clone());
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -627,7 +615,7 @@ pub(crate) fn elk_layered_layout_direct(
         false,
     );
     ctx.port_ends = saved_port_ends;
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     for (ei, (t, h)) in ends.into_iter().enumerate() {
         g.set_edge_attr(&[], ei, "tailport", &t);
         g.set_edge_attr(&[], ei, "headport", &h);
@@ -654,9 +642,9 @@ pub(crate) fn elk_layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
     reason = "direct phase entry used by the wasm path and schedule equivalence gates"
 )]
 pub(crate) fn dagre_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_DAGRE), Some("true"), true);
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     if let Err(err) = r {
         let _ = ctx.take_pending_edge_labels();
         return Err(err);
@@ -741,7 +729,7 @@ pub(crate) fn d2_ports_layout_direct(
     } else {
         ctx.port_ends.take()
     };
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -751,7 +739,7 @@ pub(crate) fn d2_ports_layout_direct(
         false,
     );
     ctx.port_ends = saved_port_ends;
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-d2-ports")]
@@ -778,7 +766,7 @@ pub(crate) fn tree_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -787,7 +775,7 @@ pub(crate) fn tree_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
         overlap_default,
         false,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-tree")]
@@ -809,7 +797,7 @@ fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), Lay
     // `prevent_overlap` defaults to true, which is graphviz's `overlap=false`
     // (run overlap removal); an explicit `overlap` graph attribute wins.
     let overlap_default = prevent_overlap_default(g);
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -818,7 +806,7 @@ fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), Lay
         Some(overlap_default),
         false,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 /// Shared overlap default for the extra force/stress engines: the registry
@@ -848,7 +836,7 @@ pub(crate) fn pivot_mds_layout_direct(
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let overlap = prevent_overlap_default(g);
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -857,7 +845,7 @@ pub(crate) fn pivot_mds_layout_direct(
         Some(overlap),
         false,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-stress-extra")]
@@ -882,7 +870,7 @@ pub(crate) fn maxent_stress_layout_direct(
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let overlap = prevent_overlap_default(g);
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -891,7 +879,7 @@ pub(crate) fn maxent_stress_layout_direct(
         Some(overlap),
         false,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-stress-extra")]
@@ -922,7 +910,7 @@ pub(crate) fn radial_tree_layout_direct(
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -931,7 +919,7 @@ pub(crate) fn radial_tree_layout_direct(
         overlap_default,
         false,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-tree-extra")]
@@ -969,7 +957,7 @@ pub(crate) fn strip_treemap_layout_direct(
         g.set_node_attr(id, "height", &format!("{h:.9}"));
         g.set_node_attr(id, "fixedsize", "true");
     }
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(
         g,
         ctx,
@@ -978,7 +966,7 @@ pub(crate) fn strip_treemap_layout_direct(
         Some("true"),
         false,
     );
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-treemap-extra")]
@@ -1003,9 +991,9 @@ pub(crate) fn strip_treemap_layout(
 )]
 pub(crate) fn fm3_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let overlap = prevent_overlap_default(g);
-    let mut streams = ProcessStreams::take();
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_FM3), Some(overlap), false);
-    streams.store();
+    streams.store_to(&mut ctx.process_streams);
     r
 }
 #[cfg(feature = "layout-fm3")]

@@ -198,6 +198,70 @@ fn main() {
     }
     println!("svg bytes={} hash={svg_hash:016x}", svg.len());
 
+    let mut html_source = String::from("digraph par_html {\n");
+    for i in 0..40 {
+        html_source.push_str(&format!(
+            "  n{i} [style=filled, fillcolor=\"red:blue\", label=<<TABLE HREF=\"u{i}\"><TR><TD>n{i}</TD><TD>v{i}</TD></TR></TABLE>>];\n"
+        ));
+        if i > 0 {
+            html_source.push_str(&format!("  n{} -> n{i};\n", i - 1));
+        }
+    }
+    html_source.push_str("}\n");
+    let mut html_graph = parse_dot(&html_source).expect("parse html parity graph");
+    gvc::layout(&mut html_graph, Engine::Dot).expect("layout html parity graph");
+    let mut html_svg = Vec::new();
+    graphviz::render::svg::render_svg(&html_graph, &mut html_svg, false)
+        .expect("html svg parity render");
+    assert!(
+        String::from_utf8_lossy(&html_svg).contains("<a xlink:href"),
+        "html parity graph must emit anchors"
+    );
+    let mut html_hash = FNV_OFFSET;
+    for byte in &html_svg {
+        html_hash = (html_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+    }
+    println!("rich_html bytes={} hash={html_hash:016x}", html_svg.len());
+
+    let mut nop_source = String::from(
+        "digraph par_nop {\n  overlap=false;\n  node [shape=box];\n  edge [label=\"e\", headlabel=\"H\", taillabel=\"T\", labelangle=25, labeldistance=2];\n",
+    );
+    for row in 0..4 {
+        for col in 0..4 {
+            let n = row * 4 + col;
+            nop_source.push_str(&format!(
+                "  n{n} [pos=\"{},{}\", xlabel=\"x{n}\"];\n",
+                col * 100,
+                row * 100
+            ));
+        }
+    }
+    for row in 0..4 {
+        for col in 0..4 {
+            let n = row * 4 + col;
+            if col + 1 < 4 {
+                nop_source.push_str(&format!("  n{n} -> n{};\n", n + 1));
+            }
+            if row + 1 < 4 {
+                nop_source.push_str(&format!("  n{n} -> n{};\n", n + 4));
+            }
+            if row + 1 < 4 && col + 1 < 4 {
+                nop_source.push_str(&format!("  n{n} -> n{};\n", (row + 1) * 4 + col + 1));
+            }
+        }
+    }
+    nop_source.push_str("}\n");
+    let mut nop_graph = parse_dot(&nop_source).expect("parse nop parity graph");
+    gvc::layout(&mut nop_graph, Engine::Nop1).expect("layout nop parity graph");
+    let mut nop_svg = Vec::new();
+    graphviz::render::svg::render_svg(&nop_graph, &mut nop_svg, false)
+        .expect("nop svg parity render");
+    let mut nop_hash = FNV_OFFSET;
+    for byte in &nop_svg {
+        nop_hash = (nop_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+    }
+    println!("rich_nop bytes={} hash={nop_hash:016x}", nop_svg.len());
+
     // IR verification: isolated per-call scratch and parallel op checks must
     // produce the same diagnostics and ordering at every thread count.
     let mut ops = Vec::with_capacity(257);

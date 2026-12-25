@@ -70,6 +70,41 @@ state and stderr ordering), while prim-chunk SVG serialization stays parallel.
 record reproducible ≥4-core benchmark evidence with host-load gating; results
 and methodology are in §6.
 
+A-14 sixth round (2026-12-25, `feat/todo6-agent-5`): the last eight
+`thread_local!` sites are gone (zero declarations remain under
+`graphviz/src`) and the remaining rich per-element work is parallel where
+parity is provable:
+
+- **Thread-local resolution**: `cgraph/column.rs` uses a synchronized
+  process-wide typed allocation pool; `ir_path.rs` keeps per-thread snapshots
+  in a synchronized `ThreadId` map; the EPSF file registry is per-`Graph`
+  (`epsf::Registry`); RNG streams travel in `LayoutCtx::process_streams`;
+  `pathplan::solve3` keeps a synchronized memo with a deterministic cold
+  fallback on contention; fdp's allocator shadow, node chunks, real edge
+  endpoints, level epoch and overlap-expansion parameters live explicitly on
+  `Fdp`.  Rich setup/cluster/emission keep serial fallbacks for EPSF/
+  `shapefile` nodes and split color specs (`;`) in attributes or labels.
+- **Rich per-element emission**: `emit_prefixed` plans the exact serial
+  traversal order (`plan_emit_tasks`) and maps node/edge prim emission
+  through `par_map_exact` from per-task forked `RenderContext`s.  Image
+  nodes run sequentially in traversal order to preserve the loadimage-engine
+  carry; generated HTML anchor ids are marked and renumbered in task order;
+  prims concatenate in exact order and `max_error` is ORed.  Clusters remain
+  serial DFS emission; prim-chunk SVG serialization stays parallel.
+- **Rich geometry placement**: `run_splines` maps independent spline classes
+  through `par_map_exact` (local bbox merge and ordered warning replay);
+  `make_port_labels` maps edges; `place_cluster_labels` maps clusters;
+  layout node/edge anchor application maps nodes/edges.  `place_nop_xlabels`,
+  overlap adjustment, layout transforms and `compute_bb` remain serial
+  (③/②).
+- **Verification and benchmark**: `datapar_parity` now also hashes parallel
+  rich HTML-anchor emission and rich nop geometry/emission; the added
+  `datapar_determinism` case covers nop spline/port-label/xlabel SVG at
+  1/2/4 threads.  `judge/gates/parallel-bench.sh` passed on 3 rounds (load1
+  13.24–15.33); `rich_build` 1.073x → 1.349x, `rich_nop` recorded honestly
+  at 0.987x (no net gain; bounded by serial xlabel/label placement and
+  overlap path), detailed in §6.
+
 `datapar_parity` hashes label metrics, plain output, neato splines,
 `LayoutStateChunk`, `LayoutChunk`, `DiagramChunk`, `LayoutDeltaChunk`,
 IR verification, rich SVG, and a TALA multi-component graph;
@@ -108,8 +143,9 @@ Legend:
 | Non-orthogonal spline routing (`neato::splines`, `splineEdges`) | ① | per-edge output slots; shared `RouterTables` is read-only |
 | Orthogonal routing (`layout/support/ortho`, VPSC) | ③ | edges avoid each other; shared channel use is order-dependent |
 | Per-connected-component layout | ① only when engines are ① | TALA `layout_attempt` is ① and parallel (pure `layout_seed` tasks, component-order merge). Non-TALA component loops are classified in §1.3 and remain ②/③ serial. |
-| Rich construction (setup/cluster) | ① | `setup_objects` precomputes the serial traversal order, maps node/edge setup tasks through `par_map_exact` from Sync graph/layout/RenderContext snapshots, then merges in task order (boundary/error OR, deduped unknown-shape warnings). `cluster_draw_pass` maps clusters in DFS order. Serial fallback covers EPSF/`shapefile` nodes and fractionated color specs. Geometry/label placement after setup stays serial. |
-| SVG / DrawIR emission (per element) | ① | rich SVG prim chunks are parallel with serial state simulation; gradient ids are per-render `SvgState::gradients` and device/anchor settings live in explicit `RenderContext`. DrawIR SVG fragments stay serial. Per-element `Prim` construction stays serial (global anchor ids, image plugin state and stderr ordering); prim serialization is parallel. |
+| Rich construction (setup/cluster) | ① | `setup_objects` precomputes the serial traversal order, maps node/edge setup tasks through `par_map_exact` from Sync graph/layout/RenderContext snapshots, then merges in task order (boundary/error OR, deduped unknown-shape warnings). `cluster_draw_pass` maps clusters in DFS order. Serial fallback covers EPSF/`shapefile` nodes and fractionated color specs (`;`) in attributes or labels. |
+| Rich geometry placement | ① | `run_splines` maps independent spline classes with per-class bbox merge and ordered warning replay; `make_port_labels`, `place_cluster_labels`, `apply_layout_node_anchors` and `apply_layout_edge_anchors` map independent elements and merge in index order. `place_nop_xlabels`, overlap removal, nop transforms and `compute_bb` remain ③/② serial. |
+| SVG / DrawIR emission (per element) | ① | rich per-element `Prim` construction plans the exact traversal order and maps node/edge tasks with per-task forked `RenderContext`s, sequential image-plugin carry, ordered generated-anchor renumbering and ordered merge; rich setup fallback still applies to EPSF/`shapefile`/split colors. Cluster prim emission stays serial DFS. Rich SVG prim chunks are parallel with serial state simulation; gradient ids are per-render `SvgState::gradients` and device settings live in explicit `RenderContext`. DrawIR SVG fragments stay serial. |
 | IR verification | ① | serial planning pass resolves scopes/duplicate SSA/identity errors; per-op schema verifiers run as independent `par_map_exact` tasks with frozen scopes and isolated scratch (serial reference without `datapar`/wasm). |
 | IR chunk encoding / delta computation | ① | `LayoutStateChunk` (32 jobs -> 39 chunks), `LayoutChunk` (8 chunks), `DiagramChunkBuilder::finish` (11 chunk finalizations) and `LayoutDeltaChunk` (5 chunks) are parallel from immutable inputs after deterministic serial prep/intern; row construction stays serial. |
 | dot `acyclic` (FAS) | ③ | cycle-breaking order depends on prior choices |
@@ -149,8 +185,14 @@ than re-auditing:
 | circo (`circo_layout_components`) | ③ (re-evaluated) | `circular_layout`/`adjust_derived` mutate shared derived graph, block counter, node attributes and positions; packing order depends on earlier components. |
 | osage / patchwork / dagre / elk layered / sequence / grid / tidy-tree | ③ (re-evaluated) | no independent component output: packing/lane/order state is global to the algorithm. Re-checked entry loops; none became independent after T-054/T-142 state extraction. |
 
-Re-evaluation resulted in no new non-TALA component parallel point: each
-engine still mutates shared `Graph`/derived state or performs order-dependent
+Re-evaluation in T-146 (after moving fdp's allocator/epoch/xparams scratch
+into explicit `Fdp` state) again found no new non-TALA component parallel
+point: dot pack mutates shared induced subgraphs/`Graph` and `LayoutCtx`
+diagnostics through `dot_layout_at`; neato pack shares `Graph`, `NeatoState`,
+`RouterTables`, `ProcessStreams` and `LayoutCtx`; fdp still mutates shared
+derived graph, allocator shadow and RNG streams component-by-component and
+packs in order; sfdp/twopi/circo/osage/patchwork/dagre/elk/sequence/grid/
+tidy-tree keep shared Graph/derived/packing/lane state or order-dependent
 updates.  The safe parallel work inside those engines remains the shared
 non-ortho spline router (already parallel for independent simple edges) and
 TALA component layout; further engine splits are blocked on detached
@@ -173,61 +215,58 @@ The audit covered `thread_local!`, `static mut`, `OnceLock` / `LazyLock` /
 
 - `static mut`: **none**.
 - `OnceLock` / `LazyLock` / `lazy_static` / `OnceCell`: 2 read-only tables
-  (`ENTITIES`, `COLOR_TABLES`) plus synchronized run-state slots (`FILEPATH`,
-  warning de-dup sets, per-thread IR projection counts); all safe for
-  concurrent access.
-- `Atomic*`: `RENDER_ERROR` moved into `RenderContext::max_error`, plus
-  `SERVER_WARNED`, `ir_stats` phase counters and `RenderContext::max_error`.
-- `thread_local!` declarations: **8 files** remaining under `graphviz/src`
-  (`cgraph/column.rs`, `common/epsf.rs`, `common/rng.rs`, `ir_path.rs`,
-  `layout/fdp/{cshadow,layout,xlayout}.rs`, `layout/support/pathplan.rs`).
-  T-141 removed the two port-endpoint files; T-142 removed
-  `rich/mod.rs::GRAD_IDS`; the A-14 follow-ups removed every rich thread-local,
-  `drawing-ir::verify`'s `VERIFY_SCRATCH`, all common run-flag/warning caches
-  (`FILEPATH`, `RENDER_ERROR`, `GRAPH_ONCE`, `SEEN`, `QUIET_PASSES`,
+  (`ENTITIES`, `COLOR_TABLES`) plus synchronized state slots (`FILEPATH`,
+  warning de-dup sets, per-thread IR projection counts, `ir_path` per-thread
+  state map, the column allocation pool, and the pathplan `solve3` memo);
+  all safe for concurrent access.
+- `Atomic*`: `SERVER_WARNED`, `ir_stats` phase counters and
+  `RenderContext::max_error`.
+- `thread_local!` declarations: **0 files** under `graphviz/src`.  T-141
+  removed the two port-endpoint snapshots; T-142 removed `GRAD_IDS`; the A-14
+  follow-ups removed all rich state, `VERIFY_SCRATCH`, the run-flag/warning
+  caches (`FILEPATH`, `RENDER_ERROR`, `GRAPH_ONCE`, `SEEN`, `QUIET_PASSES`,
   `SIZING_RAISED`, `USER_SHAPES`, `SERVER_WARNED`,
-  `SUPPRESS_ARROW_WARNINGS`), `nodeinit::SILENT_INIT`, `ir_stats::PHASES_NS`
-  and `ir_pipeline::DEFAULT_SVG_IR_PROJECTIONS`.  Remaining entries are
-  per-thread pure caches, serial-only engine scratch, the EPSF file registry
-  (serial fallback in rich setup), process RNG streams (serial engines) and
-  the hot-path `ir_path` observation counters.
+  `SUPPRESS_ARROW_WARNINGS`), `SILENT_INIT`, `ir_stats::PHASES_NS` and
+  `ir_pipeline::DEFAULT_SVG_IR_PROJECTIONS`; T-146 converted the last eight
+  files (`cgraph/column.rs`, `common/epsf.rs`, `common/rng.rs`, `ir_path.rs`,
+  `layout/fdp/{cshadow,layout,xlayout}.rs`, `layout/support/pathplan.rs`).
 
 `graphviz/src/common/shape/text.rs:544` (`ENTITIES`) and
 `graphviz/src/rich/color_names.rs:25` (`COLOR_TABLES`) are `LazyLock`
 tables that are never mutated after construction.  They are read-only and
 parallel-safe.
 
-### 2.1 common (2 files remaining)
+### 2.1 common (0 files remain)
 
 | Site | Purpose | Disposition |
 |---|---|---|
-| `common/epsf.rs:18` `CONTENTS`, `NEXT_MACRO` | EPSF user-shape cache and macro counter | cache + monotonic ids affect output; still per-thread. Rich setup falls back to the serial path when any EPSF/`shapefile` node exists; moving this to a per-run shape registry is the remaining follow-up. |
-| `common/rng.rs:170` `DRAND48`, `GLIBC_RAND` | process RNG streams | layout moves them through `ProcessStreams`; engines using them remain serial-only (②/③). Explicit per-run RNG streams remain follow-up. |
-| `common/mod.rs` `FILEPATH` | CLI file path used by server-shape lookup | **Removed this round.** Synchronized `OnceLock<Mutex<Option<String>>>` run configuration; shared reads are parallel-safe. |
-| `common/mod.rs` `RENDER_ERROR` | run-level "max error" flag consumed by the CLI exit path | **Removed this round.** `RenderContext::max_error: AtomicBool`; `Job::render` records a diagnostics error when set, and the CLI reads diagnostics instead of a thread-local flag. |
-| `common/mod.rs` `GRAPH_ONCE`, `SEEN` | warning de-duplication caches | **Removed this round.** Synchronized `OnceLock<Mutex<OrderedSet<String>>>` caches; diagnostics-only, no byte effect (workers share de-dup state). |
-| `common/shape/html.rs` `QUIET_PASSES`, `SIZING_RAISED` | HTML sizing warning mute counters | **Removed this round.** Per-`HtmlDiag` `sizing_raised: Cell<bool>` and `Env::diag: &HtmlDiag`; loud/quiet behavior is explicit per label and parallel-safe. |
-| `common/shape/mod.rs` `USER_SHAPES` | user shape registry | **Removed this round.** Synchronized `OnceLock<Mutex<FxHashSet<String>>>`; rich setup merges unknown-shape warnings in task order. |
-| `common/shape/mod.rs` `SERVER_WARNED` | once-per-process server warning | **Removed this round.** `AtomicBool` swap; diagnostics-only. |
-| `common/spline.rs` `SUPPRESS_ARROW_WARNINGS` | arrow warning mute switch | **Removed this round.** Plain render carries an explicit `quiet_arrows` flag through model/spline helpers; `arrow_match_name_warned` always returns the warning message and the caller decides whether to emit it. |
+| `common/epsf.rs` `CONTENTS`, `NEXT_MACRO` | EPSF user-shape cache and macro counter | **Removed in T-146.** Registry is owned per `Graph` (`Graph::epsf: Mutex<RegistryInner>`); macro ids are per graph and cache hits stay deterministic. Rich setup/cluster/emission keep the serial fallback whenever an EPSF/`shapefile` node exists. |
+| `common/rng.rs` `DRAND48`, `GLIBC_RAND` | process RNG streams | **Removed in T-146.** `ProcessStreams` lives in `LayoutCtx::process_streams`; neato/fdp/sfdp swap it into their local `ProcessStreams` and write it back; CLI/library layouts start from a fresh per-run context. Engines using streams remain serial-only (②/③). |
+| `common/mod.rs` `FILEPATH` | CLI file path used by server-shape lookup | **Removed in prior A-14 round.** Synchronized `OnceLock<Mutex<Option<String>>>` run configuration; shared reads are parallel-safe. |
+| `common/mod.rs` `RENDER_ERROR` | run-level "max error" flag consumed by the CLI exit path | **Removed in prior A-14 round.** `RenderContext::max_error: AtomicBool`; `Job::render` records a diagnostics error when set, and the CLI reads diagnostics instead of a thread-local flag. |
+| `common/mod.rs` `GRAPH_ONCE`, `SEEN` | warning de-duplication caches | **Removed in prior A-14 round.** Synchronized `OnceLock<Mutex<OrderedSet<String>>>` caches; diagnostics-only, no byte effect. |
+| `common/shape/html.rs` `QUIET_PASSES`, `SIZING_RAISED` | HTML sizing warning mute counters | **Removed in prior A-14 round.** Per-`HtmlDiag` `sizing_raised: Cell<bool>` and `Env::diag: &HtmlDiag`; behavior is explicit per label. |
+| `common/shape/mod.rs` `USER_SHAPES` | user shape registry | **Removed in prior A-14 round.** Synchronized `OnceLock<Mutex<FxHashSet<String>>>`; rich setup merges unknown-shape warnings in task order. |
+| `common/shape/mod.rs` `SERVER_WARNED` | once-per-process server warning | **Removed in prior A-14 round.** `AtomicBool` swap; diagnostics-only. |
+| `common/spline.rs` `SUPPRESS_ARROW_WARNINGS` | arrow warning mute switch | **Removed in prior A-14 round.** Plain render carries an explicit `quiet_arrows` flag; `arrow_match_name_warned` returns the warning message and the caller decides whether to emit it. |
 
-### 2.2 layout (4 files remaining)
+### 2.2 layout (0 files remain)
 
 | Site | Purpose | Disposition |
 |---|---|---|
-| `layout/neato/ports.rs:59` `PENDING_ENDS` | d2-ports endpoint snapshot handed from the engine wrapper into `d2_ports_solve` | **Removed in T-141.** Snapshot now travels in `LayoutCtx::port_ends` and is passed explicitly to `d2_ports_solve`. |
-| `layout/neato/elk_layered.rs:48` `PORT_ENDS` | elk-layered endpoint snapshot | **Removed in T-141.** Same explicit `LayoutCtx::port_ends` channel. |
+| `layout/neato/ports.rs` `PENDING_ENDS` | d2-ports endpoint snapshot | **Removed in T-141.** Travels in `LayoutCtx::port_ends` and is passed explicitly to `d2_ports_solve`. |
+| `layout/neato/elk_layered.rs` `PORT_ENDS` | elk-layered endpoint snapshot | **Removed in T-141.** Same explicit `LayoutCtx::port_ends` channel. |
 | `layout/mod.rs` `SUPPLIED_ROUTES` | opt-in engines publish splines/labels to the neato scaffold | **Removed in T-054.** Routes travel in `LayoutCtx::supplied_routes`; producers take `&mut LayoutCtx`. |
-| `layout/neato/state.rs` `PSINPUTSCALE`, `REDUCE` | CLI/engine parameters read by neato and fdp | **Removed in T-054.** Explicit `LayoutCtx::psinputscale` / `LayoutCtx::reduce`; CLI `-s`/`-x` populate the per-run context. |
-| `layout/fdp/mod.rs` `FDP_PARMS` | `--fdpparams`/`FdpParams`, set by the CLI and read across fdp modules | **Removed in T-054.** Explicit `LayoutCtx::fdp_parms`, populated by the CLI per run. |
-| `layout/fdp/layout.rs:993` `REAL_TAIL`, `REAL_HEAD`, `LEVEL_EPOCH` | fdp edge endpoints and level-generation scratch | engine-local, serial fdp (③). Quarantine until fdp is restructured. |
-| `layout/fdp/xlayout.rs:153` `X_PARAMS` | fdp overlap-removal scratch | engine-local, serial fdp (③). Could become a local struct, but no parallel benefit today. Deferred. |
-| `layout/fdp/cshadow.rs:48` `SHADOW`, `NODE_CHUNKS` | simulated allocator replay | order-sensitive engine-local state (③); must stay serial. |
-| `layout/dagre/mod.rs` `PENDING_EDGE_LABELS` | dagre edge-label scratch consumed by the wrapper | **Removed in T-054.** Explicit `LayoutCtx::pending_edge_labels`. |
-| `layout/support/nodeinit.rs` `SILENT_INIT` | warning mute counter around node init | **Removed this round.** Explicit `silent: bool` parameter on `common_init_node`; `RouterTables::build_with_silence` passes it for `build_silent`. |
-| `layout/support/pathplan.rs:919` `MEMO` | memo cache for `solve3` keyed by coefficient bits | pure cache of a deterministic function; safe if thread-local or context-owned, bytes unchanged. Keep; document as a pure cache. |
+| `layout/neato/state.rs` `PSINPUTSCALE`, `REDUCE` | CLI/engine parameters read by neato and fdp | **Removed in T-054.** Explicit `LayoutCtx::psinputscale` / `LayoutCtx::reduce`. |
+| `layout/fdp/mod.rs` `FDP_PARMS` | `--fdpparams`/`FdpParams` | **Removed in T-054.** Explicit `LayoutCtx::fdp_parms`. |
+| `layout/fdp/layout.rs` `REAL_TAIL`, `REAL_HEAD`, `LEVEL_EPOCH` | fdp edge endpoints and level-generation scratch | **Removed in T-146.** Stored explicitly on `Fdp` (`real_tail`, `real_head`, `level_epoch`); `do_layout` wraps the inner body to increment and restore the epoch on every return path. Serial ③ fdp output is unchanged. |
+| `layout/fdp/xlayout.rs` `X_PARAMS` | fdp overlap-expansion parameters | **Removed in T-146.** Stored on `Fdp::x_params` with the same initial values; `x_layout` updates a local copy, writes it back, and threads the current `x.k` into `apply_attr`. Serial ③ fdp output is unchanged. |
+| `layout/fdp/cshadow.rs` `SHADOW`, `NODE_CHUNKS` | simulated allocator replay | **Removed in T-146.** Explicit `cshadow::Scratch` on `Fdp`, passed to every allocator replay helper; serial ③ fdp output is unchanged. |
+| `layout/dagre/mod.rs` `PENDING_EDGE_LABELS` | dagre edge-label scratch | **Removed in T-054.** Explicit `LayoutCtx::pending_edge_labels`. |
+| `layout/support/nodeinit.rs` `SILENT_INIT` | warning mute counter around node init | **Removed in prior A-14 round.** Explicit `silent: bool` parameter on `common_init_node`. |
+| `layout/support/pathplan.rs` `MEMO` | memo cache for `solve3` keyed by coefficient bits | **Removed in T-146.** Synchronized `OnceLock<Mutex<Vec<Solve3Line>>>`; `solve3` uses `try_lock` and falls back to the identical cold deterministic solver on contention. Pure cache, bytes unchanged. |
 
-### 2.3 rich (2 files, all declarations removed)
+### 2.3 rich (0 files remain)
 
 All rich thread-locals were device/render settings or output counters.  They
 are now owned by the explicit per-render `rich::RenderContext` (built by
@@ -235,31 +274,33 @@ are now owned by the explicit per-render `rich::RenderContext` (built by
 `ColorScheme` carries its copied `DeviceColors`; `RichResult` keeps the
 device colors for fig/pov; the image-plugin choice and anchor counter live in
 the per-context `Mutex` fields, `max_error` is an `AtomicBool`, and
-`RenderContext` is `Sync` for parallel construction tasks.  Repeated or
-concurrent renders do not share state.
+`RenderContext` is `Sync` for parallel construction tasks.  Parallel prim
+emission forks a task-local context with a fresh anchor counter and isolated
+`max_error`/image engine; generated anchors are marked and renumbered in
+task order.
 
 | Site | Purpose | Disposition |
 |---|---|---|
-| `rich/color.rs` `DEVICE_COLORS`, `DEVICE_TRUECOLOR`, `DEVICE_NO_WHITE_BG` | output device color model | **Removed in A-14 follow-up.** Part of `RenderContext`; `ColorScheme` carries `DeviceColors` into pure `color::resolve`. |
+| `rich/color.rs` `DEVICE_COLORS`, `DEVICE_TRUECOLOR`, `DEVICE_NO_WHITE_BG` | output device color model | **Removed in prior A-14 round.** Part of `RenderContext`; `ColorScheme` carries `DeviceColors` into pure `color::resolve`. |
 | `rich/mod.rs` `GRAD_IDS` | monotonic linear/radial gradient ids | **Removed in T-142.** Per-render `SvgState::gradients` (`GradientIds`). |
-| `rich/mod.rs` `LOADIMAGE_ENGINE` | per-device image loader selection | **Removed in A-14 follow-up.** Per-context `RenderContext` state, reset on each construction. |
-| `rich/mod.rs` `DEVICE_PAD`, `DEVICE_DPI`, `DEVICE_LAYERS` | device geometry/layer settings | **Removed in A-14 follow-up.** `RenderContext` fields; passed to rich/plain geometry and layer planning. |
-| `rich/mod.rs` `OUTPUT_LANGNAME` | current output language | **Removed in A-14 follow-up.** `RenderContext::langname`. |
-| `rich/mod.rs` `ANCHOR_ID` | monotonic anchor ids | **Removed in A-14 follow-up.** Per-render `RenderContext` counter (starts at 0 for each construction). |
+| `rich/mod.rs` `LOADIMAGE_ENGINE` | per-device image loader selection | **Removed in prior A-14 round.** Per-context `RenderContext` state; parallel image nodes run sequentially to preserve engine carry. |
+| `rich/mod.rs` `DEVICE_PAD`, `DEVICE_DPI`, `DEVICE_LAYERS` | device geometry/layer settings | **Removed in prior A-14 round.** `RenderContext` fields; passed to rich/plain geometry and layer planning. |
+| `rich/mod.rs` `OUTPUT_LANGNAME` | current output language | **Removed in prior A-14 round.** `RenderContext::langname`. |
+| `rich/mod.rs` `ANCHOR_ID` | monotonic anchor ids | **Removed in prior A-14 round.** Per-render `RenderContext` counter; parallel tasks renumber generated anchor ids in order. |
 
 ### 2.4 ir_pipeline / ir_stats (no thread-local declarations remain)
 
 | Site | Purpose | Disposition |
 |---|---|---|
-| `ir_pipeline.rs` `DEFAULT_SVG_IR_PROJECTIONS` | per-thread diagnostic counter for tests | **Removed this round.** Synchronized `OnceLock<Mutex<HashMap<ThreadId, u64>>>`; per-thread semantics preserved without a thread-local. |
-| `ir_stats.rs` `PHASES_NS` | per-thread phase timing counters | **Removed this round.** Static `[AtomicU64; PHASE_COUNT]`; diagnostics-only (`ir-stats` feature). |
+| `ir_pipeline.rs` `DEFAULT_SVG_IR_PROJECTIONS` | per-thread diagnostic counter for tests | **Removed in prior A-14 round.** Synchronized `OnceLock<Mutex<HashMap<ThreadId, u64>>>`; per-thread semantics preserved without a thread-local. |
+| `ir_stats.rs` `PHASES_NS` | per-thread phase timing counters | **Removed in prior A-14 round.** Static `[AtomicU64; PHASE_COUNT]`; diagnostics-only (`ir-stats` feature). |
 
-### 2.5 other declaration sites
+### 2.5 other declaration sites (0 files remain)
 
 | Site | Purpose | Disposition |
 |---|---|---|
-| `cgraph/column.rs:17` `POOL` | per-thread typed `Vec` allocation reuse pool | per-thread cache; safe for parallel paths, bytes unchanged. Keep. |
-| `ir_path.rs:54` `STATE`, `GRAPH_CONSTRUCTIONS`, `PLAIN_ELEMENT_COPIES` | per-thread IR path observation counters | diagnostics-only, not on the byte path; hot-path observation counters stay thread-local to avoid serializing parallel attribute reads. Remaining diagnostics-only follow-up. |
+| `cgraph/column.rs` `POOL` | per-thread typed `Vec` allocation reuse pool | **Removed in T-146.** Synchronized process-wide `Mutex<TypeId -> Vec<Box<dyn Any + Send>>>` pool with the same size/count caps; allocation reuse is not on the byte path. |
+| `ir_path.rs` `STATE`, scalar counters | per-thread IR path observation counters | **Removed in T-146.** Synchronized `Mutex<HashMap<ThreadId, ThreadState>>` preserves per-thread `reset`/`snapshot` isolation without a thread-local; diagnostics-only, not on the byte path. |
 
 ## 3. What T-141 actually changed
 
@@ -408,6 +449,78 @@ SVG snapshots and default/opt-in tests).
    §6.  New parity tests cover clustered/HTML rich SVG at 1/2/4 threads and
    concurrent parallel rich construction.
 
+## 3.5 What the A-14 sixth round changed
+
+1. **Remaining thread-local elimination**:
+   - `cgraph/column.rs`: `POOL` is a synchronized process-wide typed
+     allocation pool (`Mutex<HashMap<TypeId, Vec<Box<dyn Any + Send>>>>`) with
+     the existing per-type byte/count caps; `Column<T>` now bounds `T: Send`.
+   - `ir_path.rs`: `STATE` and all scalar counters moved into a synchronized
+     `Mutex<HashMap<ThreadId, ThreadState>>`; per-thread `reset`/`snapshot`
+     semantics and trace behavior are preserved, diagnostics remain off the
+     byte path.
+   - `common/epsf.rs`: `CONTENTS`/`NEXT_MACRO` became `epsf::Registry`
+     (`Mutex<RegistryInner>`) owned by `Graph`; clones copy the registry;
+     macro ids are deterministic per graph and the rich EPSF/`shapefile`
+     serial fallback remains.
+   - `common/rng.rs`: `DRAND48`/`GLIBC_RAND` thread-locals deleted; explicit
+     `ProcessStreams` lives in `LayoutCtx::process_streams` and is swapped
+     into/out of neato/fdp/sfdp engines.  CLI/library layouts start each run
+     from a fresh context.
+   - `layout/support/pathplan.rs`: `MEMO` is a synchronized global cache;
+     `solve3` uses `try_lock` and computes identically via `solve3_cold` on
+     contention.
+   - `layout/fdp`: `REAL_TAIL`/`REAL_HEAD`/`LEVEL_EPOCH` became fields on
+     `Fdp` (epoch saved/restored across recursive `do_layout`);
+     `X_PARAMS` became `Fdp::x_params` with a local copy and explicit `x.k`
+     into `apply_attr`; `SHADOW`/`NODE_CHUNKS` became explicit
+     `cshadow::Scratch` passed on `Fdp`.  The fdp engine remains serial ③ and
+     all layout-oracle/snapshot bytes are unchanged.
+2. **Rich per-element prim emission** (`rich/mod.rs`):
+   - `plan_emit_tasks` materializes the exact serial node/edge traversal
+     (first-seen node order, sorted out-edges, clip/layer filters).
+   - `emit_prefixed` renders tasks through `par_map_exact` with a per-task
+     forked `RenderContext` (fresh anchor counter and `max_error`, copied
+     device settings).  Image nodes run sequentially in traversal order to
+     preserve the load-image engine carry; remaining tasks run in parallel.
+   - `Prim::Anchor` carries a generated-anchor marker; task results return
+     anchor counts, and the ordered merge renumbers generated HTML anchor ids
+     by cumulative task offsets before concatenating prims.  `max_error` is
+     ORed and the main context's anchor counter/load-image state are updated
+     after the block.  Serial builds/fallbacks use the same planned order.
+   - `setup_needs_serial` now also treats labels containing `;` as serial,
+     alongside EPSF/`shapefile`/fractionated color attrs; `cluster_draw_pass`
+     uses the same serial fallback.  Warnings remain process stderr; output
+     bytes and diagnostics flags are deterministic.
+3. **Rich geometry placement**:
+   - `run_splines` computes independent spline classes through
+     `par_map_exact`; each class returns edge assignments, label positions,
+     warning strings and a local bbox; results apply in class order with
+     ordered warning replay and componentwise bbox merge.
+   - `make_port_labels` computes per-edge head/tail label positions in
+     parallel and merges positions/bbox in edge order.
+   - `place_cluster_labels` and `apply_layout_node_anchors` /
+     `apply_layout_edge_anchors` compute per-item updates in parallel and
+     apply them in input order.  `adjust_nop_positions`, nop transforms,
+     `place_nop_xlabels` and `compute_bb` stay serial (③/②).
+4. **Non-TALA component layouts**: re-evaluated after the fdp state
+   extraction (§1.2); no new provably independent component loop appeared, so
+   dot/neato/fdp/sfdp/twopi/circo/osage/patchwork/dagre/elk/sequence/grid/
+   tidy-tree stay serial.
+5. **Parity coverage**: `datapar_parity` adds hashes for rich HTML-anchor
+   emission (`rich_html`) and rich nop geometry/emission (`rich_nop`);
+   `datapar_determinism` adds a 1/2/4-thread `-Knop1 -Tsvg` geometry test
+   (spline classes, port labels, xlabels, arrows).
+6. **Validation recorded for this round**: workspace tests; text-feature
+   tests; clippy `--all-features --all-targets -D warnings`;
+   feature-matrix; ir-schema; conformance-ratchet (286/286, 1637/1637,
+   363/363); layout-oracle (100 fixtures); parallel-parity (1/2/4 threads,
+   all hashes equal); perf-baseline `--skip-perf-lint --skip-type-size`
+   (wasm 2,510,935 B <= 3 MB; raw 2,920,692 B); ir-overhead `--rounds 2`
+   (IR 1.1%, alloc 1.009x <= 1.0320); `parallel-bench.sh` 3 rounds (8 cases,
+   all checksums equal across 1/2/4 threads); datapar feature tests for
+   graphviz-rs and drawing-ir.
+
 ## 4. Exact cleanup order
 
 1. Freeze the serial baseline: SVG snapshots, `parallel-parity.sh`, and the
@@ -423,18 +536,18 @@ SVG snapshots and default/opt-in tests).
 4. Convert the **run flags and diagnostics**: `RENDER_ERROR` is per
    `RenderContext`/`Job` diagnostics; warning mute/de-dup caches are
    synchronized or explicit (`HtmlDiag` sizing state, `quiet_arrows`,
-   `silent`); `EPSF CONTENTS/NEXT_MACRO` remains the only output-affecting
-   per-thread registry and rich setup falls back to serial for EPSF nodes.
-5. Keep pure caches (`pathplan::MEMO`, `EPSF CONTENTS`) as per-thread or
-   context-owned caches; never share a mutable cache across parallel items
-   without proving the function pure.
+   `silent`); EPSF state is per-`Graph` with rich serial fallback.
+5. Keep pure caches synchronized (`pathplan::solve3` memo, column pool, IR
+   observation state); never share a mutable cache across parallel items
+   without proving the function pure or isolating per-call state.
 6. Parallel points enabled: text metrics, non-ortho spline routing, TALA
-   per-component layout, rich setup/cluster construction and SVG prim
-   emission, IR verification, `LayoutStateChunk`, `LayoutChunk`,
-   `DiagramChunk` finalization and `LayoutDeltaChunk` encoding.  Still serial:
-   rich per-element prim construction/geometry placement, non-TALA component
-   layout engines (§1.2), and per-thread observation counters (`ir_path`) plus
-   serial-engine scratch/RNG/EPSF state.
+   per-component layout, rich setup/cluster construction, rich per-element
+   prim emission, rich spline-class/port-label/cluster-label/anchor geometry
+   placement, SVG prim serialization, IR verification, `LayoutStateChunk`,
+   `LayoutChunk`, `DiagramChunk` finalization and `LayoutDeltaChunk`
+   encoding.  Still serial: rich `place_nop_xlabels`, overlap adjustment,
+   nop transforms and `compute_bb`, non-TALA component layout engines
+   (§1.2), serial ②/③ engine internals, and process diagnostics.
 7. T-143 enforces byte equality for 1 / 2 / 4 threads; §6 records the
    reproducible ≥4-core benchmark evidence for verification, layout chunks,
    SVG emission, TALA and rich construction.
@@ -448,14 +561,17 @@ SVG snapshots and default/opt-in tests).
 - `crates/drawing-ir/tests/verify_generated.rs` calls `verify_at_boundary`
   concurrently on valid/invalid modules; unit tests compare parallel and
   serial verifier error vectors at 1/2/4 threads and repeated runs.
-- `datapar_parity`, `datapar_determinism` (including clustered/HTML rich SVG
-  at 1/2/4 threads), `parallel_reentrancy` (including concurrent parallel rich
-  construction), `parallel-parity.sh`, SVG snapshots, layout-oracle and the
-  default suite prove the context/scratch removals and new parallel points
-  preserve bytes.
+- `datapar_parity` adds `rich_html` (40 HTML anchor nodes across parallel
+  emission tasks) and `rich_nop` (spline classes, port labels, emission)
+  checksums; `datapar_determinism` adds `-Knop1 -Tsvg` geometry parity and
+  continues to cover clustered/HTML rich SVG at 1/2/4 threads;
+  `parallel_reentrancy` covers concurrent rich construction; `parallel-parity.sh`,
+  SVG snapshots, layout-oracle (100 fixtures) and the workspace suite prove
+  the context/scratch/cache removals and new parallel points preserve bytes.
 - `judge/gates/parallel-bench.sh` is the reproducible benchmark harness; it
   verifies every case checksum across 1/2/4 threads and skips cleanly when the
-  host lacks 4 CPUs or is above the quiet-load threshold.
+  host lacks 4 CPUs or is above the quiet-load threshold.  The rich_nop case
+  is recorded without claiming a gain when its end-to-end ratio is ~1.0.
 
 ## 6. ≥4-core benchmark methodology and recorded results
 
@@ -478,8 +594,13 @@ Harness: `graphviz/examples/datapar_bench.rs`, driven by
   (prim construction excluded, construction cached; 64 prim chunks; 4
   repeated serializations per timed sample).
 - `rich_build`: 1,200-node gradient graph through
-  `rich::from_graph_post_dot` only (parallel setup/clusters; serial geometry;
-  3 repeated builds per timed sample).
+  `rich::from_graph_post_dot` only (parallel setup/clusters and per-element
+  prim emission; serial geometry/label fallback stages; 3 repeated builds per
+  timed sample).
+- `rich_nop`: 16×16 positioned grid with xlabels, labels and port-label edge
+  attrs through `rich::from_graph_post_nop` only (parallel setup, spline
+  classes, port-label placement and prim emission; serial nop
+  adjust/xlabel/transform stages; 2 repeated builds per timed sample).
 - `tala`: 64 four-node components through `gvc::layout(Engine::Tala)`
   (component `layout_seed` tasks parallel; packing serial).
 
@@ -495,21 +616,25 @@ without a completed quiet run.
 
 Recorded host: AMD Ryzen AI 9 H 365, 20 logical CPUs (10 physical),
 `available_parallelism=20`; judge run on 2026-12-25 with `load1` range
-8.36–8.75 (threshold 16), 3 rounds, 4 threads pinned to CPUs `0,1,2,3`:
+13.24–15.33 (threshold 16), 3 rounds, 4 threads pinned to CPUs `0,1,2,3`:
 
 | case | 1 thread | 2 threads | 4 threads | median speedup (1→4) |
 |---|---:|---:|---:|---:|
-| verify | 43.490 ms | 34.163 ms | 29.016 ms | 1.544x |
-| layout_state | 51.293 ms | 43.099 ms | 23.709 ms | 2.068x |
-| layout_chunk | 34.498 ms | 33.899 ms | 30.291 ms | 1.096x |
-| layout_delta | 62.424 ms | 63.435 ms | 52.492 ms | 1.162x |
-| svg_emit | 4.109 ms | 2.768 ms | 2.147 ms | 2.035x |
-| rich_build | 15.665 ms | 14.982 ms | 14.264 ms | 1.073x |
-| tala | 850.487 ms | 455.517 ms | 281.970 ms | 3.016x |
+| verify | 67.885 ms | 34.670 ms | 34.266 ms | 1.981x |
+| layout_state | 90.224 ms | 42.349 ms | 28.613 ms | 3.153x |
+| layout_chunk | 50.106 ms | 32.030 ms | 31.334 ms | 1.405x |
+| layout_delta | 87.140 ms | 62.558 ms | 58.498 ms | 1.298x |
+| svg_emit | 6.510 ms | 2.776 ms | 2.465 ms | 2.806x |
+| rich_build | 20.281 ms | 16.282 ms | 14.970 ms | 1.349x |
+| rich_nop | 69.197 ms | 69.839 ms | 70.084 ms | 0.987x |
+| tala | 859.674 ms | 473.584 ms | 322.838 ms | 2.705x |
 
-All measured cases improve on 4 cores under the recorded quiet condition.
-`layout_chunk`/`layout_delta` are bounded by their serial string-intern
-pre-pass and uneven single chunk jobs; `rich_build` is bounded by the serial
-geometry/label placement after parallel setup.  The 4-core ratio is a
+Every case hashes identically across 1/2/4 threads.  `rich_build` improves
+from the prior 1.073x to 1.349x with parallel per-element prim emission;
+`rich_nop` is recorded honestly at 0.987x (no net gain) because its
+end-to-end time is bounded by serial nop geometry (`place_nop_xlabels`,
+adjust/transform stages) and label work, so parallel spline/port-label/prim
+work is masked.  `layout_chunk`/`layout_delta` remain bounded by their serial
+string-intern pre-pass and uneven chunk jobs.  The 4-core ratio is a
 measurement on this shared host, not a portable guarantee; rerun the gate to
 reproduce or update the recorded numbers.

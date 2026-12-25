@@ -12,7 +12,6 @@ pub mod schedule;
 pub(crate) mod tlayout;
 pub(crate) mod xlayout;
 use crate::cgraph::model::{Graph, NodeId};
-use crate::common::rng::{GlibcRand, Lcg48};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 pub(crate) const CL_OFFSET: i32 = 8;
 pub(crate) const GAP: f64 = 4.0;
@@ -104,6 +103,11 @@ pub(crate) struct Fdp {
     pub parms: crate::cli::FdpParams,
     pub psinputscale: f64,
     pub nop: u8,
+    pub(crate) cshadow: cshadow::Scratch,
+    pub(crate) real_tail: Vec<NodeId>,
+    pub(crate) real_head: Vec<NodeId>,
+    pub(crate) level_epoch: u64,
+    pub(crate) x_params: layout::XParams,
 }
 impl Fdp {
     pub fn new(parms: crate::cli::FdpParams) -> Self {
@@ -154,6 +158,17 @@ impl Fdp {
             psinputscale: 0.0,
             parms,
             nop: 0,
+            cshadow: cshadow::Scratch::new(),
+            real_tail: Vec::new(),
+            real_head: Vec::new(),
+            level_epoch: 0,
+            x_params: layout::XParams {
+                num_iters: 60,
+                t0: 0.0,
+                k: 0.3,
+                c: 1.5,
+                loopcnt: 0,
+            },
         }
     }
     pub fn bb(&self, path: &[usize]) -> ((f64, f64), (f64, f64)) {
@@ -202,19 +217,7 @@ impl Fdp {
         }
     }
 }
-pub(crate) struct ProcessStreams {
-    pub drand48: Lcg48,
-    pub rand: GlibcRand,
-}
-impl ProcessStreams {
-    pub fn take() -> Self {
-        let (drand48, rand) = crate::common::rng::take_process_streams();
-        ProcessStreams { drand48, rand }
-    }
-    pub fn store(&self) {
-        crate::common::rng::store_process_streams(&self.drand48, &self.rand);
-    }
-}
+pub(crate) use crate::common::rng::ProcessStreams;
 pub(crate) struct FdpPrep {
     pub st: Fdp,
     pub streams: ProcessStreams,
@@ -222,8 +225,8 @@ pub(crate) struct FdpPrep {
 }
 pub(crate) fn fdp_prepare(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<FdpPrep, LayoutFailure> {
     let mut st = Fdp::new(ctx.fdp_parms.clone());
-    let mut streams = ProcessStreams::take();
-    cshadow::replay(&g.parse_events);
+    let mut streams = ProcessStreams::take_from(&mut ctx.process_streams);
+    st.cshadow.replay(&g.parse_events);
     let (root_label, root_label_pos, has_labels, sink) = root_graph_label(g);
     st.root_label = root_label;
     st.root_label_pos = root_label_pos;
@@ -231,7 +234,7 @@ pub(crate) fn fdp_prepare(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<FdpPrep,
     drain(sink, ctx);
     let _psi = crate::layout::neato::state::get_inputscale(g, ctx.psinputscale);
     if let Err(err) = layout::fdp_init_graph(g, ctx, &mut st, &mut streams) {
-        streams.store();
+        streams.store_to(&mut ctx.process_streams);
         return Err(err);
     }
     Ok(FdpPrep {
@@ -303,7 +306,7 @@ pub(crate) fn fdp_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<()
         fdp_publish_phase(g, &prep, post.as_ref());
         Ok(())
     })();
-    prep.streams.store();
+    prep.streams.store_to(&mut ctx.process_streams);
     if result.is_err() {
         fdp_publish_phase(g, &prep, None);
     }

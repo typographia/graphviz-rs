@@ -1,12 +1,12 @@
 //! `psusershape.c` — the EPSF node shape's file half.
 use crate::cgraph::model::{Graph, NodeId};
-use std::cell::{Cell, RefCell};
 use std::io::Read;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Desc {
     pub offset: (f64, f64),
     pub macro_id: i32,
 }
+#[derive(Clone)]
 struct Entry {
     name: String,
     x: i32,
@@ -15,7 +15,32 @@ struct Entry {
     h: i32,
     macro_id: i32,
 }
-thread_local! { static CONTENTS: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) }; static NEXT_MACRO: Cell<i32> = const { Cell::new(0) }; }
+#[derive(Clone, Default)]
+struct RegistryInner {
+    contents: Vec<Entry>,
+    next_macro: i32,
+}
+pub(crate) struct Registry {
+    inner: std::sync::Mutex<RegistryInner>,
+}
+impl Default for Registry {
+    fn default() -> Self {
+        Registry {
+            inner: std::sync::Mutex::new(RegistryInner::default()),
+        }
+    }
+}
+impl Clone for Registry {
+    fn clone(&self) -> Self {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Registry {
+            inner: std::sync::Mutex::new(inner.clone()),
+        }
+    }
+}
 fn desc_of(e: &Entry) -> Desc {
     let (dx, dy) = (e.w as f64, e.h as f64);
     Desc {
@@ -23,13 +48,19 @@ fn desc_of(e: &Entry) -> Desc {
         macro_id: e.macro_id,
     }
 }
-fn cached(name: &str) -> Option<(Desc, (f64, f64))> {
-    CONTENTS.with(|v| {
-        v.borrow()
+impl Registry {
+    fn lock(&self) -> std::sync::MutexGuard<'_, RegistryInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+    fn cached(&self, name: &str) -> Option<(Desc, (f64, f64))> {
+        self.lock()
+            .contents
             .iter()
             .find(|e| e.name == name)
             .map(|e| (desc_of(e), (e.w as f64, e.h as f64)))
-    })
+    }
 }
 fn bounding_box(line: &[u8]) -> Option<(i32, i32, i32, i32)> {
     const PREFIX: &[u8] = b"%%BoundingBox:";
@@ -58,8 +89,12 @@ fn bounding_box(line: &[u8]) -> Option<(i32, i32, i32, i32)> {
     }
     Some((v[0], v[1], v[2], v[3]))
 }
-fn user_init(name: &str, warnings: &mut Vec<String>) -> Option<(Desc, (f64, f64))> {
-    if let Some(hit) = cached(name) {
+fn user_init(
+    name: &str,
+    warnings: &mut Vec<String>,
+    registry: &Registry,
+) -> Option<(Desc, (f64, f64))> {
+    if let Some(hit) = registry.cached(name) {
         return Some(hit);
     }
     let mut fp = match std::fs::File::open(name) {
@@ -94,11 +129,9 @@ fn user_init(name: &str, warnings: &mut Vec<String>) -> Option<(Desc, (f64, f64)
         warnings.push(format!("couldn't read from epsf file {name}\n"));
         return None;
     }
-    let macro_id = NEXT_MACRO.with(|c| {
-        let v = c.get();
-        c.set(v + 1);
-        v
-    });
+    let mut inner = registry.lock();
+    let macro_id = inner.next_macro;
+    inner.next_macro += 1;
     let entry = Entry {
         name: name.to_string(),
         x: lx,
@@ -108,7 +141,7 @@ fn user_init(name: &str, warnings: &mut Vec<String>) -> Option<(Desc, (f64, f64)
         macro_id,
     };
     let out = (desc_of(&entry), (entry.w as f64, entry.h as f64));
-    CONTENTS.with(|v| v.borrow_mut().push(entry));
+    inner.contents.push(entry);
     Some(out)
 }
 pub struct Init {
@@ -130,7 +163,7 @@ pub fn init(g: &Graph, id: NodeId) -> Init {
             size: None,
         };
     };
-    match user_init(&path, &mut warnings) {
+    match user_init(&path, &mut warnings, &g.epsf) {
         Some((desc, (dx, dy))) => Init {
             warnings,
             desc: Some(desc),
@@ -149,7 +182,7 @@ pub fn quiet(g: &Graph, id: NodeId) -> Option<(Desc, (f64, f64))> {
         return None;
     }
     let path = crate::common::shape::safefile(g, raw, &mut Vec::new())?;
-    cached(&path)
+    g.epsf.cached(&path)
 }
 #[cfg(test)]
 mod tests {

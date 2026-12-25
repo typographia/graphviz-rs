@@ -159,6 +159,7 @@ pub enum Prim {
         target: Option<String>,
         map: Option<MapArea>,
         children: Vec<Prim>,
+        generated_anchor: bool,
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1528,6 +1529,42 @@ impl RenderContext {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = engine;
     }
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    fn anchor_count(&self) -> usize {
+        *self
+            .anchors
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    fn fork(&self, image_engine: Option<LoadImageEngine>) -> RenderContext {
+        RenderContext {
+            colors: self.colors,
+            truecolor: self.truecolor,
+            no_white_bg: self.no_white_bg,
+            pad: self.pad,
+            dpi: self.dpi,
+            layers: self.layers,
+            langname: self.langname.clone(),
+            anchors: Mutex::new(0),
+            loadimage_engine: Mutex::new(image_engine),
+            max_error: AtomicBool::new(false),
+        }
+    }
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    fn finish_emit_block(
+        &self,
+        anchors: usize,
+        image_engine: Option<LoadImageEngine>,
+        max_error: bool,
+    ) {
+        *self
+            .anchors
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = anchors;
+        self.set_loadimage_engine(image_engine);
+        self.note_max_error(max_error);
+    }
     pub(crate) fn bump_max_error(&self) {
         self.max_error.store(true, Ordering::Relaxed);
     }
@@ -2858,14 +2895,14 @@ fn spl_headpoint(spl: &[spline::Bezier]) -> Pt {
 }
 const PORT_LABEL_ANGLE: f64 = -25.0;
 const PORT_LABEL_DISTANCE: f64 = 10.0;
-fn place_portlabel(graph: &Graph, ei: usize, e: &mut EdgeRt, head_p: bool) -> bool {
+fn portlabel_position(graph: &Graph, ei: usize, e: &EdgeRt, head_p: bool) -> Option<Pt> {
     let angle_attr = graph.edges[ei].attrs.get("labelangle").unwrap_or("");
     let dist_attr = graph.edges[ei].attrs.get("labeldistance").unwrap_or("");
     if angle_attr.is_empty() && dist_attr.is_empty() {
-        return false;
+        return None;
     }
     if e.spl.is_empty() {
-        return false;
+        return None;
     }
     let (pe, pf);
     if !head_p {
@@ -2901,34 +2938,53 @@ fn place_portlabel(graph: &Graph, ei: usize, e: &mut EdgeRt, head_p: bool) -> bo
         .to_radians();
     let dist = PORT_LABEL_DISTANCE
         * crate::layout::support::attrs::late_double_edge(graph, ei, "labeldistance", 1.0, 0.0);
-    let l = if head_p {
-        e.head_label.as_mut()
-    } else {
-        e.tail_label.as_mut()
-    };
-    let Some(l) = l else {
-        return false;
-    };
-    l.pos = (pe.0 + dist * angle.cos(), pe.1 + dist * angle.sin());
-    l.set = true;
-    true
+    Some((pe.0 + dist * angle.cos(), pe.1 + dist * angle.sin()))
 }
-fn make_port_labels(graph: &Graph, ei: usize, e: &mut EdgeRt, bb: &mut (Pt, Pt)) {
+fn port_label_updates(graph: &Graph, ei: usize, e: &EdgeRt) -> (Option<Pt>, Option<Pt>) {
     let declared = |n: &str| graph.attr_def(&[], AttrCat::Edge, n).is_some();
     if !declared("labelangle") && !declared("labeldistance") {
-        return;
+        return (None, None);
     }
-    if e.head_label.as_ref().is_some_and(|l| !l.set)
-        && place_portlabel(graph, ei, e, true)
-        && let Some(l) = &e.head_label
-    {
-        *bb = crate::common::postproc::add_label_bb(*bb, l.pos, l.dimen, false);
-    }
-    if e.tail_label.as_ref().is_some_and(|l| !l.set)
-        && place_portlabel(graph, ei, e, false)
-        && let Some(l) = &e.tail_label
-    {
-        *bb = crate::common::postproc::add_label_bb(*bb, l.pos, l.dimen, false);
+    let head = if e.head_label.as_ref().is_some_and(|l| !l.set) {
+        portlabel_position(graph, ei, e, true)
+    } else {
+        None
+    };
+    let tail = if e.tail_label.as_ref().is_some_and(|l| !l.set) {
+        portlabel_position(graph, ei, e, false)
+    } else {
+        None
+    };
+    (head, tail)
+}
+fn make_port_labels(graph: &Graph, edges: &mut [EdgeRt], bb: &mut (Pt, Pt)) {
+    let indices: Vec<usize> = edges
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.spl.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    let compute = |ei: usize| port_label_updates(graph, ei, &edges[ei]);
+    let updates: Vec<(Option<Pt>, Option<Pt>)> = if indices.len() >= 16 {
+        crate::common::datapar::par_map_exact(&indices, |_, &ei| compute(ei))
+    } else {
+        indices.iter().map(|&ei| compute(ei)).collect()
+    };
+    for (ei, (head, tail)) in indices.into_iter().zip(updates) {
+        if let Some(pos) = head
+            && let Some(l) = edges[ei].head_label.as_mut()
+        {
+            l.pos = pos;
+            l.set = true;
+            *bb = crate::common::postproc::add_label_bb(*bb, l.pos, l.dimen, false);
+        }
+        if let Some(pos) = tail
+            && let Some(l) = edges[ei].tail_label.as_mut()
+        {
+            l.pos = pos;
+            l.set = true;
+            *bb = crate::common::postproc::add_label_bb(*bb, l.pos, l.dimen, false);
+        }
     }
 }
 fn spl_midpoint(spl: &[spline::Bezier]) -> Pt {
@@ -2956,16 +3012,31 @@ fn place_cluster_labels(
     labels: &mut [Option<GraphLabel>],
 ) {
     const GAP: f64 = 4.0;
-    for (i, (_, bb)) in clusters.iter().enumerate() {
-        let Some(l) = labels[i].as_mut() else {
-            continue;
-        };
+    let compute = |i: usize| -> Option<Pt> {
+        let l = labels[i].as_ref()?;
         if l.set {
-            continue;
+            return None;
         }
         let d = (l.dimen.0 + 4.0 * GAP, l.dimen.1 + 2.0 * GAP);
-        l.pos = crate::common::postproc::place_cluster_label_pos(l.bits, *bb, d);
-        l.set = true;
+        Some(crate::common::postproc::place_cluster_label_pos(
+            l.bits,
+            clusters[i].1,
+            d,
+        ))
+    };
+    let indices: Vec<usize> = (0..clusters.len()).collect();
+    let positions: Vec<Option<Pt>> = if indices.len() >= 8 {
+        crate::common::datapar::par_map_exact(&indices, |_, &i| compute(i))
+    } else {
+        indices.iter().map(|&i| compute(i)).collect()
+    };
+    for (i, pos) in positions.into_iter().enumerate() {
+        if let Some(pos) = pos
+            && let Some(l) = labels[i].as_mut()
+        {
+            l.pos = pos;
+            l.set = true;
+        }
     }
 }
 fn place_nop_xlabels(
@@ -3169,6 +3240,9 @@ fn color_attr_has_fraction(attrs: &crate::cgraph::model::AttrList) -> bool {
     })
 }
 fn setup_needs_serial(graph: &Graph) -> bool {
+    fn label_splits(label: &str) -> bool {
+        label.contains(';')
+    }
     fn scan(g: &Graph) -> bool {
         for list in [&g.attrs.graph, &g.attrs.node, &g.attrs.edge, &g.attrs.own] {
             if color_attr_has_fraction(list) {
@@ -3177,12 +3251,23 @@ fn setup_needs_serial(graph: &Graph) -> bool {
             if list.iter().any(|d| {
                 (d.name == "shape" && d.defval == "epsf")
                     || (d.name == "shapefile" && !d.defval.is_empty())
+                    || (d.name == "label" && label_splits(&d.defval))
             }) {
                 return true;
             }
         }
+        if g.attr(&[], AttrCat::Graph, "label")
+            .is_some_and(label_splits)
+        {
+            return true;
+        }
         for (id, _) in g.iter_nodes() {
             if color_attr_has_fraction(&g.node(id).attrs) {
+                return true;
+            }
+            if g.node_attr(id, "label").is_some_and(label_splits)
+                || g.node_attr(id, "xlabel").is_some_and(label_splits)
+            {
                 return true;
             }
             if g.node_attr(id, "shape") == Some("epsf")
@@ -3191,7 +3276,12 @@ fn setup_needs_serial(graph: &Graph) -> bool {
                 return true;
             }
         }
-        if g.edges.iter().any(|e| color_attr_has_fraction(&e.attrs)) {
+        if g.edges.iter().any(|e| {
+            color_attr_has_fraction(&e.attrs)
+                || ["label", "xlabel", "headlabel", "taillabel"]
+                    .iter()
+                    .any(|k| e.attrs.get(k).is_some_and(label_splits))
+        }) {
             return true;
         }
         g.subgraphs.iter().any(scan)
@@ -3569,11 +3659,7 @@ pub(crate) fn from_graph_post_nop_with_layout_ctx(
                 !layout.geometry_published(),
             );
             if !pos_edges_all {
-                for (ei, e) in edges.iter_mut().enumerate() {
-                    if !e.spl.is_empty() {
-                        make_port_labels(graph, ei, e, &mut bb);
-                    }
-                }
+                make_port_labels(graph, &mut edges, &mut bb);
             }
         }
         place_cluster_labels(&clusters, &mut cluster_labels);
@@ -4164,7 +4250,7 @@ fn cluster_draw_pass(
     let children = crate::render::plain::cluster_tree(paths);
     let mut order = Vec::with_capacity(paths.len());
     collect_order(&children, &children[0], &mut order);
-    let results: Vec<(ClusterDraw, bool)> = if order.len() < 8 {
+    let results: Vec<(ClusterDraw, bool)> = if order.len() < 8 || setup_needs_serial(graph) {
         order
             .iter()
             .map(|&i| cluster_draw(graph, &paths[i], render))
@@ -4381,6 +4467,7 @@ fn emit_clusters_prims(
                     ..map_rect_area(ll, ur)
                 }),
                 children,
+                generated_anchor: false,
             }];
         }
         out.push(Prim::ClusterRank(ranks[i]));
@@ -4574,6 +4661,12 @@ fn compute_bb(
     }
     bb
 }
+struct SplineTaskOutput {
+    splines: Vec<(usize, spline::Bezier)>,
+    labels: Vec<(usize, Pt)>,
+    warnings: Vec<String>,
+    bb: (Pt, Pt),
+}
 fn run_splines(
     graph: &Graph,
     nodes: &mut [NodeRt],
@@ -4644,13 +4737,13 @@ fn run_splines(
         }
     }
     let dims_all: Vec<shape::NodeDims> = nodes.iter().map(NodeRt::dims).collect();
-    for i in 0..n_edges {
-        if !edges[i].spl.is_empty() {
-            continue;
-        }
-        if class_leader[class_of[i]] != i {
-            continue;
-        }
+    let leaders: Vec<usize> = (0..n_edges)
+        .filter(|&i| edges[i].spl.is_empty() && class_leader[class_of[i]] == i)
+        .collect();
+    let initial_bb = *bb;
+    let compute = |&i: &usize| -> SplineTaskOutput {
+        let mut local_bb = initial_bb;
+        let mut warnings = Vec::new();
         let cnt = class_size[class_of[i]];
         let tail = edges[i].tail;
         let head = edges[i].head;
@@ -4673,7 +4766,7 @@ fn run_splines(
                     e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
                 );
                 if let Some(w) = w {
-                    crate::common::warn_stderr(&w);
+                    warnings.push(w);
                 }
             }
         }
@@ -4699,8 +4792,12 @@ fn run_splines(
                 arrowsize: edges[i].arrowsize,
                 label_sizes: &label_sizes,
             };
-            let (list, lpos) =
-                spline::make_self_edge(&params, &edges[i].tail_port, &edges[i].head_port, bb);
+            let (list, lpos) = spline::make_self_edge(
+                &params,
+                &edges[i].tail_port,
+                &edges[i].head_port,
+                &mut local_bb,
+            );
             drawn = list;
             label_positions = lpos;
         } else {
@@ -4738,27 +4835,65 @@ fn run_splines(
                 edges[i].penwidth,
                 edges[i].arrowsize,
                 &specs,
-                bb,
+                &mut local_bb,
             );
         }
+        let mut splines = Vec::new();
         for (k, &j) in members.iter().enumerate() {
             if let Some(b) = drawn.get(k) {
-                edges[j].spl = vec![b.clone()];
+                splines.push((j, b.clone()));
             }
         }
+        let mut labels = Vec::new();
         for (k, &j) in members.iter().enumerate() {
             let Some(pos) = label_positions.get(k).copied().flatten() else {
                 continue;
             };
+            if let Some(l) = edges[j].label.as_ref() {
+                labels.push((j, pos));
+                grow_bb(&mut local_bb, pos, l.dimen);
+            }
+        }
+        SplineTaskOutput {
+            splines,
+            labels,
+            warnings,
+            bb: local_bb,
+        }
+    };
+    let results: Vec<SplineTaskOutput> = if leaders.len() >= 8 {
+        crate::common::datapar::par_map_exact(&leaders, |_, &i| compute(&i))
+    } else {
+        leaders.iter().map(&compute).collect()
+    };
+    let mut merged_bb = initial_bb;
+    for out in results {
+        for w in out.warnings {
+            crate::common::warn_stderr(&w);
+        }
+        for (j, b) in out.splines {
+            edges[j].spl = vec![b];
+        }
+        for (j, pos) in out.labels {
             if let Some(l) = edges[j].label.as_mut() {
                 l.pos = pos;
                 l.set = true;
             }
-            if let Some(l) = edges[j].label.as_ref() {
-                grow_bb(bb, l.pos, l.dimen);
-            }
+        }
+        if out.bb.0.0 < merged_bb.0.0 {
+            merged_bb.0.0 = out.bb.0.0;
+        }
+        if out.bb.0.1 < merged_bb.0.1 {
+            merged_bb.0.1 = out.bb.0.1;
+        }
+        if out.bb.1.0 > merged_bb.1.0 {
+            merged_bb.1.0 = out.bb.1.0;
+        }
+        if out.bb.1.1 > merged_bb.1.1 {
+            merged_bb.1.1 = out.bb.1.1;
         }
     }
+    *bb = merged_bb;
 }
 fn end_shape<'a>(n: &'a NodeRt, dims: &'a shape::NodeDims) -> spline::EndShape<'a> {
     match &n.shape {
@@ -7211,13 +7346,24 @@ fn emit_html_tbl(
     });
     let id = ctx.filter(|_| do_anchor).map(|ctx| {
         match tbl.data.id.as_deref().filter(|i| !i.is_empty()) {
-            Some(i) => (ctx.subst)(i),
-            None => format!("{}_{}", ctx.obj_id, ctx.render.next_anchor_id()),
+            Some(i) => ((ctx.subst)(i), false),
+            None => (
+                format!("{}_{}", ctx.obj_id, ctx.render.next_anchor_id()),
+                true,
+            ),
         }
     });
     let anchor = match (&state, &id) {
-        (Some((url, tooltip, target, explicit)), Some(id)) if url.is_some() || *explicit => {
-            Some((id.clone(), url.clone(), tooltip.clone(), target.clone()))
+        (Some((url, tooltip, target, explicit)), Some((id, generated)))
+            if url.is_some() || *explicit =>
+        {
+            Some((
+                id.clone(),
+                url.clone(),
+                tooltip.clone(),
+                target.clone(),
+                *generated,
+            ))
         }
         _ => None,
     };
@@ -7237,7 +7383,7 @@ fn emit_html_tbl(
         (tbl.data.b.1.0 + pos.0, tbl.data.b.1.1 + pos.1),
     );
     if tbl.data.style.invisible {
-        if let Some((id, url, tooltip, target)) = anchor {
+        if let Some((id, url, tooltip, target, generated)) = anchor {
             out.push(Prim::Anchor {
                 id: Some(id),
                 href: url,
@@ -7245,6 +7391,7 @@ fn emit_html_tbl(
                 target,
                 map: Some(map_rect_area(pts.0, pts.1)),
                 children: Vec::new(),
+                generated_anchor: generated,
             });
         }
         return;
@@ -7310,7 +7457,7 @@ fn emit_html_tbl(
     for cell in &tbl.cells {
         emit_html_cell(tbl_out, cell, pos, label, pm, scheme, child_ctx.as_ref());
     }
-    if let Some((id, url, tooltip, target)) = anchor {
+    if let Some((id, url, tooltip, target, generated)) = anchor {
         out.push(Prim::Anchor {
             id: Some(id),
             href: url,
@@ -7318,6 +7465,7 @@ fn emit_html_tbl(
             target,
             map: Some(map_rect_area(pts.0, pts.1)),
             children: tbl_prims,
+            generated_anchor: generated,
         });
     } else {
         out.append(&mut tbl_prims);
@@ -7358,13 +7506,24 @@ fn emit_html_cell(
     });
     let id = ctx.filter(|_| do_anchor).map(|ctx| {
         match cell.data.id.as_deref().filter(|i| !i.is_empty()) {
-            Some(i) => (ctx.subst)(i),
-            None => format!("{}_{}", ctx.obj_id, ctx.render.next_anchor_id()),
+            Some(i) => ((ctx.subst)(i), false),
+            None => (
+                format!("{}_{}", ctx.obj_id, ctx.render.next_anchor_id()),
+                true,
+            ),
         }
     });
     let anchor = match (&state, &id) {
-        (Some((url, tooltip, target, explicit)), Some(id)) if url.is_some() || *explicit => {
-            Some((id.clone(), url.clone(), tooltip.clone(), target.clone()))
+        (Some((url, tooltip, target, explicit)), Some((id, generated)))
+            if url.is_some() || *explicit =>
+        {
+            Some((
+                id.clone(),
+                url.clone(),
+                tooltip.clone(),
+                target.clone(),
+                *generated,
+            ))
         }
         _ => None,
     };
@@ -7384,7 +7543,7 @@ fn emit_html_cell(
         (cell.data.b.1.0 + pos.0, cell.data.b.1.1 + pos.1),
     );
     if cell.data.style.invisible {
-        if let Some((id, url, tooltip, target)) = anchor {
+        if let Some((id, url, tooltip, target, generated)) = anchor {
             out.push(Prim::Anchor {
                 id: Some(id),
                 href: url,
@@ -7392,6 +7551,7 @@ fn emit_html_cell(
                 target,
                 map: Some(map_rect_area(pts.0, pts.1)),
                 children: Vec::new(),
+                generated_anchor: generated,
             });
         }
         return;
@@ -7440,7 +7600,7 @@ fn emit_html_cell(
         html::Label::Txt(t) => emit_html_txt(cell_out, t, label, pos, scheme),
         html::Label::Img(img) => emit_html_img(cell_out, img, pos),
     }
-    if let Some((id, url, tooltip, target)) = anchor {
+    if let Some((id, url, tooltip, target, generated)) = anchor {
         out.push(Prim::Anchor {
             id: Some(id),
             href: url,
@@ -7448,6 +7608,7 @@ fn emit_html_cell(
             target,
             map: Some(map_rect_area(pts.0, pts.1)),
             children: cell_prims,
+            generated_anchor: generated,
         });
     } else {
         out.append(&mut cell_prims);
@@ -8043,6 +8204,7 @@ fn emit_edge_part(
                 last: true,
             }),
             children: prims,
+            generated_anchor: false,
         }];
     }
     out.append(&mut prims);
@@ -8624,25 +8786,25 @@ fn graph_label_prims(
     out.push(Prim::Role(Role::GDraw));
     Some(label.text)
 }
-fn emit_prefixed(
+#[derive(Clone, Copy)]
+enum EmitTask {
+    Node { id: NodeId, seq: usize },
+    Edge { ei: usize, seq: usize },
+}
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+struct RenderedTask {
+    prims: Vec<Prim>,
+    anchors: usize,
+    max_error: bool,
+}
+fn plan_emit_tasks(
     graph: &Graph,
-    layout: &LayoutView<'_>,
     nodes: &[NodeRt],
     edges: &[EdgeRt],
     clip: (Pt, Pt),
-    bg: Option<&(Paint, Paint, Option<Gradient>)>,
-    prefix: Vec<Prim>,
-    target: ImageTarget,
     layer: Option<&layers::LayerSel<'_>>,
-    render: &RenderContext,
-) -> Vec<Prim> {
-    let mut out: Vec<Prim> = Vec::new();
-    let pfx = layer
-        .and_then(layers::LayerSel::id_prefix)
-        .unwrap_or_default();
-    emit_background(&mut out, clip, bg.cloned());
-    emit_xdot_background(graph, &mut out, bg, render);
-    out.extend(prefix);
+) -> Vec<EmitTask> {
+    let mut tasks = Vec::new();
     let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
     for (ei, ge) in graph.edges.iter().enumerate() {
         out_edges[ge.tail].push(ei);
@@ -8665,17 +8827,7 @@ fn emit_prefixed(
         if live[id] && !drawn[id] && node_in_box(&nodes[id]) {
             drawn[id] = true;
             if node_on_layer(id) {
-                emit_node(
-                    &mut out,
-                    graph,
-                    layout,
-                    nodes,
-                    id,
-                    id + 1,
-                    target,
-                    &pfx,
-                    render,
-                );
+                tasks.push(EmitTask::Node { id, seq: id + 1 });
             }
         }
         for &ei in &out_edges[id] {
@@ -8684,37 +8836,168 @@ fn emit_prefixed(
             if live[head] && !drawn[head] && node_in_box(&nodes[head]) {
                 drawn[head] = true;
                 if node_on_layer(head) {
-                    emit_node(
-                        &mut out,
-                        graph,
-                        layout,
-                        nodes,
-                        head,
-                        head + 1,
-                        target,
-                        &pfx,
-                        render,
-                    );
+                    tasks.push(EmitTask::Node {
+                        id: head,
+                        seq: head + 1,
+                    });
                 }
             }
             if !edge_in_box(&edges[ei], clip) || !edge_on_layer(ei) {
                 continue;
             }
+            tasks.push(EmitTask::Edge { ei, seq: ei + 1 });
+        }
+    }
+    tasks
+}
+fn emit_task_into(
+    out: &mut Vec<Prim>,
+    graph: &Graph,
+    layout: &LayoutView<'_>,
+    nodes: &[NodeRt],
+    edges: &[EdgeRt],
+    task: EmitTask,
+    target: ImageTarget,
+    pfx: &str,
+    render: &RenderContext,
+) {
+    match task {
+        EmitTask::Node { id, seq } => {
+            emit_node(out, graph, layout, nodes, id, seq, target, pfx, render)
+        }
+        EmitTask::Edge { ei, seq } => {
+            let ge = &graph.edges[ei];
             let title = edge_title(graph, ge);
             let comment = edge_comment(graph, ge);
             emit_edge(
-                &mut out,
-                graph,
-                layout,
-                edges,
-                ei,
-                ei + 1,
-                title,
-                comment,
-                &pfx,
-                render,
+                out, graph, layout, edges, ei, seq, title, comment, pfx, render,
             );
         }
+    }
+}
+fn emit_parallel_allowed(graph: &Graph, task_count: usize) -> bool {
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    {
+        task_count >= 32 && !setup_needs_serial(graph)
+    }
+    #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
+    {
+        let _ = (graph, task_count);
+        false
+    }
+}
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+fn shift_generated_anchors(prims: &mut [Prim], base: usize) {
+    for prim in prims {
+        match prim {
+            Prim::Anchor {
+                id,
+                children,
+                generated_anchor,
+                ..
+            } => {
+                if *generated_anchor {
+                    if let Some(existing) = id.as_mut()
+                        && let Some((prefix, suffix)) = existing.rsplit_once('_')
+                        && let Ok(local) = suffix.parse::<usize>()
+                    {
+                        *existing = format!("{prefix}_{}", base + local);
+                    }
+                    *generated_anchor = false;
+                }
+                shift_generated_anchors(children, base);
+            }
+            Prim::Group { children, .. } | Prim::Channel { children, .. } => {
+                shift_generated_anchors(children, base);
+            }
+            _ => {}
+        }
+    }
+}
+fn emit_prefixed(
+    graph: &Graph,
+    layout: &LayoutView<'_>,
+    nodes: &[NodeRt],
+    edges: &[EdgeRt],
+    clip: (Pt, Pt),
+    bg: Option<&(Paint, Paint, Option<Gradient>)>,
+    prefix: Vec<Prim>,
+    target: ImageTarget,
+    layer: Option<&layers::LayerSel<'_>>,
+    render: &RenderContext,
+) -> Vec<Prim> {
+    let mut out: Vec<Prim> = Vec::new();
+    let pfx = layer
+        .and_then(layers::LayerSel::id_prefix)
+        .unwrap_or_default();
+    emit_background(&mut out, clip, bg.cloned());
+    emit_xdot_background(graph, &mut out, bg, render);
+    out.extend(prefix);
+    let tasks = plan_emit_tasks(graph, nodes, edges, clip, layer);
+    if !emit_parallel_allowed(graph, tasks.len()) {
+        for task in tasks {
+            emit_task_into(
+                &mut out, graph, layout, nodes, edges, task, target, &pfx, render,
+            );
+        }
+        return out;
+    }
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    {
+        let mut slots: Vec<Option<RenderedTask>> = (0..tasks.len()).map(|_| None).collect();
+        let mut carried_engine = render.loadimage_engine();
+        for (index, &task) in tasks.iter().enumerate() {
+            let EmitTask::Node { id, .. } = task else {
+                continue;
+            };
+            if nodes[id].image.is_none() {
+                continue;
+            }
+            let ctx = render.fork(carried_engine);
+            let mut prims = Vec::new();
+            emit_task_into(
+                &mut prims, graph, layout, nodes, edges, task, target, &pfx, &ctx,
+            );
+            carried_engine = ctx.loadimage_engine();
+            slots[index] = Some(RenderedTask {
+                prims,
+                anchors: ctx.anchor_count(),
+                max_error: ctx.max_error(),
+            });
+        }
+        let rest: Vec<(usize, EmitTask)> = tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| {
+                !matches!(task, EmitTask::Node { id, .. } if nodes[*id].image.is_some())
+            })
+            .map(|(index, &task)| (index, task))
+            .collect();
+        let rendered = crate::common::datapar::par_map_exact(&rest, |_, &(_, task)| {
+            let ctx = render.fork(None);
+            let mut prims = Vec::new();
+            emit_task_into(
+                &mut prims, graph, layout, nodes, edges, task, target, &pfx, &ctx,
+            );
+            RenderedTask {
+                prims,
+                anchors: ctx.anchor_count(),
+                max_error: ctx.max_error(),
+            }
+        });
+        for ((index, _), result) in rest.into_iter().zip(rendered) {
+            slots[index] = Some(result);
+        }
+        let mut base = render.anchor_count();
+        let mut max_error = false;
+        for slot in slots {
+            let mut result = slot.expect("every emission task is rendered");
+            shift_generated_anchors(&mut result.prims, base);
+            base += result.anchors;
+            max_error |= result.max_error;
+            out.extend(result.prims);
+        }
+        render.finish_emit_block(base, carried_engine, max_error);
     }
     out
 }
@@ -8818,14 +9101,24 @@ fn wrap_node_label_channel(prims: Vec<Prim>, channel: Option<RenderChannel>) -> 
 }
 
 fn apply_layout_node_anchors(layout: &LayoutView<'_>, nodes: &mut [NodeRt]) {
-    for (id, n) in nodes.iter_mut().enumerate() {
-        if let Some(anchor) = layout.node_label_anchor(id) {
-            n.label_anchor = Some(anchor);
-        }
-        if let Some(pos) = layout
+    let compute = |id: usize| -> (Option<LabelAnchor>, Option<Pt>) {
+        let label_anchor = layout.node_label_anchor(id);
+        let xpos = layout
             .node_xlabel_anchor(id)
             .and_then(|a| a.fixed)
-            .filter(|p| p.0.is_finite() && p.1.is_finite())
+            .filter(|p| p.0.is_finite() && p.1.is_finite());
+        (label_anchor, xpos)
+    };
+    let updates: Vec<(Option<LabelAnchor>, Option<Pt>)> = if nodes.len() >= 64 {
+        crate::common::datapar::par_map_exact(&nodes, |id, _| compute(id))
+    } else {
+        (0..nodes.len()).map(compute).collect()
+    };
+    for (n, (label_anchor, xpos)) in nodes.iter_mut().zip(updates) {
+        if let Some(anchor) = label_anchor {
+            n.label_anchor = Some(anchor);
+        }
+        if let Some(pos) = xpos
             && let Some(xl) = n.xlabel.as_mut()
         {
             xl.pos = pos;
@@ -8833,16 +9126,23 @@ fn apply_layout_node_anchors(layout: &LayoutView<'_>, nodes: &mut [NodeRt]) {
         }
     }
 }
-
 fn apply_layout_edge_anchors(graph: &Graph, layout: &LayoutView<'_>, edges: &mut [EdgeRt]) {
     let _ = graph;
-    for (ei, e) in edges.iter_mut().enumerate() {
+    #[derive(Clone, Copy, Default)]
+    struct EdgeAnchorUpdate {
+        label: Option<Pt>,
+        xlabel: Option<Pt>,
+        head: Option<Pt>,
+        tail: Option<Pt>,
+    }
+    let compute = |ei: usize| -> EdgeAnchorUpdate {
+        let e = &edges[ei];
         let has_anchor = layout.edge_label_anchor(ei).is_some()
             || layout.edge_xlabel_anchor(ei).is_some()
             || layout.head_label_anchor(ei).is_some()
             || layout.tail_label_anchor(ei).is_some();
         if !has_anchor {
-            continue;
+            return EdgeAnchorUpdate::default();
         }
         let fallback = (!e.spl.is_empty()).then(|| crate::cgraph::model::Spline {
             list: e.spl.clone(),
@@ -8853,29 +9153,42 @@ fn apply_layout_edge_anchors(graph: &Graph, layout: &LayoutView<'_>, edges: &mut
             .as_ref()
             .map(|s| s.as_spline())
             .or(fallback.as_ref());
-        if let Some(anchor) = layout.edge_label_anchor(ei)
-            && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
+        let resolve = |anchor: Option<LabelAnchor>| {
+            anchor.and_then(|a| crate::layout::resolve_label_anchor(&a, spline))
+        };
+        EdgeAnchorUpdate {
+            label: resolve(layout.edge_label_anchor(ei)),
+            xlabel: resolve(layout.edge_xlabel_anchor(ei)),
+            head: resolve(layout.head_label_anchor(ei)),
+            tail: resolve(layout.tail_label_anchor(ei)),
+        }
+    };
+    let updates: Vec<EdgeAnchorUpdate> = if edges.len() >= 64 {
+        crate::common::datapar::par_map_exact(&edges, |ei, _| compute(ei))
+    } else {
+        (0..edges.len()).map(compute).collect()
+    };
+    for (ei, (e, update)) in edges.iter_mut().zip(updates).enumerate() {
+        let _ = ei;
+        if let Some(pos) = update.label
             && let Some(l) = e.label.as_mut()
         {
             l.pos = pos;
             l.set = true;
         }
-        if let Some(anchor) = layout.edge_xlabel_anchor(ei)
-            && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
+        if let Some(pos) = update.xlabel
             && let Some(l) = e.xlabel.as_mut()
         {
             l.pos = pos;
             l.set = true;
         }
-        if let Some(anchor) = layout.head_label_anchor(ei)
-            && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
+        if let Some(pos) = update.head
             && let Some(l) = e.head_label.as_mut()
         {
             l.pos = pos;
             l.set = true;
         }
-        if let Some(anchor) = layout.tail_label_anchor(ei)
-            && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
+        if let Some(pos) = update.tail
             && let Some(l) = e.tail_label.as_mut()
         {
             l.pos = pos;
@@ -8883,7 +9196,6 @@ fn apply_layout_edge_anchors(graph: &Graph, layout: &LayoutView<'_>, edges: &mut
         }
     }
 }
-
 fn emit_node(
     out: &mut Vec<Prim>,
     graph: &Graph,
@@ -8942,6 +9254,7 @@ fn emit_node(
             target,
             map: Some(node_map_area(graph, id, n)),
             children,
+            generated_anchor: false,
         }];
     }
     emit_node_xlabel(&mut children, n, &ctx);
@@ -9029,6 +9342,7 @@ fn emit_edge(
             target: st.obj_target,
             map: Some(edge_map_area(e)),
             children,
+            generated_anchor: false,
         }];
     }
     children.extend(label_prims);

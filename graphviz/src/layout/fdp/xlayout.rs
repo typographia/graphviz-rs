@@ -49,22 +49,19 @@ fn cnt_overlaps(
     }
     cnt
 }
-fn xinit_params(members: &[usize], xpms: &XParams) -> f64 {
-    X_PARAMS.with(|c| {
-        let mut x = c.borrow_mut();
-        x.k = xpms.k;
-        x.num_iters = xpms.num_iters;
-        x.t0 = xpms.t0;
-        x.loopcnt = xpms.loopcnt;
-        if xpms.c > 0.0 {
-            x.c = xpms.c;
-        }
-        let k2 = x.k * x.k;
-        if x.t0 == 0.0 {
-            x.t0 = x.k * (members.len() as f64).sqrt() / 5.0;
-        }
-        k2
-    })
+fn xinit_params(members: &[usize], x: &mut XParams, xpms: &XParams) -> f64 {
+    x.k = xpms.k;
+    x.num_iters = xpms.num_iters;
+    x.t0 = xpms.t0;
+    x.loopcnt = xpms.loopcnt;
+    if xpms.c > 0.0 {
+        x.c = xpms.c;
+    }
+    let k2 = x.k * x.k;
+    if x.t0 == 0.0 {
+        x.t0 = x.k * (members.len() as f64).sqrt() / 5.0;
+    }
+    k2
 }
 fn do_rep(
     dg: &mut DerivedGraph,
@@ -131,6 +128,7 @@ fn apply_attr(
     streams: &mut ProcessStreams,
     p: usize,
     q: usize,
+    x_k: f64,
     marg: &crate::layout::neato::adjust::Expand,
 ) {
     if overlap(dg, p, q, marg) {
@@ -141,7 +139,6 @@ fn apply_attr(
     let dist = xdelta.hypot(ydelta);
     let din = rad(dg, p, marg) + rad(dg, q, marg);
     let dout = dist - din;
-    let x_k = X_PARAMS.with(|c| c.borrow().k);
     let force = dout * dout / ((x_k + din) * dist);
     let (dp_, dq_) = super::layout::disp_pair(dg, p, q);
     dq_[0] -= xdelta * force;
@@ -150,8 +147,6 @@ fn apply_attr(
     dp_[1] += ydelta * force;
     let _ = streams;
 }
-thread_local! { static X_PARAMS: std::cell::RefCell<XParams> = const { std::cell::RefCell::new(XParams {
-num_iters: 60, t0: 0.0, k: 0.3, c: 1.5, loopcnt: 0, }) }; }
 fn adjust(
     dg: &mut DerivedGraph,
     cv: &super::tlayout::CompView,
@@ -160,6 +155,7 @@ fn adjust(
     temp: f64,
     x_ov: f64,
     x_nonov: f64,
+    x_k: f64,
     marg: &crate::layout::neato::adjust::Expand,
 ) -> i32 {
     let mut overlaps = 0i32;
@@ -173,7 +169,7 @@ fn adjust(
         }
         for &e in cv.out.get(&n).into_iter().flatten() {
             let head = dg.g.edges[e].head;
-            apply_attr(dg, streams, n, head, marg);
+            apply_attr(dg, streams, n, head, x_k, marg);
         }
     }
     if overlaps == 0 {
@@ -230,15 +226,13 @@ fn x_layout(
     let k0 = xpms.k;
     let mut try_i = 0;
     let _ = try_i;
+    let mut x = st.x_params;
     while ov != 0 && try_i < tries {
-        let k2 = xinit_params(cv.members.as_slice(), &xpms);
-        let x_c = X_PARAMS.with(|c| c.borrow().c);
+        let k2 = xinit_params(cv.members.as_slice(), &mut x, &xpms);
+        let x_c = x.c;
         let x_ov = x_c * k2;
         let x_nonov = nedges as f64 * x_ov * 2.0 / (nnodes * (nnodes - 1)) as f64;
-        let (x_loopcnt, x_num_iters, x_t0) = X_PARAMS.with(|c| {
-            let x = c.borrow();
-            (x.loopcnt, x.num_iters, x.t0)
-        });
+        let (x_loopcnt, x_num_iters, x_t0) = (x.loopcnt, x.num_iters, x.t0);
         for i in 0..x_loopcnt {
             let temp = cool(
                 &XParams {
@@ -253,7 +247,7 @@ fn x_layout(
             if temp <= 0.0 {
                 break;
             }
-            ov = adjust(dg, cv, st, streams, temp, x_ov, x_nonov, &marg);
+            ov = adjust(dg, cv, st, streams, temp, x_ov, x_nonov, x.k, &marg);
             if ov == 0 {
                 break;
             }
@@ -261,6 +255,7 @@ fn x_layout(
         xpms.k += k0;
         try_i += 1;
     }
+    st.x_params = x;
     let _ = ctx;
     ov
 }

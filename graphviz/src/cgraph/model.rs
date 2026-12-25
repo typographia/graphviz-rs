@@ -545,6 +545,7 @@ pub struct Graph {
     pub layout: Layout,
     pub parse_events: Vec<ParseEvent>,
     pub cmd_graph_attrs: Vec<(String, String)>,
+    pub(crate) epsf: crate::common::epsf::Registry,
     parse_state: Option<Box<drawing_ir::diagram_chunk::DiagramChunkBuilder>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -752,6 +753,7 @@ impl Clone for Graph {
             layout: self.layout.clone(),
             parse_events: self.parse_events.clone(),
             cmd_graph_attrs: self.cmd_graph_attrs.clone(),
+            epsf: self.epsf.clone(),
             parse_state: None,
         }
     }
@@ -797,6 +799,7 @@ impl Graph {
             layout: Layout::default(),
             parse_events: Vec::new(),
             cmd_graph_attrs: Vec::new(),
+            epsf: crate::common::epsf::Registry::default(),
             parse_state: None,
         }
     }
@@ -964,6 +967,7 @@ impl Graph {
             graph_seq: 0,
             layout: Layout::default(),
             cmd_graph_attrs: Vec::new(),
+            epsf: crate::common::epsf::Registry::default(),
             parse_state: None,
         });
         parent_graph.subgraphs.len() - 1

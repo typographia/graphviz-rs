@@ -486,6 +486,70 @@ fn case_rich_build(nodes: usize) {
     println!("case=rich_build ms={best:.3} hash={hash:016x} nodes={nodes}");
 }
 
+fn nop_geometry_source(side: usize) -> String {
+    let mut source = String::from(
+        "digraph par_nop_bench {\n  overlap=false;\n  node [shape=box];\n  edge [label=\"e\", headlabel=\"H\", taillabel=\"T\", labelangle=25, labeldistance=2];\n",
+    );
+    for row in 0..side {
+        for col in 0..side {
+            let n = row * side + col;
+            source.push_str(&format!(
+                "  n{n} [pos=\"{},{}\", xlabel=\"x{n}\"];\n",
+                col * 100,
+                row * 100
+            ));
+        }
+    }
+    for row in 0..side {
+        for col in 0..side {
+            let n = row * side + col;
+            if col + 1 < side {
+                source.push_str(&format!("  n{n} -> n{};\n", n + 1));
+            }
+            if row + 1 < side {
+                source.push_str(&format!("  n{n} -> n{};\n", n + side));
+            }
+            if row + 1 < side && col + 1 < side {
+                source.push_str(&format!("  n{n} -> n{};\n", (row + 1) * side + col + 1));
+            }
+        }
+    }
+    source.push_str("}\n");
+    source
+}
+
+fn case_rich_nop(side: usize) {
+    let source = nop_geometry_source(side);
+    let mut graph = parse_dot(&source).expect("parse rich nop benchmark graph");
+    gvc::layout(&mut graph, Engine::Nop1).expect("layout rich nop benchmark graph");
+    const REPEATS: usize = 2;
+    let mut best = f64::INFINITY;
+    let mut hash = FNV_OFFSET;
+    for _ in 0..2 {
+        let started = Instant::now();
+        let mut rich = None;
+        for _ in 0..REPEATS {
+            rich = Some(black_box(rich::from_graph_post_nop(
+                &graph,
+                ImageTarget::Svg,
+                true,
+            )));
+        }
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0 / REPEATS as f64;
+        best = best.min(elapsed);
+        let mut bytes = Vec::new();
+        rich.expect("rich nop result")
+            .to_svg_compat(&mut bytes, false)
+            .expect("rich nop svg");
+        hash = FNV_OFFSET;
+        hash = fnv_bytes(hash, &bytes);
+    }
+    println!(
+        "case=rich_nop ms={best:.3} hash={hash:016x} nodes={}",
+        side * side
+    );
+}
+
 #[cfg(feature = "layout-tala")]
 fn tala_source(components: usize, per_component: usize) -> String {
     let mut source = String::from("digraph par_tala_bench {\n");
@@ -562,6 +626,7 @@ fn main() {
     case_layout_delta();
     case_svg(1200);
     case_rich_build(1200);
+    case_rich_nop(16);
     #[cfg(feature = "layout-tala")]
     case_tala();
     let (load1, load5, load15) = loadavg();

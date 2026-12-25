@@ -301,7 +301,7 @@ fn run_schedule_with_state(
     layout_state: Option<&mut LayoutState>,
     edge_slots: &[Option<usize>],
 ) -> Result<(), LayoutFailure> {
-    let streams = ProcessStreams::take();
+    let streams = ProcessStreams::take_from(&mut ctx.process_streams);
     let mut manager: PassManager<NeatoScheduleScope<'_>> = PassManager::new();
     register_phase_passes(&mut manager, prefix);
     let mut scope = NeatoScheduleScope {
@@ -319,7 +319,7 @@ fn run_schedule_with_state(
         edge_slots,
     };
     let result = manager.run(&mut scope, schedule);
-    scope.streams.store();
+    scope.streams.store_to(&mut scope.ctx.process_streams);
     if let Some(failure) = scope.failure.take() {
         return Err(failure);
     }

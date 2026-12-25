@@ -70,7 +70,7 @@ impl FourPhaseEngine for FdpPhases<'_> {
 
     fn finish(&mut self, prep: Option<&mut FdpPrep>) {
         if let Some(prep) = prep {
-            prep.streams.store();
+            prep.streams.store_to(&mut self.ctx.process_streams);
         }
     }
 }
