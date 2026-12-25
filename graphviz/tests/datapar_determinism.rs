@@ -158,12 +158,13 @@ fn rich_parallel_construction_output_is_identical_at_1_2_4_threads() {
 }
 
 fn nop_geometry_graph() -> String {
+    const SIDE: usize = 9;
     let mut source = String::from(
         "digraph nop_geometry {\n  overlap=false;\n  node [shape=box];\n  edge [label=\"e\", headlabel=\"H\", taillabel=\"T\", labelangle=25, labeldistance=2];\n",
     );
-    for row in 0..4 {
-        for col in 0..4 {
-            let n = row * 4 + col;
+    for row in 0..SIDE {
+        for col in 0..SIDE {
+            let n = row * SIDE + col;
             source.push_str(&format!(
                 "  n{n} [pos=\"{},{}\", xlabel=\"x{n}\"];\n",
                 col * 100,
@@ -171,18 +172,91 @@ fn nop_geometry_graph() -> String {
             ));
         }
     }
-    for row in 0..4 {
-        for col in 0..4 {
-            let n = row * 4 + col;
-            if col + 1 < 4 {
+    for row in 0..SIDE {
+        for col in 0..SIDE {
+            let n = row * SIDE + col;
+            if col + 1 < SIDE {
                 source.push_str(&format!("  n{n} -> n{};\n", n + 1));
             }
-            if row + 1 < 4 {
-                source.push_str(&format!("  n{n} -> n{};\n", n + 4));
+            if row + 1 < SIDE {
+                source.push_str(&format!("  n{n} -> n{};\n", n + SIDE));
             }
-            if row + 1 < 4 && col + 1 < 4 {
-                source.push_str(&format!("  n{n} -> n{};\n", (row + 1) * 4 + col + 1));
+            if row + 1 < SIDE && col + 1 < SIDE {
+                source.push_str(&format!("  n{n} -> n{};\n", (row + 1) * SIDE + col + 1));
             }
+        }
+    }
+    source.push_str("}\n");
+    source
+}
+
+fn nop2_geometry_graph() -> String {
+    const SIDE: usize = 8;
+    let mut source = String::from(
+        "digraph nop2_geometry {\n  overlap=true;\n  node [shape=box];\n  edge [label=\"e\", headlabel=\"H\", taillabel=\"T\", xlabel=\"x\"];\n",
+    );
+    for row in 0..SIDE {
+        for col in 0..SIDE {
+            let n = row * SIDE + col;
+            source.push_str(&format!(
+                "  n{n} [pos=\"{},{}\", xlabel=\"x{n}\"];\n",
+                col * 100,
+                row * 100
+            ));
+        }
+    }
+    let push_edge = |source: &mut String,
+                     a: usize,
+                     b: usize,
+                     (x1, y1): (usize, usize),
+                     (x2, y2): (usize, usize)| {
+        let mx = (x1 + x2) / 2;
+        let my = (y1 + y2) / 2;
+        source.push_str(&format!(
+            "  n{a} -> n{b} [pos=\"{x1},{y1} {mx},{y1} {x2},{my} {x2},{y2}\", lp=\"{mx},{my}\", head_lp=\"{x2},{y2}\", tail_lp=\"{x1},{y1}\"];\n"
+        ));
+    };
+    for row in 0..SIDE {
+        for col in 0..SIDE {
+            let n = row * SIDE + col;
+            let here = (col * 100, row * 100);
+            if col + 1 < SIDE {
+                push_edge(&mut source, n, n + 1, here, ((col + 1) * 100, row * 100));
+            }
+            if row + 1 < SIDE {
+                push_edge(&mut source, n, n + SIDE, here, (col * 100, (row + 1) * 100));
+            }
+            if row + 1 < SIDE && col + 1 < SIDE {
+                push_edge(
+                    &mut source,
+                    n,
+                    (row + 1) * SIDE + col + 1,
+                    here,
+                    ((col + 1) * 100, (row + 1) * 100),
+                );
+            }
+        }
+    }
+    source.push_str("}\n");
+    source
+}
+
+fn nop_cluster_graph() -> String {
+    let mut source = String::from("digraph nop_clusters {\n  node [shape=box];\n");
+    for c in 0..10usize {
+        let x0 = (c % 5) * 200;
+        let y0 = (c / 5) * 160;
+        source.push_str(&format!(
+            "  subgraph cluster_{c} {{\n    bb=\"{x0},{y0},{},{}\";\n    label=\"cluster {c}\";\n    n{c} [pos=\"{},{}\", label=\"n{c}\"];\n  }}\n",
+            x0 + 160,
+            y0 + 120,
+            x0 + 80,
+            y0 + 60
+        ));
+    }
+    for c in 0..9usize {
+        if c % 5 != 4 {
+            source.push_str(&format!("  n{c} -> n{};\n", c + 1));
         }
     }
     source.push_str("}\n");
@@ -205,6 +279,38 @@ fn rich_nop_geometry_and_emission_output_is_identical_at_1_2_4_threads() {
     }
 }
 
+#[test]
+fn rich_nop2_user_spline_geometry_output_is_identical_at_1_2_4_threads() {
+    let graph = nop2_geometry_graph();
+    let reference = run_dot_with_threads(&["-Knop2", "-Tsvg"], &graph, 1);
+    let text = String::from_utf8_lossy(&reference);
+    assert!(text.contains("node"), "graph must emit nodes");
+    assert!(text.contains("polygon"), "graph must emit edge arrows");
+    for threads in [2, 4] {
+        assert_eq!(
+            run_dot_with_threads(&["-Knop2", "-Tsvg"], &graph, threads),
+            reference,
+            "thread count {threads} changed rich nop2 SVG output"
+        );
+    }
+}
+
+#[test]
+fn rich_nop_cluster_geometry_output_is_identical_at_1_2_4_threads() {
+    let graph = nop_cluster_graph();
+    let reference = run_dot_with_threads(&["-Knop1", "-Tsvg"], &graph, 1);
+    let text = String::from_utf8_lossy(&reference);
+    assert!(text.contains("cluster"), "graph must emit cluster labels");
+    assert!(text.contains("polygon"), "graph must emit cluster shapes");
+    for threads in [2, 4] {
+        assert_eq!(
+            run_dot_with_threads(&["-Knop1", "-Tsvg"], &graph, threads),
+            reference,
+            "thread count {threads} changed rich nop cluster SVG output"
+        );
+    }
+}
+
 #[cfg(feature = "layout-tala")]
 #[test]
 fn tala_component_layout_output_is_identical_at_1_2_4_threads() {
@@ -219,6 +325,73 @@ fn tala_component_layout_output_is_identical_at_1_2_4_threads() {
             run_dot_with_threads(&["-Ktala", "-Tplain"], &graph, threads),
             reference,
             "thread count {threads} changed TALA component layout output"
+        );
+    }
+}
+
+#[cfg(feature = "layout-tala")]
+fn tala_seed_graph() -> String {
+    let mut source = String::from("digraph tala_seeds {\n  \"tala-seeds\"=\"1,2,3,4\";\n");
+    for i in 0..16 {
+        source.push_str(&format!("  n{i} [label=\"s{i}\"];\n"));
+        if i > 0 {
+            source.push_str(&format!("  n{} -> n{i};\n", i - 1));
+        }
+        if i >= 4 && i % 4 == 0 {
+            source.push_str(&format!("  n{} -> n{i};\n", i - 3));
+        }
+    }
+    source.push_str("}\n");
+    source
+}
+
+#[cfg(feature = "layout-tala")]
+fn tala_cluster_graph() -> String {
+    let mut source = String::from("digraph tala_clusters {\n  \"tala-seeds\"=\"1,2,3\";\n");
+    for c in 0..3 {
+        source.push_str(&format!("  subgraph cluster_{c} {{\n    label=\"c{c}\";\n"));
+        for i in 0..2 {
+            let n = c * 2 + i;
+            source.push_str(&format!("    n{n} [label=\"n{n}\"];\n"));
+        }
+        source.push_str(&format!("    n{} -> n{};\n  }}\n", c * 2, c * 2 + 1));
+    }
+    source.push_str("  n1 -> n2;\n  n3 -> n4;\n  n5 -> n0;\n}\n");
+    source
+}
+
+#[cfg(feature = "layout-tala")]
+#[test]
+fn tala_single_component_seed_parallel_output_is_identical_at_1_2_4_threads() {
+    let graph = tala_seed_graph();
+    let reference = run_dot_with_threads(&["-Ktala", "-Tplain"], &graph, 1);
+    assert!(
+        String::from_utf8_lossy(&reference).contains("node "),
+        "graph must lay out nodes"
+    );
+    for threads in [2, 4] {
+        assert_eq!(
+            run_dot_with_threads(&["-Ktala", "-Tplain"], &graph, threads),
+            reference,
+            "thread count {threads} changed TALA seed layout output"
+        );
+    }
+}
+
+#[cfg(feature = "layout-tala")]
+#[test]
+fn tala_clustered_seed_parallel_output_is_identical_at_1_2_4_threads() {
+    let graph = tala_cluster_graph();
+    let reference = run_dot_with_threads(&["-Ktala", "-Tplain"], &graph, 1);
+    assert!(
+        String::from_utf8_lossy(&reference).contains("node "),
+        "clustered graph must lay out nodes"
+    );
+    for threads in [2, 4] {
+        assert_eq!(
+            run_dot_with_threads(&["-Ktala", "-Tplain"], &graph, threads),
+            reference,
+            "thread count {threads} changed TALA clustered layout output"
         );
     }
 }

@@ -105,17 +105,57 @@ parity is provable:
   at 0.987x (no net gain; bounded by serial xlabel/label placement and
   overlap path), detailed in §6.
 
+A-14 seventh round (2026-12-25, `feat/todo7-agent-5`):
+`drawing_ir::datapar` gained `par_map_exact_mut` /
+`par_map_exact_with_threads_mut` (the same fixed chunk decomposition, each
+item writes only its own slot; serial reference without `datapar` / on wasm)
+and the remaining deterministic rich/TALA construction and geometry stages
+were parallelized:
+
+- **Rich construction/geometry**: `place_nop_xlabels` maps per-node
+  object/xlabel/target preparation and Hilbert keys, merges in node order
+  with xls base-offset renumbering and exact min/max `obj_bb`, while the
+  greedy `place_labels` core and final ordered writes stay serial;
+  `adjust_nop_positions` maps `AdjustNode` rows and prism edge weights and
+  replaces the quadratic `first_out_edge` scan with one linear pass, while
+  `adjust_nodes_scaled` (prism/greedy overlap removal) stays serial;
+  `nop_translate` and `nop_aspect` map pos/edges/clusters/cluster-labels in
+  place per phase; `compute_bb` maps a combined node/edge/cluster task table
+  and merges exact min/max in task order; nop port assignment, user-spline
+  (nop2) + lp label updates, dynamic `resolve_port`, cluster label creation
+  (guarded by `setup_needs_serial`), and dot node/edge materialization
+  (including edge/head/tail label updates) map per element.  `run_splines`
+  groups spline classes by exact bit-key `HashMap` and precomputes class
+  members, removing the O(E·C) serial grouping scan while class tasks stay
+  parallel.
+- **TALA**: single-component multi-seed `layout_attempt` tasks and clustered
+  seed loops map independent seeds through `par_map_exact`, reducing best
+  candidates and first errors in seed order; multi-component seeds stay
+  serial around the already-parallel component tasks to avoid nested
+  oversubscription.  Non-TALA component layouts remain serial (re-evaluated
+  in §1.2).
+- **Coverage and benchmark**: `datapar_parity` expands `rich_nop` to 9×9 and
+  adds `rich_nop2`, `rich_nop_clusters`, `tala_seeds` and `tala_clusters`
+  hashes; `datapar_determinism` adds 9×9 nop, nop2, nop-cluster and TALA
+  seed/cluster 1/2/4-thread byte tests; drawing-ir tests cover the mutable
+  parallel map.  `judge/gates/parallel-bench.sh` passed 3 rounds (load1
+  11.69–12.81, pin 0-3, 9 cases, all checksums equal): `rich_build` 1.409x,
+  `rich_nop` 1.050x (previous 0.987x), `tala_seeds` 2.975x, `tala` 3.267x;
+  full table in §6.
+
 `datapar_parity` hashes label metrics, plain output, neato splines,
 `LayoutStateChunk`, `LayoutChunk`, `DiagramChunk`, `LayoutDeltaChunk`,
-IR verification, rich SVG, and a TALA multi-component graph;
+IR verification, rich SVG/HTML, nop geometry/emission, nop2 user splines,
+clustered nop geometry, and TALA component/seed/cluster graphs;
 `graphviz/tests/datapar_determinism.rs` compares `dot -Kneato -Tplain`,
-`dot -Tsvg`, rich clustered/HTML `dot -Tsvg`, and `dot -Ktala -Tplain` bytes
-at 1/2/4 threads, and drawing-ir unit tests compare chunk/verifier outputs at
-1/2/4 threads.  Edges with port-label declarations, multi-edge chains,
-self-loops, and ortho routing stay on the serial path.  Rich setup falls back
-to the same serial reference loop for EPSF/`shapefile` nodes and fractionated
-color specs (`;`), preserving single-threaded EPSF macro ids and `once`
-diagnostic-driven color fallback order.
+`dot -Tsvg`, rich clustered/HTML `dot -Tsvg`, nop/nop2/cluster SVG, and
+TALA component/seed/cluster outputs at 1/2/4 threads, and drawing-ir unit
+tests compare chunk/verifier/mutable-map outputs at 1/2/4 threads.  Edges
+with port-label declarations, multi-edge chains, self-loops, and ortho
+routing stay on the serial path.  Rich setup falls back to the same serial
+reference loop for EPSF/`shapefile` nodes and fractionated color specs (`;`),
+preserving single-threaded EPSF macro ids and `once` diagnostic-driven color
+fallback order.
 
 Constraints (GOAL.md D-05):
 
@@ -142,9 +182,9 @@ Legend:
 | Text metrics (`common::text_metrics`, `TextMetrics`, T-100) | ① | pure per-label measurement; first T-142 target |
 | Non-orthogonal spline routing (`neato::splines`, `splineEdges`) | ① | per-edge output slots; shared `RouterTables` is read-only |
 | Orthogonal routing (`layout/support/ortho`, VPSC) | ③ | edges avoid each other; shared channel use is order-dependent |
-| Per-connected-component layout | ① only when engines are ① | TALA `layout_attempt` is ① and parallel (pure `layout_seed` tasks, component-order merge). Non-TALA component loops are classified in §1.3 and remain ②/③ serial. |
-| Rich construction (setup/cluster) | ① | `setup_objects` precomputes the serial traversal order, maps node/edge setup tasks through `par_map_exact` from Sync graph/layout/RenderContext snapshots, then merges in task order (boundary/error OR, deduped unknown-shape warnings). `cluster_draw_pass` maps clusters in DFS order. Serial fallback covers EPSF/`shapefile` nodes and fractionated color specs (`;`) in attributes or labels. |
-| Rich geometry placement | ① | `run_splines` maps independent spline classes with per-class bbox merge and ordered warning replay; `make_port_labels`, `place_cluster_labels`, `apply_layout_node_anchors` and `apply_layout_edge_anchors` map independent elements and merge in index order. `place_nop_xlabels`, overlap removal, nop transforms and `compute_bb` remain ③/② serial. |
+| Per-connected-component layout | ① only when engines are ① | TALA `layout_attempt` is ① and parallel (pure `layout_seed` tasks, component-order merge). TALA multi-seed orchestration also maps independent seeds in parallel when there is one component (single-component `layout_attempt` and clustered seed loops, seed-order best/error merge); multi-component seeds stay serial to avoid nested oversubscription. Non-TALA component loops are classified in §1.2 and remain ②/③ serial. |
+| Rich construction (setup/cluster) | ① | `setup_objects` precomputes the serial traversal order, maps node/edge setup tasks through `par_map_exact` from Sync graph/layout/RenderContext snapshots, then merges in task order (boundary/error OR, deduped unknown-shape warnings). `cluster_draw_pass` maps clusters in DFS order; cluster label creation maps clusters under the same `setup_needs_serial` guard and applies `lp` in order. Dot/nop node and edge materialization, nop port assignment, user-spline (nop2) + `lp`/`xlp`/`head_lp`/`tail_lp` updates and dynamic `resolve_port` map per element in place; `run_splines` groups classes with an exact bit-key table and precomputed member lists before parallel class tasks. Serial fallback covers EPSF/`shapefile` nodes and fractionated color specs (`;`) in attributes or labels. |
+| Rich geometry placement | ① (greedy cores ③) | `run_splines` maps independent spline classes with per-class bbox merge and ordered warning replay; `make_port_labels`, `place_cluster_labels`, `apply_layout_node_anchors` and `apply_layout_edge_anchors` map independent elements and merge in index order. `place_nop_xlabels` maps per-node object/xls/target preparation and Hilbert keys, then merges node parts in order with xls base-offset renumbering and exact min/max `obj_bb`; the greedy `place_labels` core and final ordered writes stay serial. `adjust_nop_positions` maps `AdjustNode` rows and prism edge weights and computes `first_out_edge` in one linear pass; the greedy `adjust_nodes_scaled` (prism/overlap) core stays serial. `nop_translate`/`nop_aspect` map pos/edges/clusters/cluster-labels in place per phase (aspect edge-label phase reads pre-scale `pos`), and `compute_bb` maps combined node/edge/cluster tasks with exact ordered min/max merge. |
 | SVG / DrawIR emission (per element) | ① | rich per-element `Prim` construction plans the exact traversal order and maps node/edge tasks with per-task forked `RenderContext`s, sequential image-plugin carry, ordered generated-anchor renumbering and ordered merge; rich setup fallback still applies to EPSF/`shapefile`/split colors. Cluster prim emission stays serial DFS. Rich SVG prim chunks are parallel with serial state simulation; gradient ids are per-render `SvgState::gradients` and device settings live in explicit `RenderContext`. DrawIR SVG fragments stay serial. |
 | IR verification | ① | serial planning pass resolves scopes/duplicate SSA/identity errors; per-op schema verifiers run as independent `par_map_exact` tasks with frozen scopes and isolated scratch (serial reference without `datapar`/wasm). |
 | IR chunk encoding / delta computation | ① | `LayoutStateChunk` (32 jobs -> 39 chunks), `LayoutChunk` (8 chunks), `DiagramChunkBuilder::finish` (11 chunk finalizations) and `LayoutDeltaChunk` (5 chunks) are parallel from immutable inputs after deterministic serial prep/intern; row construction stays serial. |
@@ -165,7 +205,7 @@ Legend:
 | osage / patchwork / bin packing | ③ | packing order is the algorithm |
 | dagre (acyclic, rank, order, position) | ③ | crossing minimization and Brandes-Köpf positioning |
 | elk layered (cycle breaking, layering, crossing, placement, routing) | ③ | crossing passes and placement are order-dependent |
-| tala placement / containers / tween | ③ | global constraint and continuity state |
+| tala placement / containers / tween | ③ (seed tasks ①) | global constraint and continuity state; independent seed layouts (`layout_attempt` for single-component graphs and clustered seed loops) are ① and map through `par_map_exact` with seed-order best/error merge |
 | sequence / sequence2 / grid / tidy-tree | ③ | lane, row and contour placement share running state |
 
 ### 1.2 Non-TALA component layout classification
@@ -197,6 +237,13 @@ updates.  The safe parallel work inside those engines remains the shared
 non-ortho spline router (already parallel for independent simple edges) and
 TALA component layout; further engine splits are blocked on detached
 per-component graph/state ownership.
+
+Re-evaluation in T-147 confirmed the same blockers for every non-TALA
+component engine: the component loops still mutate shared induced graphs,
+derived structures, allocators, RNG streams, packing/lane tables or
+diagnostics in component order, so none can be enabled without detached
+per-component ownership.  Safe parallel work remains the shared non-ortho
+spline router and TALA component/seed tasks.
 
 ### 1.3 IR / render phases
 
@@ -299,7 +346,7 @@ task order.
 
 | Site | Purpose | Disposition |
 |---|---|---|
-| `cgraph/column.rs` `POOL` | per-thread typed `Vec` allocation reuse pool | **Removed in T-146.** Synchronized process-wide `Mutex<TypeId -> Vec<Box<dyn Any + Send>>>` pool with the same size/count caps; allocation reuse is not on the byte path. |
+| `cgraph/column.rs` `POOL` | per-thread typed `Vec` allocation reuse pool | **Removed in T-146.** Synchronized process-wide `Mutex<TypeId -> Vec<Box<dyn Any + Send>>>` pool with the same size/count caps; allocation reuse is not on the byte path. Re-evaluated in T-147: safe under parallel construction and bytes are unaffected; the single process-wide lock can still contend (future sharding candidate, not a correctness blocker). |
 | `ir_path.rs` `STATE`, scalar counters | per-thread IR path observation counters | **Removed in T-146.** Synchronized `Mutex<HashMap<ThreadId, ThreadState>>` preserves per-thread `reset`/`snapshot` isolation without a thread-local; diagnostics-only, not on the byte path. |
 
 ## 3. What T-141 actually changed
@@ -521,6 +568,75 @@ SVG snapshots and default/opt-in tests).
    all checksums equal across 1/2/4 threads); datapar feature tests for
    graphviz-rs and drawing-ir.
 
+## 3.6 What the A-14 seventh round changed
+
+1. **Mutable deterministic map helper**: `drawing_ir::datapar` adds
+   `par_map_exact_mut` and `par_map_exact_with_threads_mut`.  They reuse the
+   same `PAR_CHUNKS` fixed chunk decomposition, hand each thread disjoint
+   mutable slices, and call the closure with the global item index; every
+   item writes only its own slot and the serial feature-off/wasm path runs the
+   same index loop.  Unit tests cover sizes, chunk boundaries, repeated runs,
+   index positions and thread counts 0/1/2/3/4/8/64/1000.
+2. **Rich construction/geometry parallel points** (`rich/mod.rs`,
+   `common/xlabel.rs`):
+   - `map_in_place_or_serial` gates in-place parallel maps by item count.
+     `nop_translate` and `nop_aspect` map pos, edges, clusters and cluster
+     labels in place phase by phase; `nop_aspect`'s edge-label phase reads
+     the still-unscaled `pos`, preserving the exact arithmetic sequence.
+   - `place_nop_xlabels` builds per-node object/xlabel/target parts in
+     parallel (nodes ≥ 64), merges them in node order with xls base-offset
+     renumbering, and merges local min/max bboxes into `obj_bb`.  The
+     Hilbert candidate keys in `common/xlabel.rs` map in parallel for
+     ≥128 items; greedy `xlabel::place_labels` and the final ordered label
+     writes/`add_label_bb` fold stay serial (③).
+   - `adjust_nop_positions` maps `AdjustNode` row construction (≥64) and
+     prism edge-weight evaluation (≥64), replaces the O(n·m) `first_out_edge`
+     scan with one O(m) scan, and keeps `adjust_nodes_scaled` (prism/greedy
+     overlap removal) serial (③).
+   - `compute_bb` maps a combined node/edge/cluster task table when there
+     are ≥256 contributions, computes each task's local min/max, and merges
+     in task order; f64 min/max with the same initial MAX/MIN values is
+     exact under this relation, and the root label is merged last as before.
+   - Nop port assignment, user spline (nop2) conversion plus
+     `lp`/`xlp`/`head_lp`/`tail_lp` label parsing, dynamic `resolve_port`,
+     and dot-pipeline node/edge materialization (including edge/head/tail
+     label positions in one per-edge task) map in place; existing
+     anchor/cluster-label/port-label/spline-class maps stay in place.
+     Cluster label construction maps clusters (≥8) behind
+     `setup_needs_serial` and applies `lp` per cluster, preserving serial
+     fallbacks for EPSF/`shapefile`/fractionated labels or colors.
+   - `run_splines` groups spline classes with a `HashMap` keyed by node ids
+     plus exact `f64::to_bits()` port coordinates (equivalent to the prior
+     `total_cmp == Equal` key) and precomputes class member lists.  Class
+     index/leader/member order is unchanged; only the O(E·C) serial scans
+     disappear.  Class tasks remain parallel with per-class bbox and ordered
+     warning replay.
+3. **TALA seed tasks** (`layout/neato/tala.rs`):
+   - In the non-clustered path, when there is one component and more than
+     one seed, `layout_attempt` runs per seed through `par_map_exact`, and
+     candidates reduce in seed order with the same `compare_scores` rule.
+     Multi-component graphs keep seeds serial around the already-parallel
+     component tasks to avoid nested oversubscription.
+   - The clustered seed loop maps `layout_root_clustered` + clustered
+     routing/labels/scoring per seed and reduces `Result`s in seed order,
+     returning the first error in that order and selecting the best score
+     identically.  All inputs are read-only and each seed owns its outputs.
+4. **Re-evaluations and remaining blockers**: rich greedy xlabel placement
+   and prism/overlap adjust remain ③; cluster prim emission remains serial
+   DFS; EPSF/`shapefile`/split-color serial fallbacks remain; non-TALA
+   component layouts remain blocked on shared mutable state; recursive
+   cluster sibling layouts are not separately parallelized (seed and
+   component levels are); the process-wide column pool remains a safe
+   synchronized allocation cache whose contention is a performance-only
+   remaining item.
+5. **Parity/benchmark coverage**: `datapar_parity` now expands `rich_nop`
+   to a 9×9 grid and adds `rich_nop2` (nop2 user splines + label positions),
+   `rich_nop_clusters` (10 clusters), `tala_seeds` and `tala_clusters`
+   hashes; `datapar_determinism` adds 9×9 nop, nop2, nop-cluster, TALA
+   single-component seed and clustered-seed 1/2/4-thread byte tests.
+   `datapar_bench` adds a `tala_seeds` case; §6 records the 3-round quiet
+   run (load1 11.69–12.81, pin 0-3, 9 cases, all checksums equal).
+
 ## 4. Exact cleanup order
 
 1. Freeze the serial baseline: SVG snapshots, `parallel-parity.sh`, and the
@@ -541,13 +657,19 @@ SVG snapshots and default/opt-in tests).
    observation state); never share a mutable cache across parallel items
    without proving the function pure or isolating per-call state.
 6. Parallel points enabled: text metrics, non-ortho spline routing, TALA
-   per-component layout, rich setup/cluster construction, rich per-element
+   per-component layout and independent seed tasks (single-component and
+   clustered seed loops), rich setup/cluster construction, rich per-element
    prim emission, rich spline-class/port-label/cluster-label/anchor geometry
-   placement, SVG prim serialization, IR verification, `LayoutStateChunk`,
-   `LayoutChunk`, `DiagramChunk` finalization and `LayoutDeltaChunk`
-   encoding.  Still serial: rich `place_nop_xlabels`, overlap adjustment,
-   nop transforms and `compute_bb`, non-TALA component layout engines
-   (§1.2), serial ②/③ engine internals, and process diagnostics.
+   placement, rich deterministic construction/geometry preparation
+   (`place_nop_xlabels` prep + Hilbert keys, overlap-adjust prep, nop
+   transforms, `compute_bb`, port/user-spline/cluster-label/dot
+   materialization loops), SVG prim serialization, IR verification,
+   `LayoutStateChunk`, `LayoutChunk`, `DiagramChunk` finalization and
+   `LayoutDeltaChunk` encoding.  Still serial: rich greedy `place_labels`
+   and `adjust_nodes_scaled` overlap-adjust cores, cluster prim DFS emission,
+   EPSF/`shapefile`/split-color fallbacks, non-TALA component layout engines
+   (§1.2), recursive cluster sibling layouts, process-column-pool contention,
+   serial ②/③ engine internals, and process diagnostics.
 7. T-143 enforces byte equality for 1 / 2 / 4 threads; §6 records the
    reproducible ≥4-core benchmark evidence for verification, layout chunks,
    SVG emission, TALA and rich construction.
@@ -562,16 +684,22 @@ SVG snapshots and default/opt-in tests).
   concurrently on valid/invalid modules; unit tests compare parallel and
   serial verifier error vectors at 1/2/4 threads and repeated runs.
 - `datapar_parity` adds `rich_html` (40 HTML anchor nodes across parallel
-  emission tasks) and `rich_nop` (spline classes, port labels, emission)
-  checksums; `datapar_determinism` adds `-Knop1 -Tsvg` geometry parity and
-  continues to cover clustered/HTML rich SVG at 1/2/4 threads;
-  `parallel_reentrancy` covers concurrent rich construction; `parallel-parity.sh`,
-  SVG snapshots, layout-oracle (100 fixtures) and the workspace suite prove
-  the context/scratch/cache removals and new parallel points preserve bytes.
+  emission tasks), `rich_nop` (expanded 9×9 grid: spline classes, port
+  labels, xlabels, overlap adjust, transforms, `compute_bb`, emission),
+  `rich_nop2` (nop2 user splines + label positions), `rich_nop_clusters`
+  (10 clusters), `tala_seeds` (single-component 4 seeds) and `tala_clusters`
+  checksums; `datapar_determinism` covers 9×9 nop, nop2, nop-cluster, TALA
+  component/seed/cluster, clustered/HTML rich SVG and neato/plain outputs at
+  1/2/4 threads; drawing-ir unit tests cover chunk encoding, verifier and
+  `par_map_exact_mut` parity; `parallel_reentrancy` covers concurrent rich
+  construction; `parallel-parity.sh`, SVG snapshots, layout-oracle
+  (100 fixtures) and the workspace suite prove the context/scratch/cache
+  removals and new parallel points preserve bytes.
 - `judge/gates/parallel-bench.sh` is the reproducible benchmark harness; it
   verifies every case checksum across 1/2/4 threads and skips cleanly when the
-  host lacks 4 CPUs or is above the quiet-load threshold.  The rich_nop case
-  is recorded without claiming a gain when its end-to-end ratio is ~1.0.
+  host lacks 4 CPUs or is above the quiet-load threshold.  In the recorded
+  round `rich_nop` improved to 1.050x and the new `tala_seeds` case measured
+  2.975x; greedy overlap/xlabel cores and serial fallbacks remain the limit.
 
 ## 6. ≥4-core benchmark methodology and recorded results
 
@@ -594,15 +722,23 @@ Harness: `graphviz/examples/datapar_bench.rs`, driven by
   (prim construction excluded, construction cached; 64 prim chunks; 4
   repeated serializations per timed sample).
 - `rich_build`: 1,200-node gradient graph through
-  `rich::from_graph_post_dot` only (parallel setup/clusters and per-element
-  prim emission; serial geometry/label fallback stages; 3 repeated builds per
-  timed sample).
+  `rich::from_graph_post_dot` only (parallel setup/clusters, dot node/edge
+  materialization + label updates and per-element prim emission; serial
+  geometry/label fallback stages excluded from this path; 3 repeated builds
+  per timed sample).
 - `rich_nop`: 16×16 positioned grid with xlabels, labels and port-label edge
   attrs through `rich::from_graph_post_nop` only (parallel setup, spline
-  classes, port-label placement and prim emission; serial nop
-  adjust/xlabel/transform stages; 2 repeated builds per timed sample).
+  classes and class grouping, `place_nop_xlabels` prep/Hilbert keys,
+  overlap-adjust prep, nop transforms, `compute_bb`, port-label placement and
+  prim emission; greedy prism adjust and xlabel placement cores remain
+  serial; 2 repeated builds per timed sample).
 - `tala`: 64 four-node components through `gvc::layout(Engine::Tala)`
-  (component `layout_seed` tasks parallel; packing serial).
+  (component `layout_seed` tasks parallel; packing serial; seed loop stays
+  serial for multi-component graphs).
+- `tala_seeds`: one 16-node connected component with
+  `"tala-seeds"="1,2,3,4"` through `gvc::layout(Engine::Tala)` (independent
+  single-component seed `layout_attempt` tasks parallel; plain checksum;
+  timed min of 2 passes).
 
 Host-load handling: before each child the gate reads `/proc/loadavg` and waits
 until `load1 <= cpus - threads` (at least 4 idle logical CPUs; timeout
@@ -615,26 +751,31 @@ per-round `t1 / t4` ratios (median ms also printed).  No speedup is claimed
 without a completed quiet run.
 
 Recorded host: AMD Ryzen AI 9 H 365, 20 logical CPUs (10 physical),
-`available_parallelism=20`; judge run on 2026-12-25 with `load1` range
-13.24–15.33 (threshold 16), 3 rounds, 4 threads pinned to CPUs `0,1,2,3`:
+`available_parallelism=20`; judge run on 2026-12-25 (seventh round) with
+`load1` range 11.69–12.81 (threshold 16), 3 rounds, 4 threads pinned to CPUs
+`0,1,2,3`:
 
 | case | 1 thread | 2 threads | 4 threads | median speedup (1→4) |
 |---|---:|---:|---:|---:|
-| verify | 67.885 ms | 34.670 ms | 34.266 ms | 1.981x |
-| layout_state | 90.224 ms | 42.349 ms | 28.613 ms | 3.153x |
-| layout_chunk | 50.106 ms | 32.030 ms | 31.334 ms | 1.405x |
-| layout_delta | 87.140 ms | 62.558 ms | 58.498 ms | 1.298x |
-| svg_emit | 6.510 ms | 2.776 ms | 2.465 ms | 2.806x |
-| rich_build | 20.281 ms | 16.282 ms | 14.970 ms | 1.349x |
-| rich_nop | 69.197 ms | 69.839 ms | 70.084 ms | 0.987x |
-| tala | 859.674 ms | 473.584 ms | 322.838 ms | 2.705x |
+| verify | 71.039 ms | 38.926 ms | 31.041 ms | 2.187x |
+| layout_state | 70.257 ms | 40.530 ms | 27.161 ms | 2.456x |
+| layout_chunk | 36.602 ms | 34.601 ms | 28.010 ms | 1.330x |
+| layout_delta | 71.588 ms | 59.233 ms | 55.852 ms | 1.282x |
+| svg_emit | 5.314 ms | 3.159 ms | 2.285 ms | 2.165x |
+| rich_build | 27.672 ms | 22.556 ms | 19.752 ms | 1.409x |
+| rich_nop | 82.072 ms | 81.092 ms | 76.902 ms | 1.050x |
+| tala | 925.836 ms | 489.835 ms | 283.362 ms | 3.267x |
+| tala_seeds | 322.870 ms | 161.542 ms | 108.161 ms | 2.975x |
 
-Every case hashes identically across 1/2/4 threads.  `rich_build` improves
-from the prior 1.073x to 1.349x with parallel per-element prim emission;
-`rich_nop` is recorded honestly at 0.987x (no net gain) because its
-end-to-end time is bounded by serial nop geometry (`place_nop_xlabels`,
-adjust/transform stages) and label work, so parallel spline/port-label/prim
-work is masked.  `layout_chunk`/`layout_delta` remain bounded by their serial
-string-intern pre-pass and uneven chunk jobs.  The 4-core ratio is a
-measurement on this shared host, not a portable guarantee; rerun the gate to
-reproduce or update the recorded numbers.
+Every case hashes identically across 1/2/4 threads.  This round's
+`rich_build` rose from the prior recorded 1.349x to 1.409x and `rich_nop`
+from 0.987x to 1.050x: parallel nop preparation (xlabel object/Hilbert keys,
+overlap prep, transforms, `compute_bb`, spline class grouping) is now
+measurable, but the greedy prism overlap-removal and xlabel placement cores
+still bound the ratio.  `tala_seeds` measures 2.975x for independent
+single-component seed layouts; `tala` remains component-parallel at 3.267x.
+Absolute milliseconds differ from the sixth-round run because these are
+shared-host medians under different load, so only within-run ratios are
+meaningful.  The 4-core ratio is a measurement on this shared host, not a
+portable guarantee; rerun the gate to reproduce or update the recorded
+numbers.

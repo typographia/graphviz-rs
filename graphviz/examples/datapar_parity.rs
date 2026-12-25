@@ -223,12 +223,13 @@ fn main() {
     }
     println!("rich_html bytes={} hash={html_hash:016x}", html_svg.len());
 
+    const NOP_SIDE: usize = 9;
     let mut nop_source = String::from(
         "digraph par_nop {\n  overlap=false;\n  node [shape=box];\n  edge [label=\"e\", headlabel=\"H\", taillabel=\"T\", labelangle=25, labeldistance=2];\n",
     );
-    for row in 0..4 {
-        for col in 0..4 {
-            let n = row * 4 + col;
+    for row in 0..NOP_SIDE {
+        for col in 0..NOP_SIDE {
+            let n = row * NOP_SIDE + col;
             nop_source.push_str(&format!(
                 "  n{n} [pos=\"{},{}\", xlabel=\"x{n}\"];\n",
                 col * 100,
@@ -236,17 +237,17 @@ fn main() {
             ));
         }
     }
-    for row in 0..4 {
-        for col in 0..4 {
-            let n = row * 4 + col;
-            if col + 1 < 4 {
+    for row in 0..NOP_SIDE {
+        for col in 0..NOP_SIDE {
+            let n = row * NOP_SIDE + col;
+            if col + 1 < NOP_SIDE {
                 nop_source.push_str(&format!("  n{n} -> n{};\n", n + 1));
             }
-            if row + 1 < 4 {
-                nop_source.push_str(&format!("  n{n} -> n{};\n", n + 4));
+            if row + 1 < NOP_SIDE {
+                nop_source.push_str(&format!("  n{n} -> n{};\n", n + NOP_SIDE));
             }
-            if row + 1 < 4 && col + 1 < 4 {
-                nop_source.push_str(&format!("  n{n} -> n{};\n", (row + 1) * 4 + col + 1));
+            if row + 1 < NOP_SIDE && col + 1 < NOP_SIDE {
+                nop_source.push_str(&format!("  n{n} -> n{};\n", (row + 1) * NOP_SIDE + col + 1));
             }
         }
     }
@@ -261,6 +262,109 @@ fn main() {
         nop_hash = (nop_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
     }
     println!("rich_nop bytes={} hash={nop_hash:016x}", nop_svg.len());
+
+    const NOP2_SIDE: usize = 8;
+    let mut nop2_source = String::from(
+        "digraph par_nop2 {\n  overlap=true;\n  node [shape=box];\n  edge [label=\"e\", headlabel=\"H\", taillabel=\"T\", xlabel=\"x\"];\n",
+    );
+    for row in 0..NOP2_SIDE {
+        for col in 0..NOP2_SIDE {
+            let n = row * NOP2_SIDE + col;
+            nop2_source.push_str(&format!(
+                "  n{n} [pos=\"{},{}\", xlabel=\"x{n}\"];\n",
+                col * 100,
+                row * 100
+            ));
+        }
+    }
+    let push_nop2_edge = |source: &mut String,
+                          a: usize,
+                          b: usize,
+                          (x1, y1): (usize, usize),
+                          (x2, y2): (usize, usize)| {
+        let mx = (x1 + x2) / 2;
+        let my = (y1 + y2) / 2;
+        source.push_str(&format!(
+            "  n{a} -> n{b} [pos=\"{x1},{y1} {mx},{y1} {x2},{my} {x2},{y2}\", lp=\"{mx},{my}\", head_lp=\"{x2},{y2}\", tail_lp=\"{x1},{y1}\"];\n"
+        ));
+    };
+    for row in 0..NOP2_SIDE {
+        for col in 0..NOP2_SIDE {
+            let n = row * NOP2_SIDE + col;
+            let here = (col * 100, row * 100);
+            if col + 1 < NOP2_SIDE {
+                push_nop2_edge(
+                    &mut nop2_source,
+                    n,
+                    n + 1,
+                    here,
+                    ((col + 1) * 100, row * 100),
+                );
+            }
+            if row + 1 < NOP2_SIDE {
+                push_nop2_edge(
+                    &mut nop2_source,
+                    n,
+                    n + NOP2_SIDE,
+                    here,
+                    (col * 100, (row + 1) * 100),
+                );
+            }
+            if row + 1 < NOP2_SIDE && col + 1 < NOP2_SIDE {
+                push_nop2_edge(
+                    &mut nop2_source,
+                    n,
+                    (row + 1) * NOP2_SIDE + col + 1,
+                    here,
+                    ((col + 1) * 100, (row + 1) * 100),
+                );
+            }
+        }
+    }
+    nop2_source.push_str("}\n");
+    let mut nop2_graph = parse_dot(&nop2_source).expect("parse nop2 parity graph");
+    gvc::layout(&mut nop2_graph, Engine::Nop2).expect("layout nop2 parity graph");
+    let mut nop2_svg = Vec::new();
+    graphviz::render::svg::render_svg(&nop2_graph, &mut nop2_svg, false)
+        .expect("nop2 svg parity render");
+    let mut nop2_hash = FNV_OFFSET;
+    for byte in &nop2_svg {
+        nop2_hash = (nop2_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+    }
+    println!("rich_nop2 bytes={} hash={nop2_hash:016x}", nop2_svg.len());
+
+    let mut nop_cluster_source = String::from("digraph par_nop_clusters {\n  node [shape=box];\n");
+    for c in 0..10usize {
+        let x0 = (c % 5) * 200;
+        let y0 = (c / 5) * 160;
+        nop_cluster_source.push_str(&format!(
+            "  subgraph cluster_{c} {{\n    bb=\"{x0},{y0},{},{}\";\n    label=\"cluster {c}\";\n    n{c} [pos=\"{},{}\", label=\"n{c}\"];\n  }}\n",
+            x0 + 160,
+            y0 + 120,
+            x0 + 80,
+            y0 + 60
+        ));
+    }
+    for c in 0..9usize {
+        if c % 5 != 4 {
+            nop_cluster_source.push_str(&format!("  n{c} -> n{};\n", c + 1));
+        }
+    }
+    nop_cluster_source.push_str("}\n");
+    let mut nop_cluster_graph =
+        parse_dot(&nop_cluster_source).expect("parse nop cluster parity graph");
+    gvc::layout(&mut nop_cluster_graph, Engine::Nop1).expect("layout nop cluster parity graph");
+    let mut nop_cluster_svg = Vec::new();
+    graphviz::render::svg::render_svg(&nop_cluster_graph, &mut nop_cluster_svg, false)
+        .expect("nop cluster svg parity render");
+    let mut nop_cluster_hash = FNV_OFFSET;
+    for byte in &nop_cluster_svg {
+        nop_cluster_hash = (nop_cluster_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+    }
+    println!(
+        "rich_nop_clusters bytes={} hash={nop_cluster_hash:016x}",
+        nop_cluster_svg.len()
+    );
 
     // IR verification: isolated per-call scratch and parallel op checks must
     // produce the same diagnostics and ordering at every thread count.
@@ -437,6 +541,59 @@ fn main() {
         println!(
             "tala_components bytes={} hash={tala_hash:016x}",
             tala_plain.len()
+        );
+
+        let mut tala_seed_source =
+            String::from("digraph par_tala_seeds {\n  \"tala-seeds\"=\"1,2,3,4\";\n");
+        for i in 0..16 {
+            tala_seed_source.push_str(&format!("  n{i} [label=\"s{i}\"];\n"));
+            if i > 0 {
+                tala_seed_source.push_str(&format!("  n{} -> n{i};\n", i - 1));
+            }
+            if i >= 4 && i % 4 == 0 {
+                tala_seed_source.push_str(&format!("  n{} -> n{i};\n", i - 3));
+            }
+        }
+        tala_seed_source.push_str("}\n");
+        let mut tala_seed_graph = parse_dot(&tala_seed_source).expect("parse tala seed graph");
+        gvc::layout(&mut tala_seed_graph, Engine::Tala).expect("layout tala seed graph");
+        let mut tala_seed_plain = Vec::new();
+        render_plain(&tala_seed_graph, &mut tala_seed_plain, false, false)
+            .expect("tala seed plain");
+        let mut tala_seed_hash = FNV_OFFSET;
+        for byte in &tala_seed_plain {
+            tala_seed_hash = (tala_seed_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+        }
+        println!(
+            "tala_seeds bytes={} hash={tala_seed_hash:016x}",
+            tala_seed_plain.len()
+        );
+
+        let mut tala_cluster_source =
+            String::from("digraph par_tala_clusters {\n  \"tala-seeds\"=\"1,2,3\";\n");
+        for c in 0..3 {
+            tala_cluster_source
+                .push_str(&format!("  subgraph cluster_{c} {{\n    label=\"c{c}\";\n"));
+            for i in 0..2 {
+                let n = c * 2 + i;
+                tala_cluster_source.push_str(&format!("    n{n} [label=\"n{n}\"];\n"));
+            }
+            tala_cluster_source.push_str(&format!("    n{} -> n{};\n  }}\n", c * 2, c * 2 + 1));
+        }
+        tala_cluster_source.push_str("  n1 -> n2;\n  n3 -> n4;\n  n5 -> n0;\n}\n");
+        let mut tala_cluster_graph =
+            parse_dot(&tala_cluster_source).expect("parse tala cluster graph");
+        gvc::layout(&mut tala_cluster_graph, Engine::Tala).expect("layout tala cluster graph");
+        let mut tala_cluster_plain = Vec::new();
+        render_plain(&tala_cluster_graph, &mut tala_cluster_plain, false, false)
+            .expect("tala cluster plain");
+        let mut tala_cluster_hash = FNV_OFFSET;
+        for byte in &tala_cluster_plain {
+            tala_cluster_hash = (tala_cluster_hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+        }
+        println!(
+            "tala_clusters bytes={} hash={tala_cluster_hash:016x}",
+            tala_cluster_plain.len()
         );
     }
 }

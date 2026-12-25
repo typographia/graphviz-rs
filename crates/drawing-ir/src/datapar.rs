@@ -56,6 +56,26 @@ where
     run(items, threads.max(1), &f)
 }
 
+/// Apply `f` to every item in place, partitioned by the same fixed work
+/// chunks as [`par_map_exact`].  Each item is written only by its own task,
+/// so the result does not depend on the thread count.
+pub fn par_map_exact_mut<T, F>(items: &mut [T], f: F)
+where
+    T: Send,
+    F: Fn(usize, &mut T) + Sync,
+{
+    run_mut(items, default_threads(), &f);
+}
+
+/// Like [`par_map_exact_mut`], but with an explicit thread-count request.
+pub fn par_map_exact_with_threads_mut<T, F>(items: &mut [T], threads: usize, f: F)
+where
+    T: Send,
+    F: Fn(usize, &mut T) + Sync,
+{
+    run_mut(items, threads.max(1), &f);
+}
+
 fn default_threads() -> usize {
     #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
     {
@@ -148,6 +168,63 @@ where
     out
 }
 
+fn run_mut<T, F>(items: &mut [T], threads: usize, f: &F)
+where
+    T: Send,
+    F: Fn(usize, &mut T) + Sync,
+{
+    #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+    {
+        if threads <= 1 || items.len() <= 2 {
+            serial_map_mut(items, f);
+        } else {
+            parallel_map_mut(items, threads, f);
+        }
+    }
+    #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
+    {
+        let _ = threads;
+        serial_map_mut(items, f);
+    }
+}
+
+fn serial_map_mut<T, F>(items: &mut [T], f: &F)
+where
+    F: Fn(usize, &mut T),
+{
+    for (index, item) in items.iter_mut().enumerate() {
+        f(index, item);
+    }
+}
+
+#[cfg(all(feature = "datapar", not(target_family = "wasm")))]
+fn parallel_map_mut<T, F>(items: &mut [T], threads: usize, f: &F)
+where
+    T: Send,
+    F: Fn(usize, &mut T) + Sync,
+{
+    let len = items.len();
+    if len == 0 {
+        return;
+    }
+    let chunk_size = len.div_ceil(PAR_CHUNKS).max(1);
+    let chunk_count = len.div_ceil(chunk_size);
+    let workers = threads.min(chunk_count).max(1);
+    let chunks_per_worker = chunk_count.div_ceil(workers);
+    let group_size = chunk_size * chunks_per_worker;
+    std::thread::scope(|scope| {
+        for (group, group_items) in items.chunks_mut(group_size).enumerate() {
+            let base = group * group_size;
+            let f = &*f;
+            scope.spawn(move || {
+                for (offset, item) in group_items.iter_mut().enumerate() {
+                    f(base + offset, item);
+                }
+            });
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +310,35 @@ mod tests {
         let items = inputs(257);
         let seen = par_map_exact_with_threads(&items, 4, |index, _| index);
         assert_eq!(seen, (0..items.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn mut_map_matches_serial_reference_for_sizes_and_thread_counts() {
+        for len in [0usize, 1, 2, 3, 7, 63, 64, 65, 127, 128, 129, 1000] {
+            let source = inputs(len);
+            let expected: Vec<u64> = source
+                .iter()
+                .enumerate()
+                .map(|(index, value)| workload(index, value))
+                .collect();
+            for threads in [0usize, 1, 2, 3, 4, 8, 64, 1000] {
+                let mut items = source.clone();
+                par_map_exact_with_threads_mut(&mut items, threads, |index, value| {
+                    *value = workload(index, value);
+                });
+                assert_eq!(items, expected, "threads {threads}, len {len}");
+            }
+        }
+    }
+
+    #[test]
+    fn mut_map_index_is_the_global_input_position() {
+        for len in [3usize, 65, 257, 1000] {
+            let mut items: Vec<usize> = vec![usize::MAX; len];
+            par_map_exact_with_threads_mut(&mut items, 4, |index, slot| {
+                *slot = index;
+            });
+            assert_eq!(items, (0..len).collect::<Vec<_>>(), "len {len}");
+        }
     }
 }
