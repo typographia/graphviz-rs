@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 5/274 PlantUML, 0/78 Mermaid, 103/306 D2
+### 2. Pixel-level identical — 5/274 PlantUML, 0/78 Mermaid, 149/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -77,7 +77,14 @@ profile gained the Go theme palette catalog (default/terminal/origami/dark
 with overrides), Go post-layout cross-rank spacing adjustment, icon/label
 position and size rules, node-extent flip height, parser encounter-order
 node/cluster emission, dagre compound-order interleaving, pattern-overlay
-target filtering and double-border inner-radius clamping.  Mermaid (0/78) and
+target filtering and double-border inner-radius clamping.  A third pass
+raised D2 to 149/306: ported D2 markdown block/inline parsing and measurement
+with semibold and geometric-symbol font tables, code-label light fill and
+1.3em line advance, block-property label kinds and label escape decoding,
+CJK/emoji grapheme width fallback (ZWJ/FE0F/regional-indicator sequences),
+0.8.5 legacy self-edge point sets with centered label defaults, animated edge
+dashes and bidirectional path splitting, and edge-label language measurement.
+Mermaid (0/78) and
 PlantUML (5/274) were re-measured after the shared changes with no
 regression; their remaining gaps are still layout/theme/CSS geometry rather
 than the D2 coordinate-frame/emission fixes, so those shared fixes do not
@@ -88,7 +95,7 @@ Next milestones (must stay general, shared-pipeline based):
 
 1. **D2 render parity**: port complete D2 layout/theme/shape/font/sketch/
    SVG emission semantics into the shared IR/profile pipeline; verify
-   against the 306 reference SVGs pixel-exactly (currently 103/306).
+   against the 306 reference SVGs pixel-exactly (currently 149/306).
 2. **Mermaid render parity**: port dagre/layout geometry, theme, label
    metrics and SVG emission for the 78 official reference pairs and the
    full fixture render-validity suite.

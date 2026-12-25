@@ -429,6 +429,24 @@ pub(crate) fn position_self_edges(graph: &mut DagGraph) {
             };
             let node_x = valid(node.x).unwrap_or(x_val);
             let node_y = valid(node.y).unwrap_or(y_val);
+            if graph.graph.tie_keep_first {
+                let x = x_val + width_val / 2.0;
+                let y = y_val;
+                let dx = node_x - x;
+                let dy = height_val / 2.0;
+                edge_label.points = Some(vec![
+                    (x + 2.0 * dx / 3.0, y - dy),
+                    (x + 5.0 * dx / 6.0, y - dy),
+                    (x + dx, y),
+                    (x + 5.0 * dx / 6.0, y + dy),
+                    (x + 2.0 * dx / 3.0, y + dy),
+                ]);
+                edge_label.x = Some(node_x);
+                edge_label.y = Some(node_y);
+                graph.set_edge_ref(&edge_ref, edge_label);
+                graph.remove_node(&v);
+                continue;
+            }
             let dx = width_val / 2.0;
             let dy = height_val / 2.0;
             edge_label.points = Some(vec![
@@ -937,8 +955,9 @@ pub(crate) fn remove_border_nodes(graph: &mut DagGraph) {
 }
 
 pub(crate) fn assign_node_intersects(graph: &mut DagGraph) {
+    let legacy_ties = graph.graph.tie_keep_first;
     for e in graph.edges() {
-        if e.v == e.w {
+        if e.v == e.w && !legacy_ties {
             continue;
         }
         let node_v = graph.node(&e.v).clone();
