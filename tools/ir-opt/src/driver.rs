@@ -106,6 +106,14 @@ fn decode(bytes: &[u8], options: &Options) -> Result<Module, String> {
     } else {
         let view = ContainerView::parse(bytes)
             .map_err(|error| format!("invalid chunk container: {error}"))?;
+        if let Err(errors) = drawing_ir::verify_container_at_boundary(&view) {
+            let details = errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(format!("invalid chunk container: {details}"));
+        }
         view.to_model()
             .map_err(|error| format!("invalid chunk container: {error}"))
     }

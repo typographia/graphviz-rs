@@ -134,9 +134,13 @@ verifier 校验。verifier 是 fail-closed 的：
   读取 `StorageModule`/`ContainerView` 扁平 attr 记录的 `verify_chunk_op_N`
   与 `verify_chunk_attr_*`（单遍 cursor、直接 `match` 键分派、dense 数组快速
   有限性检查、metadata blob 与 struct 校验融合）；`verify_storage_at_boundary`
-  与 `verify_container_at_boundary` 复用同一 `VerifyScratch`，容器解析期预校验
-  符号 UTF-8 并暴露零拷贝切片；`tests/verify_chunks.rs` 固定 owned/storage/
-  container 逐错 parity 与 patch 回退。
+  与 `verify_container_at_boundary`（以及 `StorageModule`/`ContainerView`/
+  `Session` 上的 `verify_at_boundary`/`verify_with_scratch` 方法）复用调用方
+  owned `VerifyScratch`（warm 后 0 alloc），边界入口每次调用拥有独立 scratch；
+  容器解析期预校验符号 UTF-8 并暴露零拷贝切片；`bitcode::encode`/`decode` 与
+  `ir-opt` 容器解码在边界走 chunk verifier（解码在 `to_model` 前 fail-closed），
+  patch 修订回退解码校验并保持错误 parity；`tests/verify_chunks.rs` 固定
+  owned/storage/container/Session/bitcode 逐错 parity。
 
 ### 3.1 公共部分如何抽取
 

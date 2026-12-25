@@ -1518,7 +1518,6 @@ pub struct StorageModule {
     pub appended_bytes: usize,
     /// Bytes of the chunks referenced by the current manifest.
     pub live_bytes: usize,
-    cached_model: Option<ModelModule>,
 }
 
 pub(crate) const ATTR_UNIT: u8 = 1;
@@ -1776,33 +1775,34 @@ impl Encoder {
             }
             Attr::Array(items) => {
                 if let Some(kind) = dense_array_kind(items) {
-                    let mut bytes = Vec::new();
+                    let start = self.attr_bytes.len();
                     match kind {
                         ATTR_F64_ARRAY => {
                             for item in items {
                                 if let Attr::Float(value) = item {
-                                    bytes.extend_from_slice(&value.to_le_bytes());
+                                    self.attr_bytes.extend_from_slice(&value.to_le_bytes());
                                 }
                             }
                         }
                         ATTR_I64_ARRAY => {
                             for item in items {
                                 if let Attr::Int(value) = item {
-                                    bytes.extend_from_slice(&value.to_le_bytes());
+                                    self.attr_bytes.extend_from_slice(&value.to_le_bytes());
                                 }
                             }
                         }
                         ATTR_U32_ARRAY => {
                             for item in items {
                                 if let Attr::Int(value) = item {
-                                    bytes.extend_from_slice(&(*value as u32).to_le_bytes());
+                                    self.attr_bytes
+                                        .extend_from_slice(&(*value as u32).to_le_bytes());
                                 }
                             }
                         }
                         ATTR_BOOL_ARRAY => {
                             for item in items {
                                 if let Attr::Bool(value) = item {
-                                    bytes.push(u8::from(*value));
+                                    self.attr_bytes.push(u8::from(*value));
                                 }
                             }
                         }
@@ -1811,7 +1811,7 @@ impl Encoder {
                                 if let Attr::Array(inner) = item {
                                     for value in inner {
                                         if let Attr::Float(value) = value {
-                                            bytes.extend_from_slice(&value.to_le_bytes());
+                                            self.attr_bytes.extend_from_slice(&value.to_le_bytes());
                                         }
                                     }
                                 }
@@ -1821,9 +1821,7 @@ impl Encoder {
                     }
                     self.attrs[index].kind = kind;
                     self.attrs[index].child_count = items.len() as u32;
-                    let start = self.attr_bytes.len();
-                    self.attr_bytes.extend_from_slice(&bytes);
-                    self.attrs[index].bits = pack_range(start, bytes.len());
+                    self.attrs[index].bits = pack_range(start, self.attr_bytes.len() - start);
                 } else {
                     self.attrs[index].kind = ATTR_ARRAY;
                     self.attrs[index].child_count = items.len() as u32;
@@ -1982,7 +1980,6 @@ impl StorageModule {
             base: 0,
             appended_bytes: 0,
             live_bytes,
-            cached_model: Some(module.clone()),
         })
     }
 
@@ -2003,40 +2000,48 @@ impl StorageModule {
     /// appended to the directory; `manifest` and the symbol index move to the
     /// new revision.  Earlier chunks remain readable and unchanged.
     pub fn append_model(&mut self, model: &ModelModule) -> Result<(), ChunkError> {
-        if let Some(before) = self.cached_model.as_ref() {
-            let mut changes = Vec::new();
-            let mut flat = 0u64;
-            let attr_only =
-                collect_attr_changes(&before.ops, &model.ops, &mut flat, &mut changes).is_some();
-            if attr_only {
-                if changes.is_empty() {
-                    self.cached_model = Some(model.clone());
-                    return Ok(());
-                }
-                let mut symbols = self.index.symbols.clone();
-                let mut patches = Vec::with_capacity(changes.len());
-                let mut encoded = true;
-                for (element, op) in changes {
-                    match crate::op_storage::encode_patch(element, op, &mut symbols) {
-                        Ok(chunk) => patches.push((element, chunk)),
-                        Err(_) => {
-                            encoded = false;
-                            break;
-                        }
+        let before = self.to_model()?;
+        self.append_model_with_previous(&before, model)
+    }
+
+    /// Append revision `model` when the caller already owns the previous
+    /// model (used by [`crate::Session`]).  This avoids decoding or cloning the
+    /// full previous model just to diff attribute changes.
+    pub(crate) fn append_model_with_previous(
+        &mut self,
+        before: &ModelModule,
+        model: &ModelModule,
+    ) -> Result<(), ChunkError> {
+        let mut changes = Vec::new();
+        let mut flat = 0u64;
+        let attr_only =
+            collect_attr_changes(&before.ops, &model.ops, &mut flat, &mut changes).is_some();
+        if attr_only {
+            if changes.is_empty() {
+                return Ok(());
+            }
+            let mut symbols = self.index.symbols.clone();
+            let mut patches = Vec::with_capacity(changes.len());
+            let mut encoded = true;
+            for (element, op) in changes {
+                match crate::op_storage::encode_patch(element, op, &mut symbols) {
+                    Ok(chunk) => patches.push((element, chunk)),
+                    Err(_) => {
+                        encoded = false;
+                        break;
                     }
                 }
-                if encoded {
-                    for (element, chunk) in patches {
-                        let bytes = chunk.byte_len();
-                        let id = self.dir.push(chunk);
-                        self.index
-                            .set_latest(ElementId(element), RecordPtr { chunk: id, row: 0 });
-                        self.appended_bytes += bytes;
-                    }
-                    *self.index.symbols_mut() = symbols;
-                    self.cached_model = Some(model.clone());
-                    return Ok(());
+            }
+            if encoded {
+                for (element, chunk) in patches {
+                    let bytes = chunk.byte_len();
+                    let id = self.dir.push(chunk);
+                    self.index
+                        .set_latest(ElementId(element), RecordPtr { chunk: id, row: 0 });
+                    self.appended_bytes += bytes;
                 }
+                *self.index.symbols_mut() = symbols;
+                return Ok(());
             }
         }
         let (new_dir, new_manifest, symbols) = Self::encode(model, self.index.symbols.clone())?;
@@ -2075,7 +2080,6 @@ impl StorageModule {
         *self.index.symbols_mut() = symbols;
         self.appended_bytes += appended;
         self.live_bytes = manifest_bytes(&self.dir, &self.manifest);
-        self.cached_model = Some(model.clone());
         Ok(())
     }
 
@@ -2118,6 +2122,14 @@ impl StorageModule {
     /// materializing the owned `Module` attribute tree.
     pub fn verify_at_boundary(&self) -> Result<(), Vec<crate::verify::VerifyError>> {
         crate::verify::verify_storage_at_boundary(self)
+    }
+
+    /// Verify the live chunk revision with caller-owned reusable scratch.
+    pub fn verify_with_scratch(
+        &self,
+        scratch: &mut crate::verify::VerifyScratch,
+    ) -> Result<(), Vec<crate::verify::VerifyError>> {
+        crate::verify::verify_storage_with_scratch(self, scratch)
     }
 }
 
@@ -2769,6 +2781,14 @@ impl<'a> ContainerView<'a> {
     /// Verify this borrowed chunk container directly at a trust boundary.
     pub fn verify_at_boundary(&self) -> Result<(), Vec<crate::verify::VerifyError>> {
         crate::verify::verify_container_at_boundary(self)
+    }
+
+    /// Verify this borrowed chunk container with caller-owned reusable scratch.
+    pub fn verify_with_scratch(
+        &self,
+        scratch: &mut crate::verify::VerifyScratch,
+    ) -> Result<(), Vec<crate::verify::VerifyError>> {
+        crate::verify::verify_container_with_scratch(self, scratch)
     }
 }
 

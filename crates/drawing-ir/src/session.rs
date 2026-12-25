@@ -130,7 +130,8 @@ impl Session {
     /// left byte-for-byte unchanged and remain readable.
     pub fn apply(&mut self, model: &ModelModule) -> Result<RevisionInfo, ChunkError> {
         let before = self.storage.appended_bytes;
-        self.storage.append_model(model)?;
+        self.storage
+            .append_model_with_previous(&self.model, model)?;
         self.model = model.clone();
         self.revision += 1;
         Ok(RevisionInfo {
@@ -257,6 +258,23 @@ impl Session {
         // must make the next layout identical to a fresh one (D-07).
         self.layout = None;
         Ok(())
+    }
+
+    /// Verify the current chunk-backed revision at a trust boundary without
+    /// decoding the owned model.  Revision logs with element patches fall back
+    /// to the decoded verifier so the reported errors match
+    /// [`crate::verify_at_boundary`] exactly.
+    pub fn verify_at_boundary(&self) -> Result<(), Vec<crate::verify::VerifyError>> {
+        self.storage.verify_at_boundary()
+    }
+
+    /// Verify the current chunk-backed revision with caller-owned scratch
+    /// (zero allocations after warm-up on the happy path).
+    pub fn verify_with_scratch(
+        &self,
+        scratch: &mut crate::verify::VerifyScratch,
+    ) -> Result<(), Vec<crate::verify::VerifyError>> {
+        crate::verify::verify_storage_with_scratch(&self.storage, scratch)
     }
 
     /// Deterministic fingerprint of the current model and container bytes.
