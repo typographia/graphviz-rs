@@ -460,8 +460,8 @@ pub fn graph_to_module(graph: &Graph) -> Module {
                         .collect(),
                 ),
             ),
-            ("parse_events", parse_events_to_attr(&g.parse_events)),
-            ("cmd_graph_attrs", cmd_attrs_to_attr(&g.cmd_graph_attrs)),
+            ("parse_events", parse_events_to_attr(&g.parse_events())),
+            ("cmd_graph_attrs", cmd_attrs_to_attr(&g.cmd_graph_attrs())),
         ];
         dot.extend(attrs_list_body_entries(g));
         let mut op = Operation::new("diagram.cluster")
@@ -825,8 +825,14 @@ fn apply_graph_body(graph: &mut Graph, body: &BTreeMap<String, Attr>) -> Result<
     graph.strict = strict;
     graph.seq = seq;
     graph.attrs = attrs_lists_body(body)?;
-    graph.parse_events = parse_events_from_attr(body.get("parse_events"), "parse_events")?;
-    graph.cmd_graph_attrs = cmd_attrs_from_attr(body.get("cmd_graph_attrs"), "cmd_graph_attrs")?;
+    graph.set_parse_events(parse_events_from_attr(
+        body.get("parse_events"),
+        "parse_events",
+    )?);
+    graph.set_cmd_graph_attrs(cmd_attrs_from_attr(
+        body.get("cmd_graph_attrs"),
+        "cmd_graph_attrs",
+    )?);
     Ok(())
 }
 

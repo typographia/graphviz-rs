@@ -501,7 +501,7 @@ fn read_input(input: &Input) -> Result<Vec<u8>, String> {
 }
 fn apply_global_defs(g: &mut Graph, opts: &Options) {
     for (name, val) in &opts.graph_attrs {
-        g.cmd_graph_attrs.push((name.clone(), val.clone()));
+        g.push_cmd_graph_attr(name, val);
         let old = g.attrs.graph.get(name).map(str::to_string);
         g.attrs.graph.set(name, val);
         if g.attrs.own.get(name).is_none() {

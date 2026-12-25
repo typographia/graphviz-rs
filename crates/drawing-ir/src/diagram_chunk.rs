@@ -20,6 +20,7 @@ use std::fmt;
 pub const HEADER_MAGIC: u32 = u32::from_le_bytes(*b"DIAG");
 pub const FORMAT_VERSION: u32 = 1;
 const CHUNK_COUNT: usize = 11;
+const NONE_ROW: u32 = u32::MAX;
 
 const HEADER_COLUMNS: &[ColumnSpec] = &[
     ColumnSpec::new("magic", ColumnType::U32),
@@ -71,11 +72,13 @@ const EDGE_COLUMNS: &[ColumnSpec] = &[
     ColumnSpec::new("key_start", ColumnType::U32),
     ColumnSpec::new("key_len", ColumnType::U32),
     ColumnSpec::new("attrs", ColumnType::U32),
+    ColumnSpec::new("next", ColumnType::U32),
 ];
 const DICT_COLUMNS: &[ColumnSpec] = &[
     ColumnSpec::new("key_start", ColumnType::U32),
     ColumnSpec::new("key_len", ColumnType::U32),
     ColumnSpec::new("node", ColumnType::U32),
+    ColumnSpec::new("next", ColumnType::U32),
 ];
 const TABLE_COLUMNS: &[ColumnSpec] = &[
     ColumnSpec::new("start", ColumnType::U32),
@@ -87,16 +90,19 @@ const ATTR_COLUMNS: &[ColumnSpec] = &[
     ColumnSpec::new("value_len", ColumnType::U32),
     ColumnSpec::new("print", ColumnType::Bool),
     ColumnSpec::new("html", ColumnType::Bool),
+    ColumnSpec::new("next", ColumnType::U32),
 ];
 const EVENT_COLUMNS: &[ColumnSpec] = &[
     ColumnSpec::new("kind", ColumnType::U8),
     ColumnSpec::new("node", ColumnType::U32),
+    ColumnSpec::new("next", ColumnType::U32),
 ];
 const CMD_COLUMNS: &[ColumnSpec] = &[
     ColumnSpec::new("name_start", ColumnType::U32),
     ColumnSpec::new("name_len", ColumnType::U32),
     ColumnSpec::new("value_start", ColumnType::U32),
     ColumnSpec::new("value_len", ColumnType::U32),
+    ColumnSpec::new("next", ColumnType::U32),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -487,13 +493,14 @@ impl DiagramChunk {
         }
         for table in 0..header.tables {
             let (start, count) = self.attr_rows(table)?;
-            if start as usize + count as usize > header.attrs as usize {
+            if count > header.attrs {
                 return Err(DiagramChunkError::TableOutOfRange(table));
             }
             let mut previous: Option<&[u8]> = None;
-            for index in 0..count {
-                let row = self.attr_at_range(start, count, index)?;
-                let key = row.key.as_bytes();
+            for row in self.chain(8, "attr", start, count, header.attrs) {
+                let row = row.map_err(|_| DiagramChunkError::TableOutOfRange(table))?;
+                let value = self.attr_at_row(row)?;
+                let key = value.key.as_bytes();
                 if let Some(previous) = previous
                     && previous >= key
                 {
@@ -544,22 +551,8 @@ impl DiagramChunk {
             ] {
                 self.require_table(table)?;
             }
-            let ranges = [
-                ("event", graph.event_start, graph.event_count, events),
-                ("cmd", graph.cmd_start, graph.cmd_count, cmds),
-                ("dict", graph.dict_start, graph.dict_count, dicts),
-                ("edge", graph.edge_start, graph.edge_count, edges),
-            ];
-            for (what, start, count, limit) in ranges {
-                if start as usize + count as usize > limit as usize {
-                    return Err(DiagramChunkError::RowOutOfRange {
-                        what,
-                        row: start,
-                        count: limit,
-                    });
-                }
-            }
-            for row in graph.event_start..graph.event_start + graph.event_count {
+            for row in self.chain(9, "event", graph.event_start, graph.event_count, events) {
+                let row = row?;
                 match self.event(row)? {
                     DiagramEvent::Node(node) if node >= header.nodes => {
                         return Err(DiagramChunkError::RowOutOfRange {
@@ -571,7 +564,8 @@ impl DiagramChunk {
                     _ => {}
                 }
             }
-            for row in graph.dict_start..graph.dict_start + graph.dict_count {
+            for row in self.chain(6, "dict", graph.dict_start, graph.dict_count, dicts) {
+                let row = row?;
                 let (_, node) = self.dict_entry(row)?;
                 if node >= header.nodes {
                     return Err(DiagramChunkError::RowOutOfRange {
@@ -581,13 +575,36 @@ impl DiagramChunk {
                     });
                 }
             }
-            for row in graph.cmd_start..graph.cmd_start + graph.cmd_count {
+            for row in self.chain(10, "cmd", graph.cmd_start, graph.cmd_count, cmds) {
+                let row = row?;
                 self.cmd_attr(row)?;
+            }
+            for row in self.chain(5, "edge", graph.edge_start, graph.edge_count, edges) {
+                let row = row?;
+                self.edge(row)?;
             }
         }
         Ok(())
     }
 
+    fn chain(
+        &self,
+        chunk_index: usize,
+        what: &'static str,
+        start: u32,
+        count: u32,
+        limit: u32,
+    ) -> ChainRows<'_> {
+        ChainRows {
+            chunk: self,
+            chunk_index,
+            what,
+            row: start,
+            remaining: count,
+            total: count,
+            limit,
+        }
+    }
     fn require_table(&self, table: u32) -> Result<(), DiagramChunkError> {
         if table >= self.header.tables {
             Err(DiagramChunkError::TableOutOfRange(table))
@@ -663,6 +680,46 @@ impl DiagramChunk {
         })
     }
 
+    pub fn graph_edges(&self, index: u32) -> Result<Vec<DiagramEdge<'_>>, DiagramChunkError> {
+        let graph = self.graph(index)?;
+        let limit = self.edge_count()?;
+        let mut out = Vec::with_capacity(graph.edge_count as usize);
+        for row in self.chain(5, "edge", graph.edge_start, graph.edge_count, limit) {
+            out.push(self.edge(row?)?);
+        }
+        Ok(out)
+    }
+
+    pub fn graph_dict_entries(&self, index: u32) -> Result<Vec<(&str, u32)>, DiagramChunkError> {
+        let graph = self.graph(index)?;
+        let limit = self.chunk(6).records();
+        let mut out = Vec::with_capacity(graph.dict_count as usize);
+        for row in self.chain(6, "dict", graph.dict_start, graph.dict_count, limit) {
+            out.push(self.dict_entry(row?)?);
+        }
+        Ok(out)
+    }
+
+    pub fn graph_events(&self, index: u32) -> Result<Vec<DiagramEvent>, DiagramChunkError> {
+        let graph = self.graph(index)?;
+        let limit = self.chunk(9).records();
+        let mut out = Vec::with_capacity(graph.event_count as usize);
+        for row in self.chain(9, "event", graph.event_start, graph.event_count, limit) {
+            out.push(self.event(row?)?);
+        }
+        Ok(out)
+    }
+
+    pub fn graph_cmd_attrs(&self, index: u32) -> Result<Vec<(&str, &str)>, DiagramChunkError> {
+        let graph = self.graph(index)?;
+        let limit = self.chunk(10).records();
+        let mut out = Vec::with_capacity(graph.cmd_count as usize);
+        for row in self.chain(10, "cmd", graph.cmd_start, graph.cmd_count, limit) {
+            out.push(self.cmd_attr(row?)?);
+        }
+        Ok(out)
+    }
+
     pub fn node(&self, index: u32) -> Result<DiagramNode<'_>, DiagramChunkError> {
         let count = self.node_count()?;
         self.row_u32("node", index, count)?;
@@ -733,20 +790,7 @@ impl DiagramChunk {
         self.attr_rows(table)
     }
 
-    pub fn attr_at_range(
-        &self,
-        start: u32,
-        count: u32,
-        index: u32,
-    ) -> Result<AttrValue<'_>, DiagramChunkError> {
-        if index >= count {
-            return Err(DiagramChunkError::RowOutOfRange {
-                what: "attr",
-                row: start + index,
-                count,
-            });
-        }
-        let row = start + index;
+    fn attr_at_row(&self, row: u32) -> Result<AttrValue<'_>, DiagramChunkError> {
         let attrs = self.chunk(8);
         let bytes = attrs.row(row)?;
         let symbol = SymbolId(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
@@ -762,6 +806,76 @@ impl DiagramChunk {
         })
     }
 
+    fn attr_next_row(&self, row: u32, limit: u32) -> Result<u32, DiagramChunkError> {
+        let attrs = self.chunk(8);
+        let next = attrs.u32_at("next", row)?;
+        if next == NONE_ROW {
+            return Err(DiagramChunkError::RowOutOfRange {
+                what: "attr",
+                row,
+                count: limit,
+            });
+        }
+        if next >= limit {
+            return Err(DiagramChunkError::RowOutOfRange {
+                what: "attr",
+                row: next,
+                count: limit,
+            });
+        }
+        Ok(next)
+    }
+
+    /// Decode one attribute row by its global row index.
+    pub fn attr_row(&self, row: u32) -> Result<AttrValue<'_>, DiagramChunkError> {
+        self.attr_at_row(row)
+    }
+
+    /// Follow the linked-list pointer of one attribute row.
+    pub fn attr_follow_row(&self, row: u32) -> Result<Option<u32>, DiagramChunkError> {
+        let limit = self.chunk(8).records();
+        if row >= limit {
+            return Err(DiagramChunkError::RowOutOfRange {
+                what: "attr",
+                row,
+                count: limit,
+            });
+        }
+        let next = self.chunk(8).u32_at("next", row)?;
+        if next == NONE_ROW {
+            Ok(None)
+        } else if next >= limit {
+            Err(DiagramChunkError::RowOutOfRange {
+                what: "attr",
+                row: next,
+                count: limit,
+            })
+        } else {
+            Ok(Some(next))
+        }
+    }
+
+    pub fn attr_at_range(
+        &self,
+        start: u32,
+        count: u32,
+        index: u32,
+    ) -> Result<AttrValue<'_>, DiagramChunkError> {
+        if index >= count {
+            return Err(DiagramChunkError::RowOutOfRange {
+                what: "attr",
+                row: start + index,
+                count,
+            });
+        }
+        let limit = self.chunk(8).records();
+        let mut row = start;
+        for _ in 0..index {
+            row = self.attr_next_row(row, limit)?;
+        }
+        self.attr_at_row(row)
+    }
+
     pub fn attr_get_range(
         &self,
         start: u32,
@@ -769,23 +883,30 @@ impl DiagramChunk {
         key: &str,
     ) -> Result<Option<AttrValue<'_>>, DiagramChunkError> {
         let attrs = self.chunk(8);
-        if start as usize + count as usize > attrs.records() as usize {
+        if count > attrs.records() {
             return Err(DiagramChunkError::TableOutOfRange(0));
         }
         let target = key.as_bytes();
-        let mut lo = start;
-        let mut hi = start + count;
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            let row = attrs.row(mid)?;
-            let symbol = SymbolId(u32::from_le_bytes([row[0], row[1], row[2], row[3]]));
+        let limit = attrs.records();
+        let mut row = start;
+        for step in 0..count {
+            if row >= limit {
+                return Err(DiagramChunkError::RowOutOfRange {
+                    what: "attr",
+                    row,
+                    count: limit,
+                });
+            }
+            let symbol = attrs.symbol_at("key", row)?;
             let mid_key = self.symbol_bytes(symbol)?;
             match mid_key.cmp(target) {
-                std::cmp::Ordering::Less => lo = mid + 1,
-                std::cmp::Ordering::Greater => hi = mid,
-                std::cmp::Ordering::Equal => {
-                    return self.attr_at_range(start, count, mid - start).map(Some);
+                std::cmp::Ordering::Less => {
+                    if step + 1 < count {
+                        row = self.attr_next_row(row, limit)?;
+                    }
                 }
+                std::cmp::Ordering::Greater => return Ok(None),
+                std::cmp::Ordering::Equal => return self.attr_at_row(row).map(Some),
             }
         }
         Ok(None)
@@ -832,8 +953,76 @@ impl DiagramChunk {
         impl Iterator<Item = Result<AttrValue<'_>, DiagramChunkError>> + '_,
         DiagramChunkError,
     > {
-        let count = self.attr_len(table)?;
-        Ok((0..count).map(move |index| self.attr_at(table, index)))
+        let (start, count) = self.attr_rows(table)?;
+        let limit = self.chunk(8).records();
+        Ok(self
+            .chain(8, "attr", start, count, limit)
+            .map(move |row| row.and_then(|row| self.attr_at_row(row))))
+    }
+}
+
+struct ChainRows<'a> {
+    chunk: &'a DiagramChunk,
+    chunk_index: usize,
+    what: &'static str,
+    row: u32,
+    remaining: u32,
+    total: u32,
+    limit: u32,
+}
+
+impl Iterator for ChainRows<'_> {
+    type Item = Result<u32, DiagramChunkError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            return None;
+        }
+        let current = self.row;
+        if current >= self.limit {
+            self.remaining = 0;
+            return Some(Err(DiagramChunkError::RowOutOfRange {
+                what: self.what,
+                row: current,
+                count: self.limit,
+            }));
+        }
+        self.remaining -= 1;
+        let next = match self.chunk.chunk(self.chunk_index).u32_at("next", current) {
+            Ok(value) => value,
+            Err(err) => {
+                self.remaining = 0;
+                return Some(Err(err.into()));
+            }
+        };
+        if next == NONE_ROW {
+            if self.remaining != 0 {
+                let actual = self.total - self.remaining;
+                self.remaining = 0;
+                return Some(Err(DiagramChunkError::CountMismatch {
+                    what: self.what,
+                    expected: self.total,
+                    actual,
+                }));
+            }
+        } else if next >= self.limit {
+            self.remaining = 0;
+            return Some(Err(DiagramChunkError::RowOutOfRange {
+                what: self.what,
+                row: next,
+                count: self.limit,
+            }));
+        } else if self.remaining == 0 {
+            self.remaining = 0;
+            return Some(Err(DiagramChunkError::CountMismatch {
+                what: self.what,
+                expected: self.total,
+                actual: self.total + 1,
+            }));
+        } else {
+            self.row = next;
+        }
+        Some(Ok(current))
     }
 }
 
@@ -844,6 +1033,87 @@ pub struct AttrTableRange {
     pub count: u32,
 }
 
+fn link_contiguous_rows(
+    records: &mut ChunkBuilder,
+    start: u32,
+    count: u32,
+    limit: u32,
+    what: &'static str,
+) -> Result<Option<u32>, DiagramChunkError> {
+    if count == 0 {
+        return Ok(None);
+    }
+    let end = start
+        .checked_add(count)
+        .ok_or(DiagramChunkError::RowOutOfRange {
+            what,
+            row: start,
+            count: limit,
+        })?;
+    if end > limit {
+        return Err(DiagramChunkError::RowOutOfRange {
+            what,
+            row: start,
+            count: limit,
+        });
+    }
+    for offset in 0..count {
+        let row = start + offset;
+        let next = if offset + 1 < count {
+            row + 1
+        } else {
+            NONE_ROW
+        };
+        records.set_u32_at("next", row, next)?;
+    }
+    Ok(Some(end - 1))
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct GraphTails {
+    event: Option<u32>,
+    cmd: Option<u32>,
+    dict: Option<u32>,
+    edge: Option<u32>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn link_graph_row(
+    graphs: &mut ChunkBuilder,
+    records: &mut ChunkBuilder,
+    tail: &mut Option<u32>,
+    graph: u32,
+    row: u32,
+    start_column: &'static str,
+    count_column: &'static str,
+    what: &'static str,
+) -> Result<(), DiagramChunkError> {
+    let count = graphs.u32_at(count_column, graph)?;
+    match *tail {
+        Some(previous) => records.set_u32_at("next", previous, row)?,
+        None => {
+            if count != 0 {
+                return Err(DiagramChunkError::CountMismatch {
+                    what,
+                    expected: count,
+                    actual: 0,
+                });
+            }
+            graphs.set_u32_at(start_column, graph, row)?;
+        }
+    }
+    let next_count =
+        count
+            .checked_add(1)
+            .ok_or(DiagramChunkError::Chunk(ChunkError::LengthMismatch {
+                expected: u32::MAX as usize,
+                actual: count as usize + 1,
+            }))?;
+    graphs.set_u32_at(count_column, graph, next_count)?;
+    *tail = Some(row);
+    Ok(())
+}
+
 pub struct DiagramChunkBuilder {
     symbols: ChunkBuilder,
     graphs: ChunkBuilder,
@@ -852,15 +1122,15 @@ pub struct DiagramChunkBuilder {
     dict: ChunkBuilder,
     events: ChunkBuilder,
     cmd_attrs: ChunkBuilder,
-    attr_tables: Vec<MutableAttrTable>,
-    attr_rows_total: u32,
+    graph_tails: Vec<GraphTails>,
+    attr_tables: ChunkBuilder,
+    attr_table_rows: Vec<Vec<u32>>,
+    attrs: ChunkBuilder,
     blob: Vec<u8>,
     symbol_ids: BTreeMap<String, SymbolId>,
     symbol_offsets: Vec<(u32, u32)>,
     symbol_rows: u32,
 }
-
-const ATTR_ROW_LEN: usize = 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RowWire {
@@ -869,66 +1139,7 @@ struct RowWire {
     value_len: u32,
     print: bool,
     html: bool,
-}
-
-impl RowWire {
-    fn encode(self) -> [u8; ATTR_ROW_LEN] {
-        let mut out = [0u8; ATTR_ROW_LEN];
-        out[0..4].copy_from_slice(&self.symbol.0.to_le_bytes());
-        out[4..8].copy_from_slice(&self.value_start.to_le_bytes());
-        out[8..12].copy_from_slice(&self.value_len.to_le_bytes());
-        out[12] = u8::from(self.print);
-        out[13] = u8::from(self.html);
-        out
-    }
-
-    fn decode(bytes: &[u8]) -> RowWire {
-        RowWire {
-            symbol: SymbolId(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
-            value_start: u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
-            value_len: u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
-            print: bytes[12] != 0,
-            html: bytes[13] != 0,
-        }
-    }
-}
-
-struct MutableAttrTable {
-    rows: Vec<u8>,
-}
-
-impl MutableAttrTable {
-    fn new() -> MutableAttrTable {
-        MutableAttrTable { rows: Vec::new() }
-    }
-
-    fn len(&self) -> u32 {
-        (self.rows.len() / ATTR_ROW_LEN) as u32
-    }
-
-    fn row(&self, index: usize) -> RowWire {
-        let at = index * ATTR_ROW_LEN;
-        RowWire::decode(&self.rows[at..at + ATTR_ROW_LEN])
-    }
-
-    fn row_mut_ptr(&mut self, index: usize) -> &mut [u8] {
-        let at = index * ATTR_ROW_LEN;
-        &mut self.rows[at..at + ATTR_ROW_LEN]
-    }
-
-    fn push(&mut self, row: RowWire) {
-        self.rows.extend_from_slice(&row.encode());
-    }
-
-    fn insert(&mut self, index: usize, row: RowWire) {
-        let at = index * ATTR_ROW_LEN;
-        self.rows.splice(at..at, row.encode());
-    }
-
-    fn replace_rows(&mut self, rows: Vec<u8>) {
-        debug_assert_eq!(rows.len() % ATTR_ROW_LEN, 0);
-        self.rows = rows;
-    }
+    next: u32,
 }
 
 /// Span/flag copy of an attribute row inside a mutable parse table.
@@ -969,6 +1180,7 @@ impl AttrTableWriter<'_> {
             value_len,
             print,
             html,
+            next: NONE_ROW,
         };
         self.builder.push_table_row(self.table, row)?;
         self.previous = Some(symbol);
@@ -992,8 +1204,10 @@ impl DiagramChunkBuilder {
             dict: ChunkBuilder::new(ChunkKind::Element, DICT_COLUMNS),
             events: ChunkBuilder::new(ChunkKind::Element, EVENT_COLUMNS),
             cmd_attrs: ChunkBuilder::new(ChunkKind::Attribute, CMD_COLUMNS),
-            attr_tables: Vec::new(),
-            attr_rows_total: 0,
+            graph_tails: Vec::new(),
+            attr_tables: ChunkBuilder::new(ChunkKind::Element, TABLE_COLUMNS),
+            attr_table_rows: Vec::new(),
+            attrs: ChunkBuilder::new(ChunkKind::Attribute, ATTR_COLUMNS),
             blob: Vec::new(),
             symbol_ids: BTreeMap::new(),
             symbol_offsets: Vec::new(),
@@ -1041,19 +1255,60 @@ impl DiagramChunkBuilder {
         std::str::from_utf8(self.blob.get(start as usize..(start + len) as usize)?).ok()
     }
 
-    fn table_ref(&self, table: u32) -> Result<&MutableAttrTable, DiagramChunkError> {
-        self.attr_tables
-            .get(table as usize)
-            .ok_or(DiagramChunkError::TableOutOfRange(table))
+    fn read_attr_row(&self, row: u32) -> Result<RowWire, DiagramChunkError> {
+        Ok(RowWire {
+            symbol: self.attrs.symbol_at("key", row)?,
+            value_start: self.attrs.u32_at("value_start", row)?,
+            value_len: self.attrs.u32_at("value_len", row)?,
+            print: self.attrs.bool_at("print", row)?,
+            html: self.attrs.bool_at("html", row)?,
+            next: self.attrs.u32_at("next", row)?,
+        })
     }
 
-    fn find_key_row(&self, table: &MutableAttrTable, key: &str) -> Result<usize, usize> {
+    fn write_attr_row(&mut self, row: RowWire) -> Result<u32, DiagramChunkError> {
+        let id = self.attrs.rows();
+        self.attrs.push_row(&[
+            Cell::Symbol(row.symbol),
+            Cell::U32(row.value_start),
+            Cell::U32(row.value_len),
+            Cell::Bool(row.print),
+            Cell::Bool(row.html),
+            Cell::U32(row.next),
+        ])?;
+        Ok(id)
+    }
+
+    fn table_exists(&self, table: u32) -> Result<(), DiagramChunkError> {
+        if table as usize >= self.attr_table_rows.len() {
+            Err(DiagramChunkError::TableOutOfRange(table))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn set_table_meta(
+        &mut self,
+        table: u32,
+        start: u32,
+        count: u32,
+    ) -> Result<(), DiagramChunkError> {
+        self.attr_tables.set_u32_at("start", table, start)?;
+        self.attr_tables.set_u32_at("count", table, count)?;
+        Ok(())
+    }
+
+    fn find_key_row(&self, table: u32, key: &str) -> Result<usize, usize> {
+        let rows = &self.attr_table_rows[table as usize];
         let mut lo = 0usize;
-        let mut hi = table.len() as usize;
+        let mut hi = rows.len();
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let row = table.row(mid);
-            let mid_key = self.symbol_key(row.symbol).unwrap_or("");
+            let symbol = self
+                .attrs
+                .symbol_at("key", rows[mid])
+                .unwrap_or(SymbolId(0));
+            let mid_key = self.symbol_key(symbol).unwrap_or("");
             match mid_key.as_bytes().cmp(key.as_bytes()) {
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
@@ -1063,56 +1318,47 @@ impl DiagramChunkBuilder {
         Err(lo)
     }
 
-    fn push_table_row(&mut self, table: u32, row: RowWire) -> Result<(), DiagramChunkError> {
-        if table as usize >= self.attr_tables.len() {
-            return Err(DiagramChunkError::TableOutOfRange(table));
+    fn push_table_row(&mut self, table: u32, mut row: RowWire) -> Result<(), DiagramChunkError> {
+        self.table_exists(table)?;
+        row.next = NONE_ROW;
+        let id = self.write_attr_row(row)?;
+        let rows = &mut self.attr_table_rows[table as usize];
+        if let Some(&previous) = rows.last() {
+            self.attrs.set_u32_at("next", previous, id)?;
+        } else {
+            self.attr_tables.set_u32_at("start", table, id)?;
         }
-        self.attr_tables[table as usize].push(row);
-        self.attr_rows_total =
-            self.attr_rows_total
-                .checked_add(1)
-                .ok_or(DiagramChunkError::Chunk(ChunkError::LengthMismatch {
-                    expected: u32::MAX as usize,
-                    actual: u32::MAX as usize,
-                }))?;
+        rows.push(id);
+        let count = rows.len() as u32;
+        self.attr_tables.set_u32_at("count", table, count)?;
         Ok(())
     }
 
     /// Create an empty mutable attribute table owned by the builder.
     pub fn create_attr_table(&mut self) -> u32 {
-        let id = self.attr_tables.len() as u32;
-        self.attr_tables.push(MutableAttrTable::new());
+        let id = self.attr_table_rows.len() as u32;
+        let _ = self.attr_tables.push_row(&[Cell::U32(0), Cell::U32(0)]);
+        self.attr_table_rows.push(Vec::new());
         id
     }
 
     pub fn table_len(&self, table: u32) -> usize {
-        self.table_ref(table).map(|t| t.len() as usize).unwrap_or(0)
+        self.attr_table_rows
+            .get(table as usize)
+            .map(Vec::len)
+            .unwrap_or(0)
     }
 
     pub fn table_get(&self, table: u32, key: &str) -> Option<AttrValue<'_>> {
-        let table = self.table_ref(table).ok()?;
+        self.table_exists(table).ok()?;
         let index = self.find_key_row(table, key).ok()?;
-        let row = table.row(index);
-        let key = self.symbol_key(row.symbol)?;
-        let value = std::str::from_utf8(
-            self.blob
-                .get(row.value_start as usize..(row.value_start + row.value_len) as usize)?,
-        )
-        .ok()?;
-        Some(AttrValue {
-            key,
-            value,
-            print: row.print,
-            html: row.html,
-        })
+        self.table_at(table, index)
     }
 
     pub fn table_at(&self, table: u32, index: usize) -> Option<AttrValue<'_>> {
-        let table = self.table_ref(table).ok()?;
-        if index >= table.len() as usize {
-            return None;
-        }
-        let row = table.row(index);
+        let rows = self.attr_table_rows.get(table as usize)?;
+        let &row_id = rows.get(index)?;
+        let row = self.read_attr_row(row_id).ok()?;
         let key = self.symbol_key(row.symbol)?;
         let value = std::str::from_utf8(
             self.blob
@@ -1128,9 +1374,10 @@ impl DiagramChunkBuilder {
     }
 
     pub fn table_row_span(&self, table: u32, key: &str) -> Option<AttrRowSpan> {
-        let table = self.table_ref(table).ok()?;
+        self.table_exists(table).ok()?;
         let index = self.find_key_row(table, key).ok()?;
-        let row = table.row(index);
+        let row_id = *self.attr_table_rows[table as usize].get(index)?;
+        let row = self.read_attr_row(row_id).ok()?;
         Some(AttrRowSpan {
             start: row.value_start,
             len: row.value_len,
@@ -1151,36 +1398,44 @@ impl DiagramChunkBuilder {
         len: u32,
         html: bool,
     ) -> Result<(), DiagramChunkError> {
+        self.table_exists(table)?;
         let symbol = self.intern(key)?;
-        let existing = {
-            let table_ref = self.table_ref(table)?;
-            self.find_key_row(table_ref, key).ok()
-        };
-        if let Some(index) = existing {
-            let row = self.attr_tables[table as usize].row_mut_ptr(index);
-            row[4..8].copy_from_slice(&start.to_le_bytes());
-            row[8..12].copy_from_slice(&len.to_le_bytes());
-            row[13] = u8::from(html);
-            return Ok(());
+        match self.find_key_row(table, key) {
+            Ok(index) => {
+                let row_id = self.attr_table_rows[table as usize][index];
+                self.attrs.set_u32_at("value_start", row_id, start)?;
+                self.attrs.set_u32_at("value_len", row_id, len)?;
+                self.attrs.set_bool_at("html", row_id, html)?;
+                Ok(())
+            }
+            Err(position) => {
+                let row_id = self.write_attr_row(RowWire {
+                    symbol,
+                    value_start: start,
+                    value_len: len,
+                    print: false,
+                    html,
+                    next: NONE_ROW,
+                })?;
+                let successor = self.attr_table_rows[table as usize].get(position).copied();
+                let predecessor = position
+                    .checked_sub(1)
+                    .and_then(|at| self.attr_table_rows[table as usize].get(at).copied());
+                if let Some(next) = successor {
+                    self.attrs.set_u32_at("next", row_id, next)?;
+                }
+                if let Some(previous) = predecessor {
+                    self.attrs.set_u32_at("next", previous, row_id)?;
+                } else {
+                    self.attr_tables.set_u32_at("start", table, row_id)?;
+                }
+                let rows = &mut self.attr_table_rows[table as usize];
+                rows.insert(position, row_id);
+                let count = rows.len() as u32;
+                self.attr_tables.set_u32_at("count", table, count)?;
+                Ok(())
+            }
         }
-        let table_ref = self.table_ref(table)?;
-        let index = self.find_key_row(table_ref, key).unwrap_err();
-        let row = RowWire {
-            symbol,
-            value_start: start,
-            value_len: len,
-            print: false,
-            html,
-        };
-        self.attr_tables[table as usize].insert(index, row);
-        self.attr_rows_total =
-            self.attr_rows_total
-                .checked_add(1)
-                .ok_or(DiagramChunkError::Chunk(ChunkError::LengthMismatch {
-                    expected: u32::MAX as usize,
-                    actual: u32::MAX as usize,
-                }))?;
-        Ok(())
     }
 
     pub fn table_set(
@@ -1202,13 +1457,13 @@ impl DiagramChunkBuilder {
         start: u32,
         len: u32,
     ) -> Result<(), DiagramChunkError> {
-        let table_ref = self.table_ref(table)?;
+        self.table_exists(table)?;
         let index = self
-            .find_key_row(table_ref, key)
+            .find_key_row(table, key)
             .map_err(|_| DiagramChunkError::InvalidAttrOrder)?;
-        let row = self.attr_tables[table as usize].row_mut_ptr(index);
-        row[4..8].copy_from_slice(&start.to_le_bytes());
-        row[8..12].copy_from_slice(&len.to_le_bytes());
+        let row_id = self.attr_table_rows[table as usize][index];
+        self.attrs.set_u32_at("value_start", row_id, start)?;
+        self.attrs.set_u32_at("value_len", row_id, len)?;
         Ok(())
     }
 
@@ -1218,27 +1473,37 @@ impl DiagramChunkBuilder {
         key: &str,
         print: bool,
     ) -> Result<(), DiagramChunkError> {
-        let table_ref = self.table_ref(table)?;
-        let Ok(index) = self.find_key_row(table_ref, key) else {
+        self.table_exists(table)?;
+        let Ok(index) = self.find_key_row(table, key) else {
             return Ok(());
         };
-        self.attr_tables[table as usize].row_mut_ptr(index)[12] = u8::from(print);
+        let row_id = self.attr_table_rows[table as usize][index];
+        self.attrs.set_bool_at("print", row_id, print)?;
         Ok(())
     }
 
-    /// Clone a table's pre-encoded rows, sharing value spans in the blob.
+    /// Clone a table's linked rows, sharing value spans in the blob.
     pub fn table_clone(&mut self, src: u32) -> Result<u32, DiagramChunkError> {
-        let rows = self.table_ref(src)?.rows.clone();
-        let count = (rows.len() / ATTR_ROW_LEN) as u32;
-        let id = self.attr_tables.len() as u32;
-        self.attr_tables.push(MutableAttrTable { rows });
-        self.attr_rows_total =
-            self.attr_rows_total
-                .checked_add(count)
-                .ok_or(DiagramChunkError::Chunk(ChunkError::LengthMismatch {
-                    expected: u32::MAX as usize,
-                    actual: u32::MAX as usize,
-                }))?;
+        self.table_exists(src)?;
+        let source = self.attr_table_rows[src as usize].clone();
+        let mut rows = Vec::with_capacity(source.len());
+        let start_id = self.attrs.rows();
+        for (offset, &src_row) in source.iter().enumerate() {
+            let mut row = self.read_attr_row(src_row)?;
+            row.next = if offset + 1 < source.len() {
+                start_id + offset as u32 + 1
+            } else {
+                NONE_ROW
+            };
+            let id = self.write_attr_row(row)?;
+            rows.push(id);
+        }
+        let id = self.attr_table_rows.len() as u32;
+        let start = rows.first().copied().unwrap_or(0);
+        let count = rows.len() as u32;
+        self.attr_tables
+            .push_row(&[Cell::U32(start), Cell::U32(count)])?;
+        self.attr_table_rows.push(rows);
         Ok(id)
     }
 
@@ -1247,14 +1512,13 @@ impl DiagramChunkBuilder {
     /// Row bytes and value spans are copied directly; `print` starts false
     /// exactly like copying inherited defaults through `set_with_html`.
     pub fn table_inherit(&mut self, dst: u32, chain: &[u32]) -> Result<(), DiagramChunkError> {
-        if dst as usize >= self.attr_tables.len() {
-            return Err(DiagramChunkError::TableOutOfRange(dst));
-        }
+        self.table_exists(dst)?;
         let mut merged: Vec<RowWire> = Vec::new();
         for &src in chain {
-            let table = self.table_ref(src)?;
-            for index in 0..table.len() as usize {
-                let row = table.row(index);
+            self.table_exists(src)?;
+            let rows = self.attr_table_rows[src as usize].clone();
+            for row_id in rows {
+                let row = self.read_attr_row(row_id)?;
                 if let Some(slot) = merged.iter_mut().find(|slot| slot.symbol == row.symbol) {
                     slot.value_start = row.value_start;
                     slot.value_len = row.value_len;
@@ -1267,6 +1531,7 @@ impl DiagramChunkBuilder {
                         value_len: row.value_len,
                         print: false,
                         html: row.html,
+                        next: NONE_ROW,
                     });
                 }
             }
@@ -1277,21 +1542,21 @@ impl DiagramChunkBuilder {
                 .as_bytes()
                 .cmp(self.symbol_key(b.symbol).unwrap_or("").as_bytes())
         });
-        let mut rows = Vec::with_capacity(merged.len() * ATTR_ROW_LEN);
-        for row in merged {
-            rows.extend_from_slice(&row.encode());
+        let start_id = self.attrs.rows();
+        let total = merged.len();
+        let mut ids = Vec::with_capacity(total);
+        for (offset, mut row) in merged.into_iter().enumerate() {
+            row.next = if offset + 1 < total {
+                start_id + offset as u32 + 1
+            } else {
+                NONE_ROW
+            };
+            ids.push(self.write_attr_row(row)?);
         }
-        let old = self.attr_tables[dst as usize].len();
-        let new = (rows.len() / ATTR_ROW_LEN) as u32;
-        self.attr_tables[dst as usize].replace_rows(rows);
-        self.attr_rows_total = self
-            .attr_rows_total
-            .saturating_sub(old)
-            .checked_add(new)
-            .ok_or(DiagramChunkError::Chunk(ChunkError::LengthMismatch {
-                expected: u32::MAX as usize,
-                actual: u32::MAX as usize,
-            }))?;
+        let start = ids.first().copied().unwrap_or(0);
+        let count = ids.len() as u32;
+        self.set_table_meta(dst, start, count)?;
+        self.attr_table_rows[dst as usize] = ids;
         Ok(())
     }
 
@@ -1311,7 +1576,6 @@ impl DiagramChunkBuilder {
         F: FnOnce(&mut AttrTableWriter<'_>) -> Result<(), DiagramChunkError>,
     {
         let table = self.create_attr_table();
-        let start = self.attr_rows_total;
         {
             let mut writer = AttrTableWriter {
                 builder: self,
@@ -1320,7 +1584,9 @@ impl DiagramChunkBuilder {
             };
             fill(&mut writer)?;
         }
-        let count = self.attr_tables[table as usize].len();
+        let rows = &self.attr_table_rows[table as usize];
+        let start = rows.first().copied().unwrap_or(0);
+        let count = rows.len() as u32;
         Ok(AttrTableRange {
             table,
             start,
@@ -1414,6 +1680,7 @@ impl DiagramChunkBuilder {
             Cell::U32(start),
             Cell::U32(len),
             Cell::U32(table),
+            Cell::U32(NONE_ROW),
         ])?;
         Ok(index)
     }
@@ -1433,6 +1700,7 @@ impl DiagramChunkBuilder {
             Cell::U32(start),
             Cell::U32(len),
             Cell::U32(attrs),
+            Cell::U32(NONE_ROW),
         ])?;
         Ok(index)
     }
@@ -1458,8 +1726,12 @@ impl DiagramChunkBuilder {
     pub fn push_dict_entry(&mut self, key: &str, node: u32) -> Result<u32, DiagramChunkError> {
         let (start, len) = self.push_string(key)?;
         let row = self.dict.rows();
-        self.dict
-            .push_row(&[Cell::U32(start), Cell::U32(len), Cell::U32(node)])?;
+        self.dict.push_row(&[
+            Cell::U32(start),
+            Cell::U32(len),
+            Cell::U32(node),
+            Cell::U32(NONE_ROW),
+        ])?;
         Ok(row)
     }
 
@@ -1470,7 +1742,8 @@ impl DiagramChunkBuilder {
             DiagramEvent::SubgraphOpen => (1, 0),
             DiagramEvent::Node(node) => (2, node),
         };
-        self.events.push_row(&[Cell::U8(kind), Cell::U32(node)])?;
+        self.events
+            .push_row(&[Cell::U8(kind), Cell::U32(node), Cell::U32(NONE_ROW)])?;
         Ok(row)
     }
 
@@ -1483,6 +1756,7 @@ impl DiagramChunkBuilder {
             Cell::U32(name_len),
             Cell::U32(value_start),
             Cell::U32(value_len),
+            Cell::U32(NONE_ROW),
         ])?;
         Ok(row)
     }
@@ -1494,6 +1768,10 @@ impl DiagramChunkBuilder {
         if record.parent.is_some_and(|p| p >= index) {
             return Err(DiagramChunkError::InvalidParent(parent));
         }
+        let edges = self.edges.rows();
+        let dicts = self.dict.rows();
+        let events = self.events.rows();
+        let cmds = self.cmd_attrs.rows();
         self.graphs.push_row(&[
             Cell::I32(parent),
             Cell::U8(record.kind),
@@ -1517,7 +1795,246 @@ impl DiagramChunkBuilder {
             Cell::U32(record.edge_start),
             Cell::U32(record.edge_count),
         ])?;
+        let event_tail = link_contiguous_rows(
+            &mut self.events,
+            record.event_start,
+            record.event_count,
+            events,
+            "event",
+        )?;
+        let cmd_tail = link_contiguous_rows(
+            &mut self.cmd_attrs,
+            record.cmd_start,
+            record.cmd_count,
+            cmds,
+            "cmd",
+        )?;
+        let dict_tail = link_contiguous_rows(
+            &mut self.dict,
+            record.dict_start,
+            record.dict_count,
+            dicts,
+            "dict",
+        )?;
+        let edge_tail = link_contiguous_rows(
+            &mut self.edges,
+            record.edge_start,
+            record.edge_count,
+            edges,
+            "edge",
+        )?;
+        self.graph_tails.push(GraphTails {
+            event: event_tail,
+            cmd: cmd_tail,
+            dict: dict_tail,
+            edge: edge_tail,
+        });
         Ok(index)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_graph_header(
+        &mut self,
+        parent: Option<u32>,
+        kind: u8,
+        name: &str,
+        name_html: bool,
+        strict: bool,
+        seq: u64,
+        anon_seq: u64,
+        graph_seq: u64,
+        graph_attrs: u32,
+        node_attrs: u32,
+        edge_attrs: u32,
+        own_attrs: u32,
+    ) -> Result<u32, DiagramChunkError> {
+        let (name_start, name_len) = self.push_string(name)?;
+        let index = self.graphs.rows();
+        let parent = parent.map(|p| p as i32).unwrap_or(-1);
+        if parent >= 0 && parent as u32 >= index {
+            return Err(DiagramChunkError::InvalidParent(parent));
+        }
+        self.graphs.push_row(&[
+            Cell::I32(parent),
+            Cell::U8(kind),
+            Cell::U32(name_start),
+            Cell::U32(name_len),
+            Cell::Bool(name_html),
+            Cell::Bool(strict),
+            Cell::U64(seq),
+            Cell::U64(anon_seq),
+            Cell::U64(graph_seq),
+            Cell::U32(graph_attrs),
+            Cell::U32(node_attrs),
+            Cell::U32(edge_attrs),
+            Cell::U32(own_attrs),
+            Cell::U32(0),
+            Cell::U32(0),
+            Cell::U32(0),
+            Cell::U32(0),
+            Cell::U32(0),
+            Cell::U32(0),
+            Cell::U32(0),
+            Cell::U32(0),
+        ])?;
+        self.graph_tails.push(GraphTails::default());
+        Ok(index)
+    }
+
+    pub fn push_dict_entry_for_graph(
+        &mut self,
+        graph: u32,
+        key: &str,
+        node: u32,
+    ) -> Result<u32, DiagramChunkError> {
+        let (start, len) = self.push_string(key)?;
+        let row = self.dict.rows();
+        self.dict.push_row(&[
+            Cell::U32(start),
+            Cell::U32(len),
+            Cell::U32(node),
+            Cell::U32(NONE_ROW),
+        ])?;
+        let limit = self.graphs.rows();
+        let tail = &mut self
+            .graph_tails
+            .get_mut(graph as usize)
+            .ok_or(DiagramChunkError::RowOutOfRange {
+                what: "graph",
+                row: graph,
+                count: limit,
+            })?
+            .dict;
+        link_graph_row(
+            &mut self.graphs,
+            &mut self.dict,
+            tail,
+            graph,
+            row,
+            "dict_start",
+            "dict_count",
+            "dict",
+        )?;
+        Ok(row)
+    }
+
+    pub fn push_event_for_graph(
+        &mut self,
+        graph: u32,
+        event: DiagramEvent,
+    ) -> Result<u32, DiagramChunkError> {
+        let (kind, node) = match event {
+            DiagramEvent::GraphOpen => (0, 0),
+            DiagramEvent::SubgraphOpen => (1, 0),
+            DiagramEvent::Node(node) => (2, node),
+        };
+        let row = self.events.rows();
+        self.events
+            .push_row(&[Cell::U8(kind), Cell::U32(node), Cell::U32(NONE_ROW)])?;
+        let limit = self.graphs.rows();
+        let tail = &mut self
+            .graph_tails
+            .get_mut(graph as usize)
+            .ok_or(DiagramChunkError::RowOutOfRange {
+                what: "graph",
+                row: graph,
+                count: limit,
+            })?
+            .event;
+        link_graph_row(
+            &mut self.graphs,
+            &mut self.events,
+            tail,
+            graph,
+            row,
+            "event_start",
+            "event_count",
+            "event",
+        )?;
+        Ok(row)
+    }
+
+    pub fn push_cmd_attr_for_graph(
+        &mut self,
+        graph: u32,
+        name: &str,
+        value: &str,
+    ) -> Result<u32, DiagramChunkError> {
+        let (name_start, name_len) = self.push_string(name)?;
+        let (value_start, value_len) = self.push_string(value)?;
+        let row = self.cmd_attrs.rows();
+        self.cmd_attrs.push_row(&[
+            Cell::U32(name_start),
+            Cell::U32(name_len),
+            Cell::U32(value_start),
+            Cell::U32(value_len),
+            Cell::U32(NONE_ROW),
+        ])?;
+        let limit = self.graphs.rows();
+        let tail = &mut self
+            .graph_tails
+            .get_mut(graph as usize)
+            .ok_or(DiagramChunkError::RowOutOfRange {
+                what: "graph",
+                row: graph,
+                count: limit,
+            })?
+            .cmd;
+        link_graph_row(
+            &mut self.graphs,
+            &mut self.cmd_attrs,
+            tail,
+            graph,
+            row,
+            "cmd_start",
+            "cmd_count",
+            "cmd",
+        )?;
+        Ok(row)
+    }
+
+    pub fn push_edge_with_table_for_graph(
+        &mut self,
+        graph: u32,
+        tail: u32,
+        head: u32,
+        key: &str,
+        attrs: u32,
+    ) -> Result<u32, DiagramChunkError> {
+        let row = self.push_edge_with_table(tail, head, key, attrs)?;
+        let limit = self.graphs.rows();
+        let edge_tail = &mut self
+            .graph_tails
+            .get_mut(graph as usize)
+            .ok_or(DiagramChunkError::RowOutOfRange {
+                what: "graph",
+                row: graph,
+                count: limit,
+            })?
+            .edge;
+        link_graph_row(
+            &mut self.graphs,
+            &mut self.edges,
+            edge_tail,
+            graph,
+            row,
+            "edge_start",
+            "edge_count",
+            "edge",
+        )?;
+        Ok(row)
+    }
+
+    pub fn set_graph_anon_seq(&mut self, graph: u32, value: u64) -> Result<(), DiagramChunkError> {
+        self.graphs
+            .set_u64_at("anon_seq", graph, value)
+            .map_err(DiagramChunkError::from)
+    }
+
+    pub fn set_graph_graph_seq(&mut self, graph: u32, value: u64) -> Result<(), DiagramChunkError> {
+        self.graphs
+            .set_u64_at("graph_seq", graph, value)
+            .map_err(DiagramChunkError::from)
     }
 
     pub fn node_rows(&self) -> u32 {
@@ -1560,43 +2077,18 @@ impl DiagramChunkBuilder {
             dict,
             events,
             cmd_attrs,
+            graph_tails: _,
             attr_tables,
-            attr_rows_total,
+            attr_table_rows: _,
+            attrs,
             blob,
             symbol_ids: _,
             symbol_offsets: _,
             symbol_rows,
         } = self;
         let bytes = ChunkBuilder::from_u8_column(ChunkKind::Extension, "byte", blob)?;
-        let mut tables_builder = ChunkBuilder::new(ChunkKind::Element, TABLE_COLUMNS);
-        let mut attr_rows = Vec::with_capacity(attr_rows_total as usize * ATTR_ROW_LEN);
-        let mut start = 0u32;
-        for table in &attr_tables {
-            let count = table.len();
-            tables_builder.push_row(&[Cell::U32(start), Cell::U32(count)])?;
-            attr_rows.extend_from_slice(&table.rows);
-            start = start.checked_add(count).ok_or(DiagramChunkError::Chunk(
-                ChunkError::LengthMismatch {
-                    expected: u32::MAX as usize,
-                    actual: u32::MAX as usize,
-                },
-            ))?;
-        }
-        if start != attr_rows_total {
-            return Err(DiagramChunkError::CountMismatch {
-                what: "attribute rows",
-                expected: attr_rows_total,
-                actual: start,
-            });
-        }
-        let attrs_chunk = Chunk::from_record_rows(
-            ChunkKind::Attribute,
-            ATTR_COLUMNS,
-            &attr_rows,
-            attr_rows_total,
-        )?;
-        let tables_chunk = tables_builder.finish()?;
-        let table_count = attr_tables.len() as u32;
+        let table_count = attr_tables.rows();
+        let attr_rows_total = attrs.rows();
         let mut header = ChunkBuilder::new(ChunkKind::Document, HEADER_COLUMNS);
         header.push_row(&[
             Cell::U32(HEADER_MAGIC),
@@ -1608,8 +2100,16 @@ impl DiagramChunkBuilder {
             Cell::U32(table_count),
             Cell::U32(attr_rows_total),
         ])?;
-        let builders: [&ChunkBuilder; 7] = [
-            &symbols, &graphs, &nodes, &edges, &dict, &events, &cmd_attrs,
+        let builders: [&ChunkBuilder; 9] = [
+            &symbols,
+            &graphs,
+            &nodes,
+            &edges,
+            &dict,
+            &attr_tables,
+            &attrs,
+            &events,
+            &cmd_attrs,
         ];
         #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
         let results = match threads {
@@ -1645,14 +2145,9 @@ impl DiagramChunkBuilder {
         };
         chunks.push(next(&mut tail)?);
         chunks.push(bytes);
-        chunks.push(next(&mut tail)?);
-        chunks.push(next(&mut tail)?);
-        chunks.push(next(&mut tail)?);
-        chunks.push(next(&mut tail)?);
-        chunks.push(tables_chunk);
-        chunks.push(attrs_chunk);
-        chunks.push(next(&mut tail)?);
-        chunks.push(next(&mut tail)?);
+        for _ in 0..8 {
+            chunks.push(next(&mut tail)?);
+        }
         DiagramChunk::from_chunks(chunks)
     }
 }
@@ -1935,6 +2430,137 @@ mod tests {
                 "thread count {threads} changed diagram chunk bytes"
             );
         }
+    }
+
+    #[test]
+    fn direct_graph_records_link_rows_across_graphs() {
+        let mut b = DiagramChunkBuilder::new();
+        let table = b.create_attr_table();
+        let root = b
+            .push_graph_header(
+                None, 0, "root", false, true, 0, 0, 1, table, table, table, table,
+            )
+            .unwrap();
+        let child = b
+            .push_graph_header(
+                Some(root),
+                0,
+                "child",
+                false,
+                true,
+                1,
+                0,
+                0,
+                table,
+                table,
+                table,
+                table,
+            )
+            .unwrap();
+        b.push_event_for_graph(root, DiagramEvent::GraphOpen)
+            .unwrap();
+        let n0 = b.push_node_with_table("a", false, table).unwrap();
+        let n1 = b.push_node_with_table("b", false, table).unwrap();
+        b.push_event_for_graph(root, DiagramEvent::Node(n0))
+            .unwrap();
+        b.push_event_for_graph(child, DiagramEvent::SubgraphOpen)
+            .unwrap();
+        b.push_event_for_graph(root, DiagramEvent::Node(n1))
+            .unwrap();
+        b.push_dict_entry_for_graph(root, "a", n0).unwrap();
+        b.push_dict_entry_for_graph(child, "a", n0).unwrap();
+        b.push_dict_entry_for_graph(root, "b", n1).unwrap();
+        b.push_cmd_attr_for_graph(root, "rankdir", "LR").unwrap();
+        b.push_cmd_attr_for_graph(child, "label", "C").unwrap();
+        let e0 = b
+            .push_edge_with_table_for_graph(root, n0, n1, "k0", table)
+            .unwrap();
+        let e1 = b
+            .push_edge_with_table_for_graph(child, n0, n1, "k1", table)
+            .unwrap();
+        let e2 = b
+            .push_edge_with_table_for_graph(root, n1, n0, "k2", table)
+            .unwrap();
+        assert_eq!((e0, e1, e2), (0, 1, 2));
+        let chunk = b.finish().unwrap();
+        let root_events = chunk.graph_events(root).unwrap();
+        assert_eq!(
+            root_events,
+            vec![
+                DiagramEvent::GraphOpen,
+                DiagramEvent::Node(0),
+                DiagramEvent::Node(1)
+            ]
+        );
+        assert_eq!(
+            chunk.graph_events(child).unwrap(),
+            vec![DiagramEvent::SubgraphOpen]
+        );
+        assert_eq!(
+            chunk.graph_dict_entries(root).unwrap(),
+            vec![("a", 0), ("b", 1)]
+        );
+        assert_eq!(chunk.graph_dict_entries(child).unwrap(), vec![("a", 0)]);
+        assert_eq!(
+            chunk
+                .graph_edges(root)
+                .unwrap()
+                .into_iter()
+                .map(|edge| edge.key)
+                .collect::<Vec<_>>(),
+            vec!["k0", "k2"]
+        );
+        assert_eq!(
+            chunk
+                .graph_edges(child)
+                .unwrap()
+                .into_iter()
+                .map(|edge| edge.key)
+                .collect::<Vec<_>>(),
+            vec!["k1"]
+        );
+        assert_eq!(
+            chunk.graph_cmd_attrs(root).unwrap(),
+            vec![("rankdir", "LR")]
+        );
+        assert_eq!(chunk.graph_cmd_attrs(child).unwrap(), vec![("label", "C")]);
+    }
+
+    #[test]
+    fn linked_attr_table_rows_support_insert_update_and_sorted_reads() {
+        let mut b = DiagramChunkBuilder::new();
+        let table = b.create_attr_table();
+        b.table_set(table, "shape", "box", false).unwrap();
+        b.table_set(table, "color", "red", true).unwrap();
+        b.table_set(table, "label", "L", false).unwrap();
+        assert_eq!(b.table_get(table, "color").unwrap().value, "red");
+        b.table_set_span(table, "label", 0, 0, false).unwrap();
+        b.table_mark_print(table, "shape", true).unwrap();
+        let chunk = b.finish().unwrap();
+        let rows: Vec<_> = chunk
+            .attr_rows_iter(table)
+            .unwrap()
+            .map(|row| {
+                let row = row.unwrap();
+                (
+                    row.key.to_string(),
+                    row.value.to_string(),
+                    row.print,
+                    row.html,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("color".to_string(), "red".to_string(), false, true),
+                ("label".to_string(), String::new(), false, false),
+                ("shape".to_string(), "box".to_string(), true, false),
+            ]
+        );
+        assert_eq!(chunk.attr_len(table).unwrap(), 3);
+        assert!(chunk.attr_get(table, "shape").unwrap().unwrap().print);
+        assert!(chunk.attr_get(table, "missing").unwrap().is_none());
     }
 
     #[test]

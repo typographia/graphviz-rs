@@ -56,8 +56,8 @@ fn parsed_graph_reads_chunk_and_preserves_canonical_bytes() {
             .map(|(k, v)| (k, *v))
             .collect::<Vec<_>>()
     );
-    assert_eq!(graph.parse_events, roundtrip.parse_events);
-    assert_eq!(graph.cmd_graph_attrs, roundtrip.cmd_graph_attrs);
+    assert_eq!(graph.parse_events(), roundtrip.parse_events());
+    assert_eq!(graph.cmd_graph_attrs(), roundtrip.cmd_graph_attrs());
 }
 
 #[test]
@@ -182,8 +182,8 @@ fn diagram_chunk_roundtrips_anonymous_subgraphs_events_and_headers() {
         let chunk = Arc::new(graph_to_diagram_chunk(&graph).expect("encode"));
         let decoded = graph_from_diagram_chunk(&chunk).expect("decode");
         assert_eq!(canonical(&graph), canonical(&decoded));
-        assert_eq!(graph.parse_events, decoded.parse_events);
-        assert_eq!(graph.cmd_graph_attrs, decoded.cmd_graph_attrs);
+        assert_eq!(graph.parse_events(), decoded.parse_events());
+        assert_eq!(graph.cmd_graph_attrs(), decoded.cmd_graph_attrs());
         assert_eq!(graph.seq, decoded.seq);
         assert_eq!(graph.strict, decoded.strict);
         assert_eq!(graph.kind, decoded.kind);
@@ -283,6 +283,95 @@ fn parse_writes_attributes_into_chunk_builder_without_final_walk() {
     let _ = graph_to_diagram_chunk(&graph).expect("explicit export");
     let explicit = graphviz::ir_path::snapshot();
     assert!(explicit.diagram_attr_table_walks > 0, "{explicit:?}");
+}
+
+fn assert_all_attrs_chunk_backed(graph: &graphviz::cgraph::model::Graph) {
+    for list in [
+        &graph.attrs.graph,
+        &graph.attrs.node,
+        &graph.attrs.edge,
+        &graph.attrs.own,
+    ] {
+        assert!(list.is_chunk_backed(), "graph table not chunk-backed");
+        assert!(!list.is_parser_backed(), "parser table survived publish");
+    }
+    for (_, node) in graph.iter_nodes() {
+        assert!(node.attrs.is_chunk_backed());
+        assert!(!node.attrs.is_parser_backed());
+    }
+    for edge in &graph.edges {
+        assert!(edge.attrs.is_chunk_backed());
+        assert!(!edge.attrs.is_parser_backed());
+    }
+    for subgraph in &graph.subgraphs {
+        assert_all_attrs_chunk_backed(subgraph);
+    }
+}
+
+#[test]
+fn parsed_graph_records_are_written_directly_and_read_back_from_chunk() {
+    let graph = parse_dot(SRC).expect("parse");
+    assert_all_attrs_chunk_backed(&graph);
+    let chunk = graph.diagram_chunk().expect("diagram chunk");
+    let root = chunk.graph(0).expect("root graph");
+    assert_eq!(root.name, "G");
+    assert_eq!(root.seq, graph.seq);
+    assert_eq!(root.edge_count as usize, graph.edges.len());
+    assert_eq!(chunk.node_count().expect("nodes") as usize, graph.n_nodes());
+    let root_edges = chunk.graph_edges(0).expect("root edges");
+    assert_eq!(root_edges.len(), graph.edges.len());
+    for (edge, record) in graph.edges.iter().zip(root_edges.iter()) {
+        assert_eq!(record.tail as usize, edge.tail);
+        assert_eq!(record.head as usize, edge.head);
+        assert_eq!(record.key, edge.key);
+    }
+    let root_dict = chunk.graph_dict_entries(0).expect("root dict");
+    assert_eq!(root_dict.len(), graph.nodes.iter().count());
+    for ((key, id), (chunk_key, chunk_id)) in graph.nodes.iter().zip(root_dict.iter()) {
+        assert_eq!(*chunk_key, key);
+        assert_eq!(*chunk_id as usize, *id);
+    }
+    let events = chunk.graph_events(0).expect("events");
+    assert_eq!(events.len(), graph.parse_events().len());
+    assert_eq!(
+        chunk.graph_cmd_attrs(0).expect("cmd attrs").len(),
+        graph.cmd_graph_attrs().len()
+    );
+    let subgraph = chunk.graph(1).expect("subgraph");
+    assert_eq!(subgraph.parent, Some(0));
+    assert_eq!(subgraph.name, "cluster_c");
+    assert_eq!(
+        chunk.graph_edges(1).expect("subgraph edges").len(),
+        graph.subgraphs[0].edges.len()
+    );
+}
+
+#[test]
+fn parsed_overlay_writes_after_publish_keep_shared_chunk() {
+    let mut graph = parse_dot(SRC).expect("parse");
+    let chunk_before = Arc::clone(graph.diagram_chunk().expect("chunk"));
+    assert_eq!(graph.node_attr(0, "label"), Some("A"));
+    assert!(graph.set_node_attr_html(0, "label", "overlay", false));
+    assert!(Arc::ptr_eq(
+        &chunk_before,
+        graph.diagram_chunk().expect("overlay keeps shared chunk")
+    ));
+    assert!(graph.is_chunk_backed());
+    assert_all_attrs_chunk_backed(&graph);
+    assert_eq!(graph.node_attr(0, "label"), Some("overlay"));
+    assert_eq!(graph.node_attr(2, "label"), Some("\\N"));
+    graph.push_cmd_graph_attr("rankdir", "TB");
+    assert_eq!(
+        graph.cmd_graph_attrs(),
+        vec![("rankdir".to_string(), "TB".to_string())]
+    );
+    let explicit = graph_to_diagram_chunk(&graph).expect("explicit export");
+    let rebuilt = graph_from_diagram_chunk(&Arc::new(explicit)).expect("reconstruct");
+    assert_eq!(rebuilt.node_attr(0, "label"), Some("overlay"));
+    assert_eq!(
+        rebuilt.cmd_graph_attrs(),
+        vec![("rankdir".to_string(), "TB".to_string())]
+    );
 }
 
 #[test]

@@ -340,8 +340,7 @@ impl<'a> Parser<'a> {
             None => (self.fresh_identity(), false),
         };
         let mut g = Graph::new_parsed_with_html(kind, &name, html, strict);
-        g.parse_events
-            .push(crate::cgraph::model::ParseEvent::GraphOpen);
+        g.push_parse_event(crate::cgraph::model::ParseEvent::GraphOpen);
         self.root = Some(g);
         self.stack.push(Frame {
             path: Vec::new(),
@@ -478,8 +477,7 @@ impl<'a> Parser<'a> {
             let id = self.g().add_node_html(&path, &name, html);
             if self.g().iter_nodes().count() > before {
                 self.g()
-                    .parse_events
-                    .push(crate::cgraph::model::ParseEvent::Node(id));
+                    .push_parse_event(crate::cgraph::model::ParseEvent::Node(id));
             }
             id
         };
@@ -519,8 +517,7 @@ impl<'a> Parser<'a> {
         };
         let idx = self.g().open_subgraph_html(&parent, Some(&name), html);
         self.g()
-            .parse_events
-            .push(crate::cgraph::model::ParseEvent::SubgraphOpen);
+            .push_parse_event(crate::cgraph::model::ParseEvent::SubgraphOpen);
         let mut path = parent;
         path.push(idx);
         self.stack.push(Frame {

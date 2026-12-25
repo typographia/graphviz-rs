@@ -1106,6 +1106,90 @@ impl ChunkBuilder {
         self.rows
     }
 
+    fn cell_range(&self, column: &str, row: u32) -> Result<(usize, ColumnType), ChunkError> {
+        if self.row_start.is_some() {
+            return Err(ChunkError::BadColumnBlock);
+        }
+        if row >= self.rows {
+            return Err(ChunkError::RowOutOfRange {
+                row,
+                records: self.rows,
+            });
+        }
+        let index = self
+            .spec
+            .iter()
+            .position(|spec| spec.name == column)
+            .ok_or_else(|| ChunkError::ColumnUnknown(column.to_string()))?;
+        let start = row as usize * row_len(&self.spec) + self.offsets[index];
+        Ok((start, self.spec[index].ty))
+    }
+
+    /// Patch one cell in an already-written row (used by chunk builders that
+    /// wire linked records and update header counts as rows are appended).
+    pub fn set_cell_at(&mut self, column: &str, row: u32, cell: Cell) -> Result<(), ChunkError> {
+        let (start, ty) = self.cell_range(column, row)?;
+        if !cell.matches(ty) {
+            return Err(ChunkError::ColumnTypeMismatch {
+                column: column.to_string(),
+                expected: ty,
+            });
+        }
+        let width = ty.width();
+        let mut bytes = [0u8; 8];
+        cell.write_into(&mut bytes[..width]);
+        self.pool.set(start..start + width, &bytes[..width]);
+        Ok(())
+    }
+
+    pub fn set_u32_at(&mut self, column: &str, row: u32, value: u32) -> Result<(), ChunkError> {
+        self.set_cell_at(column, row, Cell::U32(value))
+    }
+
+    pub fn set_u64_at(&mut self, column: &str, row: u32, value: u64) -> Result<(), ChunkError> {
+        self.set_cell_at(column, row, Cell::U64(value))
+    }
+
+    pub fn set_bool_at(&mut self, column: &str, row: u32, value: bool) -> Result<(), ChunkError> {
+        self.set_cell_at(column, row, Cell::Bool(value))
+    }
+
+    fn read_cell(&self, column: &str, row: u32, expected: ColumnType) -> Result<&[u8], ChunkError> {
+        let (start, ty) = self.cell_range(column, row)?;
+        if ty != expected {
+            return Err(ChunkError::ColumnTypeMismatch {
+                column: column.to_string(),
+                expected,
+            });
+        }
+        let width = ty.width();
+        Ok(&self.pool.bytes()[start..start + width])
+    }
+
+    pub fn u32_at(&self, column: &str, row: u32) -> Result<u32, ChunkError> {
+        let bytes = self.read_cell(column, row, ColumnType::U32)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    pub fn u64_at(&self, column: &str, row: u32) -> Result<u64, ChunkError> {
+        let bytes = self.read_cell(column, row, ColumnType::U64)?;
+        Ok(u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    pub fn bool_at(&self, column: &str, row: u32) -> Result<bool, ChunkError> {
+        let bytes = self.read_cell(column, row, ColumnType::Bool)?;
+        Ok(bytes[0] != 0)
+    }
+
+    pub fn symbol_at(&self, column: &str, row: u32) -> Result<SymbolId, ChunkError> {
+        let bytes = self.read_cell(column, row, ColumnType::Symbol)?;
+        Ok(SymbolId(u32::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3],
+        ])))
+    }
+
     pub fn append_u8_rows(&mut self, column: &str, values: &[u8]) -> Result<(), ChunkError> {
         if self.row_start.is_some() {
             return Err(ChunkError::BadColumnBlock);

@@ -151,11 +151,13 @@ fn trace_first_chunk_read() {
 /// Record a layout-state chunk publish on the default SVG path.
 pub fn note_layout_chunk_publish() {
     LAYOUT_CHUNK_PUBLISHES.with(|count| count.set(count.get() + 1));
+    trace("layout-chunk-publish");
 }
 
 /// Record a layout-state chunk view constructed for rendering.
 pub fn note_layout_chunk_read() {
     LAYOUT_CHUNK_READS.with(|count| count.set(count.get() + 1));
+    trace("layout-chunk-read");
 }
 
 /// Record a full `LayoutStateData` table copy on the legacy conversion path.
