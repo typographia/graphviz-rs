@@ -70,7 +70,7 @@ use drawing_ir::pipeline::{
 use drawing_ir::schema_gen;
 use drawing_ir::{
     Attr, ChangeLog, FrontendError, LayoutBridgeError, LayoutResult, Module, Operation, Schedule,
-    Type, ValueId, semantic_hash, verify_module,
+    Type, ValueId, VerifiedModule, semantic_hash, verify_module,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -494,11 +494,22 @@ pub fn render_drawir_module(
     draw_module: &Module,
     inline_svg: bool,
 ) -> Result<String, IrPipelineError> {
-    verify_stage(draw_module)?;
-    let mut svg =
-        drawing_ir::render_svg_str(draw_module).map_err(|err| IrPipelineError::Render {
+    let verified = VerifiedModule::verify_ref(draw_module)
+        .map_err(|errors| IrPipelineError::Pipeline(PipelineError::Verification(errors)))?;
+    render_drawir_module_verified(&verified, inline_svg)
+}
+
+/// Render an already verified DrawIR/SceneIR module without repeating the
+/// boundary verifier.
+pub fn render_drawir_module_verified(
+    draw_module: &VerifiedModule<'_>,
+    inline_svg: bool,
+) -> Result<String, IrPipelineError> {
+    let mut svg = drawing_ir::render_svg_str_verified(draw_module).map_err(|err| {
+        IrPipelineError::Render {
             message: format!("DrawIR SVG renderer failed: {err}"),
-        })?;
+        }
+    })?;
     if inline_svg
         && let Some(rest) = svg.strip_prefix("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
     {

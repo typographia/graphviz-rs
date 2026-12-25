@@ -57,7 +57,7 @@ pub use textusm::{
 };
 
 use crate::ir_frontend::DotFrontend;
-use drawing_ir::{FrontendError, FrontendRegistry, Module, TextFrontend};
+use drawing_ir::{FrontendError, FrontendRegistry, Module, TextFrontend, VerifiedModule};
 
 /// How the facade renders a built-in frontend's verified module.
 #[derive(Clone, Copy)]
@@ -66,8 +66,13 @@ pub enum BuiltinRender {
     /// `dot`-specific options carried by the facade.
     RichParityDot,
     /// Parse/verify through the registry, then render the module through the
-    /// frontend's shared DrawIR/SVG materializer.
-    ModuleSvg(fn(&Module) -> Result<String, FrontendError>),
+    /// frontend's shared DrawIR/SVG materializer.  `legacy` accepts a plain
+    /// module reference (verifying at the boundary); `verified` consumes a
+    /// verified-module token without repeating the verifier.
+    ModuleSvg {
+        legacy: fn(&Module) -> Result<String, FrontendError>,
+        verified: fn(&VerifiedModule<'_>) -> Result<String, FrontendError>,
+    },
 }
 
 /// A compiled built-in text2ir frontend.
@@ -104,7 +109,10 @@ pub static BUILTIN_FRONTENDS: &[BuiltinFrontend] = &[
         aliases: d2::FRONTEND_ALIASES,
         dialect: d2::FRONTEND_DIALECT,
         make: || Box::new(d2::D2Frontend),
-        render: BuiltinRender::ModuleSvg(d2::render_diagram_module_svg),
+        render: BuiltinRender::ModuleSvg {
+            legacy: d2::render_diagram_module_svg,
+            verified: d2::render_diagram_module_svg_verified,
+        },
     },
     #[cfg(feature = "text-mermaid")]
     BuiltinFrontend {
@@ -112,7 +120,10 @@ pub static BUILTIN_FRONTENDS: &[BuiltinFrontend] = &[
         aliases: mermaid::FRONTEND_ALIASES,
         dialect: mermaid::FRONTEND_DIALECT,
         make: || Box::new(mermaid::MermaidFrontend),
-        render: BuiltinRender::ModuleSvg(mermaid::render_preview_svg),
+        render: BuiltinRender::ModuleSvg {
+            legacy: mermaid::render_preview_svg,
+            verified: mermaid::render_preview_svg_verified,
+        },
     },
     #[cfg(feature = "text-paperdraw")]
     BuiltinFrontend {
@@ -120,7 +131,10 @@ pub static BUILTIN_FRONTENDS: &[BuiltinFrontend] = &[
         aliases: paperdraw::FRONTEND_ALIASES,
         dialect: paperdraw::FRONTEND_DIALECT,
         make: || Box::new(paperdraw::PaperDrawFrontend),
-        render: BuiltinRender::ModuleSvg(paperdraw::render_paperdraw_svg),
+        render: BuiltinRender::ModuleSvg {
+            legacy: paperdraw::render_paperdraw_svg,
+            verified: paperdraw::render_paperdraw_svg_verified,
+        },
     },
     #[cfg(feature = "text-penrose")]
     BuiltinFrontend {
@@ -128,7 +142,10 @@ pub static BUILTIN_FRONTENDS: &[BuiltinFrontend] = &[
         aliases: penrose::FRONTEND_ALIASES,
         dialect: penrose::FRONTEND_DIALECT,
         make: || Box::new(penrose::PenroseFrontend),
-        render: BuiltinRender::ModuleSvg(penrose::render_penrose_module_svg),
+        render: BuiltinRender::ModuleSvg {
+            legacy: penrose::render_penrose_module_svg,
+            verified: penrose::render_penrose_module_svg_verified,
+        },
     },
     #[cfg(feature = "text-plantuml")]
     BuiltinFrontend {
@@ -136,7 +153,10 @@ pub static BUILTIN_FRONTENDS: &[BuiltinFrontend] = &[
         aliases: plantuml::FRONTEND_ALIASES,
         dialect: plantuml::FRONTEND_DIALECT,
         make: || Box::new(plantuml::PlantUmlFrontend),
-        render: BuiltinRender::ModuleSvg(plantuml::render_diagram_module_svg),
+        render: BuiltinRender::ModuleSvg {
+            legacy: plantuml::render_diagram_module_svg,
+            verified: plantuml::render_diagram_module_svg_verified,
+        },
     },
     #[cfg(feature = "text-textusm")]
     BuiltinFrontend {
@@ -144,7 +164,10 @@ pub static BUILTIN_FRONTENDS: &[BuiltinFrontend] = &[
         aliases: textusm::FRONTEND_ALIASES,
         dialect: textusm::FRONTEND_DIALECT,
         make: || Box::new(textusm::TextUsmFrontend),
-        render: BuiltinRender::ModuleSvg(textusm::render_preview_svg),
+        render: BuiltinRender::ModuleSvg {
+            legacy: textusm::render_preview_svg,
+            verified: textusm::render_preview_svg_verified,
+        },
     },
 ];
 
@@ -165,7 +188,7 @@ pub fn register_builtin_frontends(registry: &mut FrontendRegistry) -> Result<(),
 pub fn compiled_external_frontend_ids() -> Vec<&'static str> {
     let mut ids: Vec<&'static str> = BUILTIN_FRONTENDS
         .iter()
-        .filter(|entry| matches!(entry.render, BuiltinRender::ModuleSvg(_)))
+        .filter(|entry| matches!(entry.render, BuiltinRender::ModuleSvg { .. }))
         .map(|entry| entry.id)
         .collect();
     ids.sort_unstable();
@@ -194,8 +217,23 @@ pub fn render_module_svg(
     inline_svg: bool,
 ) -> Option<Result<String, FrontendError>> {
     match builtin_frontend(frontend_id)?.render {
-        BuiltinRender::ModuleSvg(render) => {
-            Some(render(module).map(|svg| apply_inline_svg(svg, inline_svg)))
+        BuiltinRender::ModuleSvg { legacy, .. } => {
+            Some(legacy(module).map(|svg| apply_inline_svg(svg, inline_svg)))
+        }
+        BuiltinRender::RichParityDot => None,
+    }
+}
+
+/// Render an already verified module through the compiled frontend's shared
+/// DrawIR/SVG materializer without repeating boundary verification.
+pub fn render_verified_module_svg(
+    frontend_id: &str,
+    module: &VerifiedModule<'_>,
+    inline_svg: bool,
+) -> Option<Result<String, FrontendError>> {
+    match builtin_frontend(frontend_id)?.render {
+        BuiltinRender::ModuleSvg { verified, .. } => {
+            Some(verified(module).map(|svg| apply_inline_svg(svg, inline_svg)))
         }
         BuiltinRender::RichParityDot => None,
     }
@@ -260,7 +298,7 @@ mod tests {
 
         let mut external: Vec<&'static str> = BUILTIN_FRONTENDS
             .iter()
-            .filter(|e| matches!(e.render, BuiltinRender::ModuleSvg(_)))
+            .filter(|e| matches!(e.render, BuiltinRender::ModuleSvg { .. }))
             .map(|e| e.id)
             .collect();
         external.sort_unstable();

@@ -52,7 +52,7 @@
 
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, ValueId, render_svg_str, verify_module,
+    Type, ValueId, VerifiedModule,
 };
 use std::collections::BTreeMap;
 
@@ -116,6 +116,15 @@ impl TextFrontend for PlantUmlFrontend {
     }
 
     fn parse(&self, source: &str, options: &FrontendOptions) -> Result<Module, FrontendError> {
+        self.parse_verified(source, options)
+            .map(VerifiedModule::into_module)
+    }
+
+    fn parse_verified(
+        &self,
+        source: &str,
+        options: &FrontendOptions,
+    ) -> Result<VerifiedModule<'static>, FrontendError> {
         parse_source(source, options)
     }
 }
@@ -136,7 +145,7 @@ pub fn plantuml_registry() -> FrontendRegistry {
 /// Parse PlantUML source with default options into a verified Drawing IR
 /// module.
 pub fn parse_plantuml_to_module(source: &str) -> Result<Module, FrontendError> {
-    parse_source(source, &FrontendOptions::default())
+    parse_source(source, &FrontendOptions::default()).map(VerifiedModule::into_module)
 }
 
 /// Parse PlantUML source with explicit options into a verified Drawing IR
@@ -145,10 +154,13 @@ pub fn parse_plantuml_to_module_with_options(
     source: &str,
     options: &FrontendOptions,
 ) -> Result<Module, FrontendError> {
-    parse_source(source, options)
+    parse_source(source, options).map(VerifiedModule::into_module)
 }
 
-fn parse_source(source: &str, _options: &FrontendOptions) -> Result<Module, FrontendError> {
+fn parse_source(
+    source: &str,
+    _options: &FrontendOptions,
+) -> Result<VerifiedModule<'static>, FrontendError> {
     let src = preprocess(source)?;
     let mut diagram = Diagram::new(src.kind.canonical());
     diagram.title = src.title.clone();
@@ -207,7 +219,7 @@ fn parse_source(source: &str, _options: &FrontendOptions) -> Result<Module, Fron
     }
     let mut module = build_module(&diagram, &src);
     migrate_plantuml_payloads(&mut module.ops);
-    verify_module(&module).map_err(|errors| {
+    VerifiedModule::verify(module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -217,8 +229,7 @@ fn parse_source(source: &str, _options: &FrontendOptions) -> Result<Module, Fron
             FRONTEND_ID,
             format!("plantuml frontend produced invalid Drawing IR: {details}"),
         )
-    })?;
-    Ok(module)
+    })
 }
 
 fn migrate_plantuml_payloads(ops: &mut [Operation]) {
@@ -2396,9 +2407,7 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
 // Shared DrawIR/SceneIR materializer + SVG render path
 // ---------------------------------------------------------------------------
 
-/// Lower a verified PlantUML (or diagram.*) Drawing IR module to a verified
-/// DrawIR scene through the shared lowering (T-080).
-pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
+fn plantuml_engine() -> Result<crate::gvc::Engine, FrontendError> {
     crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::PlantUml)
         .ok_or_else(|| {
             FrontendError::new(
@@ -2406,34 +2415,77 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
                 "no layout engine compiled into this build for PlantUML lowering",
             )
         })
-        .and_then(|engine| {
-            crate::ir_lowering::lower_diagram_module(
-                module,
-                engine,
-                &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
-            )
-            .map(|lowered| lowered.draw_module)
-            .map_err(|err| err.into_frontend_error(FRONTEND_ID))
-        })
+}
+
+/// Lower a verified PlantUML (or diagram.*) Drawing IR module to a verified
+/// DrawIR scene through the shared lowering (T-080).
+pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
+    let engine = plantuml_engine()?;
+    crate::ir_lowering::lower_diagram_module(
+        module,
+        engine,
+        &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
+    )
+    .map(|lowered| lowered.draw_module)
+    .map_err(|err| err.into_frontend_error(FRONTEND_ID))
+}
+
+/// Verified-module lowering without repeating input verification.
+pub fn materialize_draw_module_verified(
+    module: &VerifiedModule<'_>,
+) -> Result<VerifiedModule<'static>, FrontendError> {
+    let engine = plantuml_engine()?;
+    crate::ir_lowering::lower_verified_diagram_module(
+        module,
+        engine,
+        &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
+    )
+    .map(|lowered| lowered.draw_module)
+    .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 
 pub fn parse_plantuml_to_draw_module(source: &str) -> Result<Module, FrontendError> {
-    let diagram = parse_plantuml_to_module(source)?;
-    materialize_draw_module(&diagram)
+    let diagram = parse_source(source, &FrontendOptions::default())?;
+    materialize_draw_module_verified(&diagram).map(VerifiedModule::into_module)
 }
 
 /// Lower a parsed PlantUML module to DrawIR and render SVG through the shared
 /// \`drawing_ir::render_svg\` backend.
 pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendError> {
-    let draw = materialize_draw_module(module)?;
-    render_svg_str(&draw)
+    let _engine = plantuml_engine()?;
+    let verified = VerifiedModule::verify_ref(module).map_err(|errors| {
+        let details = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        FrontendError::new(
+            FRONTEND_ID,
+            format!("layout failed: invalid layout input: invalid diagram module: {details}"),
+        )
+    })?;
+    render_diagram_module_svg_verified(&verified)
+}
+
+/// Verified-module render without repeating boundary verification.
+pub fn render_diagram_module_svg_verified(
+    module: &VerifiedModule<'_>,
+) -> Result<String, FrontendError> {
+    let engine = plantuml_engine()?;
+    let lowered = crate::ir_lowering::lower_verified_diagram_module(
+        module,
+        engine,
+        &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
+    )
+    .map_err(|err| err.into_frontend_error(FRONTEND_ID))?;
+    drawing_ir::render_svg_str_verified(&lowered.draw_module)
         .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG render failed: {err}")))
 }
 
 /// Parse PlantUML source and render SVG via the shared DrawIR/SVG path.
 pub fn parse_and_render_svg(source: &str) -> Result<String, FrontendError> {
-    let module = parse_plantuml_to_module(source)?;
-    render_diagram_module_svg(&module)
+    let module = parse_source(source, &FrontendOptions::default())?;
+    render_diagram_module_svg_verified(&module)
 }
 
 struct ParsedNote {

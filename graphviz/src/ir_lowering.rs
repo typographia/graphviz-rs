@@ -11,11 +11,11 @@ use crate::dialect_profile::{DialectProfile, DialectTextMetrics, DialectTheme};
 use crate::frontends::common::DrawBuilder;
 use crate::gvc::Engine;
 use crate::layout_algorithm::GraphvizAlgorithm;
-use drawing_ir::layout_engine::layout_diagram_module;
+use drawing_ir::layout_engine::{layout_diagram_module, layout_diagram_module_verified};
 use drawing_ir::path::PathSegment;
 use drawing_ir::semantics::{chart_info, table_info};
 use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
-use drawing_ir::{Attr, FrontendError, Module, Operation, Type, render_svg_str};
+use drawing_ir::{Attr, FrontendError, Module, Operation, Type, VerifiedModule};
 use drawing_ir::{LayoutEngineOptions, LayoutResult, Point, RankDir};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -54,6 +54,16 @@ pub struct LoweredDiagram {
     pub layout: LayoutResult,
     pub layout_module: Module,
     pub draw_module: Module,
+}
+
+/// Artifacts produced by the verified shared lowering.  `draw_module` carries
+/// the one-time boundary verification proof so SVG rendering and frontend
+/// materializers do not re-run the verifier on the same immutable module.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VerifiedLoweredDiagram {
+    pub layout: LayoutResult,
+    pub layout_module: Module,
+    pub draw_module: VerifiedModule<'static>,
 }
 
 /// Default engine for a compiled feature set: prefer the layered engines that
@@ -860,6 +870,28 @@ pub fn lower_diagram_module(
     lower_diagram_module_with_profile(module, engine, options, profile_for_module(module))
 }
 
+fn layout_input_error(errors: &[drawing_ir::VerifyError]) -> DiagramLoweringError {
+    let details = errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ");
+    DiagramLoweringError::Layout(
+        drawing_ir::LayoutError::InvalidInput(format!("invalid diagram module: {details}"))
+            .to_string(),
+    )
+}
+
+fn draw_verify_error(errors: &[drawing_ir::VerifyError]) -> DiagramLoweringError {
+    DiagramLoweringError::Draw(
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; "),
+    )
+}
+
 /// Run the shared `diagram -> layout -> draw` lowering with an explicit
 /// dialect profile (font metrics, theme defaults and shape vocabulary).
 pub fn lower_diagram_module_with_profile(
@@ -871,22 +903,89 @@ pub fn lower_diagram_module_with_profile(
     let driver = GraphvizAlgorithm::new(engine);
     let options = profile_layout_options(module, profile, options);
     let layout_input = layout_input_module(module, profile);
-    let layout_module_source = layout_input.as_ref().unwrap_or(module);
-    let output = layout_diagram_module(&driver, layout_module_source, &options, None)
-        .map_err(|err| DiagramLoweringError::Layout(err.to_string()))?;
-    let draw_module = materialize_diagram_draw_with_profile(module, &output.result, profile)?;
+    let (output, verified) = match layout_input.as_ref() {
+        Some(input) => {
+            let output = layout_diagram_module(&driver, input, &options, None)
+                .map_err(|err| DiagramLoweringError::Layout(err.to_string()))?;
+            let verified =
+                VerifiedModule::verify_ref(module).map_err(|errors| draw_verify_error(&errors))?;
+            (output, verified)
+        }
+        None => {
+            let verified =
+                VerifiedModule::verify_ref(module).map_err(|errors| layout_input_error(&errors))?;
+            let output = layout_diagram_module_verified(&driver, &verified, &options, None)
+                .map_err(|err| DiagramLoweringError::Layout(err.to_string()))?;
+            (output, verified)
+        }
+    };
+    let draw_module =
+        materialize_diagram_draw_verified_with_profile(&verified, &output.result, profile)?;
     Ok(LoweredDiagram {
+        layout: output.result,
+        layout_module: output.layout_module,
+        draw_module: draw_module.into_module(),
+    })
+}
+
+/// Run the shared `diagram -> layout -> draw` lowering on an already verified
+/// module, returning a verified DrawIR token without repeating boundary
+/// verification.
+pub fn lower_verified_diagram_module(
+    module: &VerifiedModule<'_>,
+    engine: Engine,
+    options: &LayoutEngineOptions,
+) -> Result<VerifiedLoweredDiagram, DiagramLoweringError> {
+    lower_verified_diagram_module_with_profile(
+        module,
+        engine,
+        options,
+        profile_for_module(module.as_module()),
+    )
+}
+
+/// Verified-module variant of [`lower_diagram_module_with_profile`].
+pub fn lower_verified_diagram_module_with_profile(
+    module: &VerifiedModule<'_>,
+    engine: Engine,
+    options: &LayoutEngineOptions,
+    profile: DialectProfile,
+) -> Result<VerifiedLoweredDiagram, DiagramLoweringError> {
+    let module_ref = module.as_module();
+    let driver = GraphvizAlgorithm::new(engine);
+    let options = profile_layout_options(module_ref, profile, options);
+    let layout_input = layout_input_module(module_ref, profile);
+    let output = match layout_input.as_ref() {
+        Some(input) => layout_diagram_module(&driver, input, &options, None)
+            .map_err(|err| DiagramLoweringError::Layout(err.to_string()))?,
+        None => layout_diagram_module_verified(&driver, module, &options, None)
+            .map_err(|err| DiagramLoweringError::Layout(err.to_string()))?,
+    };
+    let draw_module =
+        materialize_diagram_draw_verified_with_profile(module, &output.result, profile)?;
+    Ok(VerifiedLoweredDiagram {
         layout: output.result,
         layout_module: output.layout_module,
         draw_module,
     })
 }
 
-/// Lower and render a verified diagram module to SVG through the shared
-/// DrawIR renderer.
+/// Lower and render a diagram module to SVG through the shared DrawIR
+/// renderer, verifying the input once at this boundary.
 pub fn render_diagram_svg(module: &Module, engine: Engine) -> Result<String, DiagramLoweringError> {
-    let lowered = lower_diagram_module(module, engine, &LayoutEngineOptions::default())?;
-    render_svg_str(&lowered.draw_module)
+    let verified =
+        VerifiedModule::verify_ref(module).map_err(|errors| layout_input_error(&errors))?;
+    render_verified_diagram_svg(&verified, engine)
+}
+
+/// Render an already verified diagram module to SVG through the shared DrawIR
+/// renderer without repeating boundary verification.
+pub fn render_verified_diagram_svg(
+    module: &VerifiedModule<'_>,
+    engine: Engine,
+) -> Result<String, DiagramLoweringError> {
+    let lowered = lower_verified_diagram_module(module, engine, &LayoutEngineOptions::default())?;
+    drawing_ir::render_svg_str_verified(&lowered.draw_module)
         .map_err(|err| DiagramLoweringError::Render(err.to_string()))
 }
 
@@ -5400,15 +5499,31 @@ pub fn materialize_diagram_draw_with_profile(
     layout: &LayoutResult,
     profile: DialectProfile,
 ) -> Result<Module, DiagramLoweringError> {
-    drawing_ir::verify_at_boundary(module).map_err(|errors| {
-        DiagramLoweringError::Draw(
-            errors
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; "),
-        )
-    })?;
+    let verified = VerifiedModule::verify_ref(module).map_err(|e| draw_verify_error(&e))?;
+    materialize_diagram_draw_verified_with_profile(&verified, layout, profile)
+        .map(VerifiedModule::into_module)
+}
+
+/// Materialize a DrawIR `draw.scene` from an already verified diagram module,
+/// returning a verified DrawIR token without repeating input verification.
+pub fn materialize_diagram_draw_verified(
+    module: &VerifiedModule<'_>,
+    layout: &LayoutResult,
+) -> Result<VerifiedModule<'static>, DiagramLoweringError> {
+    materialize_diagram_draw_verified_with_profile(
+        module,
+        layout,
+        profile_for_module(module.as_module()),
+    )
+}
+
+/// Verified-module variant of [`materialize_diagram_draw_with_profile`].
+pub fn materialize_diagram_draw_verified_with_profile(
+    module: &VerifiedModule<'_>,
+    layout: &LayoutResult,
+    profile: DialectProfile,
+) -> Result<VerifiedModule<'static>, DiagramLoweringError> {
+    let module = module.as_module();
     let mut ops = Vec::new();
     collect_ops(&module.ops, &mut ops);
     let mut node_ops: BTreeMap<String, &Operation> = BTreeMap::new();
@@ -6958,16 +7073,7 @@ pub fn materialize_diagram_draw_with_profile(
         .with_result(scene_id, Type::new("draw.scene"));
     scene.span = None;
     let module = Module::new(vec![scene]);
-    drawing_ir::verify_at_boundary(&module).map_err(|errors| {
-        DiagramLoweringError::Draw(
-            errors
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; "),
-        )
-    })?;
-    Ok(module)
+    VerifiedModule::verify(module).map_err(|errors| draw_verify_error(&errors))
 }
 
 /// Build and render an SVG from a diagram module using a caller-chosen engine.
@@ -6981,5 +7087,22 @@ pub fn render_diagram_svg_with_engine(
             "no layout engine compiled into this build".to_string(),
         ));
     };
-    render_diagram_svg(module, engine)
+    let verified =
+        VerifiedModule::verify_ref(module).map_err(|errors| layout_input_error(&errors))?;
+    render_verified_diagram_svg(&verified, engine)
+}
+
+/// Render an already verified diagram module using a caller-chosen engine
+/// without repeating boundary verification.
+pub fn render_verified_diagram_svg_with_engine(
+    module: &VerifiedModule<'_>,
+    engine: Option<Engine>,
+) -> Result<String, DiagramLoweringError> {
+    let profile = profile_for_module(module.as_module());
+    let Some(engine) = engine.or_else(|| layout_engine_for(profile)) else {
+        return Err(DiagramLoweringError::Layout(
+            "no layout engine compiled into this build".to_string(),
+        ));
+    };
+    render_verified_diagram_svg(module, engine)
 }

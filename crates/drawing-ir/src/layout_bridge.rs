@@ -18,6 +18,7 @@
 //! The concrete layout types live in [`crate::layout_problem`]; this module
 //! only holds the IR translation helpers, engine options and error vocabulary.
 
+use crate::ir::{ContainerView, StorageModule};
 use crate::layout_problem::{
     ConstraintTarget, ConstraintValue, CsrRange, LayoutConstraint, LayoutEndpoint, LayoutLabel,
     LayoutPort, LayoutProblem, LayoutResult, LayoutSize, PlacedCluster, PlacedEdge, PlacedNode,
@@ -25,7 +26,7 @@ use crate::layout_problem::{
 };
 use crate::model::{Attr, Module, Operation, Type, ValueId};
 use crate::schema_gen::{OpInterfaceId, OpKind, has_interface, op_kind};
-use crate::verify::verify_at_boundary;
+use crate::verify::{VerifiedModule, VerifyError};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -626,17 +627,42 @@ fn collect_ops<'a>(ops: &'a [Operation], out: &mut Vec<&'a Operation>) {
     }
 }
 
-fn verify_generated(module: &Module) -> Result<(), LayoutBridgeError> {
-    verify_at_boundary(module).map_err(|errors| LayoutBridgeError::InvalidModule {
+fn invalid_module(errors: &[VerifyError]) -> LayoutBridgeError {
+    LayoutBridgeError::InvalidModule {
         message: errors
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("; "),
-    })
+    }
+}
+
+fn verify_generated_owned(module: Module) -> Result<VerifiedModule<'static>, LayoutBridgeError> {
+    VerifiedModule::verify(module).map_err(|errors| invalid_module(&errors))
 }
 
 impl LayoutProblem {
+    /// Build a layout problem from chunk-backed diagram storage, verifying the
+    /// chunks at the trust boundary with the generated chunk verifier instead
+    /// of walking an owned attribute tree.
+    pub fn from_diagram_storage(
+        storage: &StorageModule,
+    ) -> Result<LayoutProblem, LayoutBridgeError> {
+        let verified = VerifiedModule::from_storage(storage)
+            .map_err(|e| invalid_module(&e.into_verify_errors()))?;
+        Self::from_diagram_module(verified.as_module())
+    }
+
+    /// Build a layout problem from a borrowed chunk container after chunk
+    /// boundary verification.
+    pub fn from_diagram_container(
+        container: &ContainerView<'_>,
+    ) -> Result<LayoutProblem, LayoutBridgeError> {
+        let verified = VerifiedModule::from_container(container)
+            .map_err(|e| invalid_module(&e.into_verify_errors()))?;
+        Self::from_diagram_module(verified.as_module())
+    }
+
     /// Build a layout problem directly from a Drawing IR module containing
     /// `diagram.*` operations.
     pub fn from_diagram_module(module: &Module) -> Result<LayoutProblem, LayoutBridgeError> {
@@ -819,8 +845,8 @@ impl LayoutProblem {
         Ok(problem)
     }
 
-    /// Emit a verified Drawing IR module of `diagram.*` operations.
-    pub fn to_diagram_module(&self) -> Result<Module, LayoutBridgeError> {
+    /// Emit a Drawing IR module of `diagram.*` operations as a verified token.
+    pub fn to_verified_diagram_module(&self) -> Result<VerifiedModule<'static>, LayoutBridgeError> {
         self.validate()?;
         let mut next_ssa: ValueId = 0;
         let mut alloc = || {
@@ -988,8 +1014,13 @@ impl LayoutProblem {
         }
 
         let module = Module::new(ops);
-        verify_generated(&module)?;
-        Ok(module)
+        verify_generated_owned(module)
+    }
+
+    /// Emit a verified Drawing IR module of `diagram.*` operations.
+    pub fn to_diagram_module(&self) -> Result<Module, LayoutBridgeError> {
+        self.to_verified_diagram_module()
+            .map(VerifiedModule::into_module)
     }
 }
 
@@ -1105,6 +1136,24 @@ fn parse_constraints(
 }
 
 impl LayoutResult {
+    /// Build a layout result from chunk-backed layout storage, verifying the
+    /// chunks at the trust boundary with the generated chunk verifier.
+    pub fn from_layout_storage(storage: &StorageModule) -> Result<LayoutResult, LayoutBridgeError> {
+        let verified = VerifiedModule::from_storage(storage)
+            .map_err(|e| invalid_module(&e.into_verify_errors()))?;
+        Self::from_layout_module(verified.as_module())
+    }
+
+    /// Build a layout result from a borrowed chunk container after chunk
+    /// boundary verification.
+    pub fn from_layout_container(
+        container: &ContainerView<'_>,
+    ) -> Result<LayoutResult, LayoutBridgeError> {
+        let verified = VerifiedModule::from_container(container)
+            .map_err(|e| invalid_module(&e.into_verify_errors()))?;
+        Self::from_layout_module(verified.as_module())
+    }
+
     /// Build a layout result from a Drawing IR module containing `layout.*`
     /// operations.  `layout.node` top-left `x`/`y` are converted to center
     /// coordinates for `PlacedNode`.
@@ -1264,9 +1313,9 @@ impl LayoutResult {
         Ok(result)
     }
 
-    /// Emit a verified Drawing IR module of `layout.*` operations.  Center
-    /// coordinates are converted to top-left `layout.node` `x`/`y`.
-    pub fn to_layout_module(&self) -> Result<Module, LayoutBridgeError> {
+    /// Emit a Drawing IR module of `layout.*` operations as a verified token.
+    /// Center coordinates are converted to top-left `layout.node` `x`/`y`.
+    pub fn to_verified_layout_module(&self) -> Result<VerifiedModule<'static>, LayoutBridgeError> {
         self.validate()?;
         let mut next_ssa: ValueId = 1;
         let mut alloc = || {
@@ -1367,7 +1416,13 @@ impl LayoutResult {
                 .with_region(children)
                 .with_result(graph_ssa, Type::new(OpKind::LayoutGraph.name())),
         ]);
-        verify_generated(&module)?;
-        Ok(module)
+        verify_generated_owned(module)
+    }
+
+    /// Emit a verified Drawing IR module of `layout.*` operations.  Center
+    /// coordinates are converted to top-left `layout.node` `x`/`y`.
+    pub fn to_layout_module(&self) -> Result<Module, LayoutBridgeError> {
+        self.to_verified_layout_module()
+            .map(VerifiedModule::into_module)
     }
 }

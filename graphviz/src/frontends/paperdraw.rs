@@ -36,7 +36,7 @@
 use super::json::{JVal, JsonParser, Node};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, ValueId, render_svg, verify_at_boundary,
+    Type, ValueId, VerifiedModule, render_svg,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,6 +67,15 @@ impl TextFrontend for PaperDrawFrontend {
     }
 
     fn parse(&self, source: &str, options: &FrontendOptions) -> Result<Module, FrontendError> {
+        self.parse_verified(source, options)
+            .map(VerifiedModule::into_module)
+    }
+
+    fn parse_verified(
+        &self,
+        source: &str,
+        options: &FrontendOptions,
+    ) -> Result<VerifiedModule<'static>, FrontendError> {
         let (root, format) = parse_input(source)?;
         build_module(&root, format, source, options)
     }
@@ -1203,7 +1212,7 @@ fn build_module(
     format: &'static str,
     source: &str,
     options: &FrontendOptions,
-) -> Result<Module, FrontendError> {
+) -> Result<VerifiedModule<'static>, FrontendError> {
     let strict = options.strict;
     let entries = obj_entries(root, "PaperDraw root")?;
     for (key, value) in entries {
@@ -1682,7 +1691,7 @@ fn build_module(
         ));
     }
     let module = Module::new(builder.ops);
-    verify_at_boundary(&module).map_err(|errors| {
+    VerifiedModule::verify(module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -1692,8 +1701,7 @@ fn build_module(
             FRONTEND_ID,
             format!("paperdraw frontend produced invalid Drawing IR: {details}"),
         )
-    })?;
-    Ok(module)
+    })
 }
 
 fn resolve_targets(
@@ -1758,8 +1766,8 @@ fn attr_dict<'a>(
     }
 }
 
-fn verify_paperdraw_module(module: &Module) -> Result<(), FrontendError> {
-    verify_at_boundary(module).map_err(|errors| {
+fn verify_paperdraw_module(module: &Module) -> Result<VerifiedModule<'_>, FrontendError> {
+    VerifiedModule::verify_ref(module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -2063,7 +2071,15 @@ fn plan_summary_text(card: &PlanCard) -> String {
 /// (diagram.document kind paperdraw with diagram.text plan summaries,
 /// diagram.node/diagram.edge figure graphs and diagram.table tables).
 pub fn lower_paperdraw_to_diagram(module: &Module) -> Result<Module, FrontendError> {
-    verify_paperdraw_module(module)?;
+    let verified = verify_paperdraw_module(module)?;
+    lower_paperdraw_to_diagram_verified(&verified).map(VerifiedModule::into_module)
+}
+
+/// Lower an already verified paperdraw.* module into verified DiagramIR.
+pub fn lower_paperdraw_to_diagram_verified(
+    module: &VerifiedModule<'_>,
+) -> Result<VerifiedModule<'static>, FrontendError> {
+    let module = module.as_module();
     let mut inner_ops: Vec<Operation> = Vec::new();
     let mut next: ValueId = 1;
     {
@@ -2192,7 +2208,7 @@ pub fn lower_paperdraw_to_diagram(module: &Module) -> Result<Module, FrontendErr
         .with_region(inner_ops);
     document.results.push((0, Type::new("diagram.document")));
     let diagram = Module::new(vec![document]);
-    verify_at_boundary(&diagram).map_err(|errors| {
+    VerifiedModule::verify(diagram).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -2202,27 +2218,37 @@ pub fn lower_paperdraw_to_diagram(module: &Module) -> Result<Module, FrontendErr
             FRONTEND_ID,
             format!("lower_paperdraw_to_diagram produced invalid IR: {details}"),
         )
-    })?;
-    Ok(diagram)
+    })
 }
 
 // ---------------------------------------------------------------------------
 // Lowering: paperdraw.* -> DrawIR -> SVG
 // ---------------------------------------------------------------------------
 
+fn paperdraw_engine() -> Result<crate::gvc::Engine, FrontendError> {
+    crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::Graphviz)
+        .ok_or_else(|| {
+            FrontendError::new(
+                FRONTEND_ID,
+                "no layout engine compiled into this build for PaperDraw lowering",
+            )
+        })
+}
+
 /// Lower a verified paperdraw.* module into a verified DrawIR draw.scene
 /// through the shared `diagram -> layout -> draw` pipeline.
 pub fn lower_paperdraw_to_draw(module: &Module) -> Result<Module, FrontendError> {
-    let diagram = lower_paperdraw_to_diagram(module)?;
-    let engine =
-        crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::Graphviz)
-            .ok_or_else(|| {
-                FrontendError::new(
-                    FRONTEND_ID,
-                    "no layout engine compiled into this build for PaperDraw lowering",
-                )
-            })?;
-    crate::ir_lowering::lower_diagram_module(
+    let verified = verify_paperdraw_module(module)?;
+    lower_paperdraw_to_draw_verified(&verified).map(VerifiedModule::into_module)
+}
+
+/// Lower an already verified paperdraw.* module into a verified DrawIR token.
+pub fn lower_paperdraw_to_draw_verified(
+    module: &VerifiedModule<'_>,
+) -> Result<VerifiedModule<'static>, FrontendError> {
+    let diagram = lower_paperdraw_to_diagram_verified(module)?;
+    let engine = paperdraw_engine()?;
+    crate::ir_lowering::lower_verified_diagram_module(
         &diagram,
         engine,
         &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
@@ -2244,27 +2270,39 @@ pub fn render_draw_svg(draw: &Module) -> Result<String, FrontendError> {
         .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG is not UTF-8: {err}")))
 }
 
+/// Render an already verified DrawIR scene without re-running the verifier.
+pub fn render_verified_draw_svg(draw: &VerifiedModule<'_>) -> Result<String, FrontendError> {
+    drawing_ir::render_svg_str_verified(draw)
+        .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG render failed: {err}")))
+}
+
 /// Lower a verified paperdraw.* module to DrawIR and render SVG via the
 /// shared drawing_ir::render_svg backend.
 pub fn render_paperdraw_svg(module: &Module) -> Result<String, FrontendError> {
-    let draw = lower_paperdraw_to_draw(module)?;
-    render_draw_svg(&draw)
+    let verified = verify_paperdraw_module(module)?;
+    render_paperdraw_svg_verified(&verified)
+}
+
+/// Verified-module render without repeating boundary verification.
+pub fn render_paperdraw_svg_verified(module: &VerifiedModule<'_>) -> Result<String, FrontendError> {
+    let draw = lower_paperdraw_to_draw_verified(module)?;
+    render_verified_draw_svg(&draw)
 }
 
 /// Parse PaperDraw source, lower to verified DrawIR and render SVG.
 pub fn parse_paperdraw_and_render_svg(source: &str) -> Result<String, FrontendError> {
-    let module = parse_paperdraw_to_module(source)?;
-    render_paperdraw_svg(&module)
+    let module = PaperDrawFrontend.parse_verified(source, &FrontendOptions::default())?;
+    render_paperdraw_svg_verified(&module)
 }
 
 /// Parse PaperDraw source directly into a verified DiagramIR module.
 pub fn parse_paperdraw_to_diagram_module(source: &str) -> Result<Module, FrontendError> {
-    let module = parse_paperdraw_to_module(source)?;
-    lower_paperdraw_to_diagram(&module)
+    let module = PaperDrawFrontend.parse_verified(source, &FrontendOptions::default())?;
+    lower_paperdraw_to_diagram_verified(&module).map(VerifiedModule::into_module)
 }
 
 /// Parse PaperDraw source directly into a verified DrawIR scene module.
 pub fn parse_paperdraw_to_draw_module(source: &str) -> Result<Module, FrontendError> {
-    let module = parse_paperdraw_to_module(source)?;
-    lower_paperdraw_to_draw(&module)
+    let module = PaperDrawFrontend.parse_verified(source, &FrontendOptions::default())?;
+    lower_paperdraw_to_draw_verified(&module).map(VerifiedModule::into_module)
 }

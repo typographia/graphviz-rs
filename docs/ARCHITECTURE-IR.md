@@ -174,6 +174,15 @@ render 后端的统一输入，与解析/布局引擎完全解耦：
 默认路径不得为“经过 IR”在阶段边界重建整图或整表；IR storage 是不可变 chunk，工作列是引擎私有 arena。评审/实现检查清单：
 
 - **唯一允许的 chunk 写边界**：解析结束（diagram chunk）、布局结束（layout chunk）与显式导出（`project_layered_graph_through_ir` / `run_dot_pipeline`）。默认 `dot -Tsvg` 不构建/验证/重建 text/layout module，也不构造第二份 `Graph`；布局结束经 `LayoutStateBuilder` 从 `Layout` 工作列流式编码 fixed-column `LayoutStateChunk`（不创建 `LayoutStateData` 整表中间副本），默认 SVG 通过 `LayoutView`/`LayoutStateView` 零整表解码消费该 chunk（`render_svg_through_ir` 已退役；`LayoutView` 已覆盖 header/records/polygon/channel/anchor 全字段）。`ir_path` 记录 `layout_chunk_publishes` / `layout_chunk_reads`，默认 SVG 断言各为 1，且 `layout_state_full_copies == 0`。
+- **验证边界与证明 token**：`drawing_ir::VerifiedModule` 是唯一的验证证明
+  （只能由边界校验构造：owned/borrowed 校验，或 `from_storage`/`from_container`
+  直接走生成 chunk verifier 后解码）。默认前端/registry 一次边界校验后把 token
+  传入 shared lowering/materializer/renderer，`ir_lowering`/`ir_pipeline`/
+  `text2ir` 不再对同一不可变模块重复 owned verify；`svg`/`layout_engine`/
+  `layout_bridge` 同时提供 storage/container 入口以在已有 chunk 存储的消费者上
+  避免 owned 属性树校验。owned 生产者仍需 T-014/T-003 的 chunk 直写与按行
+  façade 才能消除 owned `BTreeMap` 遍历成本，当前不做 owned→StorageModule 的
+  昂贵转换。
 - **禁止整图转换**：默认 SVG 渲染路径不得调用 `graph_to_module` / `module_to_graph` / `graph_from_diagram_chunk` / `graph_to_diagram_chunk`（这些只在显式 artifacts 导出/重建与测试中使用）。解析期 `Graph` 直接持有可变的 chunk builder（`DiagramChunkBuilder` 记录格式为链表行：DICT/EVENT/CMD/EDGE/ATTR 行带 `next`，图头/表头持首行与计数；属性表位于单一 attr chunk 内按表排序链接，默认值继承/传播共享已驻留 value span，不按节点/边克隆属性字符串，无 per-table 行缓冲合并）。`ChunkBuilder` 提供 `set_cell_at`/typed `*_at` 原地 patch/读接口；解析期 root/subgraph 图头在创建时直写并随 `anon_seq`/`graph_seq` patch，节点、边（含向祖先图复制）、字典条目、事件、cmd 通过 `push_*_for_graph` 直接链入所属图。解析完成边界 `publish_parsed_diagram` 不再遍历属性表、节点/边/图头/事件/cmd：仅按 cgraph `Dict::iter` 最终桶序补写字典条目并冻结，`tests/diagram_storage.rs` 固定 `diagram_attr_table_walks == 0`；chunk 通过共享 `ParseChunkCell`（`OnceLock<Arc<DiagramChunk>>`）一次 `set` 即解析全部解析期 `AttrList`（无逐节点/边/子图挂载，不再经 `DiagramChunkCell`/pending/staged 树；首次写经 `prepare_write` 惰性转 `Chunked` overlay 并保留共享 chunk `Arc`）；`parse_events()`/`cmd_graph_attrs()` 是 chunk 读取访问器（解析期直写 builder，解析后追加走 overlay）；`DiagramChunkBuilder::finish` 将 blob 直移入 byte chunk；`tests/ir_path.rs` 断言解析期 `diagram_chunk_exports == 0`。结构性剩余：`Graph` 的 `nodes: Dict`/`edges`/`subgraphs` 与布局工作字段仍由 owned 运行结构承载（属性表/解析事件/cmd 为 chunk 读取 façade，重建图另按 chunk 读）；冻结前仍需按 `Dict` 最终桶序写一次字典条目；`graph_to_diagram_chunk`/`graph_from_diagram_chunk` 仅保留显式导出/重建与测试。
 - **布局状态拷贝**：`publish_layout_state_chunk` 与 `ir_pipeline::build_layout_module` 走 `LayoutStateBuilder` 流式编码，直接消费 `Layout` 的 typed 列；`layout_to_state`/`layout_from_state` 仅保留给整表 API/测试（并由 `layout_state_full_copies` 计数，默认渲染断言 0），`tests/layout_storage.rs` 固定流式编码与 `LayoutStateChunk::encode` 字节等价。
 - **禁止对 IR storage 深拷贝**：chunk 句柄通过 `Arc`/`&Chunk` 共享；`Graph::diagram_chunk`/`AttrList::is_chunk_backed` 暴露读取 façade 身份；`AttrList` 读取按元素借用行视图（`AttrDefRef`/`AttrIter`、`def`/`iter`/`try_for_each`），不再 `Vec<AttrDef>` 整表物化；运行期属性写入只进小型 overlay，且 `set_with_html` 不再为只读 print 标志物化整条 base `AttrDef`；clone 共享 chunk `Arc`，覆盖层写经 `Arc::make_mut` 隔离。`Graph::clone()` 仅用于显式副本/测试，不得在渲染路径重建整图。

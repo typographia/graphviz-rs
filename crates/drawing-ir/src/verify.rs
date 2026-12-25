@@ -1,10 +1,11 @@
 //! Structural + TableGen-schema verifier for Drawing IR.
 
-use crate::ir::{ContainerView, StorageModule};
+use crate::ir::{ChunkError, ContainerView, StorageModule};
 use crate::model::{Attr, Module, Operation, Type, ValueId};
 use crate::schema_gen::{self, OpInfo, PortInfo, Shape};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifyError {
@@ -85,6 +86,164 @@ pub fn verify_container_with_scratch(
 /// Backwards-compatible name for [`verify_at_boundary`].
 pub fn verify_module(module: &Module) -> Result<(), Vec<VerifyError>> {
     verify_at_boundary(module)
+}
+
+/// Error from a chunk-backed verified-module constructor.
+///
+/// Verification failures keep the same [`VerifyError`] list as the owned
+/// boundary verifier; a failure while decoding an already valid chunk
+/// revision stays distinguishable so callers keep their original error text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VerifiedModuleError {
+    Invalid(Vec<VerifyError>),
+    Decode(ChunkError),
+}
+
+impl VerifiedModuleError {
+    /// Borrow the verifier errors when verification itself failed.
+    pub fn verify_errors(&self) -> Option<&[VerifyError]> {
+        match self {
+            VerifiedModuleError::Invalid(errors) => Some(errors),
+            VerifiedModuleError::Decode(_) => None,
+        }
+    }
+
+    /// Normalize into verifier errors (decode failures are reported with the
+    /// same `chunk: ...` prefix used by the chunk verifier).
+    pub fn into_verify_errors(self) -> Vec<VerifyError> {
+        match self {
+            VerifiedModuleError::Invalid(errors) => errors,
+            VerifiedModuleError::Decode(error) => vec![VerifyError {
+                op: String::new(),
+                message: format!("chunk: {error}"),
+            }],
+        }
+    }
+}
+
+impl fmt::Display for VerifiedModuleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            VerifiedModuleError::Invalid(errors) => {
+                for (index, error) in errors.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str("; ")?;
+                    }
+                    write!(f, "{error}")?;
+                }
+                Ok(())
+            }
+            VerifiedModuleError::Decode(error) => write!(f, "chunk: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for VerifiedModuleError {}
+
+/// A module that has passed boundary verification.
+///
+/// This is the verified-module path/facade for consumers that must not repeat
+/// boundary checks at every stage handoff.  It can be constructed from an
+/// owned [`Module`] (owned verifier), from a shared [`Module`] reference
+/// without cloning, or directly from chunk-backed [`StorageModule`] /
+/// [`ContainerView`] values using the generated chunk verifier so boundary
+/// verification never walks an owned `BTreeMap<String, Attr>` tree.
+///
+/// Constructors are the only way to create the type (`verify`,
+/// `verify_ref`, `from_storage`, `from_storage_with_scratch`,
+/// `from_container`, `from_container_with_scratch`), so holding one is proof
+/// that the module passed the trust-boundary verifier.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VerifiedModule<'a> {
+    module: std::borrow::Cow<'a, Module>,
+}
+
+impl<'a> VerifiedModule<'a> {
+    /// Verify an owned module at a trust boundary using the owned verifier.
+    pub fn verify(module: Module) -> Result<VerifiedModule<'static>, Vec<VerifyError>> {
+        verify_at_boundary(&module)?;
+        Ok(VerifiedModule {
+            module: std::borrow::Cow::Owned(module),
+        })
+    }
+
+    /// Verify a borrowed module at a trust boundary without cloning it.
+    pub fn verify_ref(module: &'a Module) -> Result<VerifiedModule<'a>, Vec<VerifyError>> {
+        verify_at_boundary(module)?;
+        Ok(VerifiedModule {
+            module: std::borrow::Cow::Borrowed(module),
+        })
+    }
+
+    /// Verify chunk-backed storage at a trust boundary with the generated
+    /// chunk verifier, then decode it into an owned module without re-running
+    /// the owned attribute-tree verifier.
+    pub fn from_storage(
+        storage: &StorageModule,
+    ) -> Result<VerifiedModule<'static>, VerifiedModuleError> {
+        verify_storage_at_boundary(storage).map_err(VerifiedModuleError::Invalid)?;
+        Self::decode_storage(storage)
+    }
+
+    /// Verify chunk-backed storage using caller-owned reusable scratch
+    /// (zero allocations during verification after warm-up), then decode it
+    /// without re-running the owned verifier.
+    pub fn from_storage_with_scratch(
+        storage: &StorageModule,
+        scratch: &mut VerifyScratch,
+    ) -> Result<VerifiedModule<'static>, VerifiedModuleError> {
+        verify_storage_with_scratch(storage, scratch).map_err(VerifiedModuleError::Invalid)?;
+        Self::decode_storage(storage)
+    }
+
+    /// Verify a borrowed chunk container at a trust boundary with the
+    /// generated chunk verifier, then decode it into an owned module without
+    /// re-running the owned attribute-tree verifier.
+    pub fn from_container(
+        container: &ContainerView<'_>,
+    ) -> Result<VerifiedModule<'static>, VerifiedModuleError> {
+        verify_container_at_boundary(container).map_err(VerifiedModuleError::Invalid)?;
+        Self::decode_container(container)
+    }
+
+    /// Verify a borrowed chunk container using caller-owned reusable scratch
+    /// (zero allocations during verification after warm-up), then decode it
+    /// without re-running the owned verifier.
+    pub fn from_container_with_scratch(
+        container: &ContainerView<'_>,
+        scratch: &mut VerifyScratch,
+    ) -> Result<VerifiedModule<'static>, VerifiedModuleError> {
+        verify_container_with_scratch(container, scratch).map_err(VerifiedModuleError::Invalid)?;
+        Self::decode_container(container)
+    }
+
+    fn decode_storage(
+        storage: &StorageModule,
+    ) -> Result<VerifiedModule<'static>, VerifiedModuleError> {
+        let module = storage.to_model().map_err(VerifiedModuleError::Decode)?;
+        Ok(VerifiedModule {
+            module: std::borrow::Cow::Owned(module),
+        })
+    }
+
+    fn decode_container(
+        container: &ContainerView<'_>,
+    ) -> Result<VerifiedModule<'static>, VerifiedModuleError> {
+        let module = container.to_model().map_err(VerifiedModuleError::Decode)?;
+        Ok(VerifiedModule {
+            module: std::borrow::Cow::Owned(module),
+        })
+    }
+
+    /// The verified module.
+    pub fn as_module(&self) -> &Module {
+        self.module.as_ref()
+    }
+
+    /// Consume the proof wrapper and return the verified module.
+    pub fn into_module(self) -> Module {
+        self.module.into_owned()
+    }
 }
 
 /// Debug-only invariant check for already-validated modules.  No-op in

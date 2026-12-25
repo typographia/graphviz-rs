@@ -39,7 +39,7 @@
 
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, ValueId, verify_module,
+    Type, ValueId, VerifiedModule,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -121,7 +121,16 @@ impl TextFrontend for TextUsmFrontend {
         FRONTEND_DIALECT
     }
 
-    fn parse(&self, source: &str, _options: &FrontendOptions) -> Result<Module, FrontendError> {
+    fn parse(&self, source: &str, options: &FrontendOptions) -> Result<Module, FrontendError> {
+        self.parse_verified(source, options)
+            .map(VerifiedModule::into_module)
+    }
+
+    fn parse_verified(
+        &self,
+        source: &str,
+        _options: &FrontendOptions,
+    ) -> Result<VerifiedModule<'static>, FrontendError> {
         let parsed = parse_document(source)?;
         let kind = parsed
             .declared_kind
@@ -132,18 +141,17 @@ impl TextFrontend for TextUsmFrontend {
             .unwrap_or((1, 1));
         let mut module = build_module(&parsed, kind, origin_line, origin_col)?;
         migrate_textusm_payloads(&mut module.ops);
-        if let Err(errors) = verify_module(&module) {
+        VerifiedModule::verify(module).map_err(|errors| {
             let details = errors
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join("; ");
-            return Err(FrontendError::new(
+            FrontendError::new(
                 FRONTEND_ID,
                 format!("textusm frontend produced invalid Drawing IR: {details}"),
-            ));
-        }
-        Ok(module)
+            )
+        })
     }
 }
 
@@ -159,8 +167,8 @@ pub fn parse_textusm_to_module(source: &str) -> Result<Module, FrontendError> {
 
 /// Parse TextUSM source and render the shared SVG preview in one step.
 pub fn parse_and_render_svg(source: &str) -> Result<String, FrontendError> {
-    let module = parse_textusm_to_module(source)?;
-    render_preview_svg(&module)
+    let module = TextUsmFrontend.parse_verified(source, &FrontendOptions::default())?;
+    render_preview_svg_verified(&module)
 }
 
 fn migrate_textusm_payloads(ops: &mut [Operation]) {
@@ -1981,16 +1989,34 @@ fn emit_sequence(
 // Shared DrawIR/SceneIR materialization and SVG preview
 // ---------------------------------------------------------------------------
 
-/// Materialize a parsed TextUSM module into a verified DrawIR scene via the
-/// shared `diagram -> layout -> draw` lowering (T-080).
-pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
-    let engine = crate::ir_lowering::default_layout_engine().ok_or_else(|| {
+fn textusm_engine() -> Result<crate::gvc::Engine, FrontendError> {
+    crate::ir_lowering::default_layout_engine().ok_or_else(|| {
         FrontendError::new(
             FRONTEND_ID,
             "no layout engine compiled into this build for TextUSM lowering",
         )
-    })?;
+    })
+}
+
+/// Materialize a parsed TextUSM module into a verified DrawIR scene via the
+/// shared `diagram -> layout -> draw` lowering (T-080).
+pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError> {
+    let engine = textusm_engine()?;
     crate::ir_lowering::lower_diagram_module(
+        module,
+        engine,
+        &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
+    )
+    .map(|lowered| lowered.draw_module)
+    .map_err(|err| err.into_frontend_error(FRONTEND_ID))
+}
+
+/// Verified-module materialization without repeating input verification.
+pub fn materialize_draw_module_verified(
+    module: &VerifiedModule<'_>,
+) -> Result<VerifiedModule<'static>, FrontendError> {
+    let engine = textusm_engine()?;
+    crate::ir_lowering::lower_verified_diagram_module(
         module,
         engine,
         &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
@@ -2002,6 +2028,12 @@ pub fn materialize_draw_module(module: &Module) -> Result<Module, FrontendError>
 /// Render a parsed TextUSM module to SVG through the shared DrawIR renderer.
 pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
     crate::ir_lowering::render_diagram_svg_with_engine(module, None)
+        .map_err(|err| err.into_frontend_error(FRONTEND_ID))
+}
+
+/// Verified-module render without repeating boundary verification.
+pub fn render_preview_svg_verified(module: &VerifiedModule<'_>) -> Result<String, FrontendError> {
+    crate::ir_lowering::render_verified_diagram_svg_with_engine(module, None)
         .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 

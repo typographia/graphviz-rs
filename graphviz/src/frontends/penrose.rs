@@ -91,7 +91,7 @@ use crate::common::text_metrics::{DEFAULT_FONT_FAMILY, GraphvizTextMetrics, meas
 use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, render_svg_str, verify_module,
+    Type, VerifiedModule,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -120,7 +120,16 @@ impl TextFrontend for PenroseFrontend {
     }
 
     fn parse(&self, source: &str, options: &FrontendOptions) -> Result<Module, FrontendError> {
-        parse_penrose_bundle_to_module_with_options(source, options)
+        self.parse_verified(source, options)
+            .map(VerifiedModule::into_module)
+    }
+
+    fn parse_verified(
+        &self,
+        source: &str,
+        options: &FrontendOptions,
+    ) -> Result<VerifiedModule<'static>, FrontendError> {
+        parse_penrose_bundle_verified_with_options(source, options)
     }
 }
 
@@ -146,11 +155,12 @@ pub fn parse_penrose_bundle_to_module(source: &str) -> Result<Module, FrontendEr
     parse_penrose_bundle_to_module_with_options(source, &FrontendOptions::default())
 }
 
-/// Parse a Penrose bundle with explicit frontend options.
-pub fn parse_penrose_bundle_to_module_with_options(
+/// Parse a Penrose bundle with explicit frontend options, returning the
+/// verification proof token.
+fn parse_penrose_bundle_verified_with_options(
     source: &str,
     options: &FrontendOptions,
-) -> Result<Module, FrontendError> {
+) -> Result<VerifiedModule<'static>, FrontendError> {
     let bundle = parse_bundle(source)?;
     let domain = parse_domain(&bundle.domain, options)?;
     let substance = parse_substance(&bundle.substance, options)?;
@@ -162,7 +172,7 @@ pub fn parse_penrose_bundle_to_module_with_options(
         &style,
         bundle.variation.as_ref(),
     );
-    verify_module(&module).map_err(|errors| {
+    VerifiedModule::verify(module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -172,19 +182,25 @@ pub fn parse_penrose_bundle_to_module_with_options(
             FRONTEND_ID,
             format!("frontend produced invalid Drawing IR: {details}"),
         )
-    })?;
-    Ok(module)
+    })
+}
+
+/// Parse a Penrose bundle with explicit frontend options.
+pub fn parse_penrose_bundle_to_module_with_options(
+    source: &str,
+    options: &FrontendOptions,
+) -> Result<Module, FrontendError> {
+    parse_penrose_bundle_verified_with_options(source, options).map(VerifiedModule::into_module)
 }
 
 /// Parse a bundle and immediately lower it to a verified DrawIR scene.
 pub fn parse_penrose_to_draw_module(source: &str) -> Result<Module, FrontendError> {
-    let module = parse_penrose_bundle_to_module(source)?;
-    lower_penrose_to_draw(&module)
+    let module = parse_penrose_bundle_verified_with_options(source, &FrontendOptions::default())?;
+    lower_penrose_to_draw_verified(&module).map(VerifiedModule::into_module)
 }
 
-/// Lower a verified `penrose.*` module to a verified DrawIR `draw.scene`.
-pub fn lower_penrose_to_draw(module: &Module) -> Result<Module, FrontendError> {
-    verify_module(module).map_err(|errors| {
+fn verify_penrose_input(module: &Module) -> Result<VerifiedModule<'_>, FrontendError> {
+    VerifiedModule::verify_ref(module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -194,21 +210,41 @@ pub fn lower_penrose_to_draw(module: &Module) -> Result<Module, FrontendError> {
             FRONTEND_ID,
             format!("cannot lower invalid Drawing IR: {details}"),
         )
-    })?;
+    })
+}
+
+/// Lower a verified `penrose.*` module to a verified DrawIR `draw.scene`.
+pub fn lower_penrose_to_draw(module: &Module) -> Result<Module, FrontendError> {
+    let verified = verify_penrose_input(module)?;
+    lower_penrose_to_draw_verified(&verified).map(VerifiedModule::into_module)
+}
+
+/// Lower an already verified `penrose.*` module to a verified DrawIR token.
+pub fn lower_penrose_to_draw_verified(
+    module: &VerifiedModule<'_>,
+) -> Result<VerifiedModule<'static>, FrontendError> {
     lower_penrose_module(module)
 }
 
 /// Render a parsed Penrose module to SVG through the shared DrawIR backend.
 pub fn render_penrose_module_svg(module: &Module) -> Result<String, FrontendError> {
-    let draw = lower_penrose_to_draw(module)?;
-    render_svg_str(&draw)
+    let verified = verify_penrose_input(module)?;
+    render_penrose_module_svg_verified(&verified)
+}
+
+/// Verified-module render without repeating boundary verification.
+pub fn render_penrose_module_svg_verified(
+    module: &VerifiedModule<'_>,
+) -> Result<String, FrontendError> {
+    let draw = lower_penrose_to_draw_verified(module)?;
+    drawing_ir::render_svg_str_verified(&draw)
         .map_err(|e| FrontendError::new(FRONTEND_ID, format!("shared SVG render failed: {e}")))
 }
 
 /// Convenience: parse a bundle and render it to SVG.
 pub fn parse_and_render_penrose_svg(source: &str) -> Result<String, FrontendError> {
-    let module = parse_penrose_bundle_to_module(source)?;
-    render_penrose_module_svg(&module)
+    let module = parse_penrose_bundle_verified_with_options(source, &FrontendOptions::default())?;
+    render_penrose_module_svg_verified(&module)
 }
 
 // ---------------------------------------------------------------------------
@@ -4513,7 +4549,10 @@ fn with_result(mut op: Operation, id: u32, ty: &str) -> Operation {
     op
 }
 
-fn lower_penrose_module(module: &Module) -> Result<Module, FrontendError> {
+fn lower_penrose_module(
+    module: &VerifiedModule<'_>,
+) -> Result<VerifiedModule<'static>, FrontendError> {
+    let module = module.as_module();
     let mut domain_op = None;
     let mut substance_op = None;
     let mut style_op = None;
@@ -5028,7 +5067,18 @@ fn lower_penrose_module(module: &Module) -> Result<Module, FrontendError> {
                     "no layout engine compiled into this build for Penrose lowering",
                 )
             })?;
-    crate::ir_lowering::lower_diagram_module(
+    let diagram = VerifiedModule::verify(diagram).map_err(|errors| {
+        let details = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        FrontendError::new(
+            FRONTEND_ID,
+            format!("layout failed: invalid layout input: invalid diagram module: {details}"),
+        )
+    })?;
+    crate::ir_lowering::lower_verified_diagram_module(
         &diagram,
         engine,
         &drawing_ir::layout_bridge::LayoutEngineOptions::default(),

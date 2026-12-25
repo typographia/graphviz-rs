@@ -71,7 +71,7 @@ use crate::cgraph::model::{AttrDef, AttrList, Edge, Graph, GraphKind, NodeId, Pa
 use crate::cgraph::parser::parse_dot_with_warnings;
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, ValueId, verify_module,
+    Type, ValueId, VerifiedModule,
 };
 use std::collections::BTreeMap;
 
@@ -128,12 +128,15 @@ pub fn parse_dot_graph(source: &str) -> Result<Graph, FrontendError> {
 }
 
 /// Parse DOT into the chunk-backed cgraph `Graph` and its verified Drawing IR
-/// projection in one pass.  Pipeline callers keep the graph instead of
-/// reconstructing it from the module (T-015).
-pub fn parse_dot_graph_and_module(source: &str) -> Result<(Graph, Module), FrontendError> {
+/// projection in one pass, returning the verification proof token.
+/// Pipeline callers keep the graph instead of reconstructing it from the
+/// module (T-015).
+pub fn parse_dot_graph_and_verified_module(
+    source: &str,
+) -> Result<(Graph, VerifiedModule<'static>), FrontendError> {
     let graph = parse_dot_graph(source)?;
     let module = graph_to_module(&graph);
-    verify_module(&module).map_err(|errors| {
+    let module = VerifiedModule::verify(module).map_err(|errors| {
         let details = errors
             .iter()
             .map(ToString::to_string)
@@ -145,6 +148,12 @@ pub fn parse_dot_graph_and_module(source: &str) -> Result<(Graph, Module), Front
         )
     })?;
     Ok((graph, module))
+}
+
+/// Parse DOT into the chunk-backed cgraph `Graph` and its verified Drawing IR
+/// projection in one pass.
+pub fn parse_dot_graph_and_module(source: &str) -> Result<(Graph, Module), FrontendError> {
+    parse_dot_graph_and_verified_module(source).map(|(graph, module)| (graph, module.into_module()))
 }
 
 /// The DOT text2ir frontend.
@@ -165,7 +174,16 @@ impl TextFrontend for DotFrontend {
     }
 
     fn parse(&self, source: &str, _options: &FrontendOptions) -> Result<Module, FrontendError> {
-        parse_dot_graph_and_module(source).map(|(_, module)| module)
+        self.parse_verified(source, _options)
+            .map(VerifiedModule::into_module)
+    }
+
+    fn parse_verified(
+        &self,
+        source: &str,
+        _options: &FrontendOptions,
+    ) -> Result<VerifiedModule<'static>, FrontendError> {
+        parse_dot_graph_and_verified_module(source).map(|(_, module)| module)
     }
 }
 
