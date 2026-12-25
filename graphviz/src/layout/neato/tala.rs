@@ -5206,9 +5206,19 @@ fn tala_solve_impl(
         }
     }
     if best.is_none() {
-        for &seed in &seeds {
-            let candidate =
-                layout_attempt(&node_specs, &edges, direction, seed, &components, &shapes);
+        let candidates: Vec<Candidate> = if seeds.len() > 1 && components.len() <= 1 {
+            crate::common::datapar::par_map_exact(&seeds, |_, &seed| {
+                layout_attempt(&node_specs, &edges, direction, seed, &components, &shapes)
+            })
+        } else {
+            seeds
+                .iter()
+                .map(|&seed| {
+                    layout_attempt(&node_specs, &edges, direction, seed, &components, &shapes)
+                })
+                .collect()
+        };
+        for candidate in candidates {
             let replace = match &best {
                 None => true,
                 Some(current) => {
@@ -15392,7 +15402,7 @@ fn tala_solve_clustered(
         }
     }
     if best.is_none() {
-        for &seed in seeds {
+        let run_seed = |seed: i64| -> Result<ClusteredResult, LayoutFailure> {
             let layout = layout_root_clustered(
                 g, clusters, node_specs, edges, shapes, seed, direction, hints,
             )?;
@@ -15413,18 +15423,29 @@ fn tala_solve_clustered(
                 edges,
                 &layout.cluster_boxes,
             );
+            Ok(ClusteredResult {
+                node_boxes: layout.node_boxes,
+                cluster_boxes: layout.cluster_boxes,
+                routes,
+                labels,
+                score,
+            })
+        };
+        let candidates: Vec<Result<ClusteredResult, LayoutFailure>> = if seeds.len() > 1 {
+            crate::common::datapar::par_map_exact(seeds, |_, &seed| run_seed(seed))
+        } else {
+            seeds.iter().map(|&seed| run_seed(seed)).collect()
+        };
+        for candidate in candidates {
+            let candidate = candidate?;
             let replace = match &best {
                 None => true,
-                Some(current) => compare_scores(&score, &current.score) != Ordering::Greater,
+                Some(current) => {
+                    compare_scores(&candidate.score, &current.score) != Ordering::Greater
+                }
             };
             if replace {
-                best = Some(ClusteredResult {
-                    node_boxes: layout.node_boxes,
-                    cluster_boxes: layout.cluster_boxes,
-                    routes,
-                    labels,
-                    score,
-                });
+                best = Some(candidate);
             }
         }
     }

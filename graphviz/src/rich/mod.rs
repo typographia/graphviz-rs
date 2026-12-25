@@ -2587,6 +2587,19 @@ fn setup_edge(
     };
     EdgeSetup { edge, error_seen }
 }
+fn map_in_place_or_serial<T: Send>(
+    items: &mut [T],
+    threshold: usize,
+    f: impl Fn(usize, &mut T) + Sync,
+) {
+    if items.len() >= threshold {
+        crate::common::datapar::par_map_exact_mut(items, f);
+    } else {
+        for (index, item) in items.iter_mut().enumerate() {
+            f(index, item);
+        }
+    }
+}
 fn nop_translate(
     pos: &mut [(f64, f64)],
     edges: &mut [EdgeRt],
@@ -2597,11 +2610,11 @@ fn nop_translate(
 ) {
     let ll = bb.0;
     let off = (ll.0 / 72.0, ll.1 / 72.0);
-    for p in pos.iter_mut() {
+    map_in_place_or_serial(pos, 64, |_, p| {
         p.0 -= off.0;
         p.1 -= off.1;
-    }
-    for e in edges.iter_mut() {
+    });
+    map_in_place_or_serial(edges, 64, |_, e| {
         for b in e.spl.iter_mut() {
             for p in b.list.iter_mut() {
                 p.0 -= ll.0;
@@ -2627,25 +2640,28 @@ fn nop_translate(
                 label.pos = (label.pos.0 - ll.0, label.pos.1 - ll.1);
             }
         }
-    }
+    });
     if let Some(gl) = root_label.as_mut()
         && gl.set
     {
         gl.pos.0 -= ll.0;
         gl.pos.1 -= ll.1;
     }
-    for (i, (_, cbb)) in clusters.iter_mut().enumerate() {
+    map_in_place_or_serial(clusters, 32, |_, c| {
+        let cbb = &mut c.1;
         cbb.0.0 -= ll.0;
         cbb.0.1 -= ll.1;
         cbb.1.0 -= ll.0;
         cbb.1.1 -= ll.1;
-        if let Some(l) = cluster_labels[i].as_mut()
+    });
+    map_in_place_or_serial(cluster_labels, 32, |_, label| {
+        if let Some(l) = label.as_mut()
             && l.set
         {
             l.pos.0 -= ll.0;
             l.pos.1 -= ll.1;
         }
-    }
+    });
     bb.1.0 -= bb.0.0;
     bb.1.1 -= bb.0.1;
     bb.0.0 = 0.0;
@@ -2712,17 +2728,18 @@ fn nop_aspect(
         }
     };
     if layout.nop_level() > 1 {
-        for e in edges.iter_mut() {
+        let pos_view: &[(f64, f64)] = pos;
+        map_in_place_or_serial(edges, 64, |_, e| {
             if e.spl.is_empty() {
-                continue;
+                return;
             }
             let delh = (
-                72.0 * pos[e.head].0 * (xf - 1.0),
-                72.0 * pos[e.head].1 * (yf - 1.0),
+                72.0 * pos_view[e.head].0 * (xf - 1.0),
+                72.0 * pos_view[e.head].1 * (yf - 1.0),
             );
             let delt = (
-                72.0 * pos[e.tail].0 * (xf - 1.0),
-                72.0 * pos[e.tail].1 * (yf - 1.0),
+                72.0 * pos_view[e.tail].0 * (xf - 1.0),
+                72.0 * pos_view[e.tail].1 * (yf - 1.0),
             );
             if let Some(l) = e.label.as_mut()
                 && l.set
@@ -2740,30 +2757,33 @@ fn nop_aspect(
             {
                 l.pos = (l.pos.0 + delt.0, l.pos.1 + delt.1);
             }
-        }
+        });
     }
-    for p in pos.iter_mut() {
+    map_in_place_or_serial(pos, 64, |_, p| {
         p.0 *= xf;
         p.1 *= yf;
-    }
+    });
     if let Some(gl) = root_label.as_mut()
         && gl.set
     {
         gl.pos.0 *= xf;
         gl.pos.1 *= yf;
     }
-    for (i, (_, cbb)) in clusters.iter_mut().enumerate() {
+    map_in_place_or_serial(clusters, 32, |_, c| {
+        let cbb = &mut c.1;
         cbb.0.0 *= xf;
         cbb.0.1 *= yf;
         cbb.1.0 *= xf;
         cbb.1.1 *= yf;
-        if let Some(l) = cluster_labels[i].as_mut()
+    });
+    map_in_place_or_serial(cluster_labels, 32, |_, label| {
+        if let Some(l) = label.as_mut()
             && l.set
         {
             l.pos.0 *= xf;
             l.pos.1 *= yf;
         }
-    }
+    });
     bb.0.0 *= xf;
     bb.0.1 *= yf;
     bb.1.0 *= xf;
@@ -2783,48 +2803,55 @@ fn adjust_nop_positions(
     if layout.nop_level() != 1 || nodes.len() < 2 {
         return Ok(false);
     }
-    let mut rows: Vec<AdjustNode> = Vec::with_capacity(nodes.len());
-    for (id, n) in nodes.iter().enumerate() {
-        let samplepoints = graph
-            .node_attr(id, "samplepoints")
-            .and_then(crate::common::strconv::c_strtol)
-            .map(|v| v as i64);
-        let round = |regular: bool| NodeShape::Round {
-            width_in: n.width,
-            height_in: n.height,
-            samplepoints,
-            regular,
-        };
-        let raw_shape = text::late_nnstring_node(graph, id, "shape", "ellipse");
-        let raw_name = shape::effective_shape_name(graph, id, &raw_shape);
-        let shape = match &n.shape {
-            Shape::Record { root, .. } => NodeShape::Record { b: root.b },
-            Shape::Poly { info, .. } if info.sides >= 3 => NodeShape::Polygon {
-                vertices: info.vertices[..info.sides].to_vec(),
-                regular: info.regular,
-                is_box_name: raw_name == "box",
-                is_polygon_name: raw_name == "polygon",
+    let rows: Vec<AdjustNode> = {
+        let pos_view: &[(f64, f64)] = pos;
+        let build_row = |id: usize| -> AdjustNode {
+            let n = &nodes[id];
+            let samplepoints = graph
+                .node_attr(id, "samplepoints")
+                .and_then(crate::common::strconv::c_strtol)
+                .map(|v| v as i64);
+            let round = |regular: bool| NodeShape::Round {
+                width_in: n.width,
+                height_in: n.height,
                 samplepoints,
-            },
-            Shape::Poly { info, .. } => round(info.regular),
-            Shape::Epsf => round(false),
-        };
-        rows.push(AdjustNode {
-            pos: pos[id],
-            width_in: n.width,
-            height_in: n.height,
-            shape,
-            is_cluster: false,
-            is_lnode: graph.node(id).name.starts_with("|edgelabel|"),
-        });
-    }
-    let mut first_out_edge = None;
-    'outer: for (i, _) in nodes.iter().enumerate() {
-        for e in edges {
-            if e.tail == i {
-                first_out_edge = Some((i, e.head));
-                break 'outer;
+                regular,
+            };
+            let raw_shape = text::late_nnstring_node(graph, id, "shape", "ellipse");
+            let raw_name = shape::effective_shape_name(graph, id, &raw_shape);
+            let shape = match &n.shape {
+                Shape::Record { root, .. } => NodeShape::Record { b: root.b },
+                Shape::Poly { info, .. } if info.sides >= 3 => NodeShape::Polygon {
+                    vertices: info.vertices[..info.sides].to_vec(),
+                    regular: info.regular,
+                    is_box_name: raw_name == "box",
+                    is_polygon_name: raw_name == "polygon",
+                    samplepoints,
+                },
+                Shape::Poly { info, .. } => round(info.regular),
+                Shape::Epsf => round(false),
+            };
+            AdjustNode {
+                pos: pos_view[id],
+                width_in: n.width,
+                height_in: n.height,
+                shape,
+                is_cluster: false,
+                is_lnode: graph.node(id).name.starts_with("|edgelabel|"),
             }
+        };
+        if nodes.len() >= 64 {
+            crate::common::datapar::par_map_exact(nodes, |id, _| build_row(id))
+        } else {
+            (0..nodes.len()).map(build_row).collect()
+        }
+    };
+    let mut first_out_edge = None;
+    let mut first_tail = usize::MAX;
+    for e in edges {
+        if e.tail < nodes.len() && e.tail < first_tail {
+            first_tail = e.tail;
+            first_out_edge = Some((e.tail, e.head));
         }
     }
     let read = |name: &str| graph.attr(&[], AttrCat::Graph, name).map(str::to_string);
@@ -2835,8 +2862,7 @@ fn adjust_nop_positions(
         read("esep"),
         read("voro_margin"),
     );
-    let mut prism_edges: Vec<(usize, usize, f64)> = Vec::new();
-    if nodes.len() >= 2 {
+    let prism_edges: Vec<(usize, usize, f64)> = if nodes.len() >= 2 {
         let n = nodes.len();
         let mut by_tail: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (i, e) in graph.edges.iter().enumerate() {
@@ -2847,15 +2873,33 @@ fn adjust_nop_positions(
         for list in by_tail.iter_mut() {
             crate::common::sort::sort_by_key(&mut *list, &mut |&i| (graph.edges[i].head, i));
         }
+        let mut ordered: Vec<(usize, usize, usize)> = Vec::new();
         for (row, list) in by_tail.iter().enumerate() {
             for &i in list {
                 let head = graph.edges[i].head;
                 if head < n {
-                    prism_edges.push((row, head, adjust::prism_edge_weight(graph, i)));
+                    ordered.push((row, head, i));
                 }
             }
         }
-    }
+        let weights: Vec<f64> = if ordered.len() >= 64 {
+            crate::common::datapar::par_map_exact(&ordered, |_, &(_, _, i)| {
+                adjust::prism_edge_weight(graph, i)
+            })
+        } else {
+            ordered
+                .iter()
+                .map(|&(_, _, i)| adjust::prism_edge_weight(graph, i))
+                .collect()
+        };
+        ordered
+            .into_iter()
+            .zip(weights)
+            .map(|((row, head, _), weight)| (row, head, weight))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let overlap_shrink = adjust::map_bool(
         graph
             .attr(&[], AttrCat::Graph, "overlap_shrink")
@@ -3096,78 +3140,113 @@ fn place_nop_xlabels(
     for list in out_edges_of.iter_mut() {
         crate::common::sort::sort_by_key(&mut *list, &mut |&ei| (edges[ei].head, ei));
     }
-    let mut objs: Vec<Obj> = Vec::new();
-    let mut xls: Vec<XLabel> = Vec::new();
-    let mut targets: Vec<(usize, u8)> = Vec::new();
-    let mut obj_bb = ((f64::MAX, f64::MAX), (-f64::MAX, -f64::MAX));
-    for (id, n) in nodes.iter().enumerate() {
-        let sz = (n.width * 72.0, n.height * 72.0);
-        let pos = (n.coord.0 - sz.0 / 2.0, n.coord.1 - sz.1 / 2.0);
-        adjust(&mut obj_bb, pos, sz);
-        objs.push(Obj { pos, sz, lbl: None });
-        let obji = objs.len() - 1;
-        if let Some(xl) = &n.xlabel {
-            let dimen = xl.dimen;
-            if xl.set {
-                let p = (xl.pos.0 - dimen.0 / 2.0, xl.pos.1 - dimen.1 / 2.0);
-                adjust(&mut obj_bb, p, dimen);
-                objs.push(Obj {
-                    pos: p,
-                    sz: dimen,
-                    lbl: None,
-                });
-            } else {
-                let xi = xls.len();
-                xls.push(XLabel {
-                    sz: dimen,
-                    pos: xl.pos,
-                    set: false,
-                });
-                targets.push((id, 0u8));
-                objs[obji].lbl = Some(xi);
-            }
-        }
-        for &ei in &out_edges_of[id] {
-            let e = &edges[ei];
-            for (lbl, which) in [
-                (e.label.as_ref(), 1u8),
-                (e.tail_label.as_ref(), 3u8),
-                (e.head_label.as_ref(), 4u8),
-                (e.xlabel.as_ref(), 2u8),
-            ] {
-                let Some(l) = lbl else { continue };
-                let dimen = l.dimen;
-                if l.set {
-                    let p = (l.pos.0 - dimen.0 / 2.0, l.pos.1 - dimen.1 / 2.0);
-                    adjust(&mut obj_bb, p, dimen);
-                    objs.push(Obj {
+    struct XLabelBuild {
+        objs: Vec<Obj>,
+        xls: Vec<XLabel>,
+        targets: Vec<(usize, u8)>,
+        bb: (Pt, Pt),
+    }
+    let builds: Vec<XLabelBuild> = {
+        let build_node = |id: usize| -> XLabelBuild {
+            let n = &nodes[id];
+            let mut part = XLabelBuild {
+                objs: Vec::new(),
+                xls: Vec::new(),
+                targets: Vec::new(),
+                bb: ((f64::MAX, f64::MAX), (-f64::MAX, -f64::MAX)),
+            };
+            let sz = (n.width * 72.0, n.height * 72.0);
+            let pos = (n.coord.0 - sz.0 / 2.0, n.coord.1 - sz.1 / 2.0);
+            adjust(&mut part.bb, pos, sz);
+            part.objs.push(Obj { pos, sz, lbl: None });
+            if let Some(xl) = &n.xlabel {
+                let dimen = xl.dimen;
+                if xl.set {
+                    let p = (xl.pos.0 - dimen.0 / 2.0, xl.pos.1 - dimen.1 / 2.0);
+                    adjust(&mut part.bb, p, dimen);
+                    part.objs.push(Obj {
                         pos: p,
                         sz: dimen,
                         lbl: None,
                     });
-                } else if !e.spl.is_empty() {
-                    let pos = match which {
-                        3 => spl_tailpoint(&e.spl),
-                        4 => spl_headpoint(&e.spl),
-                        _ => spl_midpoint(&e.spl),
-                    };
-                    objs.push(Obj {
-                        pos,
-                        sz: (0.0, 0.0),
-                        lbl: None,
-                    });
-                    let xi = xls.len();
-                    xls.push(XLabel {
+                } else {
+                    let xi = part.xls.len();
+                    part.xls.push(XLabel {
                         sz: dimen,
-                        pos: l.pos,
+                        pos: xl.pos,
                         set: false,
                     });
-                    targets.push((ei, which));
-                    let oi = objs.len() - 1;
-                    objs[oi].lbl = Some(xi);
+                    part.targets.push((id, 0u8));
+                    part.objs[0].lbl = Some(xi);
                 }
             }
+            for &ei in &out_edges_of[id] {
+                let e = &edges[ei];
+                for (lbl, which) in [
+                    (e.label.as_ref(), 1u8),
+                    (e.tail_label.as_ref(), 3u8),
+                    (e.head_label.as_ref(), 4u8),
+                    (e.xlabel.as_ref(), 2u8),
+                ] {
+                    let Some(l) = lbl else { continue };
+                    let dimen = l.dimen;
+                    if l.set {
+                        let p = (l.pos.0 - dimen.0 / 2.0, l.pos.1 - dimen.1 / 2.0);
+                        adjust(&mut part.bb, p, dimen);
+                        part.objs.push(Obj {
+                            pos: p,
+                            sz: dimen,
+                            lbl: None,
+                        });
+                    } else if !e.spl.is_empty() {
+                        let pos = match which {
+                            3 => spl_tailpoint(&e.spl),
+                            4 => spl_headpoint(&e.spl),
+                            _ => spl_midpoint(&e.spl),
+                        };
+                        part.objs.push(Obj {
+                            pos,
+                            sz: (0.0, 0.0),
+                            lbl: None,
+                        });
+                        let xi = part.xls.len();
+                        part.xls.push(XLabel {
+                            sz: dimen,
+                            pos: l.pos,
+                            set: false,
+                        });
+                        part.targets.push((ei, which));
+                        let oi = part.objs.len() - 1;
+                        part.objs[oi].lbl = Some(xi);
+                    }
+                }
+            }
+            part
+        };
+        if nodes.len() >= 64 {
+            crate::common::datapar::par_map_exact(nodes, |id, _| build_node(id))
+        } else {
+            (0..nodes.len()).map(build_node).collect()
         }
+    };
+    let mut objs: Vec<Obj> = Vec::new();
+    let mut xls: Vec<XLabel> = Vec::new();
+    let mut targets: Vec<(usize, u8)> = Vec::new();
+    let mut obj_bb = ((f64::MAX, f64::MAX), (-f64::MAX, -f64::MAX));
+    for mut part in builds {
+        let base = xls.len();
+        for obj in &mut part.objs {
+            if let Some(xi) = obj.lbl.as_mut() {
+                *xi += base;
+            }
+        }
+        objs.extend(part.objs);
+        xls.extend(part.xls);
+        targets.extend(part.targets);
+        obj_bb.0.0 = obj_bb.0.0.min(part.bb.0.0);
+        obj_bb.0.1 = obj_bb.0.1.min(part.bb.0.1);
+        obj_bb.1.0 = obj_bb.1.0.max(part.bb.1.0);
+        obj_bb.1.1 = obj_bb.1.1.max(part.bb.1.1);
     }
     if xls.is_empty() {
         return Ok(());
@@ -3475,34 +3554,25 @@ pub(crate) fn from_graph_post_nop_with_layout_ctx(
         render,
     );
     apply_layout_node_anchors(layout, &mut nodes);
-    for (i, e) in graph.edges.iter().enumerate() {
-        let tailport = e.attrs.get("tailport").unwrap_or("");
-        let headport = e.attrs.get("headport").unwrap_or("");
-        edges[i].tail_port = port_of(&nodes[e.tail], tailport);
-        edges[i].head_port = port_of(&nodes[e.head], headport);
-    }
-    const P_SIN: f64 = 72.0;
-    let mut pos: Vec<(f64, f64)> = (0..nodes.len()).map_collect(|i| match layout.pos_attr(i) {
-        Some([x, y]) => (x / P_SIN, y / P_SIN),
-        None => (0.0, 0.0),
+    map_in_place_or_serial(&mut edges, 64, |i, e| {
+        let ge = &graph.edges[i];
+        let tailport = ge.attrs.get("tailport").unwrap_or("");
+        let headport = ge.attrs.get("headport").unwrap_or("");
+        e.tail_port = port_of(&nodes[ge.tail], tailport);
+        e.head_port = port_of(&nodes[ge.head], headport);
     });
-    let user_spl: Vec<Option<Vec<spline::Bezier>>> = (0..layout.user_splines_len())
-        .map(|i| {
-            layout.user_spline(i).map(|spl| {
-                let spl = spl.as_spline();
-                spl.list
-                    .iter()
-                    .map(|b| spline::Bezier {
-                        list: b.list.clone(),
-                        sflag: b.sflag,
-                        eflag: b.eflag,
-                        sp: b.sp,
-                        ep: b.ep,
-                    })
-                    .collect_vec()
-            })
-        })
-        .collect();
+    const P_SIN: f64 = 72.0;
+    let mut pos: Vec<(f64, f64)> = {
+        let compute = |i: usize| match layout.pos_attr(i) {
+            Some([x, y]) => (x / P_SIN, y / P_SIN),
+            None => (0.0, 0.0),
+        };
+        if nodes.len() >= 64 {
+            crate::common::datapar::par_map_exact(&nodes, |i, _| compute(i))
+        } else {
+            (0..nodes.len()).map(compute).collect()
+        }
+    };
     fn set_label(ge: &crate::cgraph::model::Edge, name: &str, l: Option<&mut TextLabel>) {
         let Some(l) = l else { return };
         if let Some(v) = ge.attrs.get(name)
@@ -3512,40 +3582,53 @@ pub(crate) fn from_graph_post_nop_with_layout_ctx(
             l.set = true;
         }
     }
-    for ((e, ge), spl) in edges
-        .iter_mut()
-        .zip(graph.edges.iter())
-        .zip(user_spl.iter())
-    {
-        let Some(spls) = spl else { continue };
-        if spls.is_empty() {
-            continue;
+    let user_len = layout.user_splines_len().min(edges.len());
+    map_in_place_or_serial(&mut edges[..user_len], 64, |i, e| {
+        let spls = layout.user_spline(i).map(|spl| {
+            let spl = spl.as_spline();
+            spl.list
+                .iter()
+                .map(|b| spline::Bezier {
+                    list: b.list.clone(),
+                    sflag: b.sflag,
+                    eflag: b.eflag,
+                    sp: b.sp,
+                    ep: b.ep,
+                })
+                .collect_vec()
+        });
+        if let Some(spls) = &spls
+            && !spls.is_empty()
+        {
+            let ge = &graph.edges[i];
+            set_label(ge, "lp", e.label.as_mut());
+            set_label(ge, "xlp", e.xlabel.as_mut());
+            set_label(ge, "head_lp", e.head_label.as_mut());
+            set_label(ge, "tail_lp", e.tail_label.as_mut());
         }
-        set_label(ge, "lp", e.label.as_mut());
-        set_label(ge, "xlp", e.xlabel.as_mut());
-        set_label(ge, "head_lp", e.head_label.as_mut());
-        set_label(ge, "tail_lp", e.tail_label.as_mut());
-    }
-    for (e, spl) in edges.iter_mut().zip(user_spl) {
-        if let Some(spls) = spl {
+        if let Some(spls) = spls {
             e.spl = spls;
         }
-    }
+    });
     apply_layout_edge_anchors(graph, layout, &mut edges);
-    let mut cluster_labels: Vec<Option<GraphLabel>> = clusters
-        .iter()
-        .map_collect(|(path, _)| make_cluster_label(graph, path));
-    for (i, (path, _)) in clusters.iter().enumerate() {
-        let Some(l) = cluster_labels[i].as_mut() else {
-            continue;
-        };
+    let make_cluster_label_at = |i: usize| -> Option<GraphLabel> {
+        let (path, _) = &clusters[i];
+        let mut label = make_cluster_label(graph, path)?;
         if let Some(lp) = graph.subgraph(path).attrs.own.get("lp")
             && let Some((x, y)) = crate::common::strconv::c_scan_lf_pair(lp)
         {
-            l.pos = (x, y);
-            l.set = true;
+            label.pos = (x, y);
+            label.set = true;
         }
-    }
+        Some(label)
+    };
+    let mut cluster_labels: Vec<Option<GraphLabel>> =
+        if clusters.len() >= 8 && !setup_needs_serial(graph) {
+            let indices: Vec<usize> = (0..clusters.len()).collect();
+            crate::common::datapar::par_map_exact(&indices, |_, &i| make_cluster_label_at(i))
+        } else {
+            (0..clusters.len()).map(make_cluster_label_at).collect()
+        };
     const GAP: f64 = 4.0;
     let mut root_label: Option<GraphLabel> = graph
         .attr(&[], AttrCat::Graph, "label")
@@ -3637,7 +3720,7 @@ pub(crate) fn from_graph_post_nop_with_layout_ctx(
     }
     let pos_edges_all = !edges.is_empty() && edges.iter().all(|e| !e.spl.is_empty());
     if layout_ok && extent_finite {
-        for e in edges.iter_mut() {
+        map_in_place_or_serial(&mut edges, 64, |_, e| {
             let (tail, head) = (e.tail, e.head);
             if e.tail_port.dyna {
                 let node_box = (
@@ -3665,7 +3748,7 @@ pub(crate) fn from_graph_post_nop_with_layout_ctx(
                     0,
                 );
             }
-        }
+        });
         let et_present = match crate::render::plain::edge_type(graph) {
             Ok(v) => v,
             Err(e) => {
@@ -3912,7 +3995,7 @@ pub(crate) fn from_graph_post_dot_with_layout_ctx(
         &mut error_seen,
         render,
     );
-    for (id, n) in nodes.iter_mut().enumerate() {
+    map_in_place_or_serial(&mut nodes, 64, |id, n| {
         n.coord = layout.pos(id).unwrap_or((0.0, 0.0));
         if let Some(geom) = layout.node_geom(id) {
             n.lw = geom.lw;
@@ -3925,9 +4008,9 @@ pub(crate) fn from_graph_post_dot_with_layout_ctx(
             xl.pos = pos;
             xl.set = true;
         }
-    }
+    });
     apply_layout_node_anchors(layout, &mut nodes);
-    for (ei, e) in edges.iter_mut().enumerate() {
+    map_in_place_or_serial(&mut edges, 64, |ei, e| {
         if layout.edge_label_pos(ei).is_none() && layout.edge_label_anchor(ei).is_none() {
             e.label = None;
         }
@@ -3947,21 +4030,19 @@ pub(crate) fn from_graph_post_dot_with_layout_ctx(
             l.pos = pos;
             l.set = true;
         }
-    }
-    for ei in 0..edges.len() {
         if let Some(pos) = layout.head_label_pos(ei)
-            && let Some(l) = edges[ei].head_label.as_mut()
+            && let Some(l) = e.head_label.as_mut()
         {
             l.pos = pos;
             l.set = layout.head_label_set(ei);
         }
         if let Some(pos) = layout.tail_label_pos(ei)
-            && let Some(l) = edges[ei].tail_label.as_mut()
+            && let Some(l) = e.tail_label.as_mut()
         {
             l.pos = pos;
             l.set = layout.tail_label_set(ei);
         }
-    }
+    });
     apply_layout_edge_anchors(graph, layout, &mut edges);
     let bb = layout.bb();
     let mut base_prefix: Vec<Prim> = Vec::new();
@@ -4623,27 +4704,26 @@ fn compute_bb(
     if count == 0 && clusters.is_empty() {
         return ((0.0, 0.0), (0.0, 0.0));
     }
-    let mut bb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-    for (i, n) in nodes.iter().enumerate() {
-        if !live.get(i).copied().unwrap_or(true) {
-            continue;
-        }
+    fn merge(bb: &mut ((f64, f64), (f64, f64)), other: ((f64, f64), (f64, f64))) {
+        bb.0.0 = bb.0.0.min(other.0.0);
+        bb.0.1 = bb.0.1.min(other.0.1);
+        bb.1.0 = bb.1.0.max(other.1.0);
+        bb.1.1 = bb.1.1.max(other.1.1);
+    }
+    let node_bb = |i: usize| -> ((f64, f64), (f64, f64)) {
+        let n = &nodes[i];
         let p = (pos[i].0 * 72.0, pos[i].1 * 72.0);
         let s2 = ((n.lw + n.rw) / 2.0, n.ht / 2.0);
-        let ll = (p.0 - s2.0, p.1 - s2.1);
-        let ur = (p.0 + s2.0, p.1 + s2.1);
-        bb.0.0 = bb.0.0.min(ll.0);
-        bb.0.1 = bb.0.1.min(ll.1);
-        bb.1.0 = bb.1.0.max(ur.0);
-        bb.1.1 = bb.1.1.max(ur.1);
-    }
-    for e in edges {
+        ((p.0 - s2.0, p.1 - s2.1), (p.0 + s2.0, p.1 + s2.1))
+    };
+    let edge_bb = |e: &EdgeRt| -> ((f64, f64), (f64, f64)) {
+        let mut eb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
         for spl in &e.spl {
             for p in &spl.list {
-                bb.0.0 = bb.0.0.min(p.0);
-                bb.0.1 = bb.0.1.min(p.1);
-                bb.1.0 = bb.1.0.max(p.0);
-                bb.1.1 = bb.1.1.max(p.1);
+                eb.0.0 = eb.0.0.min(p.0);
+                eb.0.1 = eb.0.1.min(p.1);
+                eb.1.0 = eb.1.0.max(p.0);
+                eb.1.1 = eb.1.1.max(p.1);
             }
         }
         for label in [
@@ -4666,23 +4746,62 @@ fn compute_bb(
                 label.pos.0 + label.dimen.0 / 2.0,
                 label.pos.1 + label.dimen.1 / 2.0,
             );
-            bb.0.0 = bb.0.0.min(min.0);
-            bb.0.1 = bb.0.1.min(min.1);
-            bb.1.0 = bb.1.0.max(max.0);
-            bb.1.1 = bb.1.1.max(max.1);
+            eb.0.0 = eb.0.0.min(min.0);
+            eb.0.1 = eb.0.1.min(min.1);
+            eb.1.0 = eb.1.0.max(max.0);
+            eb.1.1 = eb.1.1.max(max.1);
+        }
+        eb
+    };
+    let mut bb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    if nodes.len() + edges.len() + clusters.len() >= 256 {
+        #[derive(Clone, Copy)]
+        enum BbTask {
+            Node(usize),
+            Edge(usize),
+            Cluster(usize),
+        }
+        let mut tasks = Vec::with_capacity(nodes.len() + edges.len() + clusters.len());
+        for (i, _) in nodes.iter().enumerate() {
+            if live.get(i).copied().unwrap_or(true) {
+                tasks.push(BbTask::Node(i));
+            }
+        }
+        for i in 0..edges.len() {
+            tasks.push(BbTask::Edge(i));
+        }
+        for i in 0..clusters.len() {
+            tasks.push(BbTask::Cluster(i));
+        }
+        let parts = crate::common::datapar::par_map_exact(&tasks, |_, &task| match task {
+            BbTask::Node(i) => node_bb(i),
+            BbTask::Edge(i) => edge_bb(&edges[i]),
+            BbTask::Cluster(i) => clusters[i],
+        });
+        for part in parts {
+            merge(&mut bb, part);
+        }
+    } else {
+        for (i, _) in nodes.iter().enumerate() {
+            if live.get(i).copied().unwrap_or(true) {
+                merge(&mut bb, node_bb(i));
+            }
+        }
+        for e in edges {
+            merge(&mut bb, edge_bb(e));
+        }
+        for &cluster in clusters {
+            merge(&mut bb, cluster);
         }
     }
-    for (ll, ur) in clusters {
-        bb.0.0 = bb.0.0.min(ll.0);
-        bb.0.1 = bb.0.1.min(ll.1);
-        bb.1.0 = bb.1.0.max(ur.0);
-        bb.1.1 = bb.1.1.max(ur.1);
-    }
     if let Some((pos, dimen)) = root_label {
-        bb.0.0 = bb.0.0.min(pos.0 - dimen.0 / 2.0);
-        bb.0.1 = bb.0.1.min(pos.1 - dimen.1 / 2.0);
-        bb.1.0 = bb.1.0.max(pos.0 + dimen.0 / 2.0);
-        bb.1.1 = bb.1.1.max(pos.1 + dimen.1 / 2.0);
+        merge(
+            &mut bb,
+            (
+                (pos.0 - dimen.0 / 2.0, pos.1 - dimen.1 / 2.0),
+                (pos.0 + dimen.0 / 2.0, pos.1 + dimen.1 / 2.0),
+            ),
+        );
     }
     bb
 }
@@ -4708,11 +4827,13 @@ fn run_splines(
     let mut class_of = vec![usize::MAX; n_edges];
     let mut class_leader: Vec<usize> = Vec::new();
     let mut class_size: Vec<usize> = Vec::new();
-    let class_key = |e: &EdgeRt| -> (NodeId, NodeId, Pt, Pt) {
+    type ClassKey = (NodeId, NodeId, (u64, u64), (u64, u64));
+    let class_key = |e: &EdgeRt| -> ClassKey {
+        let bits = |p: Pt| (p.0.to_bits(), p.1.to_bits());
         if e.tail < e.head {
-            (e.tail, e.head, e.tail_port.p, e.head_port.p)
+            (e.tail, e.head, bits(e.tail_port.p), bits(e.head_port.p))
         } else if e.tail > e.head {
-            (e.head, e.tail, e.head_port.p, e.tail_port.p)
+            (e.head, e.tail, bits(e.head_port.p), bits(e.tail_port.p))
         } else {
             let (tp, hp) = (e.tail_port.p, e.head_port.p);
             let (p1, p2) = if tp.0 < hp.0 {
@@ -4726,39 +4847,35 @@ fn run_splines(
             } else {
                 (tp, tp)
             };
-            (e.tail, e.tail, p1, p2)
+            (e.tail, e.tail, bits(p1), bits(p2))
         }
     };
-    let same_key = |a: &EdgeRt, b: &EdgeRt| -> bool {
-        let (n1a, n2a, p1a, p2a) = class_key(a);
-        let (n1b, n2b, p1b, p2b) = class_key(b);
-        let pts = |x: Pt, y: Pt| {
-            x.0.total_cmp(&y.0) == std::cmp::Ordering::Equal
-                && x.1.total_cmp(&y.1) == std::cmp::Ordering::Equal
-        };
-        n1a == n1b && n2a == n2b && pts(p1a, p1b) && pts(p2a, p2b)
-    };
+    let mut class_lookup: std::collections::HashMap<ClassKey, usize> =
+        std::collections::HashMap::new();
     for &i in &dict_order {
         if !edges[i].spl.is_empty() {
             continue;
         }
-        let mut found = None;
-        for (ci, &leader) in class_leader.iter().enumerate() {
-            if same_key(&edges[leader], &edges[i]) {
-                found = Some(ci);
-                break;
-            }
-        }
-        match found {
+        let key = class_key(&edges[i]);
+        match class_lookup.get(&key).copied() {
             Some(ci) => {
                 class_of[i] = ci;
                 class_size[ci] += 1;
             }
             None => {
+                let ci = class_leader.len();
+                class_lookup.insert(key, ci);
                 class_leader.push(i);
-                class_of[i] = class_leader.len() - 1;
+                class_of[i] = ci;
                 class_size.push(1);
             }
+        }
+    }
+    let mut class_members: Vec<Vec<usize>> = vec![Vec::new(); class_leader.len()];
+    for &i in &dict_order {
+        let ci = class_of[i];
+        if ci != usize::MAX {
+            class_members[ci].push(i);
         }
     }
     let dims_all: Vec<shape::NodeDims> = nodes.iter().map(NodeRt::dims).collect();
@@ -4775,12 +4892,8 @@ fn run_splines(
         let tail_coord = nodes[tail].coord;
         let head_coord = nodes[head].coord;
         let tail_shape = end_shape(&nodes[tail], &dims_all[tail]);
-        let mut followers: Vec<usize> = dict_order
-            .iter()
-            .copied()
-            .filter_collect(|&j| j != i && class_of[j] == class_of[i]);
-        followers.reverse();
-        let members: Vec<usize> = std::iter::once(i).chain(followers).collect_vec();
+        let mut members = class_members[class_of[i]].clone();
+        members[1..].reverse();
         if warn_arrows {
             for &j in &members {
                 let e = &graph.edges[j];

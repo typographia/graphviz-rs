@@ -72,7 +72,8 @@ pub fn hilbert_candidate_order(
     bb: ((f64, f64), (f64, f64)),
 ) -> std::io::Result<CandidateSource> {
     let order = xlhorder(((bb.0.0, bb.0.1), (bb.1.0, bb.1.1)));
-    let mut keyed: Vec<(u32, usize)> = items.iter().map_collect(|(pos, sz, lsz)| {
+    let key_of = |i: usize, item: &(Pt, Pt, Pt)| -> (u32, usize) {
+        let (pos, sz, lsz) = item;
         let r = objplpmks(*pos, *sz, *lsz);
         let x = r.b[0] + (r.b[2] - r.b[0]) / 2.0;
         let y = r.b[1] + (r.b[3] - r.b[1]) / 2.0;
@@ -82,11 +83,17 @@ pub fn hilbert_candidate_order(
         if !(y >= i32::MIN as f64 && y <= i32::MAX as f64) {
             xl_center_int_range_abort("y", "xlabels.c:514");
         }
-        (hd_hil_s_from_xy((x as i32, y as i32), order), 0usize)
-    });
-    for (i, entry) in keyed.iter_mut().enumerate() {
-        entry.1 = i;
-    }
+        (hd_hil_s_from_xy((x as i32, y as i32), order), i)
+    };
+    let mut keyed: Vec<(u32, usize)> = if items.len() >= 128 {
+        crate::common::datapar::par_map_exact(items, |i, item| key_of(i, item))
+    } else {
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| key_of(i, item))
+            .collect()
+    };
     let mut insert_order = keyed.clone();
     crate::common::sort::sort_by(&mut insert_order, &mut |a, b| {
         a.0.cmp(&b.0).then(b.1.cmp(&a.1))

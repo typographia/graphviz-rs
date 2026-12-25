@@ -611,6 +611,39 @@ fn case_tala() {
     );
 }
 
+#[cfg(feature = "layout-tala")]
+fn case_tala_seeds() {
+    use graphviz::render::plain::render_plain;
+    const NODES: usize = 16;
+    let mut source =
+        String::from("digraph par_tala_seeds_bench {\n  \"tala-seeds\"=\"1,2,3,4\";\n");
+    for i in 0..NODES {
+        source.push_str(&format!("  n{i} [label=\"s{i}\"];\n"));
+        if i > 0 {
+            source.push_str(&format!("  n{} -> n{i};\n", i - 1));
+        }
+        if i >= 4 && i % 4 == 0 {
+            source.push_str(&format!("  n{} -> n{i};\n", i - 3));
+        }
+    }
+    source.push_str("}\n");
+    let base = parse_dot(&source).expect("parse tala seeds benchmark graph");
+    let mut best = f64::INFINITY;
+    let mut hash = FNV_OFFSET;
+    for _ in 0..2 {
+        let mut graph = base.clone();
+        let started = Instant::now();
+        gvc::layout(&mut graph, Engine::Tala).expect("layout tala seeds benchmark graph");
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        best = best.min(elapsed);
+        let mut plain = Vec::new();
+        render_plain(&graph, &mut plain, false, false).expect("plain tala seeds benchmark");
+        hash = FNV_OFFSET;
+        hash = fnv_bytes(hash, &plain);
+    }
+    println!("case=tala_seeds ms={best:.3} hash={hash:016x} nodes={NODES}");
+}
+
 fn main() {
     let (load1, load5, load15) = loadavg();
     let cores = std::thread::available_parallelism()
@@ -629,6 +662,8 @@ fn main() {
     case_rich_nop(16);
     #[cfg(feature = "layout-tala")]
     case_tala();
+    #[cfg(feature = "layout-tala")]
+    case_tala_seeds();
     let (load1, load5, load15) = loadavg();
     println!("host_end load1={load1:.2} load5={load5:.2} load15={load15:.2}");
 }
