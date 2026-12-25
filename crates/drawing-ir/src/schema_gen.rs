@@ -23745,15 +23745,16 @@ fn verify_chunk_attr_ARROWS<'m, 'a>(attr: &str, value: crate::verify::chunks::Va
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "end" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            278 => {
                 crate::verify::chunks::expect_key_str(attr, "end", item, cursor, errors)?;
             }
-            "start" => {
+            717 => {
                 crate::verify::chunks::expect_key_str(attr, "start", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -23779,18 +23780,19 @@ fn verify_chunk_attr_BINDING<'m, 'a>(attr: &str, value: crate::verify::chunks::V
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "required" => {
+            631 => {
                 crate::verify::chunks::expect_key_bool(attr, "required", item, cursor, errors)?;
             }
-            "target" => {
+            764 => {
                 crate::verify::chunks::expect_key_str(attr, "target", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -23817,16 +23819,17 @@ fn verify_chunk_attr_BLEND<'m, 'a>(attr: &str, value: crate::verify::chunks::Val
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "mode" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            487 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "mode", item, cursor, errors)?;
             }
-            "opacity" => {
+            519 => {
                 crate::verify::chunks::expect_key_f64(attr, "opacity", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -23856,13 +23859,14 @@ fn verify_chunk_attr_BOARD<'m, 'a>(attr: &str, value: crate::verify::chunks::Val
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "columns" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            106 => {
                 seen_0 = true;
                 crate::verify::chunks::check_key_list(attr, "columns", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -23895,25 +23899,26 @@ fn verify_chunk_attr_BOX<'m, 'a>(attr: &str, value: crate::verify::chunks::Val<'
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "x" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            856 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_f64(attr, "x", item, cursor, errors)?;
             }
-            "y" => {
+            862 => {
                 seen_1 = true;
                 crate::verify::chunks::expect_key_f64(attr, "y", item, cursor, errors)?;
             }
-            "w" => {
+            848 => {
                 seen_2 = true;
                 crate::verify::chunks::expect_key_f64(attr, "w", item, cursor, errors)?;
             }
-            "h" => {
+            364 => {
                 seen_3 = true;
                 crate::verify::chunks::expect_key_f64(attr, "h", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -23954,27 +23959,28 @@ fn verify_chunk_attr_CANVAS<'m, 'a>(attr: &str, value: crate::verify::chunks::Va
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "emu_per_px" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            276 => {
                 crate::verify::chunks::expect_key_i64(attr, "emu_per_px", item, cursor, errors)?;
             }
-            "height" => {
+            370 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_f64(attr, "height", item, cursor, errors)?;
             }
-            "unit" => {
+            821 => {
                 seen_1 = true;
                 crate::verify::chunks::expect_key_str(attr, "unit", item, cursor, errors)?;
             }
-            "viewBox" => {
+            840 => {
                 crate::verify::chunks::expect_key_str(attr, "viewBox", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 seen_2 = true;
                 crate::verify::chunks::expect_key_f64(attr, "width", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24009,135 +24015,136 @@ fn verify_chunk_attr_CHART<'m, 'a>(attr: &str, value: crate::verify::chunks::Val
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "actors" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            12 => {
                 crate::verify::chunks::check_key_list(attr, "actors", item, cursor, errors)?;
             }
-            "axes" => {
+            40 => {
                 crate::verify::chunks::check_key_any(attr, "axes", item, cursor, errors)?;
             }
-            "categories" => {
+            83 => {
                 crate::verify::chunks::check_key_list(attr, "categories", item, cursor, errors)?;
             }
-            "data" => {
+            144 => {
                 crate::verify::chunks::check_key_list(attr, "data", item, cursor, errors)?;
             }
-            "dateFormat" => {
+            147 => {
                 crate::verify::chunks::expect_key_str(attr, "dateFormat", item, cursor, errors)?;
             }
-            "details" => {
+            159 => {
                 crate::verify::chunks::check_key_list(attr, "details", item, cursor, errors)?;
             }
-            "edges" => {
+            184 => {
                 crate::verify::chunks::check_key_list(attr, "edges", item, cursor, errors)?;
             }
-            "events" => {
+            288 => {
                 crate::verify::chunks::check_key_list(attr, "events", item, cursor, errors)?;
             }
-            "flows" => {
+            321 => {
                 crate::verify::chunks::check_key_list(attr, "flows", item, cursor, errors)?;
             }
-            "hierarchy" => {
+            371 => {
                 crate::verify::chunks::check_key_list(attr, "hierarchy", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "links" => {
+            447 => {
                 crate::verify::chunks::check_key_list(attr, "links", item, cursor, errors)?;
             }
-            "max" => {
+            462 => {
                 crate::verify::chunks::check_key_any(attr, "max", item, cursor, errors)?;
             }
-            "nodes" => {
+            507 => {
                 crate::verify::chunks::check_key_list(attr, "nodes", item, cursor, errors)?;
             }
-            "periods" => {
+            564 => {
                 crate::verify::chunks::check_key_list(attr, "periods", item, cursor, errors)?;
             }
-            "points" => {
+            570 => {
                 crate::verify::chunks::check_key_list(attr, "points", item, cursor, errors)?;
             }
-            "quadrants" => {
+            597 => {
                 crate::verify::chunks::check_key_any(attr, "quadrants", item, cursor, errors)?;
             }
-            "sections" => {
+            659 => {
                 crate::verify::chunks::check_key_list(attr, "sections", item, cursor, errors)?;
             }
-            "series" => {
+            671 => {
                 crate::verify::chunks::check_key_list(attr, "series", item, cursor, errors)?;
             }
-            "sets" => {
+            672 => {
                 crate::verify::chunks::check_key_list(attr, "sets", item, cursor, errors)?;
             }
-            "showData" => {
+            680 => {
                 crate::verify::chunks::expect_key_bool(attr, "showData", item, cursor, errors)?;
             }
-            "slices" => {
+            689 => {
                 crate::verify::chunks::check_key_list(attr, "slices", item, cursor, errors)?;
             }
-            "statements" => {
+            723 => {
                 crate::verify::chunks::check_key_list(attr, "statements", item, cursor, errors)?;
             }
-            "styles" => {
+            744 => {
                 crate::verify::chunks::check_key_list(attr, "styles", item, cursor, errors)?;
             }
-            "tasks" => {
+            772 => {
                 crate::verify::chunks::check_key_list(attr, "tasks", item, cursor, errors)?;
             }
-            "unions" => {
+            820 => {
                 crate::verify::chunks::check_key_list(attr, "unions", item, cursor, errors)?;
             }
-            "v_axis" => {
+            826 => {
                 crate::verify::chunks::check_key_list(attr, "v_axis", item, cursor, errors)?;
             }
-            "values" => {
+            829 => {
                 crate::verify::chunks::check_key_list(attr, "values", item, cursor, errors)?;
             }
-            "xAxis" => {
+            859 => {
                 crate::verify::chunks::check_key_any(attr, "xAxis", item, cursor, errors)?;
             }
-            "yAxis" => {
+            865 => {
                 crate::verify::chunks::check_key_any(attr, "yAxis", item, cursor, errors)?;
             }
-            "axisFormat" => {
+            41 => {
                 crate::verify::chunks::expect_key_str(attr, "axisFormat", item, cursor, errors)?;
             }
-            "excludes" => {
+            290 => {
                 crate::verify::chunks::check_key_any(attr, "excludes", item, cursor, errors)?;
             }
-            "todayMarker" => {
+            796 => {
                 crate::verify::chunks::check_key_any(attr, "todayMarker", item, cursor, errors)?;
             }
-            "tickInterval" => {
+            791 => {
                 crate::verify::chunks::check_key_any(attr, "tickInterval", item, cursor, errors)?;
             }
-            "min" => {
+            479 => {
                 crate::verify::chunks::check_key_any(attr, "min", item, cursor, errors)?;
             }
-            "inclusiveEndDates" => {
+            389 => {
                 crate::verify::chunks::check_key_any(attr, "inclusiveEndDates", item, cursor, errors)?;
             }
-            "weekend" => {
+            852 => {
                 crate::verify::chunks::check_key_any(attr, "weekend", item, cursor, errors)?;
             }
-            "weekday" => {
+            851 => {
                 crate::verify::chunks::check_key_any(attr, "weekday", item, cursor, errors)?;
             }
-            "showLegend" => {
+            681 => {
                 crate::verify::chunks::check_key_any(attr, "showLegend", item, cursor, errors)?;
             }
-            "includes" => {
+            388 => {
                 crate::verify::chunks::check_key_any(attr, "includes", item, cursor, errors)?;
             }
-            "ticks" => {
+            792 => {
                 crate::verify::chunks::check_key_any(attr, "ticks", item, cursor, errors)?;
             }
-            "graticule" => {
+            356 => {
                 crate::verify::chunks::check_key_any(attr, "graticule", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24163,15 +24170,16 @@ fn verify_chunk_attr_CLIP<'m, 'a>(attr: &str, value: crate::verify::chunks::Val<
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "bounds" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            65 => {
                 crate::verify::chunks::expect_key_str(attr, "bounds", item, cursor, errors)?;
             }
-            "shape" => {
+            676 => {
                 crate::verify::chunks::expect_key_str(attr, "shape", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24197,21 +24205,22 @@ fn verify_chunk_attr_COMPOSITING<'m, 'a>(attr: &str, value: crate::verify::chunk
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "isolation" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            408 => {
                 crate::verify::chunks::expect_key_bool(attr, "isolation", item, cursor, errors)?;
             }
-            "clip" => {
+            97 => {
                 crate::verify::chunks::expect_key_str(attr, "clip", item, cursor, errors)?;
             }
-            "mask" => {
+            458 => {
                 crate::verify::chunks::expect_key_str(attr, "mask", item, cursor, errors)?;
             }
-            "alpha" => {
+            17 => {
                 crate::verify::chunks::expect_key_f64(attr, "alpha", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24237,15 +24246,16 @@ fn verify_chunk_attr_CONNECTION<'m, 'a>(attr: &str, value: crate::verify::chunks
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "flow" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            319 => {
                 crate::verify::chunks::expect_key_str(attr, "flow", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24271,27 +24281,28 @@ fn verify_chunk_attr_CONSTRAINT<'m, 'a>(attr: &str, value: crate::verify::chunks
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "constraint" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            121 => {
                 crate::verify::chunks::expect_key_str(attr, "constraint", item, cursor, errors)?;
             }
-            "minlen" => {
+            484 => {
                 crate::verify::chunks::expect_key_i64(attr, "minlen", item, cursor, errors)?;
             }
-            "overlap" => {
+            531 => {
                 crate::verify::chunks::expect_key_str(attr, "overlap", item, cursor, errors)?;
             }
-            "rank" => {
+            601 => {
                 crate::verify::chunks::expect_key_str(attr, "rank", item, cursor, errors)?;
             }
-            "splines" => {
+            713 => {
                 crate::verify::chunks::expect_key_str(attr, "splines", item, cursor, errors)?;
             }
-            "weight" => {
+            853 => {
                 crate::verify::chunks::expect_key_i64(attr, "weight", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24318,13 +24329,14 @@ fn verify_chunk_attr_CROP_POLICY<'m, 'a>(attr: &str, value: crate::verify::chunk
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "policy" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            571 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "policy", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24353,18 +24365,19 @@ fn verify_chunk_attr_D2_CLASS<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "name" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            495 => {
                 crate::verify::chunks::expect_key_str(attr, "name", item, cursor, errors)?;
             }
-            "key" => {
+            412 => {
                 crate::verify::chunks::expect_key_str(attr, "key", item, cursor, errors)?;
             }
-            "members" => {
+            470 => {
                 crate::verify::chunks::check_key_list(attr, "members", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24391,25 +24404,26 @@ fn verify_chunk_attr_D2_IMAGE<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "key" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            412 => {
                 crate::verify::chunks::expect_key_str(attr, "key", item, cursor, errors)?;
             }
-            "href" => {
+            374 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "href", item, cursor, errors)?;
             }
-            "icon" => {
+            378 => {
                 crate::verify::chunks::expect_key_str(attr, "icon", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 crate::verify::chunks::expect_key_f64(attr, "width", item, cursor, errors)?;
             }
-            "height" => {
+            370 => {
                 crate::verify::chunks::expect_key_f64(attr, "height", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24438,33 +24452,34 @@ fn verify_chunk_attr_D2_METADATA<'m, 'a>(attr: &str, value: crate::verify::chunk
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "direction" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            166 => {
                 crate::verify::chunks::expect_key_str(attr, "direction", item, cursor, errors)?;
             }
-            "layout" => {
+            430 => {
                 crate::verify::chunks::expect_key_str(attr, "layout", item, cursor, errors)?;
             }
-            "shape" => {
+            676 => {
                 crate::verify::chunks::expect_key_str(attr, "shape", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 crate::verify::chunks::expect_key_str(attr, "width", item, cursor, errors)?;
             }
-            "height" => {
+            370 => {
                 crate::verify::chunks::expect_key_str(attr, "height", item, cursor, errors)?;
             }
-            "vars" => {
+            833 => {
                 crate::verify::chunks::check_key_dict(attr, "vars", item, cursor, errors)?;
             }
-            "classes" => {
+            95 => {
                 crate::verify::chunks::check_key_dict(attr, "classes", item, cursor, errors)?;
             }
-            "root_props" => {
+            641 => {
                 crate::verify::chunks::check_key_dict(attr, "root_props", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24491,16 +24506,17 @@ fn verify_chunk_attr_D2_SEQUENCE<'m, 'a>(attr: &str, value: crate::verify::chunk
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "key" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            412 => {
                 crate::verify::chunks::expect_key_str(attr, "key", item, cursor, errors)?;
             }
-            "shape" => {
+            676 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "shape", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24529,18 +24545,19 @@ fn verify_chunk_attr_D2_SQL_TABLE<'m, 'a>(attr: &str, value: crate::verify::chun
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "name" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            495 => {
                 crate::verify::chunks::expect_key_str(attr, "name", item, cursor, errors)?;
             }
-            "key" => {
+            412 => {
                 crate::verify::chunks::expect_key_str(attr, "key", item, cursor, errors)?;
             }
-            "columns" => {
+            106 => {
                 crate::verify::chunks::check_key_list(attr, "columns", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24566,18 +24583,19 @@ fn verify_chunk_attr_D2CLUSTER<'m, 'a>(attr: &str, value: crate::verify::chunks:
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "key" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            412 => {
                 crate::verify::chunks::expect_key_str(attr, "key", item, cursor, errors)?;
             }
-            "props" => {
+            592 => {
                 crate::verify::chunks::check_key_dict(attr, "props", item, cursor, errors)?;
             }
-            "shape" => {
+            676 => {
                 crate::verify::chunks::expect_key_str(attr, "shape", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24603,21 +24621,22 @@ fn verify_chunk_attr_D2EDGE<'m, 'a>(attr: &str, value: crate::verify::chunks::Va
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "arrow" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            27 => {
                 crate::verify::chunks::expect_key_str(attr, "arrow", item, cursor, errors)?;
             }
-            "from" => {
+            342 => {
                 crate::verify::chunks::expect_key_str(attr, "from", item, cursor, errors)?;
             }
-            "to" => {
+            795 => {
                 crate::verify::chunks::expect_key_str(attr, "to", item, cursor, errors)?;
             }
-            "props" => {
+            592 => {
                 crate::verify::chunks::check_key_dict(attr, "props", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24643,27 +24662,28 @@ fn verify_chunk_attr_D2NODE<'m, 'a>(attr: &str, value: crate::verify::chunks::Va
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "key" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            412 => {
                 crate::verify::chunks::expect_key_str(attr, "key", item, cursor, errors)?;
             }
-            "props" => {
+            592 => {
                 crate::verify::chunks::check_key_dict(attr, "props", item, cursor, errors)?;
             }
-            "classes" => {
+            95 => {
                 crate::verify::chunks::check_key_list(attr, "classes", item, cursor, errors)?;
             }
-            "columns" => {
+            106 => {
                 crate::verify::chunks::check_key_list(attr, "columns", item, cursor, errors)?;
             }
-            "class_members" => {
+            94 => {
                 crate::verify::chunks::check_key_list(attr, "class_members", item, cursor, errors)?;
             }
-            "label_kind" => {
+            418 => {
                 crate::verify::chunks::expect_key_str(attr, "label_kind", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24691,26 +24711,27 @@ fn verify_chunk_attr_DOTEDGE<'m, 'a>(attr: &str, value: crate::verify::chunks::V
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "attributes" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            33 => {
                 crate::verify::chunks::check_key_list(attr, "attributes", item, cursor, errors)?;
             }
-            "scope" => {
+            657 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "scope", item, cursor, errors)?;
             }
-            "order" => {
+            525 => {
                 seen_1 = true;
                 crate::verify::chunks::expect_key_i64(attr, "order", item, cursor, errors)?;
             }
-            "label_html" => {
+            417 => {
                 crate::verify::chunks::expect_key_bool(attr, "label_html", item, cursor, errors)?;
             }
-            "label_kind" => {
+            418 => {
                 crate::verify::chunks::expect_key_str(attr, "label_kind", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24743,52 +24764,53 @@ fn verify_chunk_attr_DOTGRAPH<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "path" => {
+            559 => {
                 crate::verify::chunks::check_key_list(attr, "path", item, cursor, errors)?;
             }
-            "strict" => {
+            728 => {
                 crate::verify::chunks::expect_key_bool(attr, "strict", item, cursor, errors)?;
             }
-            "name" => {
+            495 => {
                 crate::verify::chunks::expect_key_str(attr, "name", item, cursor, errors)?;
             }
-            "name_html" => {
+            496 => {
                 crate::verify::chunks::expect_key_bool(attr, "name_html", item, cursor, errors)?;
             }
-            "anonymous" => {
+            21 => {
                 crate::verify::chunks::expect_key_bool(attr, "anonymous", item, cursor, errors)?;
             }
-            "seq" => {
+            667 => {
                 crate::verify::chunks::expect_key_i64(attr, "seq", item, cursor, errors)?;
             }
-            "nodes" => {
+            507 => {
                 crate::verify::chunks::check_key_list(attr, "nodes", item, cursor, errors)?;
             }
-            "parse_events" => {
+            555 => {
                 crate::verify::chunks::check_key_list(attr, "parse_events", item, cursor, errors)?;
             }
-            "cmd_graph_attrs" => {
+            99 => {
                 crate::verify::chunks::check_key_list(attr, "cmd_graph_attrs", item, cursor, errors)?;
             }
-            "graph_attributes" => {
+            352 => {
                 crate::verify::chunks::check_key_list(attr, "graph_attributes", item, cursor, errors)?;
             }
-            "node_attributes" => {
+            504 => {
                 crate::verify::chunks::check_key_list(attr, "node_attributes", item, cursor, errors)?;
             }
-            "edge_attributes" => {
+            180 => {
                 crate::verify::chunks::check_key_list(attr, "edge_attributes", item, cursor, errors)?;
             }
-            "own_attributes" => {
+            534 => {
                 crate::verify::chunks::check_key_list(attr, "own_attributes", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24819,35 +24841,36 @@ fn verify_chunk_attr_DOTNODE<'m, 'a>(attr: &str, value: crate::verify::chunks::V
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "attributes" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            33 => {
                 crate::verify::chunks::check_key_list(attr, "attributes", item, cursor, errors)?;
             }
-            "index" => {
+            390 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_i64(attr, "index", item, cursor, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_1 = true;
                 crate::verify::chunks::expect_key_str(attr, "name", item, cursor, errors)?;
             }
-            "html" => {
+            375 => {
                 crate::verify::chunks::expect_key_bool(attr, "html", item, cursor, errors)?;
             }
-            "label_html" => {
+            417 => {
                 crate::verify::chunks::expect_key_bool(attr, "label_html", item, cursor, errors)?;
             }
-            "label_kind" => {
+            418 => {
                 crate::verify::chunks::expect_key_str(attr, "label_kind", item, cursor, errors)?;
             }
-            "ports" => {
+            574 => {
                 crate::verify::chunks::check_key_list(attr, "ports", item, cursor, errors)?;
             }
-            "memberships" => {
+            471 => {
                 crate::verify::chunks::check_key_list(attr, "memberships", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24879,21 +24902,22 @@ fn verify_chunk_attr_EFFECT<'m, 'a>(attr: &str, value: crate::verify::chunks::Va
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "blur" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            56 => {
                 crate::verify::chunks::expect_key_str(attr, "blur", item, cursor, errors)?;
             }
-            "reflection" => {
+            622 => {
                 crate::verify::chunks::expect_key_str(attr, "reflection", item, cursor, errors)?;
             }
-            "shadow" => {
+            675 => {
                 crate::verify::chunks::expect_key_str(attr, "shadow", item, cursor, errors)?;
             }
-            "text_bake" => {
+            780 => {
                 crate::verify::chunks::expect_key_str(attr, "text_bake", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24919,18 +24943,19 @@ fn verify_chunk_attr_EXPRESSION<'m, 'a>(attr: &str, value: crate::verify::chunks
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "source" => {
+            694 => {
                 crate::verify::chunks::expect_key_str(attr, "source", item, cursor, errors)?;
             }
-            "unit" => {
+            821 => {
                 crate::verify::chunks::expect_key_str(attr, "unit", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24957,13 +24982,14 @@ fn verify_chunk_attr_FALLBACK_HASH<'m, 'a>(attr: &str, value: crate::verify::chu
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "sha256" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            674 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "sha256", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -24993,13 +25019,14 @@ fn verify_chunk_attr_FIDELITY<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "level" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            436 => {
                 seen_0 = true;
                 crate::verify::chunks::check_key_enum(attr, "level", "fidelity_level", "NativeStable, NativeNormalized, Approximate, BakeRequired, SidecarPackage, DirectPreservation, Unsupported", enum_accepts_FIDELITY_LEVEL, item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25028,42 +25055,43 @@ fn verify_chunk_attr_FILL<'m, 'a>(attr: &str, value: crate::verify::chunks::Val<
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "alpha" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            17 => {
                 crate::verify::chunks::expect_key_f64(attr, "alpha", item, cursor, errors)?;
             }
-            "color" => {
+            101 => {
                 crate::verify::chunks::expect_key_str(attr, "color", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "opacity" => {
+            519 => {
                 crate::verify::chunks::expect_key_f64(attr, "opacity", item, cursor, errors)?;
             }
-            "paint" => {
+            546 => {
                 crate::verify::chunks::expect_key_str(attr, "paint", item, cursor, errors)?;
             }
-            "stops" => {
+            727 => {
                 crate::verify::chunks::check_key_list(attr, "stops", item, cursor, errors)?;
             }
-            "value" => {
+            827 => {
                 crate::verify::chunks::expect_key_str(attr, "value", item, cursor, errors)?;
             }
-            "x1" => {
+            857 => {
                 crate::verify::chunks::expect_key_str(attr, "x1", item, cursor, errors)?;
             }
-            "x2" => {
+            858 => {
                 crate::verify::chunks::expect_key_str(attr, "x2", item, cursor, errors)?;
             }
-            "y1" => {
+            863 => {
                 crate::verify::chunks::expect_key_str(attr, "y1", item, cursor, errors)?;
             }
-            "y2" => {
+            864 => {
                 crate::verify::chunks::expect_key_str(attr, "y2", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25089,87 +25117,88 @@ fn verify_chunk_attr_FONT<'m, 'a>(attr: &str, value: crate::verify::chunks::Val<
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "anchor" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            18 => {
                 crate::verify::chunks::expect_key_str(attr, "anchor", item, cursor, errors)?;
             }
-            "baseline_shift" => {
+            44 => {
                 crate::verify::chunks::expect_key_str(attr, "baseline_shift", item, cursor, errors)?;
             }
-            "color" => {
+            101 => {
                 crate::verify::chunks::expect_key_str(attr, "color", item, cursor, errors)?;
             }
-            "decoration" => {
+            149 => {
                 crate::verify::chunks::expect_key_str(attr, "decoration", item, cursor, errors)?;
             }
-            "dx" => {
+            178 => {
                 crate::verify::chunks::expect_key_f64(attr, "dx", item, cursor, errors)?;
             }
-            "dy" => {
+            179 => {
                 crate::verify::chunks::expect_key_f64(attr, "dy", item, cursor, errors)?;
             }
-            "fallback" => {
+            300 => {
                 crate::verify::chunks::expect_key_str(attr, "fallback", item, cursor, errors)?;
             }
-            "family" => {
+            302 => {
                 crate::verify::chunks::expect_key_str(attr, "family", item, cursor, errors)?;
             }
-            "font-family" => {
+            325 => {
                 crate::verify::chunks::expect_key_str(attr, "font-family", item, cursor, errors)?;
             }
-            "font-fallback" => {
+            324 => {
                 crate::verify::chunks::expect_key_str(attr, "font-fallback", item, cursor, errors)?;
             }
-            "font_family" => {
+            331 => {
                 crate::verify::chunks::expect_key_str(attr, "font_family", item, cursor, errors)?;
             }
-            "font_fallback" => {
+            330 => {
                 crate::verify::chunks::expect_key_str(attr, "font_fallback", item, cursor, errors)?;
             }
-            "font_size" => {
+            333 => {
                 crate::verify::chunks::check_key_any(attr, "font_size", item, cursor, errors)?;
             }
-            "font_style" => {
+            334 => {
                 crate::verify::chunks::expect_key_str(attr, "font_style", item, cursor, errors)?;
             }
-            "font_weight" => {
+            335 => {
                 crate::verify::chunks::check_key_any(attr, "font_weight", item, cursor, errors)?;
             }
-            "letter_spacing" => {
+            435 => {
                 crate::verify::chunks::expect_key_f64(attr, "letter_spacing", item, cursor, errors)?;
             }
-            "line_height" => {
+            441 => {
                 crate::verify::chunks::expect_key_f64(attr, "line_height", item, cursor, errors)?;
             }
-            "opacity" => {
+            519 => {
                 crate::verify::chunks::expect_key_f64(attr, "opacity", item, cursor, errors)?;
             }
-            "size" => {
+            684 => {
                 crate::verify::chunks::check_key_any(attr, "size", item, cursor, errors)?;
             }
-            "strike" => {
+            729 => {
                 crate::verify::chunks::expect_key_bool(attr, "strike", item, cursor, errors)?;
             }
-            "style" => {
+            743 => {
                 crate::verify::chunks::check_key_any(attr, "style", item, cursor, errors)?;
             }
-            "underline" => {
+            818 => {
                 crate::verify::chunks::expect_key_bool(attr, "underline", item, cursor, errors)?;
             }
-            "weight" => {
+            853 => {
                 crate::verify::chunks::check_key_any(attr, "weight", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 crate::verify::chunks::expect_key_f64(attr, "width", item, cursor, errors)?;
             }
-            "x" => {
+            856 => {
                 crate::verify::chunks::expect_key_f64(attr, "x", item, cursor, errors)?;
             }
-            "y" => {
+            862 => {
                 crate::verify::chunks::expect_key_f64(attr, "y", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25195,21 +25224,22 @@ fn verify_chunk_attr_FORMULA<'m, 'a>(attr: &str, value: crate::verify::chunks::V
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "display" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            167 => {
                 crate::verify::chunks::expect_key_bool(attr, "display", item, cursor, errors)?;
             }
-            "engine" => {
+            280 => {
                 crate::verify::chunks::expect_key_str(attr, "engine", item, cursor, errors)?;
             }
-            "omml" => {
+            518 => {
                 crate::verify::chunks::expect_key_str(attr, "omml", item, cursor, errors)?;
             }
-            "source" => {
+            694 => {
                 crate::verify::chunks::expect_key_str(attr, "source", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25235,18 +25265,19 @@ fn verify_chunk_attr_FRAGMENT<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "guards" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            363 => {
                 crate::verify::chunks::check_key_list(attr, "guards", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "operands" => {
+            520 => {
                 crate::verify::chunks::expect_key_i64(attr, "operands", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25273,16 +25304,17 @@ fn verify_chunk_attr_FRONTEND<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "id", item, cursor, errors)?;
             }
-            "aliases" => {
+            15 => {
                 crate::verify::chunks::check_key_list(attr, "aliases", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25311,45 +25343,46 @@ fn verify_chunk_attr_GEOMETRY<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "d" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            135 => {
                 crate::verify::chunks::expect_key_str(attr, "d", item, cursor, errors)?;
             }
-            "height" => {
+            370 => {
                 crate::verify::chunks::expect_key_f64(attr, "height", item, cursor, errors)?;
             }
-            "points" => {
+            570 => {
                 crate::verify::chunks::check_key_list(attr, "points", item, cursor, errors)?;
             }
-            "preset" => {
+            581 => {
                 crate::verify::chunks::expect_key_str(attr, "preset", item, cursor, errors)?;
             }
-            "record_rects" => {
+            615 => {
                 crate::verify::chunks::check_key_list(attr, "record_rects", item, cursor, errors)?;
             }
-            "rects" => {
+            616 => {
                 crate::verify::chunks::check_key_list(attr, "rects", item, cursor, errors)?;
             }
-            "rx" => {
+            650 => {
                 crate::verify::chunks::expect_key_f64(attr, "rx", item, cursor, errors)?;
             }
-            "ry" => {
+            651 => {
                 crate::verify::chunks::expect_key_f64(attr, "ry", item, cursor, errors)?;
             }
-            "shape" => {
+            676 => {
                 crate::verify::chunks::expect_key_str(attr, "shape", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 crate::verify::chunks::expect_key_f64(attr, "width", item, cursor, errors)?;
             }
-            "x" => {
+            856 => {
                 crate::verify::chunks::expect_key_f64(attr, "x", item, cursor, errors)?;
             }
-            "y" => {
+            862 => {
                 crate::verify::chunks::expect_key_f64(attr, "y", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25376,16 +25409,17 @@ fn verify_chunk_attr_HYPERLINK<'m, 'a>(attr: &str, value: crate::verify::chunks:
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "target" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            764 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "target", item, cursor, errors)?;
             }
-            "text" => {
+            775 => {
                 crate::verify::chunks::expect_key_str(attr, "text", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25414,21 +25448,22 @@ fn verify_chunk_attr_LAYER<'m, 'a>(attr: &str, value: crate::verify::chunks::Val
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "stack" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            714 => {
                 crate::verify::chunks::expect_key_str(attr, "stack", item, cursor, errors)?;
             }
-            "group" => {
+            361 => {
                 crate::verify::chunks::expect_key_str(attr, "group", item, cursor, errors)?;
             }
-            "role" => {
+            638 => {
                 crate::verify::chunks::expect_key_str(attr, "role", item, cursor, errors)?;
             }
-            "z" => {
+            866 => {
                 crate::verify::chunks::expect_key_i64(attr, "z", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25454,15 +25489,16 @@ fn verify_chunk_attr_LAYER_GROUP<'m, 'a>(attr: &str, value: crate::verify::chunk
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "expanded" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            292 => {
                 crate::verify::chunks::expect_key_bool(attr, "expanded", item, cursor, errors)?;
             }
-            "label" => {
+            414 => {
                 crate::verify::chunks::expect_key_str(attr, "label", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25488,18 +25524,19 @@ fn verify_chunk_attr_LAYER_INHERITANCE<'m, 'a>(attr: &str, value: crate::verify:
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "transform" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            801 => {
                 crate::verify::chunks::expect_key_str(attr, "transform", item, cursor, errors)?;
             }
-            "style" => {
+            743 => {
                 crate::verify::chunks::expect_key_str(attr, "style", item, cursor, errors)?;
             }
-            "clip" => {
+            97 => {
                 crate::verify::chunks::expect_key_str(attr, "clip", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25527,17 +25564,18 @@ fn verify_chunk_attr_LAYER_ITEM<'m, 'a>(attr: &str, value: crate::verify::chunks
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "element" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            188 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "element", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_1 = true;
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25570,19 +25608,20 @@ fn verify_chunk_attr_LAYER_ORDER<'m, 'a>(attr: &str, value: crate::verify::chunk
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "target" => {
+            764 => {
                 crate::verify::chunks::expect_key_str(attr, "target", item, cursor, errors)?;
             }
-            "z" => {
+            866 => {
                 crate::verify::chunks::expect_key_i64(attr, "z", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25612,16 +25651,17 @@ fn verify_chunk_attr_LAYER_REF<'m, 'a>(attr: &str, value: crate::verify::chunks:
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "target" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            764 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "target", item, cursor, errors)?;
             }
-            "instance" => {
+            397 => {
                 crate::verify::chunks::expect_key_str(attr, "instance", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25651,16 +25691,17 @@ fn verify_chunk_attr_LAYER_STACK<'m, 'a>(attr: &str, value: crate::verify::chunk
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "order" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            525 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "order", item, cursor, errors)?;
             }
-            "default_visibility" => {
+            151 => {
                 crate::verify::chunks::expect_key_str(attr, "default_visibility", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25689,21 +25730,22 @@ fn verify_chunk_attr_LAYER_VISIBILITY<'m, 'a>(attr: &str, value: crate::verify::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "visible" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            845 => {
                 crate::verify::chunks::expect_key_bool(attr, "visible", item, cursor, errors)?;
             }
-            "locked" => {
+            448 => {
                 crate::verify::chunks::expect_key_bool(attr, "locked", item, cursor, errors)?;
             }
-            "printable" => {
+            584 => {
                 crate::verify::chunks::expect_key_bool(attr, "printable", item, cursor, errors)?;
             }
-            "exportable" => {
+            293 => {
                 crate::verify::chunks::expect_key_bool(attr, "exportable", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -25729,504 +25771,505 @@ fn verify_chunk_attr_LAYOUT_OPTIONS<'m, 'a>(attr: &str, value: crate::verify::ch
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "K" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            4 => {
                 crate::verify::chunks::expect_key_f64(attr, "K", item, cursor, errors)?;
             }
-            "actor_gap" => {
+            11 => {
                 crate::verify::chunks::expect_key_f64(attr, "actor_gap", item, cursor, errors)?;
             }
-            "acyclicer" => {
+            13 => {
                 crate::verify::chunks::check_key_enum(attr, "acyclicer", "dagre_acyclicer", "greedy, dfs", enum_accepts_DAGRE_ACYCLICER, item, cursor, errors)?;
             }
-            "align" => {
+            16 => {
                 crate::verify::chunks::expect_key_str(attr, "align", item, cursor, errors)?;
             }
-            "approx" => {
+            22 => {
                 crate::verify::chunks::expect_key_str(attr, "approx", item, cursor, errors)?;
             }
-            "area" => {
+            25 => {
                 crate::verify::chunks::expect_key_f64(attr, "area", item, cursor, errors)?;
             }
-            "aspect" => {
+            31 => {
                 crate::verify::chunks::expect_key_f64(attr, "aspect", item, cursor, errors)?;
             }
-            "branch_gap" => {
+            68 => {
                 crate::verify::chunks::expect_key_f64(attr, "branch_gap", item, cursor, errors)?;
             }
-            "columns" => {
+            106 => {
                 crate::verify::chunks::expect_key_i64(attr, "columns", item, cursor, errors)?;
             }
-            "compound" => {
+            114 => {
                 crate::verify::chunks::expect_key_bool(attr, "compound", item, cursor, errors)?;
             }
-            "concentrate" => {
+            115 => {
                 crate::verify::chunks::expect_key_bool(attr, "concentrate", item, cursor, errors)?;
             }
-            "cycle_radius" => {
+            134 => {
                 crate::verify::chunks::expect_key_f64(attr, "cycle_radius", item, cursor, errors)?;
             }
-            "d2_direction" => {
+            137 => {
                 crate::verify::chunks::expect_key_str(attr, "d2_direction", item, cursor, errors)?;
             }
-            "d2_layout" => {
+            139 => {
                 crate::verify::chunks::expect_key_str(attr, "d2_layout", item, cursor, errors)?;
             }
-            "direction" => {
+            166 => {
                 crate::verify::chunks::check_key_enum(attr, "direction", "layout_direction", "TB, BT, LR, RL, down, right, up, left, DOWN, RIGHT, UP, LEFT, UNDEFINED", enum_accepts_LAYOUT_DIRECTION, item, cursor, errors)?;
             }
-            "edge_routing" => {
+            183 => {
                 crate::verify::chunks::check_key_enum(attr, "edge_routing", "edge_routing", "spline, orthogonal", enum_accepts_EDGE_ROUTING, item, cursor, errors)?;
             }
-            "edgesep" => {
+            185 => {
                 crate::verify::chunks::expect_key_f64(attr, "edgesep", item, cursor, errors)?;
             }
-            "elk.aspectRatio" => {
+            192 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.aspectRatio", item, cursor, errors)?;
             }
-            "elk.box.packingMode" => {
+            193 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.box.packingMode", "elk_box_packing_mode", "SIMPLE, GROUP_DEC, GROUP_MIXED, GROUP_INC", enum_accepts_ELK_BOX_PACKING_MODE, item, cursor, errors)?;
             }
-            "elk.compaction.compactionStrategy" => {
+            194 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.compaction.compactionStrategy", "elk_spore_compaction", "DEPTH_FIRST", enum_accepts_ELK_SPORE_COMPACTION, item, cursor, errors)?;
             }
-            "elk.compaction.orthogonal" => {
+            195 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.compaction.orthogonal", item, cursor, errors)?;
             }
-            "elk.debugMode" => {
+            196 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.debugMode", item, cursor, errors)?;
             }
-            "elk.direction" => {
+            197 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.direction", "elk_direction", "DOWN, RIGHT, UP, LEFT, UNDEFINED", enum_accepts_ELK_DIRECTION, item, cursor, errors)?;
             }
-            "elk.edgeLabels.inline" => {
+            198 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.edgeLabels.inline", item, cursor, errors)?;
             }
-            "elk.edgeRouting" => {
+            199 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.edgeRouting", "elk_edge_routing", "UNDEFINED, ORTHOGONAL, POLYLINE, SPLINES", enum_accepts_ELK_EDGE_ROUTING, item, cursor, errors)?;
             }
-            "elk.expandNodes" => {
+            200 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.expandNodes", item, cursor, errors)?;
             }
-            "elk.force.iterations" => {
+            201 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.force.iterations", item, cursor, errors)?;
             }
-            "elk.force.model" => {
+            202 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.force.model", "elk_force_model", "FRUCHTERMAN_REINGOLD, EADES", enum_accepts_ELK_FORCE_MODEL, item, cursor, errors)?;
             }
-            "elk.force.repulsion" => {
+            203 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.force.repulsion", item, cursor, errors)?;
             }
-            "elk.force.repulsivePower" => {
+            204 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.force.repulsivePower", item, cursor, errors)?;
             }
-            "elk.force.temperature" => {
+            205 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.force.temperature", item, cursor, errors)?;
             }
-            "elk.interactive" => {
+            206 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.interactive", item, cursor, errors)?;
             }
-            "elk.layered.considerModelOrder.strategy" => {
+            207 => {
                 crate::verify::chunks::expect_key_str(attr, "elk.layered.considerModelOrder.strategy", item, cursor, errors)?;
             }
-            "elk.layered.crossingMinimization.forceNodeModelOrder" => {
+            208 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.layered.crossingMinimization.forceNodeModelOrder", item, cursor, errors)?;
             }
-            "elk.layered.crossingMinimization.strategy" => {
+            209 => {
                 crate::verify::chunks::expect_key_str(attr, "elk.layered.crossingMinimization.strategy", item, cursor, errors)?;
             }
-            "elk.layered.cycleBreaking.strategy" => {
+            210 => {
                 crate::verify::chunks::expect_key_str(attr, "elk.layered.cycleBreaking.strategy", item, cursor, errors)?;
             }
-            "elk.layered.layering.coffmanGraham.layerBound" => {
+            211 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.layered.layering.coffmanGraham.layerBound", item, cursor, errors)?;
             }
-            "elk.layered.layering.strategy" => {
+            212 => {
                 crate::verify::chunks::expect_key_str(attr, "elk.layered.layering.strategy", item, cursor, errors)?;
             }
-            "elk.layered.nodePlacement.bk.fixedAlignment" => {
+            213 => {
                 crate::verify::chunks::expect_key_str(attr, "elk.layered.nodePlacement.bk.fixedAlignment", item, cursor, errors)?;
             }
-            "elk.layered.nodePlacement.strategy" => {
+            214 => {
                 crate::verify::chunks::expect_key_str(attr, "elk.layered.nodePlacement.strategy", item, cursor, errors)?;
             }
-            "elk.layered.spacing.edgeEdgeBetweenLayers" => {
+            215 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.layered.spacing.edgeEdgeBetweenLayers", item, cursor, errors)?;
             }
-            "elk.layered.spacing.edgeNodeBetweenLayers" => {
+            216 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.layered.spacing.edgeNodeBetweenLayers", item, cursor, errors)?;
             }
-            "elk.layered.spacing.nodeNodeBetweenLayers" => {
+            217 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.layered.spacing.nodeNodeBetweenLayers", item, cursor, errors)?;
             }
-            "elk.mrtree.compaction" => {
+            218 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.mrtree.compaction", item, cursor, errors)?;
             }
-            "elk.mrtree.edgeEndTextureLength" => {
+            219 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.mrtree.edgeEndTextureLength", item, cursor, errors)?;
             }
-            "elk.mrtree.edgeRoutingMode" => {
+            220 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.mrtree.edgeRoutingMode", "elk_mrtree_edge_routing_mode", "NONE, MIDDLE_TO_MIDDLE, AVOID_OVERLAP", enum_accepts_ELK_MRTREE_EDGE_ROUTING_MODE, item, cursor, errors)?;
             }
-            "elk.mrtree.positionConstraint" => {
+            221 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.mrtree.positionConstraint", item, cursor, errors)?;
             }
-            "elk.mrtree.searchOrder" => {
+            222 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.mrtree.searchOrder", "elk_mrtree_search_order", "DFS, BFS", enum_accepts_ELK_MRTREE_SEARCH_ORDER, item, cursor, errors)?;
             }
-            "elk.mrtree.treeLevel" => {
+            223 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.mrtree.treeLevel", item, cursor, errors)?;
             }
-            "elk.mrtree.weighting" => {
+            224 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.mrtree.weighting", "elk_mrtree_weighting", "MODEL_ORDER, DESCENDANTS, FAN, CONSTRAINT", enum_accepts_ELK_MRTREE_WEIGHTING, item, cursor, errors)?;
             }
-            "elk.omitNodeMicroLayout" => {
+            225 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.omitNodeMicroLayout", item, cursor, errors)?;
             }
-            "elk.overlapRemoval.maxIterations" => {
+            226 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.overlapRemoval.maxIterations", item, cursor, errors)?;
             }
-            "elk.overlapRemoval.runScanline" => {
+            227 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.overlapRemoval.runScanline", item, cursor, errors)?;
             }
-            "elk.padding" => {
+            228 => {
                 crate::verify::chunks::expect_key_str(attr, "elk.padding", item, cursor, errors)?;
             }
-            "elk.portConstraints" => {
+            229 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.portConstraints", "elk_port_constraints", "FREE, FIXED_SIDE, FIXED_ORDER, FIXED_POS", enum_accepts_ELK_PORT_CONSTRAINTS, item, cursor, errors)?;
             }
-            "elk.priority" => {
+            230 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.priority", item, cursor, errors)?;
             }
-            "elk.processingOrder.preferredRoot" => {
+            231 => {
                 crate::verify::chunks::expect_key_str(attr, "elk.processingOrder.preferredRoot", item, cursor, errors)?;
             }
-            "elk.processingOrder.rootSelection" => {
+            232 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.processingOrder.rootSelection", "elk_spore_root_selection", "FIXED, CENTER_NODE", enum_accepts_ELK_SPORE_ROOT_SELECTION, item, cursor, errors)?;
             }
-            "elk.processingOrder.spanningTreeCostFunction" => {
+            233 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.processingOrder.spanningTreeCostFunction", "elk_spore_spanning_tree_cost", "CENTER_DISTANCE, CIRCLE_UNDERLAP, RECTANGLE_UNDERLAP, INVERTED_OVERLAP, MINIMUM_ROOT_DISTANCE", enum_accepts_ELK_SPORE_SPANNING_TREE_COST, item, cursor, errors)?;
             }
-            "elk.processingOrder.treeConstruction" => {
+            234 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.processingOrder.treeConstruction", "elk_spore_tree_construction", "MINIMUM_SPANNING_TREE, MAXIMUM_SPANNING_TREE", enum_accepts_ELK_SPORE_TREE_CONSTRUCTION, item, cursor, errors)?;
             }
-            "elk.radial.centerOnRoot" => {
+            235 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.radial.centerOnRoot", item, cursor, errors)?;
             }
-            "elk.radial.compactionStepSize" => {
+            236 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.radial.compactionStepSize", item, cursor, errors)?;
             }
-            "elk.radial.compactor" => {
+            237 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.radial.compactor", "elk_radial_compactor", "NONE, RADIAL_COMPACTION, WEDGE_COMPACTION", enum_accepts_ELK_RADIAL_COMPACTOR, item, cursor, errors)?;
             }
-            "elk.radial.optimizationCriteria" => {
+            238 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.radial.optimizationCriteria", "elk_radial_optimization_criteria", "NONE, EDGE_LENGTH, EDGE_LENGTH_BY_POSITION, CROSSING_MINIMIZATION_BY_POSITION", enum_accepts_ELK_RADIAL_OPTIMIZATION_CRITERIA, item, cursor, errors)?;
             }
-            "elk.radial.orderId" => {
+            239 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.radial.orderId", item, cursor, errors)?;
             }
-            "elk.radial.radius" => {
+            240 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.radial.radius", item, cursor, errors)?;
             }
-            "elk.radial.rotate" => {
+            241 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.radial.rotate", item, cursor, errors)?;
             }
-            "elk.radial.rotation.computeAdditionalWedgeSpace" => {
+            242 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.radial.rotation.computeAdditionalWedgeSpace", item, cursor, errors)?;
             }
-            "elk.radial.rotation.outgoingEdgeAngles" => {
+            243 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.radial.rotation.outgoingEdgeAngles", item, cursor, errors)?;
             }
-            "elk.radial.rotation.targetAngle" => {
+            244 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.radial.rotation.targetAngle", item, cursor, errors)?;
             }
-            "elk.radial.sorter" => {
+            245 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.radial.sorter", "elk_radial_sorter", "NONE, POLAR_COORDINATE, ID", enum_accepts_ELK_RADIAL_SORTER, item, cursor, errors)?;
             }
-            "elk.radial.wedgeCriteria" => {
+            246 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.radial.wedgeCriteria", "elk_radial_wedge_criteria", "LEAF_NUMBER, NODE_SIZE", enum_accepts_ELK_RADIAL_WEDGE_CRITERIA, item, cursor, errors)?;
             }
-            "elk.randomSeed" => {
+            247 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.randomSeed", item, cursor, errors)?;
             }
-            "elk.rectpacking.currentPosition" => {
+            248 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.rectpacking.currentPosition", item, cursor, errors)?;
             }
-            "elk.rectpacking.desiredPosition" => {
+            249 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.rectpacking.desiredPosition", item, cursor, errors)?;
             }
-            "elk.rectpacking.inNewRow" => {
+            250 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.rectpacking.inNewRow", item, cursor, errors)?;
             }
-            "elk.rectpacking.orderBySize" => {
+            251 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.rectpacking.orderBySize", item, cursor, errors)?;
             }
-            "elk.rectpacking.packing.compaction.iterations" => {
+            252 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.rectpacking.packing.compaction.iterations", item, cursor, errors)?;
             }
-            "elk.rectpacking.packing.compaction.rowHeightReevaluation" => {
+            253 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.rectpacking.packing.compaction.rowHeightReevaluation", item, cursor, errors)?;
             }
-            "elk.rectpacking.packing.strategy" => {
+            254 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.rectpacking.packing.strategy", "elk_rectpacking_strategy", "COMPACTION, SIMPLE, NONE", enum_accepts_ELK_RECTPACKING_STRATEGY, item, cursor, errors)?;
             }
-            "elk.rectpacking.trybox" => {
+            255 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.rectpacking.trybox", item, cursor, errors)?;
             }
-            "elk.rectpacking.whiteSpaceElimination.strategy" => {
+            256 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.rectpacking.whiteSpaceElimination.strategy", "elk_rectpacking_white_space", "EQUAL_BETWEEN_STRUCTURES, TO_ASPECT_RATIO, NONE", enum_accepts_ELK_RECTPACKING_WHITE_SPACE, item, cursor, errors)?;
             }
-            "elk.rectpacking.widthApproximation.lastPlaceShift" => {
+            257 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.rectpacking.widthApproximation.lastPlaceShift", item, cursor, errors)?;
             }
-            "elk.rectpacking.widthApproximation.optimizationGoal" => {
+            258 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.rectpacking.widthApproximation.optimizationGoal", "elk_rectpacking_optimization_goal", "MAX_SCALE_DRIVEN, ASPECT_RATIO_DRIVEN, AREA_DRIVEN", enum_accepts_ELK_RECTPACKING_OPTIMIZATION_GOAL, item, cursor, errors)?;
             }
-            "elk.rectpacking.widthApproximation.strategy" => {
+            259 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.rectpacking.widthApproximation.strategy", "elk_rectpacking_width_strategy", "GREEDY, TARGET_WIDTH", enum_accepts_ELK_RECTPACKING_WIDTH_STRATEGY, item, cursor, errors)?;
             }
-            "elk.rectpacking.widthApproximation.targetWidth" => {
+            260 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.rectpacking.widthApproximation.targetWidth", item, cursor, errors)?;
             }
-            "elk.separateConnectedComponents" => {
+            261 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.separateConnectedComponents", item, cursor, errors)?;
             }
-            "elk.spacing.edgeEdge" => {
+            262 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.spacing.edgeEdge", item, cursor, errors)?;
             }
-            "elk.spacing.edgeLabel" => {
+            263 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.spacing.edgeLabel", item, cursor, errors)?;
             }
-            "elk.spacing.edgeNode" => {
+            264 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.spacing.edgeNode", item, cursor, errors)?;
             }
-            "elk.spacing.nodeNode" => {
+            265 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.spacing.nodeNode", item, cursor, errors)?;
             }
-            "elk.spacing.nodeSelfLoop" => {
+            266 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.spacing.nodeSelfLoop", item, cursor, errors)?;
             }
-            "elk.spacing.portPort" => {
+            267 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.spacing.portPort", item, cursor, errors)?;
             }
-            "elk.stress.desiredEdgeLength" => {
+            268 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.stress.desiredEdgeLength", item, cursor, errors)?;
             }
-            "elk.stress.dimension" => {
+            269 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.stress.dimension", "elk_stress_dimension", "XY, X, Y", enum_accepts_ELK_STRESS_DIMENSION, item, cursor, errors)?;
             }
-            "elk.stress.epsilon" => {
+            270 => {
                 crate::verify::chunks::expect_key_f64(attr, "elk.stress.epsilon", item, cursor, errors)?;
             }
-            "elk.stress.fixed" => {
+            271 => {
                 crate::verify::chunks::expect_key_bool(attr, "elk.stress.fixed", item, cursor, errors)?;
             }
-            "elk.stress.iterationLimit" => {
+            272 => {
                 crate::verify::chunks::expect_key_i64(attr, "elk.stress.iterationLimit", item, cursor, errors)?;
             }
-            "elk.structure.structureExtractionStrategy" => {
+            273 => {
                 crate::verify::chunks::check_key_enum(attr, "elk.structure.structureExtractionStrategy", "elk_spore_structure", "DELAUNAY_TRIANGULATION", enum_accepts_ELK_SPORE_STRUCTURE, item, cursor, errors)?;
             }
-            "elk.underlyingLayoutAlgorithm" => {
+            274 => {
                 crate::verify::chunks::expect_key_str(attr, "elk.underlyingLayoutAlgorithm", item, cursor, errors)?;
             }
-            "entropy" => {
+            284 => {
                 crate::verify::chunks::expect_key_f64(attr, "entropy", item, cursor, errors)?;
             }
-            "gap" => {
+            346 => {
                 crate::verify::chunks::expect_key_f64(attr, "gap", item, cursor, errors)?;
             }
-            "gravity" => {
+            357 => {
                 crate::verify::chunks::expect_key_f64(attr, "gravity", item, cursor, errors)?;
             }
-            "grid_columns" => {
+            358 => {
                 crate::verify::chunks::expect_key_f64(attr, "grid_columns", item, cursor, errors)?;
             }
-            "grid_gap" => {
+            359 => {
                 crate::verify::chunks::expect_key_f64(attr, "grid_gap", item, cursor, errors)?;
             }
-            "grid_rows" => {
+            360 => {
                 crate::verify::chunks::expect_key_f64(attr, "grid_rows", item, cursor, errors)?;
             }
-            "horizontal_gap" => {
+            373 => {
                 crate::verify::chunks::expect_key_f64(attr, "horizontal_gap", item, cursor, errors)?;
             }
-            "iterations" => {
+            410 => {
                 crate::verify::chunks::expect_key_i64(attr, "iterations", item, cursor, errors)?;
             }
-            "lane_step" => {
+            424 => {
                 crate::verify::chunks::expect_key_f64(attr, "lane_step", item, cursor, errors)?;
             }
-            "layer_gap" => {
+            428 => {
                 crate::verify::chunks::expect_key_f64(attr, "layer_gap", item, cursor, errors)?;
             }
-            "marginx" => {
+            453 => {
                 crate::verify::chunks::expect_key_f64(attr, "marginx", item, cursor, errors)?;
             }
-            "marginy" => {
+            454 => {
                 crate::verify::chunks::expect_key_f64(attr, "marginy", item, cursor, errors)?;
             }
-            "max_levels" => {
+            465 => {
                 crate::verify::chunks::expect_key_i64(attr, "max_levels", item, cursor, errors)?;
             }
-            "max_width" => {
+            466 => {
                 crate::verify::chunks::expect_key_f64(attr, "max_width", item, cursor, errors)?;
             }
-            "maxiter" => {
+            467 => {
                 crate::verify::chunks::expect_key_i64(attr, "maxiter", item, cursor, errors)?;
             }
-            "message_gap" => {
+            475 => {
                 crate::verify::chunks::expect_key_f64(attr, "message_gap", item, cursor, errors)?;
             }
-            "mindist" => {
+            482 => {
                 crate::verify::chunks::expect_key_f64(attr, "mindist", item, cursor, errors)?;
             }
-            "mode" => {
+            487 => {
                 crate::verify::chunks::expect_key_str(attr, "mode", item, cursor, errors)?;
             }
-            "newrank" => {
+            502 => {
                 crate::verify::chunks::expect_key_bool(attr, "newrank", item, cursor, errors)?;
             }
-            "ngrid" => {
+            503 => {
                 crate::verify::chunks::expect_key_i64(attr, "ngrid", item, cursor, errors)?;
             }
-            "node_gap" => {
+            505 => {
                 crate::verify::chunks::expect_key_f64(attr, "node_gap", item, cursor, errors)?;
             }
-            "nodesep" => {
+            508 => {
                 crate::verify::chunks::expect_key_f64(attr, "nodesep", item, cursor, errors)?;
             }
-            "ordering" => {
+            526 => {
                 crate::verify::chunks::expect_key_str(attr, "ordering", item, cursor, errors)?;
             }
-            "orientation" => {
+            529 => {
                 crate::verify::chunks::expect_key_str(attr, "orientation", item, cursor, errors)?;
             }
-            "overlap" => {
+            531 => {
                 crate::verify::chunks::expect_key_str(attr, "overlap", item, cursor, errors)?;
             }
-            "overlap_scaling" => {
+            532 => {
                 crate::verify::chunks::expect_key_f64(attr, "overlap_scaling", item, cursor, errors)?;
             }
-            "overlap_shrink" => {
+            533 => {
                 crate::verify::chunks::expect_key_bool(attr, "overlap_shrink", item, cursor, errors)?;
             }
-            "pack" => {
+            537 => {
                 crate::verify::chunks::expect_key_f64(attr, "pack", item, cursor, errors)?;
             }
-            "packmode" => {
+            540 => {
                 crate::verify::chunks::expect_key_str(attr, "packmode", item, cursor, errors)?;
             }
-            "padding" => {
+            541 => {
                 crate::verify::chunks::expect_key_f64(attr, "padding", item, cursor, errors)?;
             }
-            "paint" => {
+            546 => {
                 crate::verify::chunks::expect_key_str(attr, "paint", item, cursor, errors)?;
             }
-            "pivots" => {
+            567 => {
                 crate::verify::chunks::expect_key_i64(attr, "pivots", item, cursor, errors)?;
             }
-            "port_constraints" => {
+            572 => {
                 crate::verify::chunks::check_key_enum(attr, "port_constraints", "port_constraints", "free, fixed_side, fixed_order, fixed_pos", enum_accepts_PORT_CONSTRAINTS, item, cursor, errors)?;
             }
-            "prevent_overlap" => {
+            582 => {
                 crate::verify::chunks::expect_key_bool(attr, "prevent_overlap", item, cursor, errors)?;
             }
-            "profile" => {
+            587 => {
                 crate::verify::chunks::check_key_enum(attr, "profile", "profile", "graphviz, d2", enum_accepts_PROFILE, item, cursor, errors)?;
             }
-            "quad_method" => {
+            596 => {
                 crate::verify::chunks::expect_key_str(attr, "quad_method", item, cursor, errors)?;
             }
-            "rankalign" => {
+            602 => {
                 crate::verify::chunks::check_key_enum(attr, "rankalign", "dagre_rankalign", "center, top, bottom, left, right, TL, TR, BL, BR", enum_accepts_DAGRE_RANKALIGN, item, cursor, errors)?;
             }
-            "rankdir" => {
+            603 => {
                 crate::verify::chunks::expect_key_str(attr, "rankdir", item, cursor, errors)?;
             }
-            "ranker" => {
+            604 => {
                 crate::verify::chunks::check_key_enum(attr, "ranker", "dagre_ranker", "network-simplex, tight-tree, longest-path", enum_accepts_DAGRE_RANKER, item, cursor, errors)?;
             }
-            "ranksep" => {
+            605 => {
                 crate::verify::chunks::expect_key_f64(attr, "ranksep", item, cursor, errors)?;
             }
-            "repulsiveforce" => {
+            629 => {
                 crate::verify::chunks::expect_key_f64(attr, "repulsiveforce", item, cursor, errors)?;
             }
-            "ring_gap" => {
+            636 => {
                 crate::verify::chunks::expect_key_f64(attr, "ring_gap", item, cursor, errors)?;
             }
-            "root" => {
+            640 => {
                 crate::verify::chunks::expect_key_str(attr, "root", item, cursor, errors)?;
             }
-            "rows" => {
+            646 => {
                 crate::verify::chunks::expect_key_i64(attr, "rows", item, cursor, errors)?;
             }
-            "scale" => {
+            653 => {
                 crate::verify::chunks::expect_key_f64(attr, "scale", item, cursor, errors)?;
             }
-            "scaling_ratio" => {
+            656 => {
                 crate::verify::chunks::expect_key_f64(attr, "scaling_ratio", item, cursor, errors)?;
             }
-            "sibling_gap" => {
+            682 => {
                 crate::verify::chunks::expect_key_f64(attr, "sibling_gap", item, cursor, errors)?;
             }
-            "smoothing" => {
+            693 => {
                 crate::verify::chunks::expect_key_str(attr, "smoothing", item, cursor, errors)?;
             }
-            "spacing" => {
+            703 => {
                 crate::verify::chunks::expect_key_f64(attr, "spacing", item, cursor, errors)?;
             }
-            "spacing_edge_node" => {
+            705 => {
                 crate::verify::chunks::expect_key_f64(attr, "spacing_edge_node", item, cursor, errors)?;
             }
-            "spacing_layer_layer" => {
+            706 => {
                 crate::verify::chunks::expect_key_f64(attr, "spacing_layer_layer", item, cursor, errors)?;
             }
-            "spacing_node_node" => {
+            707 => {
                 crate::verify::chunks::expect_key_f64(attr, "spacing_node_node", item, cursor, errors)?;
             }
-            "splines" => {
+            713 => {
                 crate::verify::chunks::expect_key_str(attr, "splines", item, cursor, errors)?;
             }
-            "start" => {
+            717 => {
                 crate::verify::chunks::expect_key_str(attr, "start", item, cursor, errors)?;
             }
-            "start_angle" => {
+            718 => {
                 crate::verify::chunks::expect_key_f64(attr, "start_angle", item, cursor, errors)?;
             }
-            "subtree_gap" => {
+            746 => {
                 crate::verify::chunks::expect_key_f64(attr, "subtree_gap", item, cursor, errors)?;
             }
-            "tala-continuity" => {
+            757 => {
                 crate::verify::chunks::expect_key_bool(attr, "tala-continuity", item, cursor, errors)?;
             }
-            "tala-export-previous" => {
+            758 => {
                 crate::verify::chunks::expect_key_bool(attr, "tala-export-previous", item, cursor, errors)?;
             }
-            "tala-nested-hints" => {
+            759 => {
                 crate::verify::chunks::expect_key_bool(attr, "tala-nested-hints", item, cursor, errors)?;
             }
-            "tala-paint" => {
+            760 => {
                 crate::verify::chunks::expect_key_bool(attr, "tala-paint", item, cursor, errors)?;
             }
-            "tala-seeds" => {
+            761 => {
                 crate::verify::chunks::expect_key_str(attr, "tala-seeds", item, cursor, errors)?;
             }
-            "tala-tween" => {
+            762 => {
                 crate::verify::chunks::expect_key_str(attr, "tala-tween", item, cursor, errors)?;
             }
-            "tala-tween-easing" => {
+            763 => {
                 crate::verify::chunks::check_key_enum(attr, "tala-tween-easing", "tween_easing", "linear, ease-in-out", enum_accepts_TWEEN_EASING, item, cursor, errors)?;
             }
-            "theta" => {
+            790 => {
                 crate::verify::chunks::expect_key_f64(attr, "theta", item, cursor, errors)?;
             }
-            "vertical_gap" => {
+            838 => {
                 crate::verify::chunks::expect_key_f64(attr, "vertical_gap", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26255,21 +26298,22 @@ fn verify_chunk_attr_LOWERING_RULE<'m, 'a>(attr: &str, value: crate::verify::chu
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "name" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            495 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "name", item, cursor, errors)?;
             }
-            "source" => {
+            694 => {
                 seen_1 = true;
                 crate::verify::chunks::expect_key_str(attr, "source", item, cursor, errors)?;
             }
-            "target" => {
+            764 => {
                 seen_2 = true;
                 crate::verify::chunks::expect_key_str(attr, "target", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26304,114 +26348,115 @@ fn verify_chunk_attr_MERMAID<'m, 'a>(attr: &str, value: crate::verify::chunks::V
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "activation" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            8 => {
                 crate::verify::chunks::check_key_any(attr, "activation", item, cursor, errors)?;
             }
-            "arrow" => {
+            27 => {
                 crate::verify::chunks::expect_key_str(attr, "arrow", item, cursor, errors)?;
             }
-            "block" => {
+            54 => {
                 crate::verify::chunks::check_key_any(attr, "block", item, cursor, errors)?;
             }
-            "block_span" => {
+            55 => {
                 crate::verify::chunks::check_key_any(attr, "block_span", item, cursor, errors)?;
             }
-            "class" => {
+            93 => {
                 crate::verify::chunks::expect_key_str(attr, "class", item, cursor, errors)?;
             }
-            "classes" => {
+            95 => {
                 crate::verify::chunks::check_key_any(attr, "classes", item, cursor, errors)?;
             }
-            "click" => {
+            96 => {
                 crate::verify::chunks::expect_key_str(attr, "click", item, cursor, errors)?;
             }
-            "column" => {
+            104 => {
                 crate::verify::chunks::check_key_any(attr, "column", item, cursor, errors)?;
             }
-            "composite" => {
+            111 => {
                 crate::verify::chunks::check_key_any(attr, "composite", item, cursor, errors)?;
             }
-            "depth" => {
+            154 => {
                 crate::verify::chunks::expect_key_i64(attr, "depth", item, cursor, errors)?;
             }
-            "edge_id" => {
+            181 => {
                 crate::verify::chunks::expect_key_str(attr, "edge_id", item, cursor, errors)?;
             }
-            "end_arrow" => {
+            279 => {
                 crate::verify::chunks::expect_key_str(attr, "end_arrow", item, cursor, errors)?;
             }
-            "from" => {
+            342 => {
                 crate::verify::chunks::expect_key_str(attr, "from", item, cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 crate::verify::chunks::expect_key_str(attr, "id", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "label" => {
+            414 => {
                 crate::verify::chunks::expect_key_str(attr, "label", item, cursor, errors)?;
             }
-            "line_style" => {
+            443 => {
                 crate::verify::chunks::expect_key_str(attr, "line_style", item, cursor, errors)?;
             }
-            "marker" => {
+            455 => {
                 crate::verify::chunks::expect_key_str(attr, "marker", item, cursor, errors)?;
             }
-            "metadata" => {
+            477 => {
                 crate::verify::chunks::check_key_dict(attr, "metadata", item, cursor, errors)?;
             }
-            "mindmap_shape" => {
+            483 => {
                 crate::verify::chunks::expect_key_str(attr, "mindmap_shape", item, cursor, errors)?;
             }
-            "parent" => {
+            551 => {
                 crate::verify::chunks::expect_key_str(attr, "parent", item, cursor, errors)?;
             }
-            "participant_kind" => {
+            557 => {
                 crate::verify::chunks::expect_key_str(attr, "participant_kind", item, cursor, errors)?;
             }
-            "raw" => {
+            607 => {
                 crate::verify::chunks::expect_key_str(attr, "raw", item, cursor, errors)?;
             }
-            "relation" => {
+            623 => {
                 crate::verify::chunks::expect_key_str(attr, "relation", item, cursor, errors)?;
             }
-            "role" => {
+            638 => {
                 crate::verify::chunks::expect_key_str(attr, "role", item, cursor, errors)?;
             }
-            "scope" => {
+            657 => {
                 crate::verify::chunks::expect_key_str(attr, "scope", item, cursor, errors)?;
             }
-            "source" => {
+            694 => {
                 crate::verify::chunks::expect_key_str(attr, "source", item, cursor, errors)?;
             }
-            "source_circle" => {
+            697 => {
                 crate::verify::chunks::check_key_any(attr, "source_circle", item, cursor, errors)?;
             }
-            "start_arrow" => {
+            719 => {
                 crate::verify::chunks::expect_key_str(attr, "start_arrow", item, cursor, errors)?;
             }
-            "stereotype" => {
+            726 => {
                 crate::verify::chunks::expect_key_str(attr, "stereotype", item, cursor, errors)?;
             }
-            "style" => {
+            743 => {
                 crate::verify::chunks::expect_key_str(attr, "style", item, cursor, errors)?;
             }
-            "target" => {
+            764 => {
                 crate::verify::chunks::expect_key_str(attr, "target", item, cursor, errors)?;
             }
-            "target_circle" => {
+            767 => {
                 crate::verify::chunks::check_key_any(attr, "target_circle", item, cursor, errors)?;
             }
-            "to" => {
+            795 => {
                 crate::verify::chunks::expect_key_str(attr, "to", item, cursor, errors)?;
             }
-            "transition" => {
+            802 => {
                 crate::verify::chunks::check_key_any(attr, "transition", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26437,21 +26482,22 @@ fn verify_chunk_attr_MERMAID_ARCHITECTURE<'m, 'a>(attr: &str, value: crate::veri
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "c4_type" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            71 => {
                 crate::verify::chunks::expect_key_str(attr, "c4_type", item, cursor, errors)?;
             }
-            "args" => {
+            26 => {
                 crate::verify::chunks::check_key_list(attr, "args", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "icon" => {
+            378 => {
                 crate::verify::chunks::expect_key_str(attr, "icon", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26477,36 +26523,37 @@ fn verify_chunk_attr_MERMAID_GITGRAPH<'m, 'a>(attr: &str, value: crate::verify::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            380 => {
                 crate::verify::chunks::expect_key_str(attr, "id", item, cursor, errors)?;
             }
-            "type" => {
+            810 => {
                 crate::verify::chunks::expect_key_str(attr, "type", item, cursor, errors)?;
             }
-            "branch" => {
+            67 => {
                 crate::verify::chunks::expect_key_str(attr, "branch", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "order" => {
+            525 => {
                 crate::verify::chunks::expect_key_i64(attr, "order", item, cursor, errors)?;
             }
-            "parents" => {
+            554 => {
                 crate::verify::chunks::check_key_list(attr, "parents", item, cursor, errors)?;
             }
-            "tags" => {
+            754 => {
                 crate::verify::chunks::check_key_list(attr, "tags", item, cursor, errors)?;
             }
-            "merged_branch" => {
+            472 => {
                 crate::verify::chunks::expect_key_str(attr, "merged_branch", item, cursor, errors)?;
             }
-            "source" => {
+            694 => {
                 crate::verify::chunks::expect_key_str(attr, "source", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26533,19 +26580,20 @@ fn verify_chunk_attr_MERMAID_NOTE<'m, 'a>(attr: &str, value: crate::verify::chun
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "text" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            775 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "text", item, cursor, errors)?;
             }
-            "position" => {
+            575 => {
                 crate::verify::chunks::expect_key_str(attr, "position", item, cursor, errors)?;
             }
-            "index" => {
+            390 => {
                 crate::verify::chunks::expect_key_i64(attr, "index", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26574,21 +26622,22 @@ fn verify_chunk_attr_MERMAID_PACKET<'m, 'a>(attr: &str, value: crate::verify::ch
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "title" => {
+            794 => {
                 crate::verify::chunks::expect_key_str(attr, "title", item, cursor, errors)?;
             }
-            "fields" => {
+            305 => {
                 crate::verify::chunks::check_key_list(attr, "fields", item, cursor, errors)?;
             }
-            "bits" => {
+            51 => {
                 crate::verify::chunks::expect_key_i64(attr, "bits", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26615,34 +26664,35 @@ fn verify_chunk_attr_MERMAID_REQUIREMENT<'m, 'a>(attr: &str, value: crate::verif
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 crate::verify::chunks::expect_key_str(attr, "id", item, cursor, errors)?;
             }
-            "text" => {
+            775 => {
                 crate::verify::chunks::expect_key_str(attr, "text", item, cursor, errors)?;
             }
-            "risk" => {
+            637 => {
                 crate::verify::chunks::expect_key_str(attr, "risk", item, cursor, errors)?;
             }
-            "verify_method" => {
+            836 => {
                 crate::verify::chunks::expect_key_str(attr, "verify_method", item, cursor, errors)?;
             }
-            "verifyMethod" => {
+            835 => {
                 crate::verify::chunks::expect_key_str(attr, "verifyMethod", item, cursor, errors)?;
             }
-            "rationale" => {
+            606 => {
                 crate::verify::chunks::expect_key_str(attr, "rationale", item, cursor, errors)?;
             }
-            "fields" => {
+            305 => {
                 crate::verify::chunks::check_key_list(attr, "fields", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26673,32 +26723,33 @@ fn verify_chunk_attr_MERMAID_SOURCE<'m, 'a>(attr: &str, value: crate::verify::ch
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 seen_0 = true;
                 crate::verify::chunks::check_key_enum(attr, "kind", "mermaid_source_kind", "flowchart, class, state, sequence, er, pie, mindmap, journey, timeline, gantt, requirement, gitgraph, c4, sankey, quadrant, zenuml, block, packet, kanban, architecture, radar, treemap, xychart, venn, ishikawa, wardley, info", enum_accepts_MERMAID_SOURCE_KIND, item, cursor, errors)?;
             }
-            "raw_body" => {
+            608 => {
                 seen_1 = true;
                 crate::verify::chunks::expect_key_str(attr, "raw_body", item, cursor, errors)?;
             }
-            "title" => {
+            794 => {
                 crate::verify::chunks::expect_key_str(attr, "title", item, cursor, errors)?;
             }
-            "direction" => {
+            166 => {
                 crate::verify::chunks::expect_key_str(attr, "direction", item, cursor, errors)?;
             }
-            "header_rest" => {
+            368 => {
                 crate::verify::chunks::expect_key_str(attr, "header_rest", item, cursor, errors)?;
             }
-            "attributes" => {
+            33 => {
                 crate::verify::chunks::check_key_list(attr, "attributes", item, cursor, errors)?;
             }
-            "metadata" => {
+            477 => {
                 crate::verify::chunks::skip_children(item, cursor)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26730,123 +26781,124 @@ fn verify_chunk_attr_METADATA<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "URL" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            6 => {
                 crate::verify::chunks::expect_key_str(attr, "URL", item, cursor, errors)?;
             }
-            "bbox" => {
+            45 => {
                 crate::verify::chunks::check_key_dict(attr, "bbox", item, cursor, errors)?;
             }
-            "constraints" => {
+            122 => {
                 crate::verify::chunks::check_key_list(attr, "constraints", item, cursor, errors)?;
             }
-            "diagram_type" => {
+            163 => {
                 crate::verify::chunks::expect_key_str(attr, "diagram_type", item, cursor, errors)?;
             }
-            "dot_label_kind" => {
+            173 => {
                 crate::verify::chunks::expect_key_str(attr, "dot_label_kind", item, cursor, errors)?;
             }
-            "dot_order" => {
+            175 => {
                 crate::verify::chunks::expect_key_i64(attr, "dot_order", item, cursor, errors)?;
             }
-            "element_id" => {
+            189 => {
                 crate::verify::chunks::expect_key_str(attr, "element_id", item, cursor, errors)?;
             }
-            "fidelity" => {
+            304 => {
                 crate::verify::chunks::expect_key_str(attr, "fidelity", item, cursor, errors)?;
             }
-            "frontend" => {
+            343 => {
                 crate::verify::chunks::expect_key_str(attr, "frontend", item, cursor, errors)?;
             }
-            "graphviz_engine" => {
+            354 => {
                 crate::verify::chunks::expect_key_str(attr, "graphviz_engine", item, cursor, errors)?;
             }
-            "graphviz_version" => {
+            355 => {
                 crate::verify::chunks::expect_key_str(attr, "graphviz_version", item, cursor, errors)?;
             }
-            "headlabel" => {
+            369 => {
                 crate::verify::chunks::expect_key_str(attr, "headlabel", item, cursor, errors)?;
             }
-            "ir_index" => {
+            399 => {
                 crate::verify::chunks::expect_key_i64(attr, "ir_index", item, cursor, errors)?;
             }
-            "ir_label_size" => {
+            400 => {
                 crate::verify::chunks::check_key_dict(attr, "ir_label_size", item, cursor, errors)?;
             }
-            "ir_ports" => {
+            401 => {
                 crate::verify::chunks::check_key_list(attr, "ir_ports", item, cursor, errors)?;
             }
-            "ir_routing_kind" => {
+            402 => {
                 crate::verify::chunks::expect_key_str(attr, "ir_routing_kind", item, cursor, errors)?;
             }
-            "ir_source_port" => {
+            403 => {
                 crate::verify::chunks::expect_key_str(attr, "ir_source_port", item, cursor, errors)?;
             }
-            "ir_target_port" => {
+            404 => {
                 crate::verify::chunks::expect_key_str(attr, "ir_target_port", item, cursor, errors)?;
             }
-            "label" => {
+            414 => {
                 crate::verify::chunks::expect_key_str(attr, "label", item, cursor, errors)?;
             }
-            "label_role" => {
+            422 => {
                 crate::verify::chunks::expect_key_str(attr, "label_role", item, cursor, errors)?;
             }
-            "native_data_ref" => {
+            500 => {
                 crate::verify::chunks::expect_key_str(attr, "native_data_ref", item, cursor, errors)?;
             }
-            "objectives" => {
+            517 => {
                 crate::verify::chunks::check_key_list(attr, "objectives", item, cursor, errors)?;
             }
-            "page_role" => {
+            545 => {
                 crate::verify::chunks::expect_key_str(attr, "page_role", item, cursor, errors)?;
             }
-            "pptx" => {
+            577 => {
                 crate::verify::chunks::check_key_dict(attr, "pptx", item, cursor, errors)?;
             }
-            "pts" => {
+            594 => {
                 crate::verify::chunks::check_key_list(attr, "pts", item, cursor, errors)?;
             }
-            "semantic_role" => {
+            664 => {
                 crate::verify::chunks::expect_key_str(attr, "semantic_role", item, cursor, errors)?;
             }
-            "source_frontend" => {
+            698 => {
                 crate::verify::chunks::expect_key_str(attr, "source_frontend", item, cursor, errors)?;
             }
-            "source_id" => {
+            699 => {
                 crate::verify::chunks::expect_key_str(attr, "source_id", item, cursor, errors)?;
             }
-            "source_port" => {
+            701 => {
                 crate::verify::chunks::expect_key_str(attr, "source_port", item, cursor, errors)?;
             }
-            "style" => {
+            743 => {
                 crate::verify::chunks::expect_key_str(attr, "style", item, cursor, errors)?;
             }
-            "taillabel" => {
+            756 => {
                 crate::verify::chunks::expect_key_str(attr, "taillabel", item, cursor, errors)?;
             }
-            "target_id" => {
+            768 => {
                 crate::verify::chunks::expect_key_str(attr, "target_id", item, cursor, errors)?;
             }
-            "target_port" => {
+            770 => {
                 crate::verify::chunks::expect_key_str(attr, "target_port", item, cursor, errors)?;
             }
-            "text_policy" => {
+            786 => {
                 crate::verify::chunks::expect_key_str(attr, "text_policy", item, cursor, errors)?;
             }
-            "tooltip" => {
+            799 => {
                 crate::verify::chunks::expect_key_str(attr, "tooltip", item, cursor, errors)?;
             }
-            "unsupported_shape_kinds" => {
+            823 => {
                 crate::verify::chunks::check_key_list(attr, "unsupported_shape_kinds", item, cursor, errors)?;
             }
-            "variation" => {
+            832 => {
                 crate::verify::chunks::expect_key_str(attr, "variation", item, cursor, errors)?;
             }
-            "xlabel" => {
+            860 => {
                 crate::verify::chunks::expect_key_str(attr, "xlabel", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26872,33 +26924,34 @@ fn verify_chunk_attr_MOTION<'m, 'a>(attr: &str, value: crate::verify::chunks::Va
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "autoplay" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            38 => {
                 crate::verify::chunks::expect_key_bool(attr, "autoplay", item, cursor, errors)?;
             }
-            "duration" => {
+            177 => {
                 crate::verify::chunks::expect_key_f64(attr, "duration", item, cursor, errors)?;
             }
-            "effect" => {
+            186 => {
                 crate::verify::chunks::expect_key_str(attr, "effect", item, cursor, errors)?;
             }
-            "order" => {
+            525 => {
                 crate::verify::chunks::expect_key_i64(attr, "order", item, cursor, errors)?;
             }
-            "purpose" => {
+            595 => {
                 crate::verify::chunks::expect_key_str(attr, "purpose", item, cursor, errors)?;
             }
-            "start" => {
+            717 => {
                 crate::verify::chunks::expect_key_f64(attr, "start", item, cursor, errors)?;
             }
-            "start_silence_ms" => {
+            720 => {
                 crate::verify::chunks::expect_key_i64(attr, "start_silence_ms", item, cursor, errors)?;
             }
-            "trigger" => {
+            807 => {
                 crate::verify::chunks::expect_key_str(attr, "trigger", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26924,15 +26977,16 @@ fn verify_chunk_attr_MULTIPLICITY<'m, 'a>(attr: &str, value: crate::verify::chun
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "lower" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            450 => {
                 crate::verify::chunks::expect_key_i64(attr, "lower", item, cursor, errors)?;
             }
-            "upper" => {
+            825 => {
                 crate::verify::chunks::expect_key_i64(attr, "upper", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26958,15 +27012,16 @@ fn verify_chunk_attr_NATIVE_DATA_REF<'m, 'a>(attr: &str, value: crate::verify::c
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "sidecar" => {
+            683 => {
                 crate::verify::chunks::expect_key_str(attr, "sidecar", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -26992,21 +27047,22 @@ fn verify_chunk_attr_OPM_DURATION<'m, 'a>(attr: &str, value: crate::verify::chun
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "max" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            462 => {
                 crate::verify::chunks::expect_key_f64(attr, "max", item, cursor, errors)?;
             }
-            "min" => {
+            479 => {
                 crate::verify::chunks::expect_key_f64(attr, "min", item, cursor, errors)?;
             }
-            "nominal" => {
+            510 => {
                 crate::verify::chunks::expect_key_f64(attr, "nominal", item, cursor, errors)?;
             }
-            "unit" => {
+            821 => {
                 crate::verify::chunks::expect_key_str(attr, "unit", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27032,15 +27088,16 @@ fn verify_chunk_attr_OPM_LINK_MODIFIERS<'m, 'a>(attr: &str, value: crate::verify
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "condition" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            118 => {
                 crate::verify::chunks::expect_key_str(attr, "condition", item, cursor, errors)?;
             }
-            "probability" => {
+            586 => {
                 crate::verify::chunks::expect_key_str(attr, "probability", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27066,15 +27123,16 @@ fn verify_chunk_attr_OPM_ZOOM<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "in_zoom" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            387 => {
                 crate::verify::chunks::expect_key_str(attr, "in_zoom", item, cursor, errors)?;
             }
-            "unfold" => {
+            819 => {
                 crate::verify::chunks::expect_key_str(attr, "unfold", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27100,18 +27158,19 @@ fn verify_chunk_attr_PAPERDRAW_ARTIST_VARIANT<'m, 'a>(attr: &str, value: crate::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "model" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            488 => {
                 crate::verify::chunks::expect_key_str(attr, "model", item, cursor, errors)?;
             }
-            "selected" => {
+            661 => {
                 crate::verify::chunks::expect_key_bool(attr, "selected", item, cursor, errors)?;
             }
-            "variant" => {
+            830 => {
                 crate::verify::chunks::expect_key_str(attr, "variant", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27137,21 +27196,22 @@ fn verify_chunk_attr_PAPERDRAW_FIGURE_PLAN<'m, 'a>(attr: &str, value: crate::ver
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "colors" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            103 => {
                 crate::verify::chunks::expect_key_str(attr, "colors", item, cursor, errors)?;
             }
-            "composition" => {
+            113 => {
                 crate::verify::chunks::expect_key_str(attr, "composition", item, cursor, errors)?;
             }
-            "content" => {
+            125 => {
                 crate::verify::chunks::expect_key_str(attr, "content", item, cursor, errors)?;
             }
-            "labels" => {
+            423 => {
                 crate::verify::chunks::check_key_list(attr, "labels", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27177,18 +27237,19 @@ fn verify_chunk_attr_PAPERDRAW_INSTALL<'m, 'a>(attr: &str, value: crate::verify:
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "figure_env" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            306 => {
                 crate::verify::chunks::expect_key_str(attr, "figure_env", item, cursor, errors)?;
             }
-            "installed" => {
+            396 => {
                 crate::verify::chunks::expect_key_bool(attr, "installed", item, cursor, errors)?;
             }
-            "target" => {
+            764 => {
                 crate::verify::chunks::expect_key_str(attr, "target", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27214,18 +27275,19 @@ fn verify_chunk_attr_PAPERDRAW_LATEX_SOURCE<'m, 'a>(attr: &str, value: crate::ve
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "figure_env" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            306 => {
                 crate::verify::chunks::expect_key_str(attr, "figure_env", item, cursor, errors)?;
             }
-            "file" => {
+            309 => {
                 crate::verify::chunks::expect_key_str(attr, "file", item, cursor, errors)?;
             }
-            "section" => {
+            658 => {
                 crate::verify::chunks::expect_key_str(attr, "section", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27251,21 +27313,22 @@ fn verify_chunk_attr_PAPERDRAW_PLAN<'m, 'a>(attr: &str, value: crate::verify::ch
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "conclusion" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            116 => {
                 crate::verify::chunks::expect_key_str(attr, "conclusion", item, cursor, errors)?;
             }
-            "figure_type" => {
+            308 => {
                 crate::verify::chunks::expect_key_str(attr, "figure_type", item, cursor, errors)?;
             }
-            "layout_width" => {
+            432 => {
                 crate::verify::chunks::expect_key_str(attr, "layout_width", item, cursor, errors)?;
             }
-            "palette" => {
+            547 => {
                 crate::verify::chunks::expect_key_str(attr, "palette", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27291,27 +27354,28 @@ fn verify_chunk_attr_PAPERDRAW_PREFERENCE<'m, 'a>(attr: &str, value: crate::veri
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "avoid_ai_habits" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            39 => {
                 crate::verify::chunks::expect_key_bool(attr, "avoid_ai_habits", item, cursor, errors)?;
             }
-            "colors" => {
+            103 => {
                 crate::verify::chunks::check_key_list(attr, "colors", item, cursor, errors)?;
             }
-            "density" => {
+            153 => {
                 crate::verify::chunks::expect_key_str(attr, "density", item, cursor, errors)?;
             }
-            "icons" => {
+            379 => {
                 crate::verify::chunks::expect_key_str(attr, "icons", item, cursor, errors)?;
             }
-            "palette" => {
+            547 => {
                 crate::verify::chunks::expect_key_str(attr, "palette", item, cursor, errors)?;
             }
-            "typefaces" => {
+            813 => {
                 crate::verify::chunks::check_key_list(attr, "typefaces", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27337,15 +27401,16 @@ fn verify_chunk_attr_PAPERDRAW_PROOFREAD<'m, 'a>(attr: &str, value: crate::verif
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "fact_errors" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            298 => {
                 crate::verify::chunks::check_key_list(attr, "fact_errors", item, cursor, errors)?;
             }
-            "technical_errors" => {
+            773 => {
                 crate::verify::chunks::check_key_list(attr, "technical_errors", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27371,15 +27436,16 @@ fn verify_chunk_attr_PAPERDRAW_REFERENCE<'m, 'a>(attr: &str, value: crate::verif
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "paths" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            561 => {
                 crate::verify::chunks::check_key_list(attr, "paths", item, cursor, errors)?;
             }
-            "standard" => {
+            716 => {
                 crate::verify::chunks::expect_key_str(attr, "standard", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27405,21 +27471,22 @@ fn verify_chunk_attr_PAPERDRAW_TABLE_PLAN<'m, 'a>(attr: &str, value: crate::veri
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "caption" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            75 => {
                 crate::verify::chunks::expect_key_str(attr, "caption", item, cursor, errors)?;
             }
-            "columns" => {
+            106 => {
                 crate::verify::chunks::check_key_list(attr, "columns", item, cursor, errors)?;
             }
-            "notes" => {
+            514 => {
                 crate::verify::chunks::expect_key_str(attr, "notes", item, cursor, errors)?;
             }
-            "rows" => {
+            646 => {
                 crate::verify::chunks::check_key_list(attr, "rows", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27445,15 +27512,16 @@ fn verify_chunk_attr_PATH_MARKERS<'m, 'a>(attr: &str, value: crate::verify::chun
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "end" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            278 => {
                 crate::verify::chunks::check_key_dict(attr, "end", item, cursor, errors)?;
             }
-            "start" => {
+            717 => {
                 crate::verify::chunks::check_key_dict(attr, "start", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27479,27 +27547,28 @@ fn verify_chunk_attr_PATH_MASK<'m, 'a>(attr: &str, value: crate::verify::chunks:
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "height" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            370 => {
                 crate::verify::chunks::expect_key_f64(attr, "height", item, cursor, errors)?;
             }
-            "paths" => {
+            561 => {
                 crate::verify::chunks::check_key_list(attr, "paths", item, cursor, errors)?;
             }
-            "rects" => {
+            616 => {
                 crate::verify::chunks::check_key_list(attr, "rects", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 crate::verify::chunks::expect_key_f64(attr, "width", item, cursor, errors)?;
             }
-            "x" => {
+            856 => {
                 crate::verify::chunks::expect_key_f64(attr, "x", item, cursor, errors)?;
             }
-            "y" => {
+            862 => {
                 crate::verify::chunks::expect_key_f64(attr, "y", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27526,13 +27595,14 @@ fn verify_chunk_attr_PATTERN<'m, 'a>(attr: &str, value: crate::verify::chunks::V
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27561,387 +27631,388 @@ fn verify_chunk_attr_PAYLOAD<'m, 'a>(attr: &str, value: crate::verify::chunks::V
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "activation" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            8 => {
                 crate::verify::chunks::expect_key_str(attr, "activation", item, cursor, errors)?;
             }
-            "args" => {
+            26 => {
                 crate::verify::chunks::check_key_any(attr, "args", item, cursor, errors)?;
             }
-            "arrow" => {
+            27 => {
                 crate::verify::chunks::expect_key_str(attr, "arrow", item, cursor, errors)?;
             }
-            "arrowhead" => {
+            28 => {
                 crate::verify::chunks::expect_key_str(attr, "arrowhead", item, cursor, errors)?;
             }
-            "attributes" => {
+            33 => {
                 crate::verify::chunks::check_key_list(attr, "attributes", item, cursor, errors)?;
             }
-            "bits" => {
+            51 => {
                 crate::verify::chunks::expect_key_i64(attr, "bits", item, cursor, errors)?;
             }
-            "body" => {
+            58 => {
                 crate::verify::chunks::check_key_any(attr, "body", item, cursor, errors)?;
             }
-            "branches" => {
+            69 => {
                 crate::verify::chunks::check_key_list(attr, "branches", item, cursor, errors)?;
             }
-            "c4_type" => {
+            71 => {
                 crate::verify::chunks::expect_key_str(attr, "c4_type", item, cursor, errors)?;
             }
-            "caption" => {
+            75 => {
                 crate::verify::chunks::expect_key_str(attr, "caption", item, cursor, errors)?;
             }
-            "card_index" => {
+            76 => {
                 crate::verify::chunks::expect_key_i64(attr, "card_index", item, cursor, errors)?;
             }
-            "cardinality" => {
+            77 => {
                 crate::verify::chunks::expect_key_str(attr, "cardinality", item, cursor, errors)?;
             }
-            "cardinality_from" => {
+            78 => {
                 crate::verify::chunks::expect_key_str(attr, "cardinality_from", item, cursor, errors)?;
             }
-            "cardinality_to" => {
+            81 => {
                 crate::verify::chunks::expect_key_str(attr, "cardinality_to", item, cursor, errors)?;
             }
-            "cells" => {
+            84 => {
                 crate::verify::chunks::check_key_any(attr, "cells", item, cursor, errors)?;
             }
-            "child_path" => {
+            91 => {
                 crate::verify::chunks::expect_key_str(attr, "child_path", item, cursor, errors)?;
             }
-            "child_role" => {
+            92 => {
                 crate::verify::chunks::expect_key_str(attr, "child_role", item, cursor, errors)?;
             }
-            "classes" => {
+            95 => {
                 crate::verify::chunks::check_key_dict(attr, "classes", item, cursor, errors)?;
             }
-            "column" => {
+            104 => {
                 crate::verify::chunks::expect_key_str(attr, "column", item, cursor, errors)?;
             }
-            "column_index" => {
+            105 => {
                 crate::verify::chunks::expect_key_i64(attr, "column_index", item, cursor, errors)?;
             }
-            "columns" => {
+            106 => {
                 crate::verify::chunks::check_key_any(attr, "columns", item, cursor, errors)?;
             }
-            "comments" => {
+            108 => {
                 crate::verify::chunks::check_key_list(attr, "comments", item, cursor, errors)?;
             }
-            "compound" => {
+            114 => {
                 crate::verify::chunks::expect_key_bool(attr, "compound", item, cursor, errors)?;
             }
-            "connected" => {
+            119 => {
                 crate::verify::chunks::expect_key_str(attr, "connected", item, cursor, errors)?;
             }
-            "count" => {
+            129 => {
                 crate::verify::chunks::expect_key_i64(attr, "count", item, cursor, errors)?;
             }
-            "created" => {
+            130 => {
                 crate::verify::chunks::expect_key_bool(attr, "created", item, cursor, errors)?;
             }
-            "depth" => {
+            154 => {
                 crate::verify::chunks::expect_key_i64(attr, "depth", item, cursor, errors)?;
             }
-            "destroyed" => {
+            158 => {
                 crate::verify::chunks::expect_key_bool(attr, "destroyed", item, cursor, errors)?;
             }
-            "details" => {
+            159 => {
                 crate::verify::chunks::check_key_list(attr, "details", item, cursor, errors)?;
             }
-            "diagram_kind" => {
+            162 => {
                 crate::verify::chunks::expect_key_str(attr, "diagram_kind", item, cursor, errors)?;
             }
-            "direction" => {
+            166 => {
                 crate::verify::chunks::expect_key_str(attr, "direction", item, cursor, errors)?;
             }
-            "edges" => {
+            184 => {
                 crate::verify::chunks::check_key_list(attr, "edges", item, cursor, errors)?;
             }
-            "features" => {
+            303 => {
                 crate::verify::chunks::check_key_list(attr, "features", item, cursor, errors)?;
             }
-            "fields" => {
+            305 => {
                 crate::verify::chunks::check_key_list(attr, "fields", item, cursor, errors)?;
             }
-            "fragment_id" => {
+            339 => {
                 crate::verify::chunks::expect_key_str(attr, "fragment_id", item, cursor, errors)?;
             }
-            "fragment_kind" => {
+            340 => {
                 crate::verify::chunks::expect_key_str(attr, "fragment_kind", item, cursor, errors)?;
             }
-            "gradient" => {
+            351 => {
                 crate::verify::chunks::expect_key_str(attr, "gradient", item, cursor, errors)?;
             }
-            "header_line" => {
+            367 => {
                 crate::verify::chunks::expect_key_i64(attr, "header_line", item, cursor, errors)?;
             }
-            "header_rest" => {
+            368 => {
                 crate::verify::chunks::expect_key_str(attr, "header_rest", item, cursor, errors)?;
             }
-            "height" => {
+            370 => {
                 crate::verify::chunks::expect_key_i64(attr, "height", item, cursor, errors)?;
             }
-            "href" => {
+            374 => {
                 crate::verify::chunks::expect_key_str(attr, "href", item, cursor, errors)?;
             }
-            "icon" => {
+            378 => {
                 crate::verify::chunks::expect_key_str(attr, "icon", item, cursor, errors)?;
             }
-            "in_zoom" => {
+            387 => {
                 crate::verify::chunks::expect_key_str(attr, "in_zoom", item, cursor, errors)?;
             }
-            "index" => {
+            390 => {
                 crate::verify::chunks::expect_key_i64(attr, "index", item, cursor, errors)?;
             }
-            "key" => {
+            412 => {
                 crate::verify::chunks::expect_key_str(attr, "key", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "label" => {
+            414 => {
                 crate::verify::chunks::expect_key_str(attr, "label", item, cursor, errors)?;
             }
-            "label_line" => {
+            420 => {
                 crate::verify::chunks::expect_key_i64(attr, "label_line", item, cursor, errors)?;
             }
-            "latex_source" => {
+            426 => {
                 crate::verify::chunks::expect_key_str(attr, "latex_source", item, cursor, errors)?;
             }
-            "left_cardinality" => {
+            433 => {
                 crate::verify::chunks::expect_key_str(attr, "left_cardinality", item, cursor, errors)?;
             }
-            "line" => {
+            437 => {
                 crate::verify::chunks::expect_key_i64(attr, "line", item, cursor, errors)?;
             }
-            "lines" => {
+            446 => {
                 crate::verify::chunks::check_key_any(attr, "lines", item, cursor, errors)?;
             }
-            "links" => {
+            447 => {
                 crate::verify::chunks::check_key_list(attr, "links", item, cursor, errors)?;
             }
-            "margin" => {
+            452 => {
                 crate::verify::chunks::expect_key_f64(attr, "margin", item, cursor, errors)?;
             }
-            "members" => {
+            470 => {
                 crate::verify::chunks::check_key_any(attr, "members", item, cursor, errors)?;
             }
-            "merged_branch" => {
+            472 => {
                 crate::verify::chunks::expect_key_str(attr, "merged_branch", item, cursor, errors)?;
             }
-            "messages" => {
+            476 => {
                 crate::verify::chunks::check_key_list(attr, "messages", item, cursor, errors)?;
             }
-            "metadata" => {
+            477 => {
                 crate::verify::chunks::check_key_dict(attr, "metadata", item, cursor, errors)?;
             }
-            "multiplicity" => {
+            493 => {
                 crate::verify::chunks::expect_key_str(attr, "multiplicity", item, cursor, errors)?;
             }
-            "name" => {
+            495 => {
                 crate::verify::chunks::expect_key_str(attr, "name", item, cursor, errors)?;
             }
-            "node_id" => {
+            506 => {
                 crate::verify::chunks::expect_key_str(attr, "node_id", item, cursor, errors)?;
             }
-            "nodes" => {
+            507 => {
                 crate::verify::chunks::check_key_list(attr, "nodes", item, cursor, errors)?;
             }
-            "number" => {
+            516 => {
                 crate::verify::chunks::expect_key_i64(attr, "number", item, cursor, errors)?;
             }
-            "operator" => {
+            521 => {
                 crate::verify::chunks::expect_key_str(attr, "operator", item, cursor, errors)?;
             }
-            "order" => {
+            525 => {
                 crate::verify::chunks::expect_key_i64(attr, "order", item, cursor, errors)?;
             }
-            "paperdraw_figure" => {
+            548 => {
                 crate::verify::chunks::expect_key_str(attr, "paperdraw_figure", item, cursor, errors)?;
             }
-            "paperdraw_kind" => {
+            549 => {
                 crate::verify::chunks::expect_key_str(attr, "paperdraw_kind", item, cursor, errors)?;
             }
-            "paperdraw_node" => {
+            550 => {
                 crate::verify::chunks::expect_key_str(attr, "paperdraw_node", item, cursor, errors)?;
             }
-            "parent_path" => {
+            553 => {
                 crate::verify::chunks::expect_key_str(attr, "parent_path", item, cursor, errors)?;
             }
-            "participants" => {
+            558 => {
                 crate::verify::chunks::check_key_list(attr, "participants", item, cursor, errors)?;
             }
-            "path" => {
+            559 => {
                 crate::verify::chunks::expect_key_str(attr, "path", item, cursor, errors)?;
             }
-            "port_kind" => {
+            573 => {
                 crate::verify::chunks::expect_key_str(attr, "port_kind", item, cursor, errors)?;
             }
-            "participant_kind" => {
+            557 => {
                 crate::verify::chunks::expect_key_str(attr, "participant_kind", item, cursor, errors)?;
             }
-            "ports" => {
+            574 => {
                 crate::verify::chunks::check_key_any(attr, "ports", item, cursor, errors)?;
             }
-            "properties" => {
+            591 => {
                 crate::verify::chunks::check_key_dict(attr, "properties", item, cursor, errors)?;
             }
-            "raw" => {
+            607 => {
                 crate::verify::chunks::expect_key_str(attr, "raw", item, cursor, errors)?;
             }
-            "raw_body" => {
+            608 => {
                 crate::verify::chunks::expect_key_str(attr, "raw_body", item, cursor, errors)?;
             }
-            "record_fields" => {
+            614 => {
                 crate::verify::chunks::check_key_list(attr, "record_fields", item, cursor, errors)?;
             }
-            "relation" => {
+            623 => {
                 crate::verify::chunks::expect_key_str(attr, "relation", item, cursor, errors)?;
             }
-            "reversed" => {
+            634 => {
                 crate::verify::chunks::expect_key_bool(attr, "reversed", item, cursor, errors)?;
             }
-            "right_cardinality" => {
+            635 => {
                 crate::verify::chunks::expect_key_str(attr, "right_cardinality", item, cursor, errors)?;
             }
-            "role" => {
+            638 => {
                 crate::verify::chunks::expect_key_str(attr, "role", item, cursor, errors)?;
             }
-            "scope" => {
+            657 => {
                 crate::verify::chunks::expect_key_str(attr, "scope", item, cursor, errors)?;
             }
-            "section" => {
+            658 => {
                 crate::verify::chunks::expect_key_str(attr, "section", item, cursor, errors)?;
             }
-            "separator" => {
+            666 => {
                 crate::verify::chunks::expect_key_str(attr, "separator", item, cursor, errors)?;
             }
-            "sequence_kind" => {
+            669 => {
                 crate::verify::chunks::expect_key_str(attr, "sequence_kind", item, cursor, errors)?;
             }
-            "sets" => {
+            672 => {
                 crate::verify::chunks::check_key_list(attr, "sets", item, cursor, errors)?;
             }
-            "shape" => {
+            676 => {
                 crate::verify::chunks::expect_key_str(attr, "shape", item, cursor, errors)?;
             }
-            "source" => {
+            694 => {
                 crate::verify::chunks::expect_key_str(attr, "source", item, cursor, errors)?;
             }
-            "statements" => {
+            723 => {
                 crate::verify::chunks::check_key_list(attr, "statements", item, cursor, errors)?;
             }
-            "styles" => {
+            744 => {
                 crate::verify::chunks::check_key_list(attr, "styles", item, cursor, errors)?;
             }
-            "tag" => {
+            753 => {
                 crate::verify::chunks::expect_key_str(attr, "tag", item, cursor, errors)?;
             }
-            "text" => {
+            775 => {
                 crate::verify::chunks::expect_key_str(attr, "text", item, cursor, errors)?;
             }
-            "title" => {
+            794 => {
                 crate::verify::chunks::expect_key_str(attr, "title", item, cursor, errors)?;
             }
-            "tooltip" => {
+            799 => {
                 crate::verify::chunks::expect_key_str(attr, "tooltip", item, cursor, errors)?;
             }
-            "uml_kind" => {
+            817 => {
                 crate::verify::chunks::expect_key_str(attr, "uml_kind", item, cursor, errors)?;
             }
-            "unions" => {
+            820 => {
                 crate::verify::chunks::check_key_list(attr, "unions", item, cursor, errors)?;
             }
-            "variant_count" => {
+            831 => {
                 crate::verify::chunks::expect_key_i64(attr, "variant_count", item, cursor, errors)?;
             }
-            "vars" => {
+            833 => {
                 crate::verify::chunks::check_key_dict(attr, "vars", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 crate::verify::chunks::expect_key_i64(attr, "width", item, cursor, errors)?;
             }
-            "activations" => {
+            9 => {
                 crate::verify::chunks::check_key_list(attr, "activations", item, cursor, errors)?;
             }
-            "annotations" => {
+            20 => {
                 crate::verify::chunks::check_key_list(attr, "annotations", item, cursor, errors)?;
             }
-            "c4_relation" => {
+            70 => {
                 crate::verify::chunks::expect_key_str(attr, "c4_relation", item, cursor, errors)?;
             }
-            "identifying" => {
+            381 => {
                 crate::verify::chunks::expect_key_bool(attr, "identifying", item, cursor, errors)?;
             }
-            "raw_cardinality_from" => {
+            609 => {
                 crate::verify::chunks::expect_key_str(attr, "raw_cardinality_from", item, cursor, errors)?;
             }
-            "raw_cardinality_to" => {
+            610 => {
                 crate::verify::chunks::expect_key_str(attr, "raw_cardinality_to", item, cursor, errors)?;
             }
-            "technology" => {
+            774 => {
                 crate::verify::chunks::expect_key_str(attr, "technology", item, cursor, errors)?;
             }
-            "wardley_position" => {
+            849 => {
                 crate::verify::chunks::check_key_any(attr, "wardley_position", item, cursor, errors)?;
             }
-            "branch" => {
+            67 => {
                 crate::verify::chunks::expect_key_str(attr, "branch", item, cursor, errors)?;
             }
-            "commit_type" => {
+            109 => {
                 crate::verify::chunks::expect_key_str(attr, "commit_type", item, cursor, errors)?;
             }
-            "flow_value" => {
+            320 => {
                 crate::verify::chunks::check_key_any(attr, "flow_value", item, cursor, errors)?;
             }
-            "element_kind_detail" => {
+            191 => {
                 crate::verify::chunks::expect_key_str(attr, "element_kind_detail", item, cursor, errors)?;
             }
-            "arch_kind" => {
+            23 => {
                 crate::verify::chunks::check_key_any(attr, "arch_kind", item, cursor, errors)?;
             }
-            "chen_operator" => {
+            90 => {
                 crate::verify::chunks::check_key_any(attr, "chen_operator", item, cursor, errors)?;
             }
-            "composite" => {
+            111 => {
                 crate::verify::chunks::check_key_any(attr, "composite", item, cursor, errors)?;
             }
-            "description" => {
+            155 => {
                 crate::verify::chunks::expect_key_str(attr, "description", item, cursor, errors)?;
             }
-            "erd_flavor" => {
+            286 => {
                 crate::verify::chunks::expect_key_str(attr, "erd_flavor", item, cursor, errors)?;
             }
-            "target_multiplicity" => {
+            769 => {
                 crate::verify::chunks::check_key_any(attr, "target_multiplicity", item, cursor, errors)?;
             }
-            "color" => {
+            101 => {
                 crate::verify::chunks::check_key_any(attr, "color", item, cursor, errors)?;
             }
-            "source_cardinality" => {
+            696 => {
                 crate::verify::chunks::check_key_any(attr, "source_cardinality", item, cursor, errors)?;
             }
-            "stereotype" => {
+            726 => {
                 crate::verify::chunks::check_key_any(attr, "stereotype", item, cursor, errors)?;
             }
-            "target_cardinality" => {
+            766 => {
                 crate::verify::chunks::check_key_any(attr, "target_cardinality", item, cursor, errors)?;
             }
-            "cardinality_source" => {
+            79 => {
                 crate::verify::chunks::expect_key_str(attr, "cardinality_source", item, cursor, errors)?;
             }
-            "cardinality_target" => {
+            80 => {
                 crate::verify::chunks::expect_key_str(attr, "cardinality_target", item, cursor, errors)?;
             }
-            "box_color" => {
+            66 => {
                 crate::verify::chunks::check_key_any(attr, "box_color", item, cursor, errors)?;
             }
-            "bidirectional" => {
+            48 => {
                 crate::verify::chunks::check_key_any(attr, "bidirectional", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -27967,36 +28038,37 @@ fn verify_chunk_attr_PENROSE_BLOCK<'m, 'a>(attr: &str, value: crate::verify::chu
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "assignments" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            32 => {
                 crate::verify::chunks::check_key_list(attr, "assignments", item, cursor, errors)?;
             }
-            "encourage" => {
+            277 => {
                 crate::verify::chunks::check_key_list(attr, "encourage", item, cursor, errors)?;
             }
-            "ensure" => {
+            282 => {
                 crate::verify::chunks::check_key_list(attr, "ensure", item, cursor, errors)?;
             }
-            "layer" => {
+            427 => {
                 crate::verify::chunks::expect_key_str(attr, "layer", item, cursor, errors)?;
             }
-            "layers" => {
+            429 => {
                 crate::verify::chunks::check_key_list(attr, "layers", item, cursor, errors)?;
             }
-            "path_assignments" => {
+            560 => {
                 crate::verify::chunks::check_key_list(attr, "path_assignments", item, cursor, errors)?;
             }
-            "shape_assignments" => {
+            677 => {
                 crate::verify::chunks::check_key_list(attr, "shape_assignments", item, cursor, errors)?;
             }
-            "unsupported" => {
+            822 => {
                 crate::verify::chunks::check_key_list(attr, "unsupported", item, cursor, errors)?;
             }
-            "warnings" => {
+            850 => {
                 crate::verify::chunks::check_key_list(attr, "warnings", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28022,18 +28094,19 @@ fn verify_chunk_attr_PENROSE_DOMAIN_PROGRAM<'m, 'a>(attr: &str, value: crate::ve
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "functions" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            345 => {
                 crate::verify::chunks::check_key_list(attr, "functions", item, cursor, errors)?;
             }
-            "predicates" => {
+            579 => {
                 crate::verify::chunks::check_key_list(attr, "predicates", item, cursor, errors)?;
             }
-            "types" => {
+            814 => {
                 crate::verify::chunks::check_key_list(attr, "types", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28059,24 +28132,25 @@ fn verify_chunk_attr_PENROSE_LABEL<'m, 'a>(attr: &str, value: crate::verify::chu
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "A" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            2 => {
                 crate::verify::chunks::expect_key_str(attr, "A", item, cursor, errors)?;
             }
-            "B" => {
+            3 => {
                 crate::verify::chunks::expect_key_str(attr, "B", item, cursor, errors)?;
             }
-            "fontSize" => {
+            329 => {
                 crate::verify::chunks::expect_key_str(attr, "fontSize", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "string" => {
+            732 => {
                 crate::verify::chunks::expect_key_str(attr, "string", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28102,18 +28176,19 @@ fn verify_chunk_attr_PENROSE_OPTIMIZATION<'m, 'a>(attr: &str, value: crate::veri
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "constraints" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            122 => {
                 crate::verify::chunks::check_key_list(attr, "constraints", item, cursor, errors)?;
             }
-            "method" => {
+            478 => {
                 crate::verify::chunks::expect_key_str(attr, "method", item, cursor, errors)?;
             }
-            "objectives" => {
+            517 => {
                 crate::verify::chunks::check_key_list(attr, "objectives", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28139,18 +28214,19 @@ fn verify_chunk_attr_PENROSE_SHAPE<'m, 'a>(attr: &str, value: crate::verify::chu
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "center" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            85 => {
                 crate::verify::chunks::check_key_list(attr, "center", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "r" => {
+            599 => {
                 crate::verify::chunks::expect_key_f64(attr, "r", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28176,36 +28252,37 @@ fn verify_chunk_attr_PENROSE_STYLE_PROGRAM<'m, 'a>(attr: &str, value: crate::ver
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "assignments" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            32 => {
                 crate::verify::chunks::check_key_list(attr, "assignments", item, cursor, errors)?;
             }
-            "canvas" => {
+            73 => {
                 crate::verify::chunks::check_key_dict(attr, "canvas", item, cursor, errors)?;
             }
-            "namespace_assignments" => {
+            497 => {
                 crate::verify::chunks::check_key_dict(attr, "namespace_assignments", item, cursor, errors)?;
             }
-            "namespaces" => {
+            498 => {
                 crate::verify::chunks::check_key_list(attr, "namespaces", item, cursor, errors)?;
             }
-            "raw" => {
+            607 => {
                 crate::verify::chunks::expect_key_str(attr, "raw", item, cursor, errors)?;
             }
-            "selectors" => {
+            663 => {
                 crate::verify::chunks::check_key_list(attr, "selectors", item, cursor, errors)?;
             }
-            "shape_kinds" => {
+            679 => {
                 crate::verify::chunks::check_key_list(attr, "shape_kinds", item, cursor, errors)?;
             }
-            "unsupported" => {
+            822 => {
                 crate::verify::chunks::check_key_list(attr, "unsupported", item, cursor, errors)?;
             }
-            "warnings" => {
+            850 => {
                 crate::verify::chunks::check_key_list(attr, "warnings", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28231,18 +28308,19 @@ fn verify_chunk_attr_PENROSE_SUBSTANCE_PROGRAM<'m, 'a>(attr: &str, value: crate:
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "autolabel" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            36 => {
                 crate::verify::chunks::expect_key_str(attr, "autolabel", item, cursor, errors)?;
             }
-            "declarations" => {
+            148 => {
                 crate::verify::chunks::check_key_list(attr, "declarations", item, cursor, errors)?;
             }
-            "predicates" => {
+            579 => {
                 crate::verify::chunks::check_key_list(attr, "predicates", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28268,15 +28346,16 @@ fn verify_chunk_attr_PENROSE_VARIATION<'m, 'a>(attr: &str, value: crate::verify:
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "name" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            495 => {
                 crate::verify::chunks::expect_key_str(attr, "name", item, cursor, errors)?;
             }
-            "seed" => {
+            660 => {
                 crate::verify::chunks::expect_key_i64(attr, "seed", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28303,16 +28382,17 @@ fn verify_chunk_attr_PIPELINE_OPTIONS<'m, 'a>(attr: &str, value: crate::verify::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "deterministic" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            160 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_bool(attr, "deterministic", item, cursor, errors)?;
             }
-            "diagnostics" => {
+            161 => {
                 crate::verify::chunks::expect_key_str(attr, "diagnostics", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28341,24 +28421,25 @@ fn verify_chunk_attr_PLANTUML<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "key" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            412 => {
                 crate::verify::chunks::expect_key_str(attr, "key", item, cursor, errors)?;
             }
-            "line" => {
+            437 => {
                 crate::verify::chunks::expect_key_i64(attr, "line", item, cursor, errors)?;
             }
-            "from" => {
+            342 => {
                 crate::verify::chunks::expect_key_str(attr, "from", item, cursor, errors)?;
             }
-            "to" => {
+            795 => {
                 crate::verify::chunks::expect_key_str(attr, "to", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28385,19 +28466,20 @@ fn verify_chunk_attr_PLANTUML_ARCHITECTURE<'m, 'a>(attr: &str, value: crate::ver
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "layer" => {
+            427 => {
                 crate::verify::chunks::expect_key_str(attr, "layer", item, cursor, errors)?;
             }
-            "stereotype" => {
+            726 => {
                 crate::verify::chunks::expect_key_str(attr, "stereotype", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28427,34 +28509,35 @@ fn verify_chunk_attr_PLANTUML_EXTENSION<'m, 'a>(attr: &str, value: crate::verify
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 seen_0 = true;
                 crate::verify::chunks::check_key_enum(attr, "kind", "plantuml_extension_kind", "class, sequence, activity, state, component, usecase, object, timing, erd, gantt, json, yaml, mindmap, wbs, nwdiag, salt, dot, ebnf, regex, bpm, board, chronology, chart, pie, hcl, flow, wire, archimate, packet, creole, def, math, latex, git, files, ditaa, jcckit, project, sequence.divider, state.concurrent", enum_accepts_PLANTUML_EXTENSION_KIND, item, cursor, errors)?;
             }
-            "source" => {
+            694 => {
                 crate::verify::chunks::expect_key_str(attr, "source", item, cursor, errors)?;
             }
-            "diagram_kind" => {
+            162 => {
                 crate::verify::chunks::expect_key_str(attr, "diagram_kind", item, cursor, errors)?;
             }
-            "title" => {
+            794 => {
                 crate::verify::chunks::expect_key_str(attr, "title", item, cursor, errors)?;
             }
-            "direction" => {
+            166 => {
                 crate::verify::chunks::expect_key_str(attr, "direction", item, cursor, errors)?;
             }
-            "separator" => {
+            666 => {
                 crate::verify::chunks::expect_key_str(attr, "separator", item, cursor, errors)?;
             }
-            "text" => {
+            775 => {
                 crate::verify::chunks::expect_key_str(attr, "text", item, cursor, errors)?;
             }
-            "line" => {
+            437 => {
                 crate::verify::chunks::expect_key_i64(attr, "line", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28484,19 +28567,20 @@ fn verify_chunk_attr_PLANTUML_METADATA<'m, 'a>(attr: &str, value: crate::verify:
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "diagram_kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            162 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "diagram_kind", item, cursor, errors)?;
             }
-            "direction" => {
+            166 => {
                 crate::verify::chunks::expect_key_str(attr, "direction", item, cursor, errors)?;
             }
-            "title" => {
+            794 => {
                 crate::verify::chunks::expect_key_str(attr, "title", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28526,25 +28610,26 @@ fn verify_chunk_attr_PLANTUML_NOTE<'m, 'a>(attr: &str, value: crate::verify::chu
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "text" => {
+            775 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_str(attr, "text", item, cursor, errors)?;
             }
-            "position" => {
+            575 => {
                 crate::verify::chunks::expect_key_str(attr, "position", item, cursor, errors)?;
             }
-            "floating" => {
+            318 => {
                 crate::verify::chunks::expect_key_bool(attr, "floating", item, cursor, errors)?;
             }
-            "line" => {
+            437 => {
                 crate::verify::chunks::expect_key_i64(attr, "line", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28575,17 +28660,18 @@ fn verify_chunk_attr_POINT<'m, 'a>(attr: &str, value: crate::verify::chunks::Val
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "x" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            856 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_f64(attr, "x", item, cursor, errors)?;
             }
-            "y" => {
+            862 => {
                 seen_1 = true;
                 crate::verify::chunks::expect_key_f64(attr, "y", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28617,15 +28703,16 @@ fn verify_chunk_attr_PORT<'m, 'a>(attr: &str, value: crate::verify::chunks::Val<
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "compass" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            110 => {
                 crate::verify::chunks::expect_key_str(attr, "compass", item, cursor, errors)?;
             }
-            "n" => {
+            494 => {
                 crate::verify::chunks::expect_key_str(attr, "n", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28651,90 +28738,91 @@ fn verify_chunk_attr_PROVENANCE<'m, 'a>(attr: &str, value: crate::verify::chunks
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "auto_labels" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            35 => {
                 crate::verify::chunks::check_key_list(attr, "auto_labels", item, cursor, errors)?;
             }
-            "bindings" => {
+            50 => {
                 crate::verify::chunks::check_key_list(attr, "bindings", item, cursor, errors)?;
             }
-            "calls" => {
+            72 => {
                 crate::verify::chunks::check_key_list(attr, "calls", item, cursor, errors)?;
             }
-            "col" => {
+            100 => {
                 crate::verify::chunks::expect_key_i64(attr, "col", item, cursor, errors)?;
             }
-            "command" => {
+            107 => {
                 crate::verify::chunks::expect_key_str(attr, "command", item, cursor, errors)?;
             }
-            "constructor_signatures" => {
+            123 => {
                 crate::verify::chunks::check_key_list(attr, "constructor_signatures", item, cursor, errors)?;
             }
-            "constructors" => {
+            124 => {
                 crate::verify::chunks::check_key_list(attr, "constructors", item, cursor, errors)?;
             }
-            "declarations" => {
+            148 => {
                 crate::verify::chunks::check_key_list(attr, "declarations", item, cursor, errors)?;
             }
-            "file" => {
+            309 => {
                 crate::verify::chunks::expect_key_str(attr, "file", item, cursor, errors)?;
             }
-            "format" => {
+            336 => {
                 crate::verify::chunks::expect_key_str(attr, "format", item, cursor, errors)?;
             }
-            "frontend" => {
+            343 => {
                 crate::verify::chunks::expect_key_str(attr, "frontend", item, cursor, errors)?;
             }
-            "function_signatures" => {
+            344 => {
                 crate::verify::chunks::check_key_list(attr, "function_signatures", item, cursor, errors)?;
             }
-            "functions" => {
+            345 => {
                 crate::verify::chunks::check_key_list(attr, "functions", item, cursor, errors)?;
             }
-            "input" => {
+            393 => {
                 crate::verify::chunks::expect_key_str(attr, "input", item, cursor, errors)?;
             }
-            "label_kinds" => {
+            419 => {
                 crate::verify::chunks::check_key_dict(attr, "label_kinds", item, cursor, errors)?;
             }
-            "line" => {
+            437 => {
                 crate::verify::chunks::expect_key_i64(attr, "line", item, cursor, errors)?;
             }
-            "metadata" => {
+            477 => {
                 crate::verify::chunks::check_key_dict(attr, "metadata", item, cursor, errors)?;
             }
-            "namespaces" => {
+            498 => {
                 crate::verify::chunks::check_key_list(attr, "namespaces", item, cursor, errors)?;
             }
-            "nolabel" => {
+            509 => {
                 crate::verify::chunks::check_key_any(attr, "nolabel", item, cursor, errors)?;
             }
-            "predicate_signatures" => {
+            578 => {
                 crate::verify::chunks::check_key_list(attr, "predicate_signatures", item, cursor, errors)?;
             }
-            "raw_program" => {
+            611 => {
                 crate::verify::chunks::expect_key_str(attr, "raw_program", item, cursor, errors)?;
             }
-            "raw_source" => {
+            612 => {
                 crate::verify::chunks::expect_key_str(attr, "raw_source", item, cursor, errors)?;
             }
-            "source" => {
+            694 => {
                 crate::verify::chunks::expect_key_str(attr, "source", item, cursor, errors)?;
             }
-            "symmetric_predicates" => {
+            749 => {
                 crate::verify::chunks::check_key_list(attr, "symmetric_predicates", item, cursor, errors)?;
             }
-            "tool" => {
+            798 => {
                 crate::verify::chunks::expect_key_str(attr, "tool", item, cursor, errors)?;
             }
-            "type_hierarchy" => {
+            811 => {
                 crate::verify::chunks::check_key_dict(attr, "type_hierarchy", item, cursor, errors)?;
             }
-            "warnings" => {
+            850 => {
                 crate::verify::chunks::check_key_list(attr, "warnings", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28760,21 +28848,22 @@ fn verify_chunk_attr_RANGE<'m, 'a>(attr: &str, value: crate::verify::chunks::Val
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "expr" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            295 => {
                 crate::verify::chunks::expect_key_str(attr, "expr", item, cursor, errors)?;
             }
-            "lower" => {
+            450 => {
                 crate::verify::chunks::expect_key_str(attr, "lower", item, cursor, errors)?;
             }
-            "unit" => {
+            821 => {
                 crate::verify::chunks::expect_key_str(attr, "unit", item, cursor, errors)?;
             }
-            "upper" => {
+            825 => {
                 crate::verify::chunks::expect_key_str(attr, "upper", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28800,21 +28889,22 @@ fn verify_chunk_attr_RELATIONSHIPS<'m, 'a>(attr: &str, value: crate::verify::chu
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "order" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            525 => {
                 crate::verify::chunks::expect_key_str(attr, "order", item, cursor, errors)?;
             }
-            "parent" => {
+            551 => {
                 crate::verify::chunks::expect_key_str(attr, "parent", item, cursor, errors)?;
             }
-            "satisfy" => {
+            652 => {
                 crate::verify::chunks::expect_key_str(attr, "satisfy", item, cursor, errors)?;
             }
-            "verify" => {
+            834 => {
                 crate::verify::chunks::expect_key_str(attr, "verify", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28840,30 +28930,31 @@ fn verify_chunk_attr_SEQUENCE<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "activation" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            8 => {
                 crate::verify::chunks::check_key_any(attr, "activation", item, cursor, errors)?;
             }
-            "arrow" => {
+            27 => {
                 crate::verify::chunks::expect_key_str(attr, "arrow", item, cursor, errors)?;
             }
-            "destroy" => {
+            157 => {
                 crate::verify::chunks::check_key_any(attr, "destroy", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "number" => {
+            516 => {
                 crate::verify::chunks::expect_key_i64(attr, "number", item, cursor, errors)?;
             }
-            "participant" => {
+            556 => {
                 crate::verify::chunks::check_key_any(attr, "participant", item, cursor, errors)?;
             }
-            "reply" => {
+            628 => {
                 crate::verify::chunks::expect_key_bool(attr, "reply", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28891,17 +28982,18 @@ fn verify_chunk_attr_SIZE<'m, 'a>(attr: &str, value: crate::verify::chunks::Val<
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "width" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            855 => {
                 seen_0 = true;
                 crate::verify::chunks::expect_key_f64(attr, "width", item, cursor, errors)?;
             }
-            "height" => {
+            370 => {
                 seen_1 = true;
                 crate::verify::chunks::expect_key_f64(attr, "height", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28933,24 +29025,25 @@ fn verify_chunk_attr_SPLINE<'m, 'a>(attr: &str, value: crate::verify::chunks::Va
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "beziers" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            46 => {
                 crate::verify::chunks::check_key_list(attr, "beziers", item, cursor, errors)?;
             }
-            "eflag" => {
+            187 => {
                 crate::verify::chunks::expect_key_bool(attr, "eflag", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::check_key_enum(attr, "kind", "spline_kind", "line, polyline, curved, ortho, spline", enum_accepts_SPLINE_KIND, item, cursor, errors)?;
             }
-            "points" => {
+            570 => {
                 crate::verify::chunks::check_key_list(attr, "points", item, cursor, errors)?;
             }
-            "sflag" => {
+            673 => {
                 crate::verify::chunks::expect_key_bool(attr, "sflag", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -28976,18 +29069,19 @@ fn verify_chunk_attr_STATE_MACHINE<'m, 'a>(attr: &str, value: crate::verify::chu
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "final" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            317 => {
                 crate::verify::chunks::expect_key_str(attr, "final", item, cursor, errors)?;
             }
-            "initial" => {
+            392 => {
                 crate::verify::chunks::expect_key_str(attr, "initial", item, cursor, errors)?;
             }
-            "owner" => {
+            535 => {
                 crate::verify::chunks::expect_key_str(attr, "owner", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -29013,75 +29107,76 @@ fn verify_chunk_attr_STROKE<'m, 'a>(attr: &str, value: crate::verify::chunks::Va
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "alpha" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            17 => {
                 crate::verify::chunks::expect_key_f64(attr, "alpha", item, cursor, errors)?;
             }
-            "cap" => {
+            74 => {
                 crate::verify::chunks::expect_key_str(attr, "cap", item, cursor, errors)?;
             }
-            "color" => {
+            101 => {
                 crate::verify::chunks::expect_key_str(attr, "color", item, cursor, errors)?;
             }
-            "dash" => {
+            141 => {
                 crate::verify::chunks::check_key_any(attr, "dash", item, cursor, errors)?;
             }
-            "dash_array" => {
+            142 => {
                 crate::verify::chunks::check_key_any(attr, "dash_array", item, cursor, errors)?;
             }
-            "dasharray" => {
+            143 => {
                 crate::verify::chunks::check_key_any(attr, "dasharray", item, cursor, errors)?;
             }
-            "join" => {
+            411 => {
                 crate::verify::chunks::expect_key_str(attr, "join", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "line_cap" => {
+            440 => {
                 crate::verify::chunks::expect_key_str(attr, "line_cap", item, cursor, errors)?;
             }
-            "line_join" => {
+            442 => {
                 crate::verify::chunks::expect_key_str(attr, "line_join", item, cursor, errors)?;
             }
-            "linecap" => {
+            444 => {
                 crate::verify::chunks::expect_key_str(attr, "linecap", item, cursor, errors)?;
             }
-            "linejoin" => {
+            445 => {
                 crate::verify::chunks::expect_key_str(attr, "linejoin", item, cursor, errors)?;
             }
-            "miterlimit" => {
+            486 => {
                 crate::verify::chunks::expect_key_f64(attr, "miterlimit", item, cursor, errors)?;
             }
-            "opacity" => {
+            519 => {
                 crate::verify::chunks::expect_key_f64(attr, "opacity", item, cursor, errors)?;
             }
-            "paint" => {
+            546 => {
                 crate::verify::chunks::expect_key_str(attr, "paint", item, cursor, errors)?;
             }
-            "stops" => {
+            727 => {
                 crate::verify::chunks::check_key_list(attr, "stops", item, cursor, errors)?;
             }
-            "value" => {
+            827 => {
                 crate::verify::chunks::expect_key_str(attr, "value", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 crate::verify::chunks::expect_key_f64(attr, "width", item, cursor, errors)?;
             }
-            "x1" => {
+            857 => {
                 crate::verify::chunks::expect_key_str(attr, "x1", item, cursor, errors)?;
             }
-            "x2" => {
+            858 => {
                 crate::verify::chunks::expect_key_str(attr, "x2", item, cursor, errors)?;
             }
-            "y1" => {
+            863 => {
                 crate::verify::chunks::expect_key_str(attr, "y1", item, cursor, errors)?;
             }
-            "y2" => {
+            864 => {
                 crate::verify::chunks::expect_key_str(attr, "y2", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -29107,168 +29202,169 @@ fn verify_chunk_attr_STYLE<'m, 'a>(attr: &str, value: crate::verify::chunks::Val
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "3d" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            1 => {
                 crate::verify::chunks::check_key_any(attr, "3d", item, cursor, errors)?;
             }
-            "Nd" => {
+            5 => {
                 crate::verify::chunks::check_key_any(attr, "Nd", item, cursor, errors)?;
             }
-            "animated" => {
+            19 => {
                 crate::verify::chunks::check_key_any(attr, "animated", item, cursor, errors)?;
             }
-            "bold" => {
+            59 => {
                 crate::verify::chunks::check_key_any(attr, "bold", item, cursor, errors)?;
             }
-            "border" => {
+            60 => {
                 crate::verify::chunks::check_key_any(attr, "border", item, cursor, errors)?;
             }
-            "border-color" => {
+            61 => {
                 crate::verify::chunks::check_key_any(attr, "border-color", item, cursor, errors)?;
             }
-            "border-radius" => {
+            62 => {
                 crate::verify::chunks::check_key_any(attr, "border-radius", item, cursor, errors)?;
             }
-            "border-style" => {
+            63 => {
                 crate::verify::chunks::check_key_any(attr, "border-style", item, cursor, errors)?;
             }
-            "border-width" => {
+            64 => {
                 crate::verify::chunks::check_key_any(attr, "border-width", item, cursor, errors)?;
             }
-            "double-border" => {
+            176 => {
                 crate::verify::chunks::check_key_any(attr, "double-border", item, cursor, errors)?;
             }
-            "fill" => {
+            311 => {
                 crate::verify::chunks::expect_key_str(attr, "fill", item, cursor, errors)?;
             }
-            "fill-opacity" => {
+            313 => {
                 crate::verify::chunks::check_key_any(attr, "fill-opacity", item, cursor, errors)?;
             }
-            "fill-pattern" => {
+            314 => {
                 crate::verify::chunks::check_key_any(attr, "fill-pattern", item, cursor, errors)?;
             }
-            "font" => {
+            322 => {
                 crate::verify::chunks::expect_key_str(attr, "font", item, cursor, errors)?;
             }
-            "font-color" => {
+            323 => {
                 crate::verify::chunks::check_key_any(attr, "font-color", item, cursor, errors)?;
             }
-            "font-family" => {
+            325 => {
                 crate::verify::chunks::check_key_any(attr, "font-family", item, cursor, errors)?;
             }
-            "font-size" => {
+            326 => {
                 crate::verify::chunks::check_key_any(attr, "font-size", item, cursor, errors)?;
             }
-            "font-style" => {
+            327 => {
                 crate::verify::chunks::check_key_any(attr, "font-style", item, cursor, errors)?;
             }
-            "font-weight" => {
+            328 => {
                 crate::verify::chunks::check_key_any(attr, "font-weight", item, cursor, errors)?;
             }
-            "height" => {
+            370 => {
                 crate::verify::chunks::check_key_any(attr, "height", item, cursor, errors)?;
             }
-            "horizontal-align" => {
+            372 => {
                 crate::verify::chunks::check_key_any(attr, "horizontal-align", item, cursor, errors)?;
             }
-            "icon" => {
+            378 => {
                 crate::verify::chunks::check_key_any(attr, "icon", item, cursor, errors)?;
             }
-            "italic" => {
+            409 => {
                 crate::verify::chunks::check_key_any(attr, "italic", item, cursor, errors)?;
             }
-            "underline" => {
+            818 => {
                 crate::verify::chunks::check_key_any(attr, "underline", item, cursor, errors)?;
             }
-            "text-decoration" => {
+            777 => {
                 crate::verify::chunks::check_key_any(attr, "text-decoration", item, cursor, errors)?;
             }
-            "line-width" => {
+            439 => {
                 crate::verify::chunks::check_key_any(attr, "line-width", item, cursor, errors)?;
             }
-            "corner-radius" => {
+            128 => {
                 crate::verify::chunks::check_key_any(attr, "corner-radius", item, cursor, errors)?;
             }
-            "label" => {
+            414 => {
                 crate::verify::chunks::check_key_any(attr, "label", item, cursor, errors)?;
             }
-            "color" => {
+            101 => {
                 crate::verify::chunks::check_key_any(attr, "color", item, cursor, errors)?;
             }
-            "background-color" => {
+            42 => {
                 crate::verify::chunks::check_key_any(attr, "background-color", item, cursor, errors)?;
             }
-            "stroke-linecap" => {
+            736 => {
                 crate::verify::chunks::check_key_any(attr, "stroke-linecap", item, cursor, errors)?;
             }
-            "stroke-linejoin" => {
+            737 => {
                 crate::verify::chunks::check_key_any(attr, "stroke-linejoin", item, cursor, errors)?;
             }
-            "fill-background" => {
+            312 => {
                 crate::verify::chunks::check_key_any(attr, "fill-background", item, cursor, errors)?;
             }
-            "label-position" => {
+            415 => {
                 crate::verify::chunks::check_key_any(attr, "label-position", item, cursor, errors)?;
             }
-            "margin" => {
+            452 => {
                 crate::verify::chunks::check_key_any(attr, "margin", item, cursor, errors)?;
             }
-            "max-height" => {
+            463 => {
                 crate::verify::chunks::check_key_any(attr, "max-height", item, cursor, errors)?;
             }
-            "max-width" => {
+            464 => {
                 crate::verify::chunks::check_key_any(attr, "max-width", item, cursor, errors)?;
             }
-            "min-height" => {
+            480 => {
                 crate::verify::chunks::check_key_any(attr, "min-height", item, cursor, errors)?;
             }
-            "min-width" => {
+            481 => {
                 crate::verify::chunks::check_key_any(attr, "min-width", item, cursor, errors)?;
             }
-            "multiple" => {
+            492 => {
                 crate::verify::chunks::check_key_any(attr, "multiple", item, cursor, errors)?;
             }
-            "near" => {
+            501 => {
                 crate::verify::chunks::check_key_any(attr, "near", item, cursor, errors)?;
             }
-            "opacity" => {
+            519 => {
                 crate::verify::chunks::expect_key_f64(attr, "opacity", item, cursor, errors)?;
             }
-            "padding" => {
+            541 => {
                 crate::verify::chunks::check_key_any(attr, "padding", item, cursor, errors)?;
             }
-            "shadow" => {
+            675 => {
                 crate::verify::chunks::check_key_any(attr, "shadow", item, cursor, errors)?;
             }
-            "stroke" => {
+            733 => {
                 crate::verify::chunks::expect_key_str(attr, "stroke", item, cursor, errors)?;
             }
-            "stroke-dash" => {
+            734 => {
                 crate::verify::chunks::check_key_any(attr, "stroke-dash", item, cursor, errors)?;
             }
-            "stroke-dasharray" => {
+            735 => {
                 crate::verify::chunks::check_key_any(attr, "stroke-dasharray", item, cursor, errors)?;
             }
-            "stroke-opacity" => {
+            738 => {
                 crate::verify::chunks::check_key_any(attr, "stroke-opacity", item, cursor, errors)?;
             }
-            "stroke-width" => {
+            739 => {
                 crate::verify::chunks::check_key_any(attr, "stroke-width", item, cursor, errors)?;
             }
-            "text-align" => {
+            776 => {
                 crate::verify::chunks::check_key_any(attr, "text-align", item, cursor, errors)?;
             }
-            "text-transform" => {
+            778 => {
                 crate::verify::chunks::check_key_any(attr, "text-transform", item, cursor, errors)?;
             }
-            "vertical-align" => {
+            837 => {
                 crate::verify::chunks::check_key_any(attr, "vertical-align", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 crate::verify::chunks::check_key_any(attr, "width", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -29294,24 +29390,25 @@ fn verify_chunk_attr_TABLE<'m, 'a>(attr: &str, value: crate::verify::chunks::Val
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "caption" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            75 => {
                 crate::verify::chunks::expect_key_str(attr, "caption", item, cursor, errors)?;
             }
-            "columns" => {
+            106 => {
                 crate::verify::chunks::check_key_list(attr, "columns", item, cursor, errors)?;
             }
-            "header" => {
+            366 => {
                 crate::verify::chunks::expect_key_bool(attr, "header", item, cursor, errors)?;
             }
-            "notes" => {
+            514 => {
                 crate::verify::chunks::expect_key_str(attr, "notes", item, cursor, errors)?;
             }
-            "rows" => {
+            646 => {
                 crate::verify::chunks::check_key_list(attr, "rows", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -29337,165 +29434,166 @@ fn verify_chunk_attr_TEXT_LAYOUT<'m, 'a>(attr: &str, value: crate::verify::chunk
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "align" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            16 => {
                 crate::verify::chunks::expect_key_str(attr, "align", item, cursor, errors)?;
             }
-            "anchor" => {
+            18 => {
                 crate::verify::chunks::expect_key_str(attr, "anchor", item, cursor, errors)?;
             }
-            "baseline-shift" => {
+            43 => {
                 crate::verify::chunks::expect_key_str(attr, "baseline-shift", item, cursor, errors)?;
             }
-            "baseline_shift" => {
+            44 => {
                 crate::verify::chunks::expect_key_str(attr, "baseline_shift", item, cursor, errors)?;
             }
-            "color" => {
+            101 => {
                 crate::verify::chunks::expect_key_str(attr, "color", item, cursor, errors)?;
             }
-            "content" => {
+            125 => {
                 crate::verify::chunks::expect_key_str(attr, "content", item, cursor, errors)?;
             }
-            "decoration" => {
+            149 => {
                 crate::verify::chunks::expect_key_str(attr, "decoration", item, cursor, errors)?;
             }
-            "dx" => {
+            178 => {
                 crate::verify::chunks::expect_key_f64(attr, "dx", item, cursor, errors)?;
             }
-            "dy" => {
+            179 => {
                 crate::verify::chunks::expect_key_f64(attr, "dy", item, cursor, errors)?;
             }
-            "fallback" => {
+            300 => {
                 crate::verify::chunks::expect_key_str(attr, "fallback", item, cursor, errors)?;
             }
-            "family" => {
+            302 => {
                 crate::verify::chunks::expect_key_str(attr, "family", item, cursor, errors)?;
             }
-            "fill-opacity" => {
+            313 => {
                 crate::verify::chunks::expect_key_f64(attr, "fill-opacity", item, cursor, errors)?;
             }
-            "fill_opacity" => {
+            315 => {
                 crate::verify::chunks::expect_key_f64(attr, "fill_opacity", item, cursor, errors)?;
             }
-            "font" => {
+            322 => {
                 crate::verify::chunks::check_key_dict(attr, "font", item, cursor, errors)?;
             }
-            "font-fallback" => {
+            324 => {
                 crate::verify::chunks::expect_key_str(attr, "font-fallback", item, cursor, errors)?;
             }
-            "font-family" => {
+            325 => {
                 crate::verify::chunks::expect_key_str(attr, "font-family", item, cursor, errors)?;
             }
-            "font-size" => {
+            326 => {
                 crate::verify::chunks::check_key_any(attr, "font-size", item, cursor, errors)?;
             }
-            "font-style" => {
+            327 => {
                 crate::verify::chunks::check_key_any(attr, "font-style", item, cursor, errors)?;
             }
-            "font-weight" => {
+            328 => {
                 crate::verify::chunks::check_key_any(attr, "font-weight", item, cursor, errors)?;
             }
-            "font_fallback" => {
+            330 => {
                 crate::verify::chunks::expect_key_str(attr, "font_fallback", item, cursor, errors)?;
             }
-            "font_family" => {
+            331 => {
                 crate::verify::chunks::expect_key_str(attr, "font_family", item, cursor, errors)?;
             }
-            "font_size" => {
+            333 => {
                 crate::verify::chunks::check_key_any(attr, "font_size", item, cursor, errors)?;
             }
-            "font_style" => {
+            334 => {
                 crate::verify::chunks::check_key_any(attr, "font_style", item, cursor, errors)?;
             }
-            "font_weight" => {
+            335 => {
                 crate::verify::chunks::check_key_any(attr, "font_weight", item, cursor, errors)?;
             }
-            "height" => {
+            370 => {
                 crate::verify::chunks::expect_key_f64(attr, "height", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "label" => {
+            414 => {
                 crate::verify::chunks::expect_key_str(attr, "label", item, cursor, errors)?;
             }
-            "letter-spacing" => {
+            434 => {
                 crate::verify::chunks::expect_key_f64(attr, "letter-spacing", item, cursor, errors)?;
             }
-            "letter_spacing" => {
+            435 => {
                 crate::verify::chunks::expect_key_f64(attr, "letter_spacing", item, cursor, errors)?;
             }
-            "line-height" => {
+            438 => {
                 crate::verify::chunks::expect_key_f64(attr, "line-height", item, cursor, errors)?;
             }
-            "line_height" => {
+            441 => {
                 crate::verify::chunks::expect_key_f64(attr, "line_height", item, cursor, errors)?;
             }
-            "lines" => {
+            446 => {
                 crate::verify::chunks::check_key_list_struct(attr, "lines", "text_line", "runs, spans, text, value, content, label, x, y, dx, dy, width, height, size, font_size, font-size, weight, font_weight, font-weight, font_style, font-style, family, font_family, font-family, fallback, font_fallback, font-fallback, color, text_color, fill, opacity, fill_opacity, fill-opacity, decoration, text_decoration, text-decoration, underline, strike, strike_through, strikethrough, letter_spacing, letter-spacing, tracking, line_height, line-height, baseline_shift, baseline-shift, anchor, text_anchor, align, style, font, kind", item, cursor, errors, verify_chunk_attr_TEXT_LINE)?;
             }
-            "opacity" => {
+            519 => {
                 crate::verify::chunks::expect_key_f64(attr, "opacity", item, cursor, errors)?;
             }
-            "overflow" => {
+            530 => {
                 crate::verify::chunks::expect_key_str(attr, "overflow", item, cursor, errors)?;
             }
-            "size" => {
+            684 => {
                 crate::verify::chunks::check_key_any(attr, "size", item, cursor, errors)?;
             }
-            "strike" => {
+            729 => {
                 crate::verify::chunks::expect_key_bool(attr, "strike", item, cursor, errors)?;
             }
-            "strike_through" => {
+            730 => {
                 crate::verify::chunks::expect_key_bool(attr, "strike_through", item, cursor, errors)?;
             }
-            "strikethrough" => {
+            731 => {
                 crate::verify::chunks::expect_key_bool(attr, "strikethrough", item, cursor, errors)?;
             }
-            "style" => {
+            743 => {
                 crate::verify::chunks::check_key_any(attr, "style", item, cursor, errors)?;
             }
-            "text" => {
+            775 => {
                 crate::verify::chunks::expect_key_str(attr, "text", item, cursor, errors)?;
             }
-            "text-decoration" => {
+            777 => {
                 crate::verify::chunks::expect_key_str(attr, "text-decoration", item, cursor, errors)?;
             }
-            "text_anchor" => {
+            779 => {
                 crate::verify::chunks::expect_key_str(attr, "text_anchor", item, cursor, errors)?;
             }
-            "text_color" => {
+            781 => {
                 crate::verify::chunks::expect_key_str(attr, "text_color", item, cursor, errors)?;
             }
-            "text_decoration" => {
+            782 => {
                 crate::verify::chunks::expect_key_str(attr, "text_decoration", item, cursor, errors)?;
             }
-            "text_flow" => {
+            783 => {
                 crate::verify::chunks::expect_key_str(attr, "text_flow", item, cursor, errors)?;
             }
-            "tracking" => {
+            800 => {
                 crate::verify::chunks::expect_key_f64(attr, "tracking", item, cursor, errors)?;
             }
-            "underline" => {
+            818 => {
                 crate::verify::chunks::expect_key_bool(attr, "underline", item, cursor, errors)?;
             }
-            "value" => {
+            827 => {
                 crate::verify::chunks::expect_key_str(attr, "value", item, cursor, errors)?;
             }
-            "weight" => {
+            853 => {
                 crate::verify::chunks::check_key_any(attr, "weight", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 crate::verify::chunks::expect_key_f64(attr, "width", item, cursor, errors)?;
             }
-            "x" => {
+            856 => {
                 crate::verify::chunks::expect_key_f64(attr, "x", item, cursor, errors)?;
             }
-            "y" => {
+            862 => {
                 crate::verify::chunks::expect_key_f64(attr, "y", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -29521,165 +29619,166 @@ fn verify_chunk_attr_TEXT_LINE<'m, 'a>(attr: &str, value: crate::verify::chunks:
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "runs" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            649 => {
                 crate::verify::chunks::check_key_list_struct(attr, "runs", "text_run", "text, value, content, label, x, y, dx, dy, width, height, size, font_size, font-size, weight, font_weight, font-weight, font_style, font-style, family, font_family, font-family, fallback, font_fallback, font-fallback, color, text_color, fill, opacity, fill_opacity, fill-opacity, decoration, text_decoration, text-decoration, underline, strike, strike_through, strikethrough, letter_spacing, letter-spacing, tracking, line_height, line-height, baseline_shift, baseline-shift, anchor, text_anchor, align, style, font", item, cursor, errors, verify_chunk_attr_TEXT_RUN)?;
             }
-            "spans" => {
+            708 => {
                 crate::verify::chunks::check_key_list_struct(attr, "spans", "text_run", "text, value, content, label, x, y, dx, dy, width, height, size, font_size, font-size, weight, font_weight, font-weight, font_style, font-style, family, font_family, font-family, fallback, font_fallback, font-fallback, color, text_color, fill, opacity, fill_opacity, fill-opacity, decoration, text_decoration, text-decoration, underline, strike, strike_through, strikethrough, letter_spacing, letter-spacing, tracking, line_height, line-height, baseline_shift, baseline-shift, anchor, text_anchor, align, style, font", item, cursor, errors, verify_chunk_attr_TEXT_RUN)?;
             }
-            "text" => {
+            775 => {
                 crate::verify::chunks::expect_key_str(attr, "text", item, cursor, errors)?;
             }
-            "value" => {
+            827 => {
                 crate::verify::chunks::expect_key_str(attr, "value", item, cursor, errors)?;
             }
-            "content" => {
+            125 => {
                 crate::verify::chunks::expect_key_str(attr, "content", item, cursor, errors)?;
             }
-            "label" => {
+            414 => {
                 crate::verify::chunks::expect_key_str(attr, "label", item, cursor, errors)?;
             }
-            "x" => {
+            856 => {
                 crate::verify::chunks::expect_key_f64(attr, "x", item, cursor, errors)?;
             }
-            "y" => {
+            862 => {
                 crate::verify::chunks::expect_key_f64(attr, "y", item, cursor, errors)?;
             }
-            "dx" => {
+            178 => {
                 crate::verify::chunks::expect_key_f64(attr, "dx", item, cursor, errors)?;
             }
-            "dy" => {
+            179 => {
                 crate::verify::chunks::expect_key_f64(attr, "dy", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 crate::verify::chunks::expect_key_f64(attr, "width", item, cursor, errors)?;
             }
-            "height" => {
+            370 => {
                 crate::verify::chunks::expect_key_f64(attr, "height", item, cursor, errors)?;
             }
-            "size" => {
+            684 => {
                 crate::verify::chunks::check_key_any(attr, "size", item, cursor, errors)?;
             }
-            "font_size" => {
+            333 => {
                 crate::verify::chunks::check_key_any(attr, "font_size", item, cursor, errors)?;
             }
-            "font-size" => {
+            326 => {
                 crate::verify::chunks::check_key_any(attr, "font-size", item, cursor, errors)?;
             }
-            "weight" => {
+            853 => {
                 crate::verify::chunks::check_key_any(attr, "weight", item, cursor, errors)?;
             }
-            "font_weight" => {
+            335 => {
                 crate::verify::chunks::check_key_any(attr, "font_weight", item, cursor, errors)?;
             }
-            "font-weight" => {
+            328 => {
                 crate::verify::chunks::check_key_any(attr, "font-weight", item, cursor, errors)?;
             }
-            "font_style" => {
+            334 => {
                 crate::verify::chunks::check_key_any(attr, "font_style", item, cursor, errors)?;
             }
-            "font-style" => {
+            327 => {
                 crate::verify::chunks::check_key_any(attr, "font-style", item, cursor, errors)?;
             }
-            "family" => {
+            302 => {
                 crate::verify::chunks::expect_key_str(attr, "family", item, cursor, errors)?;
             }
-            "font_family" => {
+            331 => {
                 crate::verify::chunks::expect_key_str(attr, "font_family", item, cursor, errors)?;
             }
-            "font-family" => {
+            325 => {
                 crate::verify::chunks::expect_key_str(attr, "font-family", item, cursor, errors)?;
             }
-            "fallback" => {
+            300 => {
                 crate::verify::chunks::expect_key_str(attr, "fallback", item, cursor, errors)?;
             }
-            "font_fallback" => {
+            330 => {
                 crate::verify::chunks::expect_key_str(attr, "font_fallback", item, cursor, errors)?;
             }
-            "font-fallback" => {
+            324 => {
                 crate::verify::chunks::expect_key_str(attr, "font-fallback", item, cursor, errors)?;
             }
-            "color" => {
+            101 => {
                 crate::verify::chunks::expect_key_str(attr, "color", item, cursor, errors)?;
             }
-            "text_color" => {
+            781 => {
                 crate::verify::chunks::expect_key_str(attr, "text_color", item, cursor, errors)?;
             }
-            "fill" => {
+            311 => {
                 crate::verify::chunks::expect_key_str(attr, "fill", item, cursor, errors)?;
             }
-            "opacity" => {
+            519 => {
                 crate::verify::chunks::expect_key_f64(attr, "opacity", item, cursor, errors)?;
             }
-            "fill_opacity" => {
+            315 => {
                 crate::verify::chunks::expect_key_f64(attr, "fill_opacity", item, cursor, errors)?;
             }
-            "fill-opacity" => {
+            313 => {
                 crate::verify::chunks::expect_key_f64(attr, "fill-opacity", item, cursor, errors)?;
             }
-            "decoration" => {
+            149 => {
                 crate::verify::chunks::expect_key_str(attr, "decoration", item, cursor, errors)?;
             }
-            "text_decoration" => {
+            782 => {
                 crate::verify::chunks::expect_key_str(attr, "text_decoration", item, cursor, errors)?;
             }
-            "text-decoration" => {
+            777 => {
                 crate::verify::chunks::expect_key_str(attr, "text-decoration", item, cursor, errors)?;
             }
-            "underline" => {
+            818 => {
                 crate::verify::chunks::expect_key_bool(attr, "underline", item, cursor, errors)?;
             }
-            "strike" => {
+            729 => {
                 crate::verify::chunks::expect_key_bool(attr, "strike", item, cursor, errors)?;
             }
-            "strike_through" => {
+            730 => {
                 crate::verify::chunks::expect_key_bool(attr, "strike_through", item, cursor, errors)?;
             }
-            "strikethrough" => {
+            731 => {
                 crate::verify::chunks::expect_key_bool(attr, "strikethrough", item, cursor, errors)?;
             }
-            "letter_spacing" => {
+            435 => {
                 crate::verify::chunks::expect_key_f64(attr, "letter_spacing", item, cursor, errors)?;
             }
-            "letter-spacing" => {
+            434 => {
                 crate::verify::chunks::expect_key_f64(attr, "letter-spacing", item, cursor, errors)?;
             }
-            "tracking" => {
+            800 => {
                 crate::verify::chunks::expect_key_f64(attr, "tracking", item, cursor, errors)?;
             }
-            "line_height" => {
+            441 => {
                 crate::verify::chunks::expect_key_f64(attr, "line_height", item, cursor, errors)?;
             }
-            "line-height" => {
+            438 => {
                 crate::verify::chunks::expect_key_f64(attr, "line-height", item, cursor, errors)?;
             }
-            "baseline_shift" => {
+            44 => {
                 crate::verify::chunks::expect_key_str(attr, "baseline_shift", item, cursor, errors)?;
             }
-            "baseline-shift" => {
+            43 => {
                 crate::verify::chunks::expect_key_str(attr, "baseline-shift", item, cursor, errors)?;
             }
-            "anchor" => {
+            18 => {
                 crate::verify::chunks::expect_key_str(attr, "anchor", item, cursor, errors)?;
             }
-            "text_anchor" => {
+            779 => {
                 crate::verify::chunks::expect_key_str(attr, "text_anchor", item, cursor, errors)?;
             }
-            "align" => {
+            16 => {
                 crate::verify::chunks::expect_key_str(attr, "align", item, cursor, errors)?;
             }
-            "style" => {
+            743 => {
                 crate::verify::chunks::check_key_any(attr, "style", item, cursor, errors)?;
             }
-            "font" => {
+            322 => {
                 crate::verify::chunks::check_key_dict(attr, "font", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -29705,156 +29804,157 @@ fn verify_chunk_attr_TEXT_RUN<'m, 'a>(attr: &str, value: crate::verify::chunks::
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "text" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            775 => {
                 crate::verify::chunks::expect_key_str(attr, "text", item, cursor, errors)?;
             }
-            "value" => {
+            827 => {
                 crate::verify::chunks::expect_key_str(attr, "value", item, cursor, errors)?;
             }
-            "content" => {
+            125 => {
                 crate::verify::chunks::expect_key_str(attr, "content", item, cursor, errors)?;
             }
-            "label" => {
+            414 => {
                 crate::verify::chunks::expect_key_str(attr, "label", item, cursor, errors)?;
             }
-            "x" => {
+            856 => {
                 crate::verify::chunks::expect_key_f64(attr, "x", item, cursor, errors)?;
             }
-            "y" => {
+            862 => {
                 crate::verify::chunks::expect_key_f64(attr, "y", item, cursor, errors)?;
             }
-            "dx" => {
+            178 => {
                 crate::verify::chunks::expect_key_f64(attr, "dx", item, cursor, errors)?;
             }
-            "dy" => {
+            179 => {
                 crate::verify::chunks::expect_key_f64(attr, "dy", item, cursor, errors)?;
             }
-            "width" => {
+            855 => {
                 crate::verify::chunks::expect_key_f64(attr, "width", item, cursor, errors)?;
             }
-            "height" => {
+            370 => {
                 crate::verify::chunks::expect_key_f64(attr, "height", item, cursor, errors)?;
             }
-            "size" => {
+            684 => {
                 crate::verify::chunks::check_key_any(attr, "size", item, cursor, errors)?;
             }
-            "font_size" => {
+            333 => {
                 crate::verify::chunks::check_key_any(attr, "font_size", item, cursor, errors)?;
             }
-            "font-size" => {
+            326 => {
                 crate::verify::chunks::check_key_any(attr, "font-size", item, cursor, errors)?;
             }
-            "weight" => {
+            853 => {
                 crate::verify::chunks::check_key_any(attr, "weight", item, cursor, errors)?;
             }
-            "font_weight" => {
+            335 => {
                 crate::verify::chunks::check_key_any(attr, "font_weight", item, cursor, errors)?;
             }
-            "font-weight" => {
+            328 => {
                 crate::verify::chunks::check_key_any(attr, "font-weight", item, cursor, errors)?;
             }
-            "font_style" => {
+            334 => {
                 crate::verify::chunks::check_key_any(attr, "font_style", item, cursor, errors)?;
             }
-            "font-style" => {
+            327 => {
                 crate::verify::chunks::check_key_any(attr, "font-style", item, cursor, errors)?;
             }
-            "family" => {
+            302 => {
                 crate::verify::chunks::expect_key_str(attr, "family", item, cursor, errors)?;
             }
-            "font_family" => {
+            331 => {
                 crate::verify::chunks::expect_key_str(attr, "font_family", item, cursor, errors)?;
             }
-            "font-family" => {
+            325 => {
                 crate::verify::chunks::expect_key_str(attr, "font-family", item, cursor, errors)?;
             }
-            "fallback" => {
+            300 => {
                 crate::verify::chunks::expect_key_str(attr, "fallback", item, cursor, errors)?;
             }
-            "font_fallback" => {
+            330 => {
                 crate::verify::chunks::expect_key_str(attr, "font_fallback", item, cursor, errors)?;
             }
-            "font-fallback" => {
+            324 => {
                 crate::verify::chunks::expect_key_str(attr, "font-fallback", item, cursor, errors)?;
             }
-            "color" => {
+            101 => {
                 crate::verify::chunks::expect_key_str(attr, "color", item, cursor, errors)?;
             }
-            "text_color" => {
+            781 => {
                 crate::verify::chunks::expect_key_str(attr, "text_color", item, cursor, errors)?;
             }
-            "fill" => {
+            311 => {
                 crate::verify::chunks::expect_key_str(attr, "fill", item, cursor, errors)?;
             }
-            "opacity" => {
+            519 => {
                 crate::verify::chunks::expect_key_f64(attr, "opacity", item, cursor, errors)?;
             }
-            "fill_opacity" => {
+            315 => {
                 crate::verify::chunks::expect_key_f64(attr, "fill_opacity", item, cursor, errors)?;
             }
-            "fill-opacity" => {
+            313 => {
                 crate::verify::chunks::expect_key_f64(attr, "fill-opacity", item, cursor, errors)?;
             }
-            "decoration" => {
+            149 => {
                 crate::verify::chunks::expect_key_str(attr, "decoration", item, cursor, errors)?;
             }
-            "text_decoration" => {
+            782 => {
                 crate::verify::chunks::expect_key_str(attr, "text_decoration", item, cursor, errors)?;
             }
-            "text-decoration" => {
+            777 => {
                 crate::verify::chunks::expect_key_str(attr, "text-decoration", item, cursor, errors)?;
             }
-            "underline" => {
+            818 => {
                 crate::verify::chunks::expect_key_bool(attr, "underline", item, cursor, errors)?;
             }
-            "strike" => {
+            729 => {
                 crate::verify::chunks::expect_key_bool(attr, "strike", item, cursor, errors)?;
             }
-            "strike_through" => {
+            730 => {
                 crate::verify::chunks::expect_key_bool(attr, "strike_through", item, cursor, errors)?;
             }
-            "strikethrough" => {
+            731 => {
                 crate::verify::chunks::expect_key_bool(attr, "strikethrough", item, cursor, errors)?;
             }
-            "letter_spacing" => {
+            435 => {
                 crate::verify::chunks::expect_key_f64(attr, "letter_spacing", item, cursor, errors)?;
             }
-            "letter-spacing" => {
+            434 => {
                 crate::verify::chunks::expect_key_f64(attr, "letter-spacing", item, cursor, errors)?;
             }
-            "tracking" => {
+            800 => {
                 crate::verify::chunks::expect_key_f64(attr, "tracking", item, cursor, errors)?;
             }
-            "line_height" => {
+            441 => {
                 crate::verify::chunks::expect_key_f64(attr, "line_height", item, cursor, errors)?;
             }
-            "line-height" => {
+            438 => {
                 crate::verify::chunks::expect_key_f64(attr, "line-height", item, cursor, errors)?;
             }
-            "baseline_shift" => {
+            44 => {
                 crate::verify::chunks::expect_key_str(attr, "baseline_shift", item, cursor, errors)?;
             }
-            "baseline-shift" => {
+            43 => {
                 crate::verify::chunks::expect_key_str(attr, "baseline-shift", item, cursor, errors)?;
             }
-            "anchor" => {
+            18 => {
                 crate::verify::chunks::expect_key_str(attr, "anchor", item, cursor, errors)?;
             }
-            "text_anchor" => {
+            779 => {
                 crate::verify::chunks::expect_key_str(attr, "text_anchor", item, cursor, errors)?;
             }
-            "align" => {
+            16 => {
                 crate::verify::chunks::expect_key_str(attr, "align", item, cursor, errors)?;
             }
-            "style" => {
+            743 => {
                 crate::verify::chunks::check_key_any(attr, "style", item, cursor, errors)?;
             }
-            "font" => {
+            322 => {
                 crate::verify::chunks::check_key_dict(attr, "font", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -29880,18 +29980,19 @@ fn verify_chunk_attr_TEXTUSM<'m, 'a>(attr: &str, value: crate::verify::chunks::V
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "role" => {
+            638 => {
                 crate::verify::chunks::expect_key_str(attr, "role", item, cursor, errors)?;
             }
-            "attributes" => {
+            33 => {
                 crate::verify::chunks::check_key_any(attr, "attributes", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -29920,33 +30021,34 @@ fn verify_chunk_attr_TEXTUSM_SOURCE<'m, 'a>(attr: &str, value: crate::verify::ch
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 seen_0 = true;
                 crate::verify::chunks::check_key_enum(attr, "kind", "textusm_kind", "userstorymap, mindmap, sequence, table, er, kanban, freeform", enum_accepts_TEXTUSM_KIND, item, cursor, errors)?;
             }
-            "raw" => {
+            607 => {
                 seen_1 = true;
                 crate::verify::chunks::expect_key_str(attr, "raw", item, cursor, errors)?;
             }
-            "body" => {
+            58 => {
                 seen_2 = true;
                 crate::verify::chunks::expect_key_str(attr, "body", item, cursor, errors)?;
             }
-            "lines" => {
+            446 => {
                 crate::verify::chunks::expect_key_i64(attr, "lines", item, cursor, errors)?;
             }
-            "header_line" => {
+            367 => {
                 crate::verify::chunks::expect_key_i64(attr, "header_line", item, cursor, errors)?;
             }
-            "comments" => {
+            108 => {
                 crate::verify::chunks::check_key_list(attr, "comments", item, cursor, errors)?;
             }
-            "properties" => {
+            591 => {
                 crate::verify::chunks::check_key_dict(attr, "properties", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -29981,15 +30083,16 @@ fn verify_chunk_attr_THEME<'m, 'a>(attr: &str, value: crate::verify::chunks::Val
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "colors" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            103 => {
                 crate::verify::chunks::expect_key_str(attr, "colors", item, cursor, errors)?;
             }
-            "roles" => {
+            639 => {
                 crate::verify::chunks::expect_key_str(attr, "roles", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -30015,72 +30118,73 @@ fn verify_chunk_attr_TRANSFORM<'m, 'a>(attr: &str, value: crate::verify::chunks:
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "center_x" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            86 => {
                 crate::verify::chunks::expect_key_f64(attr, "center_x", item, cursor, errors)?;
             }
-            "center_y" => {
+            87 => {
                 crate::verify::chunks::expect_key_f64(attr, "center_y", item, cursor, errors)?;
             }
-            "cx" => {
+            132 => {
                 crate::verify::chunks::expect_key_f64(attr, "cx", item, cursor, errors)?;
             }
-            "cy" => {
+            133 => {
                 crate::verify::chunks::expect_key_f64(attr, "cy", item, cursor, errors)?;
             }
-            "matrix" => {
+            461 => {
                 crate::verify::chunks::check_key_any(attr, "matrix", item, cursor, errors)?;
             }
-            "mirror" => {
+            485 => {
                 crate::verify::chunks::expect_key_bool(attr, "mirror", item, cursor, errors)?;
             }
-            "rotate" => {
+            643 => {
                 crate::verify::chunks::expect_key_f64(attr, "rotate", item, cursor, errors)?;
             }
-            "scale" => {
+            653 => {
                 crate::verify::chunks::check_key_any(attr, "scale", item, cursor, errors)?;
             }
-            "scale_x" => {
+            654 => {
                 crate::verify::chunks::expect_key_f64(attr, "scale_x", item, cursor, errors)?;
             }
-            "scale_y" => {
+            655 => {
                 crate::verify::chunks::expect_key_f64(attr, "scale_y", item, cursor, errors)?;
             }
-            "skew_x" => {
+            685 => {
                 crate::verify::chunks::expect_key_f64(attr, "skew_x", item, cursor, errors)?;
             }
-            "skew_y" => {
+            686 => {
                 crate::verify::chunks::expect_key_f64(attr, "skew_y", item, cursor, errors)?;
             }
-            "skewx" => {
+            687 => {
                 crate::verify::chunks::expect_key_f64(attr, "skewx", item, cursor, errors)?;
             }
-            "skewy" => {
+            688 => {
                 crate::verify::chunks::expect_key_f64(attr, "skewy", item, cursor, errors)?;
             }
-            "sx" => {
+            747 => {
                 crate::verify::chunks::expect_key_f64(attr, "sx", item, cursor, errors)?;
             }
-            "sy" => {
+            748 => {
                 crate::verify::chunks::expect_key_f64(attr, "sy", item, cursor, errors)?;
             }
-            "translate" => {
+            803 => {
                 crate::verify::chunks::check_key_any(attr, "translate", item, cursor, errors)?;
             }
-            "translate_x" => {
+            804 => {
                 crate::verify::chunks::expect_key_f64(attr, "translate_x", item, cursor, errors)?;
             }
-            "translate_y" => {
+            805 => {
                 crate::verify::chunks::expect_key_f64(attr, "translate_y", item, cursor, errors)?;
             }
-            "tx" => {
+            808 => {
                 crate::verify::chunks::expect_key_f64(attr, "tx", item, cursor, errors)?;
             }
-            "ty" => {
+            809 => {
                 crate::verify::chunks::expect_key_f64(attr, "ty", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -30106,15 +30210,16 @@ fn verify_chunk_attr_TRANSITION<'m, 'a>(attr: &str, value: crate::verify::chunks
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "duration" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            177 => {
                 crate::verify::chunks::expect_key_f64(attr, "duration", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -30140,18 +30245,19 @@ fn verify_chunk_attr_TYPOGRAPHY<'m, 'a>(attr: &str, value: crate::verify::chunks
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "body" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            58 => {
                 crate::verify::chunks::expect_key_str(attr, "body", item, cursor, errors)?;
             }
-            "roles" => {
+            639 => {
                 crate::verify::chunks::expect_key_str(attr, "roles", item, cursor, errors)?;
             }
-            "title" => {
+            794 => {
                 crate::verify::chunks::expect_key_str(attr, "title", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -30177,15 +30283,16 @@ fn verify_chunk_attr_UI<'m, 'a>(attr: &str, value: crate::verify::chunks::Val<'m
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "kind" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
-            "tree" => {
+            806 => {
                 crate::verify::chunks::check_key_list(attr, "tree", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -30211,15 +30318,16 @@ fn verify_chunk_attr_UNIT_MEASURE<'m, 'a>(attr: &str, value: crate::verify::chun
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "dimension" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            164 => {
                 crate::verify::chunks::expect_key_str(attr, "dimension", item, cursor, errors)?;
             }
-            "unit" => {
+            821 => {
                 crate::verify::chunks::expect_key_str(attr, "unit", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -30245,15 +30353,16 @@ fn verify_chunk_attr_VIEW<'m, 'a>(attr: &str, value: crate::verify::chunks::Val<
     let mut remaining = value.dict_len()?;
     while remaining > 0 {
         remaining -= 1;
-        let (key, item) = value.next_dict_entry(cursor)?;
-        match key {
-            "filters" => {
+        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;
+        match key_id {
+            316 => {
                 crate::verify::chunks::check_key_list(attr, "filters", item, cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 crate::verify::chunks::expect_key_str(attr, "kind", item, cursor, errors)?;
             }
             _ => {
+                let key = item.key_name(key_symbol)?;
                 if check_blobs && crate::verify::chunks::is_private_blob(key) {
                     has_blob = true;
                 }
@@ -30277,27 +30386,27 @@ fn verify_chunk_op_0<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>,
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "class" => {
+            93 => {
                 seen_0 = true;
-                    verify_chunk_attr_D2_CLASS(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_D2_CLASS("class", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -30320,27 +30429,27 @@ fn verify_chunk_op_1<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>,
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "image" => {
+            382 => {
                 seen_0 = true;
-                    verify_chunk_attr_D2_IMAGE(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_D2_IMAGE("image", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -30363,27 +30472,27 @@ fn verify_chunk_op_2<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>,
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "metadata" => {
+            477 => {
                 seen_0 = true;
-                    verify_chunk_attr_D2_METADATA(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_D2_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -30406,27 +30515,27 @@ fn verify_chunk_op_3<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>,
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "sequence" => {
+            668 => {
                 seen_0 = true;
-                    verify_chunk_attr_D2_SEQUENCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_D2_SEQUENCE("sequence", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -30449,27 +30558,27 @@ fn verify_chunk_op_4<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>,
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "table" => {
+            750 => {
                 seen_0 = true;
-                    verify_chunk_attr_D2_SQL_TABLE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_D2_SQL_TABLE("table", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -30494,40 +30603,39 @@ fn verify_chunk_op_5<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>,
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "board" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            57 => {
                 seen_0 = true;
-                    verify_chunk_attr_BOARD(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_BOARD("board", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "page_id" => {
+            543 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("page_id", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "style" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            743 => {
+                    crate::verify::chunks::expect_attr_str("style", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -30563,47 +30671,46 @@ fn verify_chunk_op_6<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>,
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "chart" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            88 => {
                 seen_0 = true;
-                    verify_chunk_attr_CHART(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_CHART("chart", value, &mut cursor, false, errors)?;
             }
-            "chart_kind" => {
+            89 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "diagram.chart.chart_kind", "pie, xy, quadrant, gantt, timeline, sankey, radar, treemap, journey, git, bar, Chronology, Chart, Pie, venn, ishikawa, wardley", enum_accepts_DIAGRAM_CHART_CHART_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("chart_kind", "diagram.chart.chart_kind", "pie, xy, quadrant, gantt, timeline, sankey, radar, treemap, journey, git, bar, Chronology, Chart, Pie, venn, ishikawa, wardley", enum_accepts_DIAGRAM_CHART_CHART_KIND, value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_2 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "page_id" => {
+            543 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("page_id", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "style" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            743 => {
+                    crate::verify::chunks::expect_attr_str("style", value, &mut cursor, errors)?;
             }
-            "title" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            794 => {
+                    crate::verify::chunks::expect_attr_str("title", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -30641,75 +30748,74 @@ fn verify_chunk_op_7<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>,
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "body" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            58 => {
+                    verify_chunk_attr_PAYLOAD("body", value, &mut cursor, false, errors)?;
             }
-            "cluster_kind" => {
-                    crate::verify::chunks::check_enum_value(key, "element_kind", "actor, class, state, entity, lifeline, note, task, cluster, container, group, combined_fragment, connection, message, relation, packet, directed, undirected, bidirected, item, partition, port, anchor, pipeline, set, detail, union, hierarchy, architecture, problem, cause, requirement, element, artifact, transition, table, story, textusm-table, topic, activity_flow, map, archimate, control, boundary, database, collections, queue, storage, file, stack, process, circle, agent, card, cloud, frame, folder, node, component, interface, enum, annotation, hexagon, commit, merge, cherry-pick, activity, kanban-column, er-section, sequence-participants, fragment, subgraph, section, package, rectangle, folder, frame, cloud, database, node, component, boundary, control, collections, queue, interface, enum, annotation, circle, person, process, stack, storage, card, file, agent, object, participant, usecase, hexagon", enum_accepts_ELEMENT_KIND, value, &mut cursor, errors)?;
+            98 => {
+                    crate::verify::chunks::check_enum_value("cluster_kind", "element_kind", "actor, class, state, entity, lifeline, note, task, cluster, container, group, combined_fragment, connection, message, relation, packet, directed, undirected, bidirected, item, partition, port, anchor, pipeline, set, detail, union, hierarchy, architecture, problem, cause, requirement, element, artifact, transition, table, story, textusm-table, topic, activity_flow, map, archimate, control, boundary, database, collections, queue, storage, file, stack, process, circle, agent, card, cloud, frame, folder, node, component, interface, enum, annotation, hexagon, commit, merge, cherry-pick, activity, kanban-column, er-section, sequence-participants, fragment, subgraph, section, package, rectangle, folder, frame, cloud, database, node, component, boundary, control, collections, queue, interface, enum, annotation, circle, person, process, stack, storage, card, file, agent, object, participant, usecase, hexagon", enum_accepts_ELEMENT_KIND, value, &mut cursor, errors)?;
             }
-            "d2_cluster" => {
-                    verify_chunk_attr_D2CLUSTER(key, value, &mut cursor, false, errors)?;
+            136 => {
+                    verify_chunk_attr_D2CLUSTER("d2_cluster", value, &mut cursor, false, errors)?;
             }
-            "dot_graph" => {
-                    verify_chunk_attr_DOTGRAPH(key, value, &mut cursor, false, errors)?;
+            172 => {
+                    verify_chunk_attr_DOTGRAPH("dot_graph", value, &mut cursor, false, errors)?;
             }
-            "fragment" => {
-                    verify_chunk_attr_FRAGMENT(key, value, &mut cursor, false, errors)?;
+            338 => {
+                    verify_chunk_attr_FRAGMENT("fragment", value, &mut cursor, false, errors)?;
             }
-            "geometry_hint" => {
-                    verify_chunk_attr_GEOMETRY(key, value, &mut cursor, false, errors)?;
+            349 => {
+                    verify_chunk_attr_GEOMETRY("geometry_hint", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "label" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            414 => {
+                    crate::verify::chunks::expect_attr_str("label", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "layout_options" => {
-                    verify_chunk_attr_LAYOUT_OPTIONS(key, value, &mut cursor, false, errors)?;
+            431 => {
+                    verify_chunk_attr_LAYOUT_OPTIONS("layout_options", value, &mut cursor, false, errors)?;
             }
-            "mermaid" => {
-                    verify_chunk_attr_MERMAID(key, value, &mut cursor, false, errors)?;
+            473 => {
+                    verify_chunk_attr_MERMAID("mermaid", value, &mut cursor, false, errors)?;
             }
-            "page_id" => {
+            543 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("page_id", value, &mut cursor, errors)?;
             }
-            "parent_id" => {
+            552 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_1 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("parent_id", value, &mut cursor, errors)?;
             }
-            "plantuml" => {
-                    verify_chunk_attr_PLANTUML(key, value, &mut cursor, false, errors)?;
+            569 => {
+                    verify_chunk_attr_PLANTUML("plantuml", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "style" => {
-                    verify_chunk_attr_STYLE(key, value, &mut cursor, false, errors)?;
+            743 => {
+                    verify_chunk_attr_STYLE("style", value, &mut cursor, false, errors)?;
             }
-            "textusm" => {
-                    verify_chunk_attr_TEXTUSM(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            787 => {
+                    verify_chunk_attr_TEXTUSM("textusm", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -30745,39 +30851,39 @@ fn verify_chunk_op_8<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>,
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "canvas" => {
-                    verify_chunk_attr_CANVAS(key, value, &mut cursor, false, errors)?;
+            73 => {
+                    verify_chunk_attr_CANVAS("canvas", value, &mut cursor, false, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_0 = true;
-                    crate::verify::chunks::check_enum_value(key, "diagram.document.kind", "dot, d2, mermaid, plantuml, paperdraw, textusm, generic", enum_accepts_DIAGRAM_DOCUMENT_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("kind", "diagram.document.kind", "dot, d2, mermaid, plantuml, paperdraw, textusm, generic", enum_accepts_DIAGRAM_DOCUMENT_KIND, value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "name" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            495 => {
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "source_frontend" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            698 => {
+                    crate::verify::chunks::expect_attr_str("source_frontend", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -30802,105 +30908,104 @@ fn verify_chunk_op_9<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>,
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "activity" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "activity", &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            10 => {
+                    crate::verify::chunks::check_opaque_other("activity", value, "activity", &mut cursor, errors)?;
             }
-            "body" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            58 => {
+                    verify_chunk_attr_PAYLOAD("body", value, &mut cursor, false, errors)?;
             }
-            "constraints" => {
-                    verify_chunk_attr_CONSTRAINT(key, value, &mut cursor, false, errors)?;
+            122 => {
+                    verify_chunk_attr_CONSTRAINT("constraints", value, &mut cursor, false, errors)?;
             }
-            "d2_edge" => {
-                    verify_chunk_attr_D2EDGE(key, value, &mut cursor, false, errors)?;
+            138 => {
+                    verify_chunk_attr_D2EDGE("d2_edge", value, &mut cursor, false, errors)?;
             }
-            "dot_edge" => {
-                    verify_chunk_attr_DOTEDGE(key, value, &mut cursor, false, errors)?;
+            171 => {
+                    verify_chunk_attr_DOTEDGE("dot_edge", value, &mut cursor, false, errors)?;
             }
-            "edge_kind" => {
-                    crate::verify::chunks::check_enum_value(key, "element_kind", "actor, class, state, entity, lifeline, note, task, cluster, container, group, combined_fragment, connection, message, relation, packet, directed, undirected, bidirected, item, partition, port, anchor, pipeline, set, detail, union, hierarchy, architecture, problem, cause, requirement, element, artifact, transition, table, story, textusm-table, topic, activity_flow, map, archimate, control, boundary, database, collections, queue, storage, file, stack, process, circle, agent, card, cloud, frame, folder, node, component, interface, enum, annotation, hexagon, commit, merge, cherry-pick, activity, kanban-column, er-section, sequence-participants, fragment, subgraph, section, package, rectangle, folder, frame, cloud, database, node, component, boundary, control, collections, queue, interface, enum, annotation, circle, person, process, stack, storage, card, file, agent, object, participant, usecase, hexagon", enum_accepts_ELEMENT_KIND, value, &mut cursor, errors)?;
+            182 => {
+                    crate::verify::chunks::check_enum_value("edge_kind", "element_kind", "actor, class, state, entity, lifeline, note, task, cluster, container, group, combined_fragment, connection, message, relation, packet, directed, undirected, bidirected, item, partition, port, anchor, pipeline, set, detail, union, hierarchy, architecture, problem, cause, requirement, element, artifact, transition, table, story, textusm-table, topic, activity_flow, map, archimate, control, boundary, database, collections, queue, storage, file, stack, process, circle, agent, card, cloud, frame, folder, node, component, interface, enum, annotation, hexagon, commit, merge, cherry-pick, activity, kanban-column, er-section, sequence-participants, fragment, subgraph, section, package, rectangle, folder, frame, cloud, database, node, component, boundary, control, collections, queue, interface, enum, annotation, circle, person, process, stack, storage, card, file, agent, object, participant, usecase, hexagon", enum_accepts_ELEMENT_KIND, value, &mut cursor, errors)?;
             }
-            "fragment_id" => {
+            339 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("fragment_id", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "identifying" => {
-                    crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;
+            381 => {
+                    crate::verify::chunks::expect_attr_bool("identifying", value, &mut cursor, errors)?;
             }
-            "label" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            414 => {
+                    crate::verify::chunks::expect_attr_str("label", value, &mut cursor, errors)?;
             }
-            "mermaid" => {
-                    verify_chunk_attr_MERMAID(key, value, &mut cursor, false, errors)?;
+            473 => {
+                    verify_chunk_attr_MERMAID("mermaid", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "name" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            495 => {
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "notation" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            512 => {
+                    crate::verify::chunks::expect_attr_str("notation", value, &mut cursor, errors)?;
             }
-            "page_id" => {
+            543 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_1 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("page_id", value, &mut cursor, errors)?;
             }
-            "plantuml" => {
-                    verify_chunk_attr_PLANTUML(key, value, &mut cursor, false, errors)?;
+            569 => {
+                    verify_chunk_attr_PLANTUML("plantuml", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "relation_kind" => {
-                    crate::verify::chunks::check_enum_value(key, "relation_kind", "association, aggregation, composition, generalization, include, extend, realize, dependency, message, parent_child, one_to_many, many_to_one, one_to_one, many_to_many, verifies, satisfies, contains, copies, derives, refines, traces, relates, needs", enum_accepts_RELATION_KIND, value, &mut cursor, errors)?;
+            624 => {
+                    crate::verify::chunks::check_enum_value("relation_kind", "relation_kind", "association, aggregation, composition, generalization, include, extend, realize, dependency, message, parent_child, one_to_many, many_to_one, one_to_one, many_to_many, verifies, satisfies, contains, copies, derives, refines, traces, relates, needs", enum_accepts_RELATION_KIND, value, &mut cursor, errors)?;
             }
-            "sequence" => {
-                    verify_chunk_attr_SEQUENCE(key, value, &mut cursor, false, errors)?;
+            668 => {
+                    verify_chunk_attr_SEQUENCE("sequence", value, &mut cursor, false, errors)?;
             }
-            "sequence_style" => {
-                    verify_chunk_attr_SEQUENCE(key, value, &mut cursor, false, errors)?;
+            670 => {
+                    verify_chunk_attr_SEQUENCE("sequence_style", value, &mut cursor, false, errors)?;
             }
-            "source_multiplicity" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            700 => {
+                    crate::verify::chunks::expect_attr_str("source_multiplicity", value, &mut cursor, errors)?;
             }
-            "source_port" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            701 => {
+                    crate::verify::chunks::expect_attr_str("source_port", value, &mut cursor, errors)?;
             }
-            "state" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "state", &mut cursor, errors)?;
+            721 => {
+                    crate::verify::chunks::check_opaque_other("state", value, "state", &mut cursor, errors)?;
             }
-            "style" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            743 => {
+                    crate::verify::chunks::expect_attr_str("style", value, &mut cursor, errors)?;
             }
-            "target_multiplicity" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            769 => {
+                    crate::verify::chunks::expect_attr_str("target_multiplicity", value, &mut cursor, errors)?;
             }
-            "target_port" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            770 => {
+                    crate::verify::chunks::expect_attr_str("target_port", value, &mut cursor, errors)?;
             }
-            "textusm" => {
-                    verify_chunk_attr_TEXTUSM(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            787 => {
+                    verify_chunk_attr_TEXTUSM("textusm", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -30938,40 +31043,39 @@ fn verify_chunk_op_10<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "formula" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            337 => {
                 seen_0 = true;
-                    verify_chunk_attr_FORMULA(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_FORMULA("formula", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "page_id" => {
+            543 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("page_id", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "style" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            743 => {
+                    crate::verify::chunks::expect_attr_str("style", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -31006,102 +31110,101 @@ fn verify_chunk_op_11<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "activity" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "activity", &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            10 => {
+                    crate::verify::chunks::check_opaque_other("activity", value, "activity", &mut cursor, errors)?;
             }
-            "body" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            58 => {
+                    verify_chunk_attr_PAYLOAD("body", value, &mut cursor, false, errors)?;
             }
-            "d2_node" => {
-                    verify_chunk_attr_D2NODE(key, value, &mut cursor, false, errors)?;
+            140 => {
+                    verify_chunk_attr_D2NODE("d2_node", value, &mut cursor, false, errors)?;
             }
-            "dot_node" => {
-                    verify_chunk_attr_DOTNODE(key, value, &mut cursor, false, errors)?;
+            174 => {
+                    verify_chunk_attr_DOTNODE("dot_node", value, &mut cursor, false, errors)?;
             }
-            "element_kind" => {
-                    crate::verify::chunks::check_enum_value(key, "element_kind", "actor, class, state, entity, lifeline, note, task, cluster, container, group, combined_fragment, connection, message, relation, packet, directed, undirected, bidirected, item, partition, port, anchor, pipeline, set, detail, union, hierarchy, architecture, problem, cause, requirement, element, artifact, transition, table, story, textusm-table, topic, activity_flow, map, archimate, control, boundary, database, collections, queue, storage, file, stack, process, circle, agent, card, cloud, frame, folder, node, component, interface, enum, annotation, hexagon, commit, merge, cherry-pick, activity, kanban-column, er-section, sequence-participants, fragment, subgraph, section, package, rectangle, folder, frame, cloud, database, node, component, boundary, control, collections, queue, interface, enum, annotation, circle, person, process, stack, storage, card, file, agent, object, participant, usecase, hexagon", enum_accepts_ELEMENT_KIND, value, &mut cursor, errors)?;
+            190 => {
+                    crate::verify::chunks::check_enum_value("element_kind", "element_kind", "actor, class, state, entity, lifeline, note, task, cluster, container, group, combined_fragment, connection, message, relation, packet, directed, undirected, bidirected, item, partition, port, anchor, pipeline, set, detail, union, hierarchy, architecture, problem, cause, requirement, element, artifact, transition, table, story, textusm-table, topic, activity_flow, map, archimate, control, boundary, database, collections, queue, storage, file, stack, process, circle, agent, card, cloud, frame, folder, node, component, interface, enum, annotation, hexagon, commit, merge, cherry-pick, activity, kanban-column, er-section, sequence-participants, fragment, subgraph, section, package, rectangle, folder, frame, cloud, database, node, component, boundary, control, collections, queue, interface, enum, annotation, circle, person, process, stack, storage, card, file, agent, object, participant, usecase, hexagon", enum_accepts_ELEMENT_KIND, value, &mut cursor, errors)?;
             }
-            "entity" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "entity", &mut cursor, errors)?;
+            283 => {
+                    crate::verify::chunks::check_opaque_other("entity", value, "entity", &mut cursor, errors)?;
             }
-            "geometry" => {
-                    verify_chunk_attr_GEOMETRY(key, value, &mut cursor, false, errors)?;
+            348 => {
+                    verify_chunk_attr_GEOMETRY("geometry", value, &mut cursor, false, errors)?;
             }
-            "icon" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            378 => {
+                    crate::verify::chunks::expect_attr_str("icon", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "label" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            414 => {
+                    crate::verify::chunks::expect_attr_str("label", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "member" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "class_member", &mut cursor, errors)?;
+            469 => {
+                    crate::verify::chunks::check_opaque_other("member", value, "class_member", &mut cursor, errors)?;
             }
-            "mermaid" => {
-                    verify_chunk_attr_MERMAID(key, value, &mut cursor, false, errors)?;
+            473 => {
+                    verify_chunk_attr_MERMAID("mermaid", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "page_id" => {
+            543 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("page_id", value, &mut cursor, errors)?;
             }
-            "parent_id" => {
+            552 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_1 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("parent_id", value, &mut cursor, errors)?;
             }
-            "plantuml" => {
-                    verify_chunk_attr_PLANTUML(key, value, &mut cursor, false, errors)?;
+            569 => {
+                    verify_chunk_attr_PLANTUML("plantuml", value, &mut cursor, false, errors)?;
             }
-            "ports" => {
-                    verify_chunk_attr_PORT(key, value, &mut cursor, false, errors)?;
+            574 => {
+                    verify_chunk_attr_PORT("ports", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "semantic_role" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            664 => {
+                    crate::verify::chunks::expect_attr_str("semantic_role", value, &mut cursor, errors)?;
             }
-            "sequence" => {
-                    verify_chunk_attr_SEQUENCE(key, value, &mut cursor, false, errors)?;
+            668 => {
+                    verify_chunk_attr_SEQUENCE("sequence", value, &mut cursor, false, errors)?;
             }
-            "shape" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            676 => {
+                    crate::verify::chunks::expect_attr_str("shape", value, &mut cursor, errors)?;
             }
-            "size" => {
-                    verify_chunk_attr_SIZE(key, value, &mut cursor, false, errors)?;
+            684 => {
+                    verify_chunk_attr_SIZE("size", value, &mut cursor, false, errors)?;
             }
-            "state" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "state", &mut cursor, errors)?;
+            721 => {
+                    crate::verify::chunks::check_opaque_other("state", value, "state", &mut cursor, errors)?;
             }
-            "style" => {
-                    verify_chunk_attr_STYLE(key, value, &mut cursor, false, errors)?;
+            743 => {
+                    verify_chunk_attr_STYLE("style", value, &mut cursor, false, errors)?;
             }
-            "textusm" => {
-                    verify_chunk_attr_TEXTUSM(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            787 => {
+                    verify_chunk_attr_TEXTUSM("textusm", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -31138,36 +31241,35 @@ fn verify_chunk_op_12<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "canvas" => {
-                    verify_chunk_attr_CANVAS(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            73 => {
+                    verify_chunk_attr_CANVAS("canvas", value, &mut cursor, false, errors)?;
             }
-            "document_id" => {
+            170 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("document_id", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "theme_ref" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            789 => {
+                    crate::verify::chunks::expect_attr_str("theme_ref", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -31199,43 +31301,42 @@ fn verify_chunk_op_13<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "page_id" => {
+            543 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("page_id", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "style" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            743 => {
+                    crate::verify::chunks::expect_attr_str("style", value, &mut cursor, errors)?;
             }
-            "table" => {
+            750 => {
                 seen_1 = true;
-                    verify_chunk_attr_TABLE(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_TABLE("table", value, &mut cursor, false, errors)?;
             }
-            "table_kind" => {
-                    crate::verify::chunks::check_enum_value(key, "element_kind", "actor, class, state, entity, lifeline, note, task, cluster, container, group, combined_fragment, connection, message, relation, packet, directed, undirected, bidirected, item, partition, port, anchor, pipeline, set, detail, union, hierarchy, architecture, problem, cause, requirement, element, artifact, transition, table, story, textusm-table, topic, activity_flow, map, archimate, control, boundary, database, collections, queue, storage, file, stack, process, circle, agent, card, cloud, frame, folder, node, component, interface, enum, annotation, hexagon, commit, merge, cherry-pick, activity, kanban-column, er-section, sequence-participants, fragment, subgraph, section, package, rectangle, folder, frame, cloud, database, node, component, boundary, control, collections, queue, interface, enum, annotation, circle, person, process, stack, storage, card, file, agent, object, participant, usecase, hexagon", enum_accepts_ELEMENT_KIND, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            751 => {
+                    crate::verify::chunks::check_enum_value("table_kind", "element_kind", "actor, class, state, entity, lifeline, note, task, cluster, container, group, combined_fragment, connection, message, relation, packet, directed, undirected, bidirected, item, partition, port, anchor, pipeline, set, detail, union, hierarchy, architecture, problem, cause, requirement, element, artifact, transition, table, story, textusm-table, topic, activity_flow, map, archimate, control, boundary, database, collections, queue, storage, file, stack, process, circle, agent, card, cloud, frame, folder, node, component, interface, enum, annotation, hexagon, commit, merge, cherry-pick, activity, kanban-column, er-section, sequence-participants, fragment, subgraph, section, package, rectangle, folder, frame, cloud, database, node, component, boundary, control, collections, queue, interface, enum, annotation, circle, person, process, stack, storage, card, file, agent, object, participant, usecase, hexagon", enum_accepts_ELEMENT_KIND, value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -31271,47 +31372,46 @@ fn verify_chunk_op_14<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "content" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            125 => {
                 seen_0 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("content", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "language" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            425 => {
+                    crate::verify::chunks::expect_attr_str("language", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "page_id" => {
+            543 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("page_id", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "style" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            743 => {
+                    crate::verify::chunks::expect_attr_str("style", value, &mut cursor, errors)?;
             }
-            "text_kind" => {
+            784 => {
                 seen_2 = true;
-                    crate::verify::chunks::check_enum_value(key, "text_kind", "json, yaml, ebnf, regex, creole, hcl, code, markdown, plain, latex, math, JSON, YAML, EBNF, Regex, HCL, Creole, Def, DITAA, JCCKit, Project", enum_accepts_TEXT_KIND, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::check_enum_value("text_kind", "text_kind", "json, yaml, ebnf, regex, creole, hcl, code, markdown, plain, latex, math, JSON, YAML, EBNF, Regex, HCL, Creole, Def, DITAA, JCCKit, Project", enum_accepts_TEXT_KIND, value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -31349,40 +31449,39 @@ fn verify_chunk_op_15<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "page_id" => {
+            543 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("page_id", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "style" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            743 => {
+                    crate::verify::chunks::expect_attr_str("style", value, &mut cursor, errors)?;
             }
-            "ui" => {
+            816 => {
                 seen_1 = true;
-                    verify_chunk_attr_UI(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_UI("ui", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -31417,52 +31516,52 @@ fn verify_chunk_op_16<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "bbox" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            45 => {
                 seen_0 = true;
-                    verify_chunk_attr_BOX(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_BOX("bbox", value, &mut cursor, false, errors)?;
             }
-            "chart" => {
+            88 => {
                 seen_1 = true;
-                    verify_chunk_attr_CHART(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_CHART("chart", value, &mut cursor, false, errors)?;
             }
-            "effect" => {
-                    verify_chunk_attr_EFFECT(key, value, &mut cursor, false, errors)?;
+            186 => {
+                    verify_chunk_attr_EFFECT("effect", value, &mut cursor, false, errors)?;
             }
-            "fallback_hash" => {
-                    verify_chunk_attr_FALLBACK_HASH(key, value, &mut cursor, false, errors)?;
+            301 => {
+                    verify_chunk_attr_FALLBACK_HASH("fallback_hash", value, &mut cursor, false, errors)?;
             }
-            "fidelity" => {
-                    verify_chunk_attr_FIDELITY(key, value, &mut cursor, false, errors)?;
+            304 => {
+                    verify_chunk_attr_FIDELITY("fidelity", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_2 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "native_data_ref" => {
-                    verify_chunk_attr_NATIVE_DATA_REF(key, value, &mut cursor, false, errors)?;
+            500 => {
+                    verify_chunk_attr_NATIVE_DATA_REF("native_data_ref", value, &mut cursor, false, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -31491,41 +31590,41 @@ fn verify_chunk_op_17<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "arrows" => {
-                    verify_chunk_attr_ARROWS(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            29 => {
+                    verify_chunk_attr_ARROWS("arrows", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "source_anchor" => {
-                    verify_chunk_attr_POINT(key, value, &mut cursor, false, errors)?;
+            695 => {
+                    verify_chunk_attr_POINT("source_anchor", value, &mut cursor, false, errors)?;
             }
-            "spline" => {
-                    verify_chunk_attr_SPLINE(key, value, &mut cursor, false, errors)?;
+            711 => {
+                    verify_chunk_attr_SPLINE("spline", value, &mut cursor, false, errors)?;
             }
-            "stroke" => {
-                    verify_chunk_attr_STROKE(key, value, &mut cursor, false, errors)?;
+            733 => {
+                    verify_chunk_attr_STROKE("stroke", value, &mut cursor, false, errors)?;
             }
-            "target_anchor" => {
-                    verify_chunk_attr_POINT(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            765 => {
+                    verify_chunk_attr_POINT("target_anchor", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -31550,43 +31649,43 @@ fn verify_chunk_op_18<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "bbox" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            45 => {
                 seen_0 = true;
-                    verify_chunk_attr_BOX(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_BOX("bbox", value, &mut cursor, false, errors)?;
             }
-            "fidelity" => {
-                    verify_chunk_attr_FIDELITY(key, value, &mut cursor, false, errors)?;
+            304 => {
+                    verify_chunk_attr_FIDELITY("fidelity", value, &mut cursor, false, errors)?;
             }
-            "formula" => {
+            337 => {
                 seen_1 = true;
-                    verify_chunk_attr_FORMULA(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_FORMULA("formula", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_2 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -31615,41 +31714,41 @@ fn verify_chunk_op_19<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "clip" => {
-                    verify_chunk_attr_CLIP(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            97 => {
+                    verify_chunk_attr_CLIP("clip", value, &mut cursor, false, errors)?;
             }
-            "effect" => {
-                    verify_chunk_attr_EFFECT(key, value, &mut cursor, false, errors)?;
+            186 => {
+                    verify_chunk_attr_EFFECT("effect", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "opacity" => {
-                    crate::verify::chunks::expect_attr_f64(key, value, &mut cursor, errors)?;
+            519 => {
+                    crate::verify::chunks::expect_attr_f64("opacity", value, &mut cursor, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -31674,67 +31773,67 @@ fn verify_chunk_op_20<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "bbox" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            45 => {
                 seen_0 = true;
-                    verify_chunk_attr_BOX(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_BOX("bbox", value, &mut cursor, false, errors)?;
             }
-            "clip" => {
-                    verify_chunk_attr_CLIP(key, value, &mut cursor, false, errors)?;
+            97 => {
+                    verify_chunk_attr_CLIP("clip", value, &mut cursor, false, errors)?;
             }
-            "crop_policy" => {
-                    verify_chunk_attr_CROP_POLICY(key, value, &mut cursor, false, errors)?;
+            131 => {
+                    verify_chunk_attr_CROP_POLICY("crop_policy", value, &mut cursor, false, errors)?;
             }
-            "effect" => {
-                    verify_chunk_attr_EFFECT(key, value, &mut cursor, false, errors)?;
+            186 => {
+                    verify_chunk_attr_EFFECT("effect", value, &mut cursor, false, errors)?;
             }
-            "embedded" => {
-                    crate::verify::chunks::expect_attr_bytes(key, value, &mut cursor, errors)?;
+            275 => {
+                    crate::verify::chunks::expect_attr_bytes("embedded", value, &mut cursor, errors)?;
             }
-            "fidelity" => {
-                    verify_chunk_attr_FIDELITY(key, value, &mut cursor, false, errors)?;
+            304 => {
+                    verify_chunk_attr_FIDELITY("fidelity", value, &mut cursor, false, errors)?;
             }
-            "hyperlink" => {
-                    verify_chunk_attr_HYPERLINK(key, value, &mut cursor, false, errors)?;
+            376 => {
+                    verify_chunk_attr_HYPERLINK("hyperlink", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "image_fit" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            383 => {
+                    crate::verify::chunks::expect_attr_str("image_fit", value, &mut cursor, errors)?;
             }
-            "image_scale" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            384 => {
+                    crate::verify::chunks::expect_attr_str("image_scale", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "shape_clip" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            678 => {
+                    crate::verify::chunks::expect_attr_str("shape_clip", value, &mut cursor, errors)?;
             }
-            "source" => {
+            694 => {
                 seen_2 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("source", value, &mut cursor, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -31766,50 +31865,50 @@ fn verify_chunk_op_21<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "bbox" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            45 => {
                 seen_0 = true;
-                    verify_chunk_attr_BOX(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_BOX("bbox", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "media_kind" => {
+            468 => {
                 seen_2 = true;
-                    crate::verify::chunks::check_enum_value(key, "media_kind", "audio, video", enum_accepts_MEDIA_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("media_kind", "media_kind", "audio, video", enum_accepts_MEDIA_KIND, value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "poster" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            576 => {
+                    crate::verify::chunks::expect_attr_str("poster", value, &mut cursor, errors)?;
             }
-            "source" => {
+            694 => {
                 seen_3 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("source", value, &mut cursor, errors)?;
             }
-            "timing" => {
-                    verify_chunk_attr_MOTION(key, value, &mut cursor, false, errors)?;
+            793 => {
+                    verify_chunk_attr_MOTION("timing", value, &mut cursor, false, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -31842,24 +31941,24 @@ fn verify_chunk_op_22<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
+            477 => {
                 seen_1 = true;
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -31885,26 +31984,26 @@ fn verify_chunk_op_23<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "canvas" => {
-                    verify_chunk_attr_CANVAS(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            73 => {
+                    verify_chunk_attr_CANVAS("canvas", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -31928,51 +32027,51 @@ fn verify_chunk_op_24<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "d" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            135 => {
                 seen_0 = true;
-                    crate::verify::chunks::check_opaque_other(key, value, "path_data", &mut cursor, errors)?;
+                    crate::verify::chunks::check_opaque_other("d", value, "path_data", &mut cursor, errors)?;
             }
-            "fidelity" => {
-                    verify_chunk_attr_FIDELITY(key, value, &mut cursor, false, errors)?;
+            304 => {
+                    verify_chunk_attr_FIDELITY("fidelity", value, &mut cursor, false, errors)?;
             }
-            "fill" => {
-                    verify_chunk_attr_FILL(key, value, &mut cursor, false, errors)?;
+            311 => {
+                    verify_chunk_attr_FILL("fill", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "markers" => {
-                    verify_chunk_attr_PATH_MARKERS(key, value, &mut cursor, false, errors)?;
+            457 => {
+                    verify_chunk_attr_PATH_MARKERS("markers", value, &mut cursor, false, errors)?;
             }
-            "mask" => {
-                    verify_chunk_attr_PATH_MASK(key, value, &mut cursor, false, errors)?;
+            458 => {
+                    verify_chunk_attr_PATH_MASK("mask", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "stroke" => {
-                    verify_chunk_attr_STROKE(key, value, &mut cursor, false, errors)?;
+            733 => {
+                    verify_chunk_attr_STROKE("stroke", value, &mut cursor, false, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -31998,35 +32097,35 @@ fn verify_chunk_op_25<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "canvas" => {
-                    verify_chunk_attr_CANVAS(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            73 => {
+                    verify_chunk_attr_CANVAS("canvas", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "page_index" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
+            544 => {
+                    crate::verify::chunks::expect_attr_i64("page_index", value, &mut cursor, errors)?;
             }
-            "page_role" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            545 => {
+                    crate::verify::chunks::expect_attr_str("page_role", value, &mut cursor, errors)?;
             }
-            "theme_ref" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            789 => {
+                    crate::verify::chunks::expect_attr_str("theme_ref", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -32050,60 +32149,60 @@ fn verify_chunk_op_26<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "clip" => {
-                    verify_chunk_attr_CLIP(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            97 => {
+                    verify_chunk_attr_CLIP("clip", value, &mut cursor, false, errors)?;
             }
-            "effect" => {
-                    verify_chunk_attr_EFFECT(key, value, &mut cursor, false, errors)?;
+            186 => {
+                    verify_chunk_attr_EFFECT("effect", value, &mut cursor, false, errors)?;
             }
-            "fidelity" => {
-                    verify_chunk_attr_FIDELITY(key, value, &mut cursor, false, errors)?;
+            304 => {
+                    verify_chunk_attr_FIDELITY("fidelity", value, &mut cursor, false, errors)?;
             }
-            "fill" => {
-                    verify_chunk_attr_FILL(key, value, &mut cursor, false, errors)?;
+            311 => {
+                    verify_chunk_attr_FILL("fill", value, &mut cursor, false, errors)?;
             }
-            "geometry" => {
+            348 => {
                 seen_0 = true;
-                    verify_chunk_attr_GEOMETRY(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_GEOMETRY("geometry", value, &mut cursor, false, errors)?;
             }
-            "hyperlink" => {
-                    verify_chunk_attr_HYPERLINK(key, value, &mut cursor, false, errors)?;
+            376 => {
+                    verify_chunk_attr_HYPERLINK("hyperlink", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "mask" => {
-                    verify_chunk_attr_PATH_MASK(key, value, &mut cursor, false, errors)?;
+            458 => {
+                    verify_chunk_attr_PATH_MASK("mask", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "pattern" => {
-                    verify_chunk_attr_PATTERN(key, value, &mut cursor, false, errors)?;
+            562 => {
+                    verify_chunk_attr_PATTERN("pattern", value, &mut cursor, false, errors)?;
             }
-            "stroke" => {
-                    verify_chunk_attr_STROKE(key, value, &mut cursor, false, errors)?;
+            733 => {
+                    verify_chunk_attr_STROKE("stroke", value, &mut cursor, false, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -32131,49 +32230,49 @@ fn verify_chunk_op_27<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "bbox" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            45 => {
                 seen_0 = true;
-                    verify_chunk_attr_BOX(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_BOX("bbox", value, &mut cursor, false, errors)?;
             }
-            "clip" => {
-                    verify_chunk_attr_CLIP(key, value, &mut cursor, false, errors)?;
+            97 => {
+                    verify_chunk_attr_CLIP("clip", value, &mut cursor, false, errors)?;
             }
-            "fidelity" => {
-                    verify_chunk_attr_FIDELITY(key, value, &mut cursor, false, errors)?;
+            304 => {
+                    verify_chunk_attr_FIDELITY("fidelity", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "style" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            743 => {
+                    crate::verify::chunks::expect_attr_str("style", value, &mut cursor, errors)?;
             }
-            "table" => {
+            750 => {
                 seen_2 = true;
-                    verify_chunk_attr_TABLE(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_TABLE("table", value, &mut cursor, false, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -32203,54 +32302,54 @@ fn verify_chunk_op_28<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "clip" => {
-                    verify_chunk_attr_CLIP(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            97 => {
+                    verify_chunk_attr_CLIP("clip", value, &mut cursor, false, errors)?;
             }
-            "effect" => {
-                    verify_chunk_attr_EFFECT(key, value, &mut cursor, false, errors)?;
+            186 => {
+                    verify_chunk_attr_EFFECT("effect", value, &mut cursor, false, errors)?;
             }
-            "fidelity" => {
-                    verify_chunk_attr_FIDELITY(key, value, &mut cursor, false, errors)?;
+            304 => {
+                    verify_chunk_attr_FIDELITY("fidelity", value, &mut cursor, false, errors)?;
             }
-            "font" => {
-                    verify_chunk_attr_FONT(key, value, &mut cursor, false, errors)?;
+            322 => {
+                    verify_chunk_attr_FONT("font", value, &mut cursor, false, errors)?;
             }
-            "hyperlink" => {
-                    verify_chunk_attr_HYPERLINK(key, value, &mut cursor, false, errors)?;
+            376 => {
+                    verify_chunk_attr_HYPERLINK("hyperlink", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "run_style" => {
-                    verify_chunk_attr_TEXT_RUN(key, value, &mut cursor, false, errors)?;
+            648 => {
+                    verify_chunk_attr_TEXT_RUN("run_style", value, &mut cursor, false, errors)?;
             }
-            "text_layout" => {
+            785 => {
                 seen_1 = true;
-                    verify_chunk_attr_TEXT_LAYOUT(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_TEXT_LAYOUT("text_layout", value, &mut cursor, false, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -32278,61 +32377,60 @@ fn verify_chunk_op_29<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "blend" => {
-                    verify_chunk_attr_BLEND(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            53 => {
+                    verify_chunk_attr_BLEND("blend", value, &mut cursor, false, errors)?;
             }
-            "clip" => {
-                    verify_chunk_attr_CLIP(key, value, &mut cursor, false, errors)?;
+            97 => {
+                    verify_chunk_attr_CLIP("clip", value, &mut cursor, false, errors)?;
             }
-            "compositing" => {
-                    verify_chunk_attr_COMPOSITING(key, value, &mut cursor, false, errors)?;
+            112 => {
+                    verify_chunk_attr_COMPOSITING("compositing", value, &mut cursor, false, errors)?;
             }
-            "group" => {
-                    verify_chunk_attr_LAYER_GROUP(key, value, &mut cursor, false, errors)?;
+            361 => {
+                    verify_chunk_attr_LAYER_GROUP("group", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "inheritance" => {
-                    verify_chunk_attr_LAYER_INHERITANCE(key, value, &mut cursor, false, errors)?;
+            391 => {
+                    verify_chunk_attr_LAYER_INHERITANCE("inheritance", value, &mut cursor, false, errors)?;
             }
-            "kind" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            413 => {
+                    crate::verify::chunks::expect_attr_str("kind", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "parent_id" => {
+            552 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("parent_id", value, &mut cursor, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "visibility" => {
-                    verify_chunk_attr_LAYER_VISIBILITY(key, value, &mut cursor, false, errors)?;
+            844 => {
+                    verify_chunk_attr_LAYER_VISIBILITY("visibility", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -32366,54 +32464,53 @@ fn verify_chunk_op_30<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "binding" => {
-                    verify_chunk_attr_LAYER_ITEM(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            49 => {
+                    verify_chunk_attr_LAYER_ITEM("binding", value, &mut cursor, false, errors)?;
             }
-            "blend" => {
-                    verify_chunk_attr_BLEND(key, value, &mut cursor, false, errors)?;
+            53 => {
+                    verify_chunk_attr_BLEND("blend", value, &mut cursor, false, errors)?;
             }
-            "clip" => {
-                    verify_chunk_attr_CLIP(key, value, &mut cursor, false, errors)?;
+            97 => {
+                    verify_chunk_attr_CLIP("clip", value, &mut cursor, false, errors)?;
             }
-            "compositing" => {
-                    verify_chunk_attr_COMPOSITING(key, value, &mut cursor, false, errors)?;
+            112 => {
+                    verify_chunk_attr_COMPOSITING("compositing", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "inheritance" => {
-                    verify_chunk_attr_LAYER_INHERITANCE(key, value, &mut cursor, false, errors)?;
+            391 => {
+                    verify_chunk_attr_LAYER_INHERITANCE("inheritance", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "parent_id" => {
+            552 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("parent_id", value, &mut cursor, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "visibility" => {
-                    verify_chunk_attr_LAYER_VISIBILITY(key, value, &mut cursor, false, errors)?;
+            844 => {
+                    verify_chunk_attr_LAYER_VISIBILITY("visibility", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -32445,31 +32542,30 @@ fn verify_chunk_op_31<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "order" => {
+            525 => {
                 seen_1 = true;
-                    verify_chunk_attr_LAYER_ORDER(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_LAYER_ORDER("order", value, &mut cursor, false, errors)?;
             }
-            "parent_id" => {
+            552 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::expect_attr_str("parent_id", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -32504,49 +32600,48 @@ fn verify_chunk_op_32<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "blend" => {
-                    verify_chunk_attr_BLEND(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            53 => {
+                    verify_chunk_attr_BLEND("blend", value, &mut cursor, false, errors)?;
             }
-            "compositing" => {
-                    verify_chunk_attr_COMPOSITING(key, value, &mut cursor, false, errors)?;
+            112 => {
+                    verify_chunk_attr_COMPOSITING("compositing", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "inheritance" => {
-                    verify_chunk_attr_LAYER_INHERITANCE(key, value, &mut cursor, false, errors)?;
+            391 => {
+                    verify_chunk_attr_LAYER_INHERITANCE("inheritance", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "parent_id" => {
+            552 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("parent_id", value, &mut cursor, errors)?;
             }
-            "ref" => {
+            618 => {
                 seen_1 = true;
-                    verify_chunk_attr_LAYER_REF(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_LAYER_REF("ref", value, &mut cursor, false, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "visibility" => {
-                    verify_chunk_attr_LAYER_VISIBILITY(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            844 => {
+                    verify_chunk_attr_LAYER_VISIBILITY("visibility", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -32581,43 +32676,42 @@ fn verify_chunk_op_33<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "compositing" => {
-                    verify_chunk_attr_COMPOSITING(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            112 => {
+                    verify_chunk_attr_COMPOSITING("compositing", value, &mut cursor, false, errors)?;
             }
-            "defaults" => {
-                    verify_chunk_attr_LAYER_VISIBILITY(key, value, &mut cursor, false, errors)?;
+            152 => {
+                    verify_chunk_attr_LAYER_VISIBILITY("defaults", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "inheritance" => {
-                    verify_chunk_attr_LAYER_INHERITANCE(key, value, &mut cursor, false, errors)?;
+            391 => {
+                    verify_chunk_attr_LAYER_INHERITANCE("inheritance", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "owner_id" => {
+            536 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("owner_id", value, &mut cursor, errors)?;
             }
-            "stack" => {
+            714 => {
                 seen_1 = true;
-                    verify_chunk_attr_LAYER_STACK(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_LAYER_STACK("stack", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -32651,40 +32745,40 @@ fn verify_chunk_op_34<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "metadata" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            477 => {
                 if value.is_dict()? {
                     crate::verify::chunks::check_metadata_blobs(value, errors)?;
                 }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("metadata", errors);
             }
-            "bbox" => {
+            45 => {
                 seen_0 = true;
-                    verify_chunk_attr_BOX(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_BOX("bbox", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "label_dimen" => {
-                    verify_chunk_attr_SIZE(key, value, &mut cursor, false, errors)?;
+            416 => {
+                    verify_chunk_attr_SIZE("label_dimen", value, &mut cursor, false, errors)?;
             }
-            "label_pos" => {
-                    verify_chunk_attr_POINT(key, value, &mut cursor, false, errors)?;
+            421 => {
+                    verify_chunk_attr_POINT("label_pos", value, &mut cursor, false, errors)?;
             }
-            "path" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            559 => {
+                    crate::verify::chunks::expect_attr_str("path", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -32711,38 +32805,38 @@ fn verify_chunk_op_35<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "metadata" => {
+            477 => {
                 if value.is_dict()? {
                     crate::verify::chunks::check_metadata_blobs(value, errors)?;
                 }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("metadata", errors);
             }
-            "anchor" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            18 => {
+                    crate::verify::chunks::expect_attr_str("anchor", value, &mut cursor, errors)?;
             }
-            "level" => {
+            436 => {
                 seen_0 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("level", value, &mut cursor, errors)?;
             }
-            "message" => {
+            474 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::expect_attr_str("message", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -32768,41 +32862,41 @@ fn verify_chunk_op_36<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "head_label_pos" => {
-                    verify_chunk_attr_POINT(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            365 => {
+                    verify_chunk_attr_POINT("head_label_pos", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "label_pos" => {
-                    verify_chunk_attr_POINT(key, value, &mut cursor, false, errors)?;
+            421 => {
+                    verify_chunk_attr_POINT("label_pos", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, true, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, true, errors)?;
             }
-            "routing_kind" => {
-                    crate::verify::chunks::check_enum_value(key, "spline_kind", "line, polyline, curved, ortho, spline", enum_accepts_SPLINE_KIND, value, &mut cursor, errors)?;
+            645 => {
+                    crate::verify::chunks::check_enum_value("routing_kind", "spline_kind", "line, polyline, curved, ortho, spline", enum_accepts_SPLINE_KIND, value, &mut cursor, errors)?;
             }
-            "spline" => {
-                    verify_chunk_attr_SPLINE(key, value, &mut cursor, false, errors)?;
+            711 => {
+                    verify_chunk_attr_SPLINE("spline", value, &mut cursor, false, errors)?;
             }
-            "tail_label_pos" => {
-                    verify_chunk_attr_POINT(key, value, &mut cursor, false, errors)?;
+            755 => {
+                    verify_chunk_attr_POINT("tail_label_pos", value, &mut cursor, false, errors)?;
             }
-            "xlabel_pos" => {
-                    verify_chunk_attr_POINT(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            861 => {
+                    verify_chunk_attr_POINT("xlabel_pos", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -32827,45 +32921,45 @@ fn verify_chunk_op_37<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "metadata" => {
+            477 => {
                 if value.is_dict()? {
                     crate::verify::chunks::check_metadata_blobs(value, errors)?;
                 }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("metadata", errors);
             }
-            "canvas" => {
-                    verify_chunk_attr_CANVAS(key, value, &mut cursor, false, errors)?;
+            73 => {
+                    verify_chunk_attr_CANVAS("canvas", value, &mut cursor, false, errors)?;
             }
-            "engine" => {
+            280 => {
                 seen_0 = true;
-                    crate::verify::chunks::check_enum_value(key, "algorithm", "circo, d2.ports, dagre, dot, elk.box, elk.fixed, elk.force, elk.layered, elk.mrtree, elk.radial, elk.random, elk.rectangle-packing, elk.spore-compaction, elk.spore-overlap, elk.stress, fdp, fm3, forceatlas2, grid, layered, linlog, maxent-stress, near, neato, nop1, nop2, osage, patchwork, pivot-mds, radial-tree, sequence, sequence2, sfdp, strip-treemap, tala, tree, twopi", enum_accepts_ALGORITHM, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("engine", "algorithm", "circo, d2.ports, dagre, dot, elk.box, elk.fixed, elk.force, elk.layered, elk.mrtree, elk.radial, elk.random, elk.rectangle-packing, elk.spore-compaction, elk.spore-overlap, elk.stress, fdp, fm3, forceatlas2, grid, layered, linlog, maxent-stress, near, neato, nop1, nop2, osage, patchwork, pivot-mds, radial-tree, sequence, sequence2, sfdp, strip-treemap, tala, tree, twopi", enum_accepts_ALGORITHM, value, &mut cursor, errors)?;
             }
-            "engine_version" => {
+            281 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("engine_version", value, &mut cursor, errors)?;
             }
-            "graph_size" => {
-                    verify_chunk_attr_SIZE(key, value, &mut cursor, false, errors)?;
+            353 => {
+                    verify_chunk_attr_SIZE("graph_size", value, &mut cursor, false, errors)?;
             }
-            "options" => {
+            524 => {
                 seen_2 = true;
-                    verify_chunk_attr_LAYOUT_OPTIONS(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_LAYOUT_OPTIONS("options", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -32899,54 +32993,54 @@ fn verify_chunk_op_38<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "bbox" => {
-                    verify_chunk_attr_BOX(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            45 => {
+                    verify_chunk_attr_BOX("bbox", value, &mut cursor, false, errors)?;
             }
-            "geometry" => {
-                    verify_chunk_attr_GEOMETRY(key, value, &mut cursor, false, errors)?;
+            348 => {
+                    verify_chunk_attr_GEOMETRY("geometry", value, &mut cursor, false, errors)?;
             }
-            "height" => {
+            370 => {
                 seen_0 = true;
-                    crate::verify::chunks::expect_attr_f64(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_f64("height", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, true, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, true, errors)?;
             }
-            "shape" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            676 => {
+                    crate::verify::chunks::expect_attr_str("shape", value, &mut cursor, errors)?;
             }
-            "style" => {
-                    verify_chunk_attr_STYLE(key, value, &mut cursor, false, errors)?;
+            743 => {
+                    verify_chunk_attr_STYLE("style", value, &mut cursor, false, errors)?;
             }
-            "width" => {
+            855 => {
                 seen_2 = true;
-                    crate::verify::chunks::expect_attr_f64(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_f64("width", value, &mut cursor, errors)?;
             }
-            "x" => {
+            856 => {
                 seen_3 = true;
-                    crate::verify::chunks::expect_attr_f64(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_f64("x", value, &mut cursor, errors)?;
             }
-            "xlabel_pos" => {
-                    verify_chunk_attr_POINT(key, value, &mut cursor, false, errors)?;
+            861 => {
+                    verify_chunk_attr_POINT("xlabel_pos", value, &mut cursor, false, errors)?;
             }
-            "y" => {
+            862 => {
                 seen_4 = true;
-                    crate::verify::chunks::expect_attr_f64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::expect_attr_f64("y", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -32981,41 +33075,41 @@ fn verify_chunk_op_39<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "bbox" => {
-                    verify_chunk_attr_BOX(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            45 => {
+                    verify_chunk_attr_BOX("bbox", value, &mut cursor, false, errors)?;
             }
-            "canvas" => {
-                    verify_chunk_attr_CANVAS(key, value, &mut cursor, false, errors)?;
+            73 => {
+                    verify_chunk_attr_CANVAS("canvas", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, true, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, true, errors)?;
             }
-            "rotation" => {
-                    crate::verify::chunks::expect_attr_f64(key, value, &mut cursor, errors)?;
+            644 => {
+                    crate::verify::chunks::expect_attr_f64("rotation", value, &mut cursor, errors)?;
             }
-            "spline_kind" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            712 => {
+                    crate::verify::chunks::expect_attr_str("spline_kind", value, &mut cursor, errors)?;
             }
-            "viewport" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            843 => {
+                    crate::verify::chunks::expect_attr_str("viewport", value, &mut cursor, errors)?;
             }
-            "zoom" => {
-                    crate::verify::chunks::expect_attr_f64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            867 => {
+                    crate::verify::chunks::expect_attr_f64("zoom", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33038,27 +33132,27 @@ fn verify_chunk_op_40<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "architecture" => {
+            24 => {
                 seen_0 = true;
-                    verify_chunk_attr_MERMAID_ARCHITECTURE(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_MERMAID_ARCHITECTURE("architecture", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33081,27 +33175,27 @@ fn verify_chunk_op_41<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "gitgraph" => {
+            350 => {
                 seen_0 = true;
-                    verify_chunk_attr_MERMAID_GITGRAPH(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_MERMAID_GITGRAPH("gitgraph", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33124,27 +33218,27 @@ fn verify_chunk_op_42<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "note" => {
+            513 => {
                 seen_0 = true;
-                    verify_chunk_attr_MERMAID_NOTE(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_MERMAID_NOTE("note", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33167,27 +33261,27 @@ fn verify_chunk_op_43<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "packet" => {
+            539 => {
                 seen_0 = true;
-                    verify_chunk_attr_MERMAID_PACKET(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_MERMAID_PACKET("packet", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33210,27 +33304,27 @@ fn verify_chunk_op_44<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "requirement" => {
+            632 => {
                 seen_0 = true;
-                    verify_chunk_attr_MERMAID_REQUIREMENT(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_MERMAID_REQUIREMENT("requirement", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33253,27 +33347,27 @@ fn verify_chunk_op_45<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "source" => {
+            694 => {
                 seen_0 = true;
-                    verify_chunk_attr_MERMAID_SOURCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_MERMAID_SOURCE("source", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33297,78 +33391,78 @@ fn verify_chunk_op_46<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "bi" => {
-                    crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            47 => {
+                    crate::verify::chunks::expect_attr_bool("bi", value, &mut cursor, errors)?;
             }
-            "blabel" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            52 => {
+                    crate::verify::chunks::expect_attr_str("blabel", value, &mut cursor, errors)?;
             }
-            "cardinality" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            77 => {
+                    crate::verify::chunks::expect_attr_str("cardinality", value, &mut cursor, errors)?;
             }
-            "cond" => {
-                    crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;
+            117 => {
+                    crate::verify::chunks::expect_attr_bool("cond", value, &mut cursor, errors)?;
             }
-            "duration" => {
-                    verify_chunk_attr_OPM_DURATION(key, value, &mut cursor, false, errors)?;
+            177 => {
+                    verify_chunk_attr_OPM_DURATION("duration", value, &mut cursor, false, errors)?;
             }
-            "evt" => {
-                    crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;
+            289 => {
+                    crate::verify::chunks::expect_attr_bool("evt", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "opm.link.kind", "agent, instrument, event, consumption, result, effect", enum_accepts_OPM_LINK_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("kind", "opm.link.kind", "agent, instrument, event, consumption, result, effect", enum_accepts_OPM_LINK_KIND, value, &mut cursor, errors)?;
             }
-            "label" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            414 => {
+                    crate::verify::chunks::expect_attr_str("label", value, &mut cursor, errors)?;
             }
-            "logic" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            449 => {
+                    crate::verify::chunks::expect_attr_str("logic", value, &mut cursor, errors)?;
             }
-            "modifiers" => {
-                    verify_chunk_attr_OPM_LINK_MODIFIERS(key, value, &mut cursor, false, errors)?;
+            489 => {
+                    verify_chunk_attr_OPM_LINK_MODIFIERS("modifiers", value, &mut cursor, false, errors)?;
             }
-            "not" => {
-                    crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;
+            511 => {
+                    crate::verify::chunks::expect_attr_bool("not", value, &mut cursor, errors)?;
             }
-            "path" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            559 => {
+                    crate::verify::chunks::expect_attr_str("path", value, &mut cursor, errors)?;
             }
-            "payload" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_PAYLOAD("payload", value, &mut cursor, false, errors)?;
             }
-            "prob" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            585 => {
+                    crate::verify::chunks::expect_attr_str("prob", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "source_state" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            702 => {
+                    crate::verify::chunks::expect_attr_str("source_state", value, &mut cursor, errors)?;
             }
-            "tag" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            753 => {
+                    crate::verify::chunks::expect_attr_str("tag", value, &mut cursor, errors)?;
             }
-            "target_state" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            771 => {
+                    crate::verify::chunks::expect_attr_str("target_state", value, &mut cursor, errors)?;
             }
-            "where" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            854 => {
+                    crate::verify::chunks::expect_attr_str("where", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33396,46 +33490,45 @@ fn verify_chunk_op_47<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "layout" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            430 => {
+                    verify_chunk_attr_PAYLOAD("layout", value, &mut cursor, false, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "parent_id" => {
+            552 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("parent_id", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "root_view" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            642 => {
+                    crate::verify::chunks::expect_attr_str("root_view", value, &mut cursor, errors)?;
             }
-            "visible" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            845 => {
+                    crate::verify::chunks::expect_attr_str("visible", value, &mut cursor, errors)?;
             }
-            "zoom" => {
-                    verify_chunk_attr_OPM_ZOOM(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            867 => {
+                    verify_chunk_attr_OPM_ZOOM("zoom", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -33469,33 +33562,33 @@ fn verify_chunk_op_48<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "projection" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "opm_sentence", &mut cursor, errors)?;
+            589 => {
+                    crate::verify::chunks::check_opaque_other("projection", value, "opm_sentence", &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "sentence" => {
+            665 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("sentence", value, &mut cursor, errors)?;
             }
-            "source" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            694 => {
+                    crate::verify::chunks::expect_attr_str("source", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33523,49 +33616,48 @@ fn verify_chunk_op_49<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "duration" => {
-                    verify_chunk_attr_OPM_DURATION(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            177 => {
+                    verify_chunk_attr_OPM_DURATION("duration", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "markers" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "opm_state_marker", &mut cursor, errors)?;
+            457 => {
+                    crate::verify::chunks::check_opaque_other("markers", value, "opm_state_marker", &mut cursor, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "ordinal" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
+            527 => {
+                    crate::verify::chunks::expect_attr_i64("ordinal", value, &mut cursor, errors)?;
             }
-            "owner_id" => {
+            536 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("owner_id", value, &mut cursor, errors)?;
             }
-            "payload" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_PAYLOAD("payload", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "value" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            827 => {
+                    crate::verify::chunks::expect_attr_str("value", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -33600,55 +33692,55 @@ fn verify_chunk_op_50<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "affiliation" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            14 => {
+                    crate::verify::chunks::expect_attr_str("affiliation", value, &mut cursor, errors)?;
             }
-            "body" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            58 => {
+                    verify_chunk_attr_PAYLOAD("body", value, &mut cursor, false, errors)?;
             }
-            "duration" => {
-                    verify_chunk_attr_OPM_DURATION(key, value, &mut cursor, false, errors)?;
+            177 => {
+                    verify_chunk_attr_OPM_DURATION("duration", value, &mut cursor, false, errors)?;
             }
-            "essence" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            287 => {
+                    crate::verify::chunks::expect_attr_str("essence", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "opm.thing.kind", "object, process", enum_accepts_OPM_THING_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("kind", "opm.thing.kind", "object, process", enum_accepts_OPM_THING_KIND, value, &mut cursor, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_2 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "opm_attributes" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "opm_attributes", &mut cursor, errors)?;
+            522 => {
+                    crate::verify::chunks::check_opaque_other("opm_attributes", value, "opm_attributes", &mut cursor, errors)?;
             }
-            "perseverance" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            565 => {
+                    crate::verify::chunks::expect_attr_str("perseverance", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "states_open" => {
-                    crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;
+            724 => {
+                    crate::verify::chunks::expect_attr_bool("states_open", value, &mut cursor, errors)?;
             }
-            "value_type" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            828 => {
+                    crate::verify::chunks::expect_attr_str("value_type", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33678,30 +33770,30 @@ fn verify_chunk_op_51<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "preferences" => {
-                    verify_chunk_attr_PAPERDRAW_PREFERENCE(key, value, &mut cursor, false, errors)?;
+            580 => {
+                    verify_chunk_attr_PAPERDRAW_PREFERENCE("preferences", value, &mut cursor, false, errors)?;
             }
-            "reference" => {
-                    verify_chunk_attr_PAPERDRAW_REFERENCE(key, value, &mut cursor, false, errors)?;
+            621 => {
+                    verify_chunk_attr_PAPERDRAW_REFERENCE("reference", value, &mut cursor, false, errors)?;
             }
-            "variant" => {
+            830 => {
                 seen_1 = true;
-                    verify_chunk_attr_PAPERDRAW_ARTIST_VARIANT(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_PAPERDRAW_ARTIST_VARIANT("variant", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33728,39 +33820,39 @@ fn verify_chunk_op_52<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "content" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            125 => {
+                    verify_chunk_attr_PAYLOAD("content", value, &mut cursor, false, errors)?;
             }
-            "figure_plan" => {
-                    verify_chunk_attr_PAPERDRAW_FIGURE_PLAN(key, value, &mut cursor, false, errors)?;
+            307 => {
+                    verify_chunk_attr_PAPERDRAW_FIGURE_PLAN("figure_plan", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "paperdraw_kind", "first-figure, experiment, table, appendix", enum_accepts_PAPERDRAW_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("kind", "paperdraw_kind", "first-figure, experiment, table, appendix", enum_accepts_PAPERDRAW_KIND, value, &mut cursor, errors)?;
             }
-            "preferences" => {
-                    verify_chunk_attr_PAPERDRAW_PREFERENCE(key, value, &mut cursor, false, errors)?;
+            580 => {
+                    verify_chunk_attr_PAPERDRAW_PREFERENCE("preferences", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "reference" => {
-                    verify_chunk_attr_PAPERDRAW_REFERENCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            621 => {
+                    verify_chunk_attr_PAPERDRAW_REFERENCE("reference", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33787,27 +33879,27 @@ fn verify_chunk_op_53<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "install" => {
+            395 => {
                 seen_1 = true;
-                    verify_chunk_attr_PAPERDRAW_INSTALL(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PAPERDRAW_INSTALL("install", value, &mut cursor, false, errors)?;
             }
-            "latex_source" => {
-                    verify_chunk_attr_PAPERDRAW_LATEX_SOURCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            426 => {
+                    verify_chunk_attr_PAPERDRAW_LATEX_SOURCE("latex_source", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33834,27 +33926,27 @@ fn verify_chunk_op_54<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "content" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            125 => {
+                    crate::verify::chunks::expect_attr_str("content", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "latex_source" => {
+            426 => {
                 seen_1 = true;
-                    verify_chunk_attr_PAPERDRAW_LATEX_SOURCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_PAPERDRAW_LATEX_SOURCE("latex_source", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33881,33 +33973,33 @@ fn verify_chunk_op_55<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "latex_source" => {
-                    verify_chunk_attr_PAPERDRAW_LATEX_SOURCE(key, value, &mut cursor, false, errors)?;
+            426 => {
+                    verify_chunk_attr_PAPERDRAW_LATEX_SOURCE("latex_source", value, &mut cursor, false, errors)?;
             }
-            "plan" => {
+            568 => {
                 seen_1 = true;
-                    verify_chunk_attr_PAPERDRAW_PLAN(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PAPERDRAW_PLAN("plan", value, &mut cursor, false, errors)?;
             }
-            "preferences" => {
-                    verify_chunk_attr_PAPERDRAW_PREFERENCE(key, value, &mut cursor, false, errors)?;
+            580 => {
+                    verify_chunk_attr_PAPERDRAW_PREFERENCE("preferences", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33934,24 +34026,24 @@ fn verify_chunk_op_56<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "preferences" => {
+            580 => {
                 seen_1 = true;
-                    verify_chunk_attr_PAPERDRAW_PREFERENCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_PAPERDRAW_PREFERENCE("preferences", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -33978,24 +34070,24 @@ fn verify_chunk_op_57<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "proofread" => {
+            590 => {
                 seen_1 = true;
-                    verify_chunk_attr_PAPERDRAW_PROOFREAD(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_PAPERDRAW_PROOFREAD("proofread", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34022,27 +34114,27 @@ fn verify_chunk_op_58<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "preferences" => {
-                    verify_chunk_attr_PAPERDRAW_PREFERENCE(key, value, &mut cursor, false, errors)?;
+            580 => {
+                    verify_chunk_attr_PAPERDRAW_PREFERENCE("preferences", value, &mut cursor, false, errors)?;
             }
-            "reference" => {
+            621 => {
                 seen_1 = true;
-                    verify_chunk_attr_PAPERDRAW_REFERENCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_PAPERDRAW_REFERENCE("reference", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34070,37 +34162,37 @@ fn verify_chunk_op_59<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "content" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            125 => {
+                    verify_chunk_attr_PAYLOAD("content", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "paperdraw_kind", "first-figure, experiment, table, appendix", enum_accepts_PAPERDRAW_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("kind", "paperdraw_kind", "first-figure, experiment, table, appendix", enum_accepts_PAPERDRAW_KIND, value, &mut cursor, errors)?;
             }
-            "preferences" => {
-                    verify_chunk_attr_PAPERDRAW_PREFERENCE(key, value, &mut cursor, false, errors)?;
+            580 => {
+                    verify_chunk_attr_PAPERDRAW_PREFERENCE("preferences", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "table_plan" => {
+            752 => {
                 seen_2 = true;
-                    verify_chunk_attr_PAPERDRAW_TABLE_PLAN(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_PAPERDRAW_TABLE_PLAN("table_plan", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34130,27 +34222,27 @@ fn verify_chunk_op_60<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "program" => {
+            588 => {
                 seen_1 = true;
-                    verify_chunk_attr_PENROSE_DOMAIN_PROGRAM(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PENROSE_DOMAIN_PROGRAM("program", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34177,33 +34269,33 @@ fn verify_chunk_op_61<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "center" => {
-                    verify_chunk_attr_POINT(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            85 => {
+                    verify_chunk_attr_POINT("center", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "label" => {
+            414 => {
                 seen_1 = true;
-                    verify_chunk_attr_PENROSE_LABEL(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PENROSE_LABEL("label", value, &mut cursor, false, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "style" => {
-                    verify_chunk_attr_STYLE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            743 => {
+                    verify_chunk_attr_STYLE("style", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34230,27 +34322,27 @@ fn verify_chunk_op_62<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "optimization" => {
+            523 => {
                 seen_1 = true;
-                    verify_chunk_attr_PENROSE_OPTIMIZATION(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PENROSE_OPTIMIZATION("optimization", value, &mut cursor, false, errors)?;
             }
-            "variation" => {
-                    verify_chunk_attr_PENROSE_VARIATION(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            832 => {
+                    verify_chunk_attr_PENROSE_VARIATION("variation", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34276,29 +34368,29 @@ fn verify_chunk_op_63<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "canvas" => {
-                    verify_chunk_attr_CANVAS(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            73 => {
+                    verify_chunk_attr_CANVAS("canvas", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "renderer" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            626 => {
+                    crate::verify::chunks::expect_attr_str("renderer", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34322,36 +34414,36 @@ fn verify_chunk_op_64<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "shape" => {
+            676 => {
                 seen_1 = true;
-                    verify_chunk_attr_PENROSE_SHAPE(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PENROSE_SHAPE("shape", value, &mut cursor, false, errors)?;
             }
-            "style" => {
-                    verify_chunk_attr_STYLE(key, value, &mut cursor, false, errors)?;
+            743 => {
+                    verify_chunk_attr_STYLE("style", value, &mut cursor, false, errors)?;
             }
-            "transform" => {
-                    verify_chunk_attr_TRANSFORM(key, value, &mut cursor, false, errors)?;
+            801 => {
+                    verify_chunk_attr_TRANSFORM("transform", value, &mut cursor, false, errors)?;
             }
-            "z" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            866 => {
+                    crate::verify::chunks::expect_attr_i64("z", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34378,33 +34470,33 @@ fn verify_chunk_op_65<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "canvas" => {
-                    verify_chunk_attr_CANVAS(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            73 => {
+                    verify_chunk_attr_CANVAS("canvas", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "program" => {
+            588 => {
                 seen_1 = true;
-                    verify_chunk_attr_PENROSE_STYLE_PROGRAM(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PENROSE_STYLE_PROGRAM("program", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "variation" => {
-                    verify_chunk_attr_PENROSE_VARIATION(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            832 => {
+                    verify_chunk_attr_PENROSE_VARIATION("variation", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34432,28 +34524,28 @@ fn verify_chunk_op_66<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "block" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            54 => {
                 seen_0 = true;
-                    verify_chunk_attr_PENROSE_BLOCK(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PENROSE_BLOCK("block", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "selector" => {
+            662 => {
                 seen_2 = true;
-                    crate::verify::chunks::check_opaque_other(key, value, "penrose_selector", &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::check_opaque_other("selector", value, "penrose_selector", &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34483,30 +34575,30 @@ fn verify_chunk_op_67<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "labels" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "penrose_labels", &mut cursor, errors)?;
+            423 => {
+                    crate::verify::chunks::check_opaque_other("labels", value, "penrose_labels", &mut cursor, errors)?;
             }
-            "program" => {
+            588 => {
                 seen_1 = true;
-                    verify_chunk_attr_PENROSE_SUBSTANCE_PROGRAM(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PENROSE_SUBSTANCE_PROGRAM("program", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34533,30 +34625,30 @@ fn verify_chunk_op_68<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "artifact_kind" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            30 => {
                 seen_0 = true;
-                    crate::verify::chunks::check_enum_value(key, "pipeline.artifact.artifact_kind", "parse, normalize, lower, layout, layerize, materialize, render, package", enum_accepts_PIPELINE_ARTIFACT_ARTIFACT_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("artifact_kind", "pipeline.artifact.artifact_kind", "parse, normalize, lower, layout, layerize, materialize, render, package", enum_accepts_PIPELINE_ARTIFACT_ARTIFACT_KIND, value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "payload" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_PAYLOAD("payload", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34584,31 +34676,31 @@ fn verify_chunk_op_69<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "frontend" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            343 => {
                 seen_0 = true;
-                    verify_chunk_attr_FRONTEND(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_FRONTEND("frontend", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "options" => {
+            524 => {
                 seen_2 = true;
-                    verify_chunk_attr_PIPELINE_OPTIONS(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PIPELINE_OPTIONS("options", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34639,31 +34731,31 @@ fn verify_chunk_op_70<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "options" => {
+            524 => {
                 seen_1 = true;
-                    verify_chunk_attr_PIPELINE_OPTIONS(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PIPELINE_OPTIONS("options", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "stack" => {
+            714 => {
                 seen_2 = true;
-                    verify_chunk_attr_LAYER_STACK(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_LAYER_STACK("stack", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34696,39 +34788,39 @@ fn verify_chunk_op_71<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "engine" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            280 => {
                 seen_0 = true;
-                    crate::verify::chunks::check_enum_value(key, "algorithm", "circo, d2.ports, dagre, dot, elk.box, elk.fixed, elk.force, elk.layered, elk.mrtree, elk.radial, elk.random, elk.rectangle-packing, elk.spore-compaction, elk.spore-overlap, elk.stress, fdp, fm3, forceatlas2, grid, layered, linlog, maxent-stress, near, neato, nop1, nop2, osage, patchwork, pivot-mds, radial-tree, sequence, sequence2, sfdp, strip-treemap, tala, tree, twopi", enum_accepts_ALGORITHM, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("engine", "algorithm", "circo, d2.ports, dagre, dot, elk.box, elk.fixed, elk.force, elk.layered, elk.mrtree, elk.radial, elk.random, elk.rectangle-packing, elk.spore-compaction, elk.spore-overlap, elk.stress, fdp, fm3, forceatlas2, grid, layered, linlog, maxent-stress, near, neato, nop1, nop2, osage, patchwork, pivot-mds, radial-tree, sequence, sequence2, sfdp, strip-treemap, tala, tree, twopi", enum_accepts_ALGORITHM, value, &mut cursor, errors)?;
             }
-            "engine_version" => {
+            281 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("engine_version", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_2 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "options" => {
+            524 => {
                 seen_3 = true;
-                    verify_chunk_attr_LAYOUT_OPTIONS(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_LAYOUT_OPTIONS("options", value, &mut cursor, false, errors)?;
             }
-            "pipeline_options" => {
+            566 => {
                 seen_4 = true;
-                    verify_chunk_attr_PIPELINE_OPTIONS(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PIPELINE_OPTIONS("pipeline_options", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34766,31 +34858,31 @@ fn verify_chunk_op_72<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "options" => {
+            524 => {
                 seen_1 = true;
-                    verify_chunk_attr_PIPELINE_OPTIONS(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PIPELINE_OPTIONS("options", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "rule" => {
+            647 => {
                 seen_2 = true;
-                    verify_chunk_attr_LOWERING_RULE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_LOWERING_RULE("rule", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34820,27 +34912,27 @@ fn verify_chunk_op_73<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "options" => {
+            524 => {
                 seen_1 = true;
-                    verify_chunk_attr_PIPELINE_OPTIONS(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PIPELINE_OPTIONS("options", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34869,35 +34961,35 @@ fn verify_chunk_op_74<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "frontend" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            343 => {
                 seen_0 = true;
-                    verify_chunk_attr_FRONTEND(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_FRONTEND("frontend", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "options" => {
+            524 => {
                 seen_2 = true;
-                    verify_chunk_attr_PIPELINE_OPTIONS(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PIPELINE_OPTIONS("options", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "rule" => {
+            647 => {
                 seen_3 = true;
-                    verify_chunk_attr_LOWERING_RULE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_LOWERING_RULE("rule", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34931,31 +35023,31 @@ fn verify_chunk_op_75<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "options" => {
+            524 => {
                 seen_1 = true;
-                    verify_chunk_attr_PIPELINE_OPTIONS(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PIPELINE_OPTIONS("options", value, &mut cursor, false, errors)?;
             }
-            "package_kind" => {
+            538 => {
                 seen_2 = true;
-                    crate::verify::chunks::check_enum_value(key, "package_kind", "pptx", enum_accepts_PACKAGE_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("package_kind", "package_kind", "pptx", enum_accepts_PACKAGE_KIND, value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -34987,38 +35079,38 @@ fn verify_chunk_op_76<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "fidelity" => {
-                    verify_chunk_attr_FIDELITY(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            304 => {
+                    verify_chunk_attr_FIDELITY("fidelity", value, &mut cursor, false, errors)?;
             }
-            "format" => {
+            336 => {
                 seen_0 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("format", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "options" => {
+            524 => {
                 seen_2 = true;
-                    verify_chunk_attr_PIPELINE_OPTIONS(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PIPELINE_OPTIONS("options", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "renderer" => {
+            626 => {
                 seen_3 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::expect_attr_str("renderer", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35051,27 +35143,27 @@ fn verify_chunk_op_77<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "stage" => {
+            715 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_opaque_other(key, value, "pipeline_stage", &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::check_opaque_other("stage", value, "pipeline_stage", &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35098,31 +35190,31 @@ fn verify_chunk_op_78<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "binding" => {
+            49 => {
                 seen_0 = true;
-                    verify_chunk_attr_BINDING(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_BINDING("binding", value, &mut cursor, false, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "target" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            764 => {
+                    crate::verify::chunks::expect_attr_str("target", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35151,54 +35243,54 @@ fn verify_chunk_op_79<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "canvas" => {
+            73 => {
                 seen_0 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("canvas", value, &mut cursor, errors)?;
             }
-            "content_strategy" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            126 => {
+                    crate::verify::chunks::expect_attr_str("content_strategy", value, &mut cursor, errors)?;
             }
-            "design_style" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            156 => {
+                    crate::verify::chunks::expect_attr_str("design_style", value, &mut cursor, errors)?;
             }
-            "generation_mode" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            347 => {
+                    crate::verify::chunks::expect_attr_str("generation_mode", value, &mut cursor, errors)?;
             }
-            "page_count" => {
+            542 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_i64("page_count", value, &mut cursor, errors)?;
             }
-            "primary_language" => {
+            583 => {
                 seen_2 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("primary_language", value, &mut cursor, errors)?;
             }
-            "reading_mode" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            613 => {
+                    crate::verify::chunks::expect_attr_str("reading_mode", value, &mut cursor, errors)?;
             }
-            "theme" => {
-                    verify_chunk_attr_THEME(key, value, &mut cursor, false, errors)?;
+            788 => {
+                    verify_chunk_attr_THEME("theme", value, &mut cursor, false, errors)?;
             }
-            "title" => {
+            794 => {
                 seen_3 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("title", value, &mut cursor, errors)?;
             }
-            "typography" => {
-                    verify_chunk_attr_TYPOGRAPHY(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            815 => {
+                    verify_chunk_attr_TYPOGRAPHY("typography", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35231,46 +35323,46 @@ fn verify_chunk_op_80<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "acquire_via" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            7 => {
+                    crate::verify::chunks::expect_attr_str("acquire_via", value, &mut cursor, errors)?;
             }
-            "crop_policy" => {
-                    verify_chunk_attr_CROP_POLICY(key, value, &mut cursor, false, errors)?;
+            131 => {
+                    verify_chunk_attr_CROP_POLICY("crop_policy", value, &mut cursor, false, errors)?;
             }
-            "dimensions" => {
+            165 => {
                 seen_0 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("dimensions", value, &mut cursor, errors)?;
             }
-            "filename" => {
+            310 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("filename", value, &mut cursor, errors)?;
             }
-            "purpose" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            595 => {
+                    crate::verify::chunks::expect_attr_str("purpose", value, &mut cursor, errors)?;
             }
-            "reference" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            621 => {
+                    crate::verify::chunks::expect_attr_str("reference", value, &mut cursor, errors)?;
             }
-            "status" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            725 => {
+                    crate::verify::chunks::expect_attr_str("status", value, &mut cursor, errors)?;
             }
-            "type" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            810 => {
+                    crate::verify::chunks::expect_attr_str("type", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35297,66 +35389,66 @@ fn verify_chunk_op_81<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "audience_move" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            34 => {
+                    crate::verify::chunks::expect_attr_str("audience_move", value, &mut cursor, errors)?;
             }
-            "composition" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            113 => {
+                    crate::verify::chunks::expect_attr_str("composition", value, &mut cursor, errors)?;
             }
-            "content" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            125 => {
+                    crate::verify::chunks::expect_attr_str("content", value, &mut cursor, errors)?;
             }
-            "core_message" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            127 => {
+                    crate::verify::chunks::expect_attr_str("core_message", value, &mut cursor, errors)?;
             }
-            "data_class" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            145 => {
+                    crate::verify::chunks::expect_attr_str("data_class", value, &mut cursor, errors)?;
             }
-            "fact_ids" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            299 => {
+                    crate::verify::chunks::expect_attr_str("fact_ids", value, &mut cursor, errors)?;
             }
-            "hyperlinks" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            377 => {
+                    crate::verify::chunks::expect_attr_str("hyperlinks", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "images" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            385 => {
+                    crate::verify::chunks::expect_attr_str("images", value, &mut cursor, errors)?;
             }
-            "index" => {
+            390 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_i64("index", value, &mut cursor, errors)?;
             }
-            "motion_suggestion" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            491 => {
+                    crate::verify::chunks::expect_attr_str("motion_suggestion", value, &mut cursor, errors)?;
             }
-            "page_role" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            545 => {
+                    crate::verify::chunks::expect_attr_str("page_role", value, &mut cursor, errors)?;
             }
-            "relationships" => {
-                    verify_chunk_attr_RELATIONSHIPS(key, value, &mut cursor, false, errors)?;
+            625 => {
+                    verify_chunk_attr_RELATIONSHIPS("relationships", value, &mut cursor, false, errors)?;
             }
-            "speaker_notes" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            709 => {
+                    crate::verify::chunks::expect_attr_str("speaker_notes", value, &mut cursor, errors)?;
             }
-            "title" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            794 => {
+                    crate::verify::chunks::expect_attr_str("title", value, &mut cursor, errors)?;
             }
-            "visualization" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            847 => {
+                    crate::verify::chunks::expect_attr_str("visualization", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35385,42 +35477,42 @@ fn verify_chunk_op_82<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "mode" => {
+            487 => {
                 seen_0 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("mode", value, &mut cursor, errors)?;
             }
-            "spacing_anchors" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            704 => {
+                    crate::verify::chunks::expect_attr_str("spacing_anchors", value, &mut cursor, errors)?;
             }
-            "theme" => {
+            788 => {
                 seen_1 = true;
-                    verify_chunk_attr_THEME(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_THEME("theme", value, &mut cursor, false, errors)?;
             }
-            "tone" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            797 => {
+                    crate::verify::chunks::expect_attr_str("tone", value, &mut cursor, errors)?;
             }
-            "typography" => {
+            815 => {
                 seen_2 = true;
-                    verify_chunk_attr_TYPOGRAPHY(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_TYPOGRAPHY("typography", value, &mut cursor, false, errors)?;
             }
-            "visual_style" => {
+            846 => {
                 seen_3 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::expect_attr_str("visual_style", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35452,27 +35544,27 @@ fn verify_chunk_op_83<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "architecture" => {
+            24 => {
                 seen_0 = true;
-                    verify_chunk_attr_PLANTUML_ARCHITECTURE(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PLANTUML_ARCHITECTURE("architecture", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35495,27 +35587,27 @@ fn verify_chunk_op_84<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "extension" => {
+            297 => {
                 seen_0 = true;
-                    verify_chunk_attr_PLANTUML_EXTENSION(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PLANTUML_EXTENSION("extension", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35538,27 +35630,27 @@ fn verify_chunk_op_85<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "metadata" => {
+            477 => {
                 seen_0 = true;
-                    verify_chunk_attr_PLANTUML_METADATA(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PLANTUML_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35581,27 +35673,27 @@ fn verify_chunk_op_86<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "note" => {
+            513 => {
                 seen_0 = true;
-                    verify_chunk_attr_PLANTUML_NOTE(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_PLANTUML_NOTE("note", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35625,37 +35717,37 @@ fn verify_chunk_op_87<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "canvas" => {
+            73 => {
                 seen_0 = true;
-                    verify_chunk_attr_CANVAS(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_CANVAS("canvas", value, &mut cursor, false, errors)?;
             }
-            "slide_height_emu" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
+            690 => {
+                    crate::verify::chunks::expect_attr_i64("slide_height_emu", value, &mut cursor, errors)?;
             }
-            "slide_width_emu" => {
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
+            692 => {
+                    crate::verify::chunks::expect_attr_i64("slide_width_emu", value, &mut cursor, errors)?;
             }
-            "structure_mode" => {
+            742 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "structure_mode", "flat, structured, baseline, preserve", enum_accepts_STRUCTURE_MODE, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("structure_mode", "structure_mode", "flat, structured, baseline, preserve", enum_accepts_STRUCTURE_MODE, value, &mut cursor, errors)?;
             }
-            "theme" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            788 => {
+                    crate::verify::chunks::expect_attr_str("theme", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35682,30 +35774,30 @@ fn verify_chunk_op_88<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "hyperlink" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            376 => {
                 seen_0 = true;
-                    verify_chunk_attr_HYPERLINK(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_HYPERLINK("hyperlink", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "target" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            764 => {
+                    crate::verify::chunks::expect_attr_str("target", value, &mut cursor, errors)?;
             }
-            "text" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            775 => {
+                    crate::verify::chunks::expect_attr_str("text", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35732,30 +35824,29 @@ fn verify_chunk_op_89<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "master_id" => {
+            460 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("master_id", value, &mut cursor, errors)?;
             }
-            "name" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            495 => {
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -35785,23 +35876,23 @@ fn verify_chunk_op_90<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "name" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            495 => {
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -35828,45 +35919,44 @@ fn verify_chunk_op_91<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "media_kind" => {
+            468 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "media_kind", "audio, video", enum_accepts_MEDIA_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("media_kind", "media_kind", "audio, video", enum_accepts_MEDIA_KIND, value, &mut cursor, errors)?;
             }
-            "narration" => {
-                    verify_chunk_attr_MOTION(key, value, &mut cursor, false, errors)?;
+            499 => {
+                    verify_chunk_attr_MOTION("narration", value, &mut cursor, false, errors)?;
             }
-            "poster" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            576 => {
+                    crate::verify::chunks::expect_attr_str("poster", value, &mut cursor, errors)?;
             }
-            "slide_id" => {
+            691 => {
                 seen_2 = true;
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("slide_id", value, &mut cursor, errors)?;
             }
-            "source" => {
+            694 => {
                 seen_3 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("source", value, &mut cursor, errors)?;
             }
-            "timing" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            793 => {
+                    crate::verify::chunks::expect_attr_str("timing", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -35907,32 +35997,31 @@ fn verify_chunk_op_92<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "motion" => {
+            490 => {
                 seen_0 = true;
-                    verify_chunk_attr_MOTION(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_MOTION("motion", value, &mut cursor, false, errors)?;
             }
-            "slide_id" => {
+            691 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::expect_attr_str("slide_id", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -35966,36 +36055,36 @@ fn verify_chunk_op_93<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "data_ref" => {
-                    verify_chunk_attr_NATIVE_DATA_REF(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            146 => {
+                    verify_chunk_attr_NATIVE_DATA_REF("data_ref", value, &mut cursor, false, errors)?;
             }
-            "fallback_hash" => {
-                    verify_chunk_attr_FALLBACK_HASH(key, value, &mut cursor, false, errors)?;
+            301 => {
+                    verify_chunk_attr_FALLBACK_HASH("fallback_hash", value, &mut cursor, false, errors)?;
             }
-            "fidelity" => {
-                    verify_chunk_attr_FIDELITY(key, value, &mut cursor, false, errors)?;
+            304 => {
+                    verify_chunk_attr_FIDELITY("fidelity", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "pptx.native_object.kind", "chart, table, formula", enum_accepts_PPTX_NATIVE_OBJECT_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("kind", "pptx.native_object.kind", "chart, table, formula", enum_accepts_PPTX_NATIVE_OBJECT_KIND, value, &mut cursor, errors)?;
             }
-            "replace_with_opt_in" => {
-                    crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            627 => {
+                    crate::verify::chunks::expect_attr_bool("replace_with_opt_in", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -36023,32 +36112,31 @@ fn verify_chunk_op_94<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "content" => {
+            125 => {
                 seen_0 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("content", value, &mut cursor, errors)?;
             }
-            "slide_id" => {
+            691 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::expect_attr_str("slide_id", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -36083,34 +36171,34 @@ fn verify_chunk_op_95<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "binding" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            49 => {
+                    crate::verify::chunks::expect_attr_str("binding", value, &mut cursor, errors)?;
             }
-            "bounds" => {
+            65 => {
                 seen_0 = true;
-                    verify_chunk_attr_BOX(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_BOX("bounds", value, &mut cursor, false, errors)?;
             }
-            "carrier" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            82 => {
+                    crate::verify::chunks::expect_attr_str("carrier", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_2 = true;
-                    crate::verify::chunks::check_enum_value(key, "pptx.placeholder.kind", "title, body, subtitle, ctrTitle, pic, obj", enum_accepts_PPTX_PLACEHOLDER_KIND, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::check_enum_value("kind", "pptx.placeholder.kind", "title, body, subtitle, ctrTitle, pic, obj", enum_accepts_PPTX_PLACEHOLDER_KIND, value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -36140,54 +36228,54 @@ fn verify_chunk_op_96<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "hyperlinks" => {
-                    verify_chunk_attr_HYPERLINK(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            377 => {
+                    verify_chunk_attr_HYPERLINK("hyperlinks", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "index" => {
+            390 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_i64("index", value, &mut cursor, errors)?;
             }
-            "layer" => {
-                    verify_chunk_attr_LAYER(key, value, &mut cursor, false, errors)?;
+            427 => {
+                    verify_chunk_attr_LAYER("layer", value, &mut cursor, false, errors)?;
             }
-            "layout" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            430 => {
+                    crate::verify::chunks::expect_attr_str("layout", value, &mut cursor, errors)?;
             }
-            "master" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            459 => {
+                    crate::verify::chunks::expect_attr_str("master", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "motion" => {
-                    verify_chunk_attr_MOTION(key, value, &mut cursor, false, errors)?;
+            490 => {
+                    verify_chunk_attr_MOTION("motion", value, &mut cursor, false, errors)?;
             }
-            "notes_ref" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            515 => {
+                    crate::verify::chunks::expect_attr_str("notes_ref", value, &mut cursor, errors)?;
             }
-            "page_role" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            545 => {
+                    crate::verify::chunks::expect_attr_str("page_role", value, &mut cursor, errors)?;
             }
-            "structure_mode" => {
-                    crate::verify::chunks::check_enum_value(key, "structure_mode", "flat, structured, baseline, preserve", enum_accepts_STRUCTURE_MODE, value, &mut cursor, errors)?;
+            742 => {
+                    crate::verify::chunks::check_enum_value("structure_mode", "structure_mode", "flat, structured, baseline, preserve", enum_accepts_STRUCTURE_MODE, value, &mut cursor, errors)?;
             }
-            "transition" => {
-                    verify_chunk_attr_TRANSITION(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            802 => {
+                    verify_chunk_attr_TRANSITION("transition", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -36214,36 +36302,36 @@ fn verify_chunk_op_97<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "color_roles" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            102 => {
+                    crate::verify::chunks::expect_attr_str("color_roles", value, &mut cursor, errors)?;
             }
-            "font_plan" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            332 => {
+                    crate::verify::chunks::expect_attr_str("font_plan", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "theme" => {
+            788 => {
                 seen_1 = true;
-                    verify_chunk_attr_THEME(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_THEME("theme", value, &mut cursor, false, errors)?;
             }
-            "typography" => {
-                    verify_chunk_attr_TYPOGRAPHY(key, value, &mut cursor, false, errors)?;
+            815 => {
+                    verify_chunk_attr_TYPOGRAPHY("typography", value, &mut cursor, false, errors)?;
             }
-            "upgrade" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            824 => {
+                    crate::verify::chunks::expect_attr_str("upgrade", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -36271,35 +36359,34 @@ fn verify_chunk_op_98<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "payload" => {
-                    verify_chunk_attr_MOTION(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_MOTION("payload", value, &mut cursor, false, errors)?;
             }
-            "slide_id" => {
+            691 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("slide_id", value, &mut cursor, errors)?;
             }
-            "transition" => {
+            802 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::expect_attr_str("transition", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -36334,40 +36421,40 @@ fn verify_chunk_op_99<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a>
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "expression" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            296 => {
                 seen_0 = true;
-                    verify_chunk_attr_EXPRESSION(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_EXPRESSION("expression", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "inputs" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            394 => {
+                    crate::verify::chunks::expect_attr_str("inputs", value, &mut cursor, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_2 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "payload" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_PAYLOAD("payload", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "result" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            633 => {
+                    crate::verify::chunks::expect_attr_str("result", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -36397,42 +36484,42 @@ fn verify_chunk_op_100<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "connection" => {
-                    verify_chunk_attr_CONNECTION(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            120 => {
+                    verify_chunk_attr_CONNECTION("connection", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "interface_def" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            398 => {
+                    crate::verify::chunks::expect_attr_str("interface_def", value, &mut cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "sysml.connection.kind", "connection, interface, flow, allocation", enum_accepts_SYSML_CONNECTION_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("kind", "sysml.connection.kind", "connection, interface, flow, allocation", enum_accepts_SYSML_CONNECTION_KIND, value, &mut cursor, errors)?;
             }
-            "payload" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_PAYLOAD("payload", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "source_port" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            701 => {
+                    crate::verify::chunks::expect_attr_str("source_port", value, &mut cursor, errors)?;
             }
-            "target_port" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            770 => {
+                    crate::verify::chunks::expect_attr_str("target_port", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -36460,40 +36547,40 @@ fn verify_chunk_op_101<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "expression" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            296 => {
                 seen_0 = true;
-                    verify_chunk_attr_EXPRESSION(key, value, &mut cursor, false, errors)?;
+                    verify_chunk_attr_EXPRESSION("expression", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_1 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_2 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "payload" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_PAYLOAD("payload", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "range" => {
-                    verify_chunk_attr_RANGE(key, value, &mut cursor, false, errors)?;
+            600 => {
+                    verify_chunk_attr_RANGE("range", value, &mut cursor, false, errors)?;
             }
-            "unit" => {
-                    verify_chunk_attr_UNIT_MEASURE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            821 => {
+                    verify_chunk_attr_UNIT_MEASURE("unit", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -36524,70 +36611,70 @@ fn verify_chunk_op_102<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "body" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            58 => {
+                    verify_chunk_attr_PAYLOAD("body", value, &mut cursor, false, errors)?;
             }
-            "doc" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            169 => {
+                    crate::verify::chunks::expect_attr_str("doc", value, &mut cursor, errors)?;
             }
-            "expression" => {
-                    verify_chunk_attr_EXPRESSION(key, value, &mut cursor, false, errors)?;
+            296 => {
+                    verify_chunk_attr_EXPRESSION("expression", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "is_abstract" => {
-                    crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;
+            405 => {
+                    crate::verify::chunks::expect_attr_bool("is_abstract", value, &mut cursor, errors)?;
             }
-            "is_variadic" => {
-                    crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;
+            407 => {
+                    crate::verify::chunks::expect_attr_bool("is_variadic", value, &mut cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "sysml.definition.kind", "part_def, item_def, action_def, port_def, attribute_def, package, requirement", enum_accepts_SYSML_DEFINITION_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("kind", "sysml.definition.kind", "part_def, item_def, action_def, port_def, attribute_def, package, requirement", enum_accepts_SYSML_DEFINITION_KIND, value, &mut cursor, errors)?;
             }
-            "multiplicity" => {
-                    verify_chunk_attr_MULTIPLICITY(key, value, &mut cursor, false, errors)?;
+            493 => {
+                    verify_chunk_attr_MULTIPLICITY("multiplicity", value, &mut cursor, false, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_2 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "qualified_name" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "qualified_name", &mut cursor, errors)?;
+            598 => {
+                    crate::verify::chunks::check_opaque_other("qualified_name", value, "qualified_name", &mut cursor, errors)?;
             }
-            "redefines" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            617 => {
+                    crate::verify::chunks::expect_attr_str("redefines", value, &mut cursor, errors)?;
             }
-            "specializes" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            710 => {
+                    crate::verify::chunks::expect_attr_str("specializes", value, &mut cursor, errors)?;
             }
-            "subsets" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            745 => {
+                    crate::verify::chunks::expect_attr_str("subsets", value, &mut cursor, errors)?;
             }
-            "unit" => {
-                    verify_chunk_attr_UNIT_MEASURE(key, value, &mut cursor, false, errors)?;
+            821 => {
+                    verify_chunk_attr_UNIT_MEASURE("unit", value, &mut cursor, false, errors)?;
             }
-            "value_type" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            828 => {
+                    crate::verify::chunks::expect_attr_str("value_type", value, &mut cursor, errors)?;
             }
-            "visibility" => {
-                    crate::verify::chunks::check_enum_value(key, "visibility", "public, protected, private, package", enum_accepts_VISIBILITY, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            844 => {
+                    crate::verify::chunks::check_enum_value("visibility", "visibility", "public, protected, private, package", enum_accepts_VISIBILITY, value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -36619,53 +36706,52 @@ fn verify_chunk_op_103<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "direction" => {
-                    crate::verify::chunks::check_enum_value(key, "direction", "in, out, inout", enum_accepts_DIRECTION, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            166 => {
+                    crate::verify::chunks::check_enum_value("direction", "direction", "in, out, inout", enum_accepts_DIRECTION, value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "sysml.feature.kind", "attribute, reference, enumeration, literal", enum_accepts_SYSML_FEATURE_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("kind", "sysml.feature.kind", "attribute, reference, enumeration, literal", enum_accepts_SYSML_FEATURE_KIND, value, &mut cursor, errors)?;
             }
-            "multiplicity" => {
-                    verify_chunk_attr_MULTIPLICITY(key, value, &mut cursor, false, errors)?;
+            493 => {
+                    verify_chunk_attr_MULTIPLICITY("multiplicity", value, &mut cursor, false, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_2 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "owner_id" => {
+            536 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("owner_id", value, &mut cursor, errors)?;
             }
-            "payload" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_PAYLOAD("payload", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "type_ref" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            812 => {
+                    crate::verify::chunks::expect_attr_str("type_ref", value, &mut cursor, errors)?;
             }
-            "visibility" => {
-                    crate::verify::chunks::check_enum_value(key, "visibility", "public, protected, private, package", enum_accepts_VISIBILITY, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            844 => {
+                    crate::verify::chunks::check_enum_value("visibility", "visibility", "public, protected, private, package", enum_accepts_VISIBILITY, value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -36702,39 +36788,39 @@ fn verify_chunk_op_104<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "doc" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            169 => {
+                    crate::verify::chunks::expect_attr_str("doc", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "imports" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            386 => {
+                    crate::verify::chunks::expect_attr_str("imports", value, &mut cursor, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "qualified_name" => {
-                    crate::verify::chunks::check_opaque_other(key, value, "qualified_name", &mut cursor, errors)?;
+            598 => {
+                    crate::verify::chunks::check_opaque_other("qualified_name", value, "qualified_name", &mut cursor, errors)?;
             }
-            "visibility" => {
-                    crate::verify::chunks::check_enum_value(key, "visibility", "public, protected, private, package", enum_accepts_VISIBILITY, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            844 => {
+                    crate::verify::chunks::check_enum_value("visibility", "visibility", "public, protected, private, package", enum_accepts_VISIBILITY, value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -36762,49 +36848,48 @@ fn verify_chunk_op_105<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "direction" => {
-                    crate::verify::chunks::check_enum_value(key, "direction", "in, out, inout", enum_accepts_DIRECTION, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            166 => {
+                    crate::verify::chunks::check_enum_value("direction", "direction", "in, out, inout", enum_accepts_DIRECTION, value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "is_conjugated" => {
-                    crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;
+            406 => {
+                    crate::verify::chunks::expect_attr_bool("is_conjugated", value, &mut cursor, errors)?;
             }
-            "multiplicity" => {
-                    verify_chunk_attr_MULTIPLICITY(key, value, &mut cursor, false, errors)?;
+            493 => {
+                    verify_chunk_attr_MULTIPLICITY("multiplicity", value, &mut cursor, false, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "owner_id" => {
+            536 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("owner_id", value, &mut cursor, errors)?;
             }
-            "payload" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_PAYLOAD("payload", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "type_ref" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            812 => {
+                    crate::verify::chunks::expect_attr_str("type_ref", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -36839,55 +36924,54 @@ fn verify_chunk_op_106<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "constraint" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            121 => {
+                    crate::verify::chunks::expect_attr_str("constraint", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "payload" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_PAYLOAD("payload", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "rationale" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            606 => {
+                    crate::verify::chunks::expect_attr_str("rationale", value, &mut cursor, errors)?;
             }
-            "relationships" => {
-                    verify_chunk_attr_RELATIONSHIPS(key, value, &mut cursor, false, errors)?;
+            625 => {
+                    verify_chunk_attr_RELATIONSHIPS("relationships", value, &mut cursor, false, errors)?;
             }
-            "req_id" => {
+            630 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("req_id", value, &mut cursor, errors)?;
             }
-            "risk" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            637 => {
+                    crate::verify::chunks::expect_attr_str("risk", value, &mut cursor, errors)?;
             }
-            "text" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            775 => {
+                    crate::verify::chunks::expect_attr_str("text", value, &mut cursor, errors)?;
             }
-            "verify_method" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            836 => {
+                    crate::verify::chunks::expect_attr_str("verify_method", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -36922,52 +37006,51 @@ fn verify_chunk_op_107<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "do_action" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            168 => {
+                    crate::verify::chunks::expect_attr_str("do_action", value, &mut cursor, errors)?;
             }
-            "entry" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            285 => {
+                    crate::verify::chunks::expect_attr_str("entry", value, &mut cursor, errors)?;
             }
-            "exit" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            291 => {
+                    crate::verify::chunks::expect_attr_str("exit", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "kind" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            413 => {
+                    crate::verify::chunks::expect_attr_str("kind", value, &mut cursor, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "owner_id" => {
+            536 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("owner_id", value, &mut cursor, errors)?;
             }
-            "payload" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_PAYLOAD("payload", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "state_machine" => {
-                    verify_chunk_attr_STATE_MACHINE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            722 => {
+                    verify_chunk_attr_STATE_MACHINE("state_machine", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -37000,35 +37083,35 @@ fn verify_chunk_op_108<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "effect" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            186 => {
+                    crate::verify::chunks::expect_attr_str("effect", value, &mut cursor, errors)?;
             }
-            "guard" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            362 => {
+                    crate::verify::chunks::expect_attr_str("guard", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "state_machine" => {
-                    verify_chunk_attr_STATE_MACHINE(key, value, &mut cursor, false, errors)?;
+            722 => {
+                    verify_chunk_attr_STATE_MACHINE("state_machine", value, &mut cursor, false, errors)?;
             }
-            "trigger" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            807 => {
+                    crate::verify::chunks::expect_attr_str("trigger", value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -37054,71 +37137,70 @@ fn verify_chunk_op_109<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "default_value" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            150 => {
+                    crate::verify::chunks::expect_attr_str("default_value", value, &mut cursor, errors)?;
             }
-            "direction" => {
-                    crate::verify::chunks::check_enum_value(key, "direction", "in, out, inout", enum_accepts_DIRECTION, value, &mut cursor, errors)?;
+            166 => {
+                    crate::verify::chunks::check_enum_value("direction", "direction", "in, out, inout", enum_accepts_DIRECTION, value, &mut cursor, errors)?;
             }
-            "expression" => {
-                    verify_chunk_attr_EXPRESSION(key, value, &mut cursor, false, errors)?;
+            296 => {
+                    verify_chunk_attr_EXPRESSION("expression", value, &mut cursor, false, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "kind" => {
+            413 => {
                 seen_1 = true;
-                    crate::verify::chunks::check_enum_value(key, "sysml.usage.kind", "part_usage, item_usage, action_usage, port_usage, connection, allocation", enum_accepts_SYSML_USAGE_KIND, value, &mut cursor, errors)?;
+                    crate::verify::chunks::check_enum_value("kind", "sysml.usage.kind", "part_usage, item_usage, action_usage, port_usage, connection, allocation", enum_accepts_SYSML_USAGE_KIND, value, &mut cursor, errors)?;
             }
-            "multiplicity" => {
-                    verify_chunk_attr_MULTIPLICITY(key, value, &mut cursor, false, errors)?;
+            493 => {
+                    verify_chunk_attr_MULTIPLICITY("multiplicity", value, &mut cursor, false, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_2 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "owner_id" => {
+            536 => {
                 if let Some(s) = value.as_str()? {
                     id_ref_0 = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("owner_id", value, &mut cursor, errors)?;
             }
-            "payload" => {
-                    verify_chunk_attr_PAYLOAD(key, value, &mut cursor, false, errors)?;
+            563 => {
+                    verify_chunk_attr_PAYLOAD("payload", value, &mut cursor, false, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "range" => {
-                    verify_chunk_attr_RANGE(key, value, &mut cursor, false, errors)?;
+            600 => {
+                    verify_chunk_attr_RANGE("range", value, &mut cursor, false, errors)?;
             }
-            "redefines" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            617 => {
+                    crate::verify::chunks::expect_attr_str("redefines", value, &mut cursor, errors)?;
             }
-            "subsets" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            745 => {
+                    crate::verify::chunks::expect_attr_str("subsets", value, &mut cursor, errors)?;
             }
-            "type_ref" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            812 => {
+                    crate::verify::chunks::expect_attr_str("type_ref", value, &mut cursor, errors)?;
             }
-            "unit" => {
-                    verify_chunk_attr_UNIT_MEASURE(key, value, &mut cursor, false, errors)?;
+            821 => {
+                    verify_chunk_attr_UNIT_MEASURE("unit", value, &mut cursor, false, errors)?;
             }
-            "visibility" => {
-                    crate::verify::chunks::check_enum_value(key, "visibility", "public, protected, private, package", enum_accepts_VISIBILITY, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+            844 => {
+                    crate::verify::chunks::check_enum_value("visibility", "visibility", "public, protected, private, package", enum_accepts_VISIBILITY, value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
@@ -37156,46 +37238,46 @@ fn verify_chunk_op_110<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "exposes" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            294 => {
+                    crate::verify::chunks::expect_attr_str("exposes", value, &mut cursor, errors)?;
             }
-            "frame" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            341 => {
+                    crate::verify::chunks::expect_attr_str("frame", value, &mut cursor, errors)?;
             }
-            "id" => {
+            380 => {
                 seen_0 = true;
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("id", value, &mut cursor, errors)?;
             }
-            "metadata" => {
-                    verify_chunk_attr_METADATA(key, value, &mut cursor, false, errors)?;
+            477 => {
+                    verify_chunk_attr_METADATA("metadata", value, &mut cursor, false, errors)?;
             }
-            "name" => {
+            495 => {
                 seen_1 = true;
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+                    crate::verify::chunks::expect_attr_str("name", value, &mut cursor, errors)?;
             }
-            "projection" => {
-                    crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;
+            589 => {
+                    crate::verify::chunks::expect_attr_str("projection", value, &mut cursor, errors)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "view" => {
-                    verify_chunk_attr_VIEW(key, value, &mut cursor, false, errors)?;
+            839 => {
+                    verify_chunk_attr_VIEW("view", value, &mut cursor, false, errors)?;
             }
-            "view_kind" => {
+            842 => {
                 seen_2 = true;
-                    crate::verify::chunks::check_enum_value(key, "sysml.view.view_kind", "BDD, IBD, state, activity, requirement, parametric, sequence, use_case, timing", enum_accepts_SYSML_VIEW_VIEW_KIND, value, &mut cursor, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    crate::verify::chunks::check_enum_value("view_kind", "sysml.view.view_kind", "BDD, IBD, state, activity, requirement, parametric, sequence, use_case, timing", enum_accepts_SYSML_VIEW_VIEW_KIND, value, &mut cursor, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }
@@ -37224,27 +37306,27 @@ fn verify_chunk_op_111<'m, 'a, 's>(view: &'m crate::verify::chunks::ChunkView<'a
     let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;
     let mut cursor = record.attr_start;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
-        match key {
-            "id" => {
+        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;
+        match key_id {
+            380 => {
                 if let Some(s) = value.as_str()? {
                     own_id = Some(s);
                 }
-                crate::verify::unknown_attribute(key, errors);
+                crate::verify::unknown_attribute("id", errors);
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
-            "provenance" => {
-                    verify_chunk_attr_PROVENANCE(key, value, &mut cursor, false, errors)?;
+            593 => {
+                    verify_chunk_attr_PROVENANCE("provenance", value, &mut cursor, false, errors)?;
             }
-            "source" => {
+            694 => {
                 seen_0 = true;
-                    verify_chunk_attr_TEXTUSM_SOURCE(key, value, &mut cursor, false, errors)?;
-            }
-            _ if key.starts_with("discardable.") => {
-                crate::verify::chunks::skip_children(value, &mut cursor)?;
+                    verify_chunk_attr_TEXTUSM_SOURCE("source", value, &mut cursor, false, errors)?;
             }
             _ => {
-                crate::verify::unknown_attribute(key, errors);
+                let key = view.symbol(key_symbol)?;
+                if !key.starts_with("discardable.") {
+                    crate::verify::unknown_attribute(key, errors);
+                }
                 crate::verify::chunks::skip_children(value, &mut cursor)?;
             }
         }

@@ -80,7 +80,7 @@ use crate::render::svg::render_svg as render_cgraph_svg;
 use drawing_ir::pass::{IrModulePass, IrPassManager, Pass, PassContext, PassError, Schedule};
 use drawing_ir::{
     Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
-    Type, ValueId, VerifiedModule, render_svg_str, verify_at_boundary,
+    Type, ValueId, VerifiedModule, verify_at_boundary,
 };
 use std::collections::BTreeMap;
 
@@ -3448,8 +3448,19 @@ fn wrap_d2_viewport(svg: String) -> String {
 
 /// Lower a parsed D2 module to DrawIR and render SVG via shared SVG backend.
 pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendError> {
-    let draw = lower_d2_module_scheduled(module)?;
-    render_svg_str(&draw)
+    let verified = VerifiedModule::verify_ref(module).map_err(|errors| {
+        let details = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        FrontendError::new(
+            FRONTEND_ID,
+            format!("cannot materialize invalid Drawing IR: {details}"),
+        )
+    })?;
+    let draw = materialize_draw_module_verified(&verified)?;
+    drawing_ir::render_svg_str_verified(&draw)
         .map(wrap_d2_viewport)
         .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG render failed: {err}")))
 }

@@ -640,3 +640,48 @@ fn bitcode_encode_and_decode_verify_through_chunk_storage() {
         format!("refusing to decode invalid Drawing IR: {expected}")
     );
 }
+
+#[test]
+fn pooled_boundary_scratch_is_isolated_across_threads() {
+    let valid = valid_node_module();
+    let storage = StorageModule::from_model(&valid).expect("encode valid storage");
+    let bytes = encode_container(&storage);
+    let view = ContainerView::parse(&bytes).expect("parse valid container");
+    let invalid = Module::new(vec![
+        Operation::new("diagram.node")
+            .with_attr("id", Attr::str("a"))
+            .with_attr("label", Attr::int(7))
+            .with_result(0, Type::new("diagram.node")),
+    ]);
+    let bad_storage = StorageModule::from_model(&invalid).expect("encode invalid storage");
+    let bad_bytes = encode_container(&bad_storage);
+    let bad_view = ContainerView::parse(&bad_bytes).expect("parse invalid container");
+    let expected_invalid = normalize(verify_at_boundary(&invalid));
+    assert!(!expected_invalid.is_empty());
+
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            let valid = valid.clone();
+            let storage = storage.clone();
+            let view = view.clone();
+            let bad_storage = bad_storage.clone();
+            let bad_view = bad_view.clone();
+            let expected_invalid = expected_invalid.clone();
+            scope.spawn(move || {
+                for _ in 0..20 {
+                    verify_at_boundary(&valid).expect("valid owned verifies");
+                    verify_storage_at_boundary(&storage).expect("valid storage verifies");
+                    verify_container_at_boundary(&view).expect("valid container verifies");
+                    assert_eq!(
+                        normalize(verify_storage_at_boundary(&bad_storage)),
+                        expected_invalid
+                    );
+                    assert_eq!(
+                        normalize(verify_container_at_boundary(&bad_view)),
+                        expected_invalid
+                    );
+                }
+            });
+        }
+    });
+}

@@ -20,10 +20,36 @@ impl std::fmt::Display for VerifyError {
 }
 impl std::error::Error for VerifyError {}
 
+const MAX_POOLED_SCRATCH: usize = 4;
+
+fn scratch_pool() -> &'static std::sync::Mutex<Vec<VerifyScratch>> {
+    static POOL: std::sync::OnceLock<std::sync::Mutex<Vec<VerifyScratch>>> =
+        std::sync::OnceLock::new();
+    POOL.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+fn with_pooled_scratch<R>(verify: impl FnOnce(&mut VerifyScratch) -> R) -> R {
+    let mut scratch = scratch_pool()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .pop()
+        .unwrap_or_default();
+    let result = verify(&mut scratch);
+    let mut pool = scratch_pool()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if pool.len() < MAX_POOLED_SCRATCH {
+        pool.push(scratch);
+    }
+    result
+}
+
 /// Verify a module at a trust boundary: parse output, decoded artifact, or
 /// external input.  Hot internal paths use [`debug_assert_valid`] instead so
-/// release builds do not pay repeated full validation.  Each call owns an
-/// isolated scratch, so concurrent or nested calls cannot share verifier state.
+/// release builds do not pay repeated full validation.  Each call checks out
+/// an isolated scratch, so concurrent or nested calls cannot share verifier
+/// state; steady-state serial boundary calls reuse pooled buffers and allocate
+/// nothing on the happy path.
 pub fn verify_at_boundary(module: &Module) -> Result<(), Vec<VerifyError>> {
     #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
     {
@@ -31,8 +57,7 @@ pub fn verify_at_boundary(module: &Module) -> Result<(), Vec<VerifyError>> {
     }
     #[cfg(not(all(feature = "datapar", not(target_family = "wasm"))))]
     {
-        let mut scratch = VerifyScratch::default();
-        verify_with_scratch(module, &mut scratch)
+        with_pooled_scratch(|scratch| verify_with_scratch(module, scratch))
     }
 }
 
@@ -57,8 +82,7 @@ pub fn verify_with_scratch(
 /// element patches fall back to the decoded model verifier so patched state is
 /// checked identically.
 pub fn verify_storage_at_boundary(module: &StorageModule) -> Result<(), Vec<VerifyError>> {
-    let mut scratch = VerifyScratch::default();
-    verify_storage_with_scratch(module, &mut scratch)
+    with_pooled_scratch(|scratch| verify_storage_with_scratch(module, scratch))
 }
 
 /// Verify chunk-backed storage with caller-owned reusable scratch.
@@ -71,8 +95,7 @@ pub fn verify_storage_with_scratch(
 
 /// Verify a borrowed chunk container directly at a trust boundary.
 pub fn verify_container_at_boundary(container: &ContainerView<'_>) -> Result<(), Vec<VerifyError>> {
-    let mut scratch = VerifyScratch::default();
-    verify_container_with_scratch(container, &mut scratch)
+    with_pooled_scratch(|scratch| verify_container_with_scratch(container, scratch))
 }
 
 /// Verify a borrowed chunk container with caller-owned reusable scratch.

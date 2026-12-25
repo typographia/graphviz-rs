@@ -1369,7 +1369,8 @@ impl ChunkDir {
 /// insertion, so comparisons and ordering must go through the string.
 #[derive(Clone, Debug, Default)]
 pub struct SymbolTable {
-    strings: Vec<String>,
+    arena: String,
+    ends: Vec<u32>,
     /// Built lazily: decoded containers only need `resolve` by id, so they
     /// skip the reverse map entirely until someone interns/appends.
     /// Hashed lookup is not iterated, so its order cannot affect output.
@@ -1386,8 +1387,9 @@ impl SymbolTable {
         if let Some(id) = lookup.get(value) {
             return *id;
         }
-        let id = SymbolId(self.strings.len() as u32);
-        self.strings.push(value.to_string());
+        let id = SymbolId(self.ends.len() as u32);
+        self.arena.push_str(value);
+        self.ends.push(self.arena.len() as u32);
         lookup.insert(value.to_string(), id);
         id
     }
@@ -1395,40 +1397,58 @@ impl SymbolTable {
     /// Build a table from an already ordered symbol list (container decode).
     /// The reverse lookup stays unbuilt until the table is used as a writer.
     pub fn from_ordered(strings: Vec<String>) -> SymbolTable {
+        let total: usize = strings.iter().map(String::len).sum();
+        let mut arena = String::with_capacity(total);
+        let mut ends = Vec::with_capacity(strings.len());
+        for value in strings {
+            arena.push_str(&value);
+            ends.push(arena.len() as u32);
+        }
         SymbolTable {
-            strings,
+            arena,
+            ends,
             lookup: None,
         }
     }
 
     pub fn resolve(&self, id: SymbolId) -> Option<&str> {
-        self.strings.get(id.0 as usize).map(String::as_str)
+        let index = id.0 as usize;
+        if index >= self.ends.len() {
+            return None;
+        }
+        let start = if index == 0 {
+            0
+        } else {
+            self.ends[index - 1] as usize
+        };
+        let end = self.ends[index] as usize;
+        self.arena.get(start..end)
     }
 
     pub fn get(&self, value: &str) -> Option<SymbolId> {
         match &self.lookup {
             Some(lookup) => lookup.get(value).copied(),
-            None => self
-                .strings
-                .iter()
-                .position(|existing| existing == value)
+            None => (0..self.ends.len())
+                .find(|&index| self.resolve(SymbolId(index as u32)) == Some(value))
                 .map(|index| SymbolId(index as u32)),
         }
     }
 
     pub fn len(&self) -> usize {
-        self.strings.len()
+        self.ends.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.strings.is_empty()
+        self.ends.is_empty()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (SymbolId, &str)> {
-        self.strings
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (SymbolId(i as u32), s.as_str()))
+        (0..self.ends.len()).map(|index| {
+            (
+                SymbolId(index as u32),
+                self.resolve(SymbolId(index as u32)).unwrap_or(""),
+            )
+        })
     }
 }
 
