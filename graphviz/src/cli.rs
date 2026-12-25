@@ -890,9 +890,6 @@ fn run_inner(argv: &[String], subgraph_layouts: bool) -> i32 {
         ) {
             max_err = max_err.max(AGERR);
         }
-        if crate::common::take_max_error() {
-            max_err = max_err.max(AGERR);
-        }
         rc = rc.max(max_err);
         return rc.max(graphviz_errors);
     }
@@ -960,9 +957,6 @@ fn run_inner(argv: &[String], subgraph_layouts: bool) -> i32 {
                 max_err = max_err.max(AGERR);
             }
             graph_index += 1;
-            if crate::common::take_max_error() {
-                max_err = max_err.max(AGERR);
-            }
             rc = rc.max(max_err);
             max_err = 0;
         }

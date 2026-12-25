@@ -170,6 +170,48 @@ fn rich_svg_context_is_reentrant_and_anchor_ids_reset_per_render() {
     assert_eq!(got_other, expected_other);
 }
 
+#[cfg(feature = "layout-dot")]
+fn large_rich_source(seed: usize) -> String {
+    let mut source = format!("digraph Large{seed} {{\n");
+    for c in 0..8 {
+        source.push_str(&format!(
+            "  subgraph cluster_{c} {{\n    label=\"cluster {c}-{seed}\";\n"
+        ));
+        for i in 0..4 {
+            let n = c * 4 + i;
+            source.push_str(&format!(
+                "    n{n} [style=filled, fillcolor=\"red:blue\", label=<<TABLE HREF=\"u{n}\"><TR><TD>n{n}-{seed}</TD><TD>x</TD></TR></TABLE>>];\n"
+            ));
+            if i > 0 {
+                source.push_str(&format!("    n{} -> n{n};\n", n - 1));
+            }
+        }
+        source.push_str("  }\n");
+    }
+    source.push_str("}\n");
+    source
+}
+
+#[cfg(feature = "layout-dot")]
+#[test]
+fn rich_parallel_construction_is_reentrant_across_threads() {
+    let first_source = large_rich_source(1);
+    let second_source = large_rich_source(2);
+    let expected_first = render_job(&first_source, gvc::Format::Svg);
+    let expected_second = render_job(&second_source, gvc::Format::Svg);
+    assert_ne!(expected_first, expected_second);
+    let (got_first, got_second) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| render_job(&first_source, gvc::Format::Svg));
+        let b = scope.spawn(|| render_job(&second_source, gvc::Format::Svg));
+        (
+            a.join().expect("first rich thread"),
+            b.join().expect("second rich thread"),
+        )
+    });
+    assert_eq!(got_first, expected_first);
+    assert_eq!(got_second, expected_second);
+}
+
 #[cfg(all(feature = "render-extra", feature = "layout-dot"))]
 #[test]
 fn rich_device_context_does_not_leak_between_formats() {

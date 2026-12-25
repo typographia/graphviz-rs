@@ -84,13 +84,7 @@ fn arrow_match_shape(name: &str) -> (&str, u32) {
 pub fn arrow_match_name(name: &str) -> u32 {
     arrow_match_name_warned(name).0
 }
-thread_local! {
-static SUPPRESS_ARROW_WARNINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-pub fn suppress_arrow_warnings(v: bool) -> bool {
-    SUPPRESS_ARROW_WARNINGS.with(|c| c.replace(v))
-}
 pub fn arrow_match_name_warned(name: &str) -> (u32, Option<String>) {
-    let quiet = SUPPRESS_ARROW_WARNINGS.with(|c| c.get());
     let mut flag: u32 = 0;
     let mut rest = name;
     let mut i = 0usize;
@@ -98,7 +92,7 @@ pub fn arrow_match_name_warned(name: &str) -> (u32, Option<String>) {
         let (r, mut f) = arrow_match_shape(rest);
         rest = r;
         if f == ARR_TYPE_NONE {
-            return (flag, (!quiet).then(|| unknown_arrow_msg(rest)));
+            return (flag, Some(unknown_arrow_msg(rest)));
         }
         if f == ARR_TYPE_GAP && i == 3 {
             f = ARR_TYPE_NONE;

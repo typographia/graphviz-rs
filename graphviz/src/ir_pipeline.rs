@@ -543,9 +543,12 @@ impl GraphIrProjection {
     }
 }
 
-thread_local! {
-    static DEFAULT_SVG_IR_PROJECTIONS: std::cell::Cell<u64> =
-        const { std::cell::Cell::new(0) };
+fn projection_counts()
+-> &'static std::sync::Mutex<std::collections::HashMap<std::thread::ThreadId, u64>> {
+    static COUNTS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<std::thread::ThreadId, u64>>,
+    > = std::sync::OnceLock::new();
+    COUNTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 /// Number of default SVG render calls that published a verified layout chunk
@@ -554,11 +557,20 @@ thread_local! {
 /// This is diagnostics-only instrumentation used by tests to prove the
 /// default `Job::render` / `render_svg` path passes through the IR pipeline.
 pub fn default_svg_ir_projection_count() -> u64 {
-    DEFAULT_SVG_IR_PROJECTIONS.with(|count| count.get())
+    projection_counts()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&std::thread::current().id())
+        .copied()
+        .unwrap_or(0)
 }
 
 pub(crate) fn note_default_svg_projection() {
-    DEFAULT_SVG_IR_PROJECTIONS.with(|count| count.set(count.get() + 1));
+    let mut counts = projection_counts()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let slot = counts.entry(std::thread::current().id()).or_insert(0);
+    *slot += 1;
 }
 
 /// Project an already parsed (and optionally laid out) cgraph Graph through

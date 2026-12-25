@@ -283,6 +283,7 @@ fn common_init_node_state(
                     color: font.color.clone(),
                     subst: shape::html::SubstCtx::node(&g.name, &g.node(id).name),
                     graph: g,
+                    diag: &html_diag,
                 };
                 let dimen = match &mut parsed {
                     shape::html::Label::Txt(t) => {

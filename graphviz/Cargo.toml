@@ -153,6 +153,11 @@ name = "datapar_parity"
 path = "examples/datapar_parity.rs"
 required-features = ["datapar"]
 
+[[example]]
+name = "datapar_bench"
+path = "examples/datapar_bench.rs"
+required-features = ["datapar"]
+
 # T-120 IR overhead / container budget measurement binary.  Emits JSON for
 # judge/gates/ir-overhead.sh; only built with the profiling feature.
 [[example]]

@@ -194,8 +194,13 @@ pub(crate) struct NodeRow {
 }
 fn init_node(g: &mut Graph, id: NodeId, ctx: &mut LayoutCtx, st: &Fdp) -> NodeRow {
     let is_clust_node = st.clust_node.get(id).copied().unwrap_or(false);
-    let common =
-        crate::layout::support::nodeinit::common_init_node(g, id, &mut ctx.diagnostics, None);
+    let common = crate::layout::support::nodeinit::common_init_node(
+        g,
+        id,
+        &mut ctx.diagnostics,
+        None,
+        false,
+    );
     let sname = g.node(id).attrs.get("shape").unwrap_or("").to_string();
     let shape = {
         use crate::layout::neato::poly::NodeShape;

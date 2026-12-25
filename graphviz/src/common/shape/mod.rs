@@ -115,13 +115,16 @@ pub enum PolyDesc {
 }
 pub fn user_shape_first_bind(name: &str) -> bool {
     use crate::common::fxhash::FxHashSet;
-    use std::cell::RefCell;
+    use std::sync::{Mutex, OnceLock};
     if name == "custom" {
         return false;
     }
-    thread_local! { static USER_SHAPES: RefCell<FxHashSet<String>> = RefCell::new(FxHashSet::default());
-    }
-    USER_SHAPES.with(|s| s.borrow_mut().insert(name.to_string()))
+    static USER_SHAPES: OnceLock<Mutex<FxHashSet<String>>> = OnceLock::new();
+    USER_SHAPES
+        .get_or_init(|| Mutex::new(FxHashSet::default()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(name.to_string())
 }
 pub struct UsershapeProbe {
     pub warnings: Vec<String>,
@@ -151,9 +154,9 @@ pub(crate) fn safefile(g: &Graph, filename: &str, warnings: &mut Vec<String>) ->
     if filename.is_empty() {
         return None;
     }
-    thread_local! { static SERVER_WARNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    static SERVER_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if let Ok(server) = std::env::var("SERVER_NAME") {
-        if !SERVER_WARNED.with(|f| f.replace(true)) {
+        if !SERVER_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             warnings.push(format!("file loading is disabled because the environment contains SERVER_NAME=\"{server}\"\n"));
         }
         return None;

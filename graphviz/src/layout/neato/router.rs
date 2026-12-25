@@ -55,6 +55,13 @@ pub struct RouterTables {
 }
 impl RouterTables {
     pub fn build(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> RouterTables {
+        Self::build_with_silence(g, diag, false)
+    }
+    fn build_with_silence(
+        g: &mut Graph,
+        diag: &mut crate::layout::Diagnostics,
+        silent: bool,
+    ) -> RouterTables {
         let rankdir = match g.attr(&[], AttrCat::Graph, "rankdir") {
             Some("LR") => 1u8,
             Some("BT") => 2,
@@ -64,7 +71,8 @@ impl RouterTables {
         let n_nodes = g.iter_nodes().count();
         let mut nodes = Vec::with_capacity(n_nodes);
         for id in 0..n_nodes {
-            let init = crate::layout::support::nodeinit::common_init_node(g, id, diag, None);
+            let init =
+                crate::layout::support::nodeinit::common_init_node(g, id, diag, None, silent);
             let dims = shape::NodeDims {
                 width: init.poly_w,
                 height: init.poly_h,
@@ -141,9 +149,8 @@ impl RouterTables {
         self.edge_labels = crate::layout::support::nodeinit::init_edges(g, diag);
     }
     pub fn build_silent(g: &mut Graph) -> RouterTables {
-        let _quiet = crate::layout::support::nodeinit::SilentGuard::new();
         let mut scratch = crate::layout::Diagnostics::default();
-        Self::build(g, &mut scratch)
+        Self::build_with_silence(g, &mut scratch, true)
     }
 }
 fn edge_port(_g: &Graph, _n: usize, info: &NodeShapeInfo, raw: &str) -> Port {

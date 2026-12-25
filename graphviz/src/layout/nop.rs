@@ -29,8 +29,13 @@ pub(crate) fn nop_prepare(
     let mut index = 0;
     while index < node_len {
         let mut node_diag = crate::layout::Diagnostics::default();
-        let _init =
-            crate::layout::support::nodeinit::common_init_node(g, index, &mut node_diag, None);
+        let _init = crate::layout::support::nodeinit::common_init_node(
+            g,
+            index,
+            &mut node_diag,
+            None,
+            false,
+        );
         pre.extend(node_diag.iter().map(|d| (d.level, d.text.clone())));
         match state::user_pos(g, index, ndim, psinputscale, n_g, &mut rng) {
             UserPos::Absent => {}

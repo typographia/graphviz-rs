@@ -230,6 +230,7 @@ pub fn make_html_or_plain_label(
         color: font.color.clone(),
         subst: super::html::SubstCtx::node(&graph.name, &graph.node(id).name),
         graph,
+        diag,
     };
     if let Some(l) = l_str {
         env.subst.l_str = l.to_string();
@@ -833,20 +834,21 @@ pub fn make_edge_label_named(
     if e.attrs.is_html(attr) {
         out.html = true;
         out.text = raw.to_string();
-        let env = super::html::Env {
-            size: font.size,
-            name: font.name.clone(),
-            color: font.color.clone(),
-            subst: super::html::SubstCtx::edge(
-                &graph.name,
-                &graph.node(e.tail).name,
-                &graph.node(e.head).name,
-                matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
-            ),
-            graph,
-        };
         match super::html::parse(raw, super::html::charset_to_str(graph), diag) {
             Some(mut parsed) => {
+                let env = super::html::Env {
+                    size: font.size,
+                    name: font.name.clone(),
+                    color: font.color.clone(),
+                    subst: super::html::SubstCtx::edge(
+                        &graph.name,
+                        &graph.node(e.tail).name,
+                        &graph.node(e.head).name,
+                        matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
+                    ),
+                    graph,
+                    diag: &*diag,
+                };
                 let dimen = match &mut parsed {
                     super::html::Label::Txt(t) => {
                         super::html::size_html_txt(t, &env);
@@ -1029,6 +1031,7 @@ pub fn make_graph_label_at(
                     color: font.color.clone(),
                     subst: super::html::SubstCtx::graph(&sg.name),
                     graph,
+                    diag,
                 };
                 let dimen = match &mut parsed {
                     super::html::Label::Txt(t) => {

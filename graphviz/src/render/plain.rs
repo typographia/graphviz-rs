@@ -661,7 +661,7 @@ fn bezier_clip(sp: &mut [Pt; 4], left_inside: bool, inside: &mut dyn FnMut(Pt) -
         *sp = seg;
     }
 }
-fn arrow_flags(g: &Graph, eidx: usize) -> (u32, u32) {
+fn arrow_flags(g: &Graph, eidx: usize, quiet: bool) -> (u32, u32) {
     let attr = |name: &str| {
         let v = late_nnstring(g.edge_attr(&[], eidx, name), "");
         if v.is_empty() {
@@ -676,7 +676,7 @@ fn arrow_flags(g: &Graph, eidx: usize) -> (u32, u32) {
         attr("arrowhead").as_deref(),
         attr("arrowtail").as_deref(),
     );
-    if let Some(w) = warn.as_deref() {
+    if !quiet && let Some(w) = warn.as_deref() {
         crate::common::warn_stderr(w);
     }
     (sflag, eflag)
@@ -759,6 +759,7 @@ fn clip_and_install(
     eidx: usize,
     ps: &mut [Pt],
     bb: &mut (Pt, Pt),
+    quiet_arrows: bool,
 ) -> io::Result<()> {
     let e = &edges[eidx];
     let tail = &nodes[e.tail];
@@ -769,7 +770,7 @@ fn clip_and_install(
     let head_shape = end_shape(head, &head_dims);
     let tail_port = spline_port(&e.tail_port);
     let head_port = spline_port(&e.head_port);
-    let (sflag, eflag) = arrow_flags(g, eidx);
+    let (sflag, eflag) = arrow_flags(g, eidx, quiet_arrows);
     let points: Vec<(f64, f64)> = ps.iter().map_collect(|p| (p.x, p.y));
     let mut common_bb = ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y));
     let bz = crate::common::spline::clip_and_install(
@@ -814,6 +815,7 @@ fn make_straight_edges(
     edges: &mut [EdgeGeom<'_>],
     class: &[usize],
     bb: &mut (Pt, Pt),
+    quiet_arrows: bool,
 ) -> io::Result<()> {
     let leader = class[0];
     let e_cnt = class.len();
@@ -830,7 +832,7 @@ fn make_straight_edges(
     ];
     if e_cnt == 1 {
         let mut ps = dumb.to_vec();
-        clip_and_install(g, nodes, edges, leader, &mut ps, bb)?;
+        clip_and_install(g, nodes, edges, leader, &mut ps, bb, quiet_arrows)?;
         make_port_labels(g, &mut edges[leader], bb);
         return Ok(());
     }
@@ -861,7 +863,7 @@ fn make_straight_edges(
             [dumb[3], dumb[2], dumb[1], dumb[0]]
         };
         let mut ps = dumber.to_vec();
-        clip_and_install(g, nodes, edges, eidx, &mut ps, bb)?;
+        clip_and_install(g, nodes, edges, eidx, &mut ps, bb, quiet_arrows)?;
         make_port_labels(g, &mut edges[eidx], bb);
     }
     Ok(())
@@ -874,6 +876,7 @@ fn self_right(
     tp: Pt,
     hp: Pt,
     bb: &mut (Pt, Pt),
+    quiet_arrows: bool,
 ) -> io::Result<()> {
     let leader = class[0];
     let n = edges[leader].tail;
@@ -916,7 +919,7 @@ fn self_right(
             }
         }
         let mut ps = points.to_vec();
-        clip_and_install(g, nodes, edges, eidx, &mut ps, bb)?;
+        clip_and_install(g, nodes, edges, eidx, &mut ps, bb, quiet_arrows)?;
         if let Some(lp) = &edges[eidx].label
             && lp.set
         {
@@ -954,6 +957,7 @@ fn self_left(
     tp: Pt,
     hp: Pt,
     bb: &mut (Pt, Pt),
+    quiet_arrows: bool,
 ) -> io::Result<()> {
     let leader = class[0];
     let n = edges[leader].tail;
@@ -996,7 +1000,7 @@ fn self_left(
             }
         }
         let mut ps = points.to_vec();
-        clip_and_install(g, nodes, edges, eidx, &mut ps, bb)?;
+        clip_and_install(g, nodes, edges, eidx, &mut ps, bb, quiet_arrows)?;
         if let Some(lp) = &edges[eidx].label
             && lp.set
         {
@@ -1013,6 +1017,7 @@ fn self_top(
     tp: Pt,
     hp: Pt,
     bb: &mut (Pt, Pt),
+    quiet_arrows: bool,
 ) -> io::Result<()> {
     let leader = class[0];
     let n = edges[leader].tail;
@@ -1070,7 +1075,7 @@ fn self_top(
             }
         }
         let mut ps = points.to_vec();
-        clip_and_install(g, nodes, edges, eidx, &mut ps, bb)?;
+        clip_and_install(g, nodes, edges, eidx, &mut ps, bb, quiet_arrows)?;
         if let Some(lp) = &edges[eidx].label
             && lp.set
         {
@@ -1087,6 +1092,7 @@ fn self_bottom(
     tp: Pt,
     hp: Pt,
     bb: &mut (Pt, Pt),
+    quiet_arrows: bool,
 ) -> io::Result<()> {
     let leader = class[0];
     let n = edges[leader].tail;
@@ -1129,7 +1135,7 @@ fn self_bottom(
             }
         }
         let mut ps = points.to_vec();
-        clip_and_install(g, nodes, edges, eidx, &mut ps, bb)?;
+        clip_and_install(g, nodes, edges, eidx, &mut ps, bb, quiet_arrows)?;
         if let Some(lp) = &edges[eidx].label
             && lp.set
         {
@@ -1144,6 +1150,7 @@ fn make_self_edge(
     edges: &mut [EdgeGeom<'_>],
     class: &[usize],
     bb: &mut (Pt, Pt),
+    quiet_arrows: bool,
 ) -> io::Result<()> {
     let leader = class[0];
     let tail_port = edges[leader].tail_port.clone();
@@ -1156,17 +1163,17 @@ fn make_self_edge(
             && (head_port.side & 8) == 0
             && (tail_port.side != head_port.side || (tail_port.side & (4 | 1)) == 0))
     {
-        self_right(g, nodes, edges, class, tp, hp, bb)?;
+        self_right(g, nodes, edges, class, tp, hp, bb, quiet_arrows)?;
     } else if (tail_port.side & 8) != 0 || (head_port.side & 8) != 0 {
         if (tail_port.side & 2) != 0 || (head_port.side & 2) != 0 {
-            self_top(g, nodes, edges, class, tp, hp, bb)?;
+            self_top(g, nodes, edges, class, tp, hp, bb, quiet_arrows)?;
         } else {
-            self_left(g, nodes, edges, class, tp, hp, bb)?;
+            self_left(g, nodes, edges, class, tp, hp, bb, quiet_arrows)?;
         }
     } else if (tail_port.side & 4) != 0 {
-        self_top(g, nodes, edges, class, tp, hp, bb)?;
+        self_top(g, nodes, edges, class, tp, hp, bb, quiet_arrows)?;
     } else {
-        self_bottom(g, nodes, edges, class, tp, hp, bb)?;
+        self_bottom(g, nodes, edges, class, tp, hp, bb, quiet_arrows)?;
     }
     for &eidx in class {
         make_port_labels(g, &mut edges[eidx], bb);
@@ -1794,6 +1801,7 @@ fn spline_edges(
     edges: &mut [EdgeGeom<'_>],
     bb: &mut (Pt, Pt),
     port_labels: bool,
+    quiet_arrows: bool,
 ) -> io::Result<()> {
     let classes = equivalence_classes(edges);
     let mut count = vec![0usize; edges.len()];
@@ -1833,10 +1841,10 @@ fn spline_edges(
         }
         if edges[i].tail == edges[i].head {
             let class = chain_of(i);
-            make_self_edge(g, nodes, edges, &class, bb)?;
+            make_self_edge(g, nodes, edges, &class, bb, quiet_arrows)?;
         } else {
             let class = chain_of(i);
-            make_straight_edges(g, nodes, edges, &class, bb)?;
+            make_straight_edges(g, nodes, edges, &class, bb, quiet_arrows)?;
         }
     }
     Ok(())
@@ -2677,7 +2685,7 @@ fn track_model_copies<'a>(model: Model<'a>) -> Model<'a> {
     crate::ir_path::note_plain_element_copies(model.nodes.len() + model.edges.len());
     model
 }
-fn build<'a>(g: &'a Graph, pad: f64) -> io::Result<Model<'a>> {
+fn build<'a>(g: &'a Graph, pad: f64, quiet_arrows: bool) -> io::Result<Model<'a>> {
     let latin1 = crate::common::shape::html::charset_is_latin1(g);
     let mut glabel = make_graph_label(g, latin1);
     if let Some((label, _)) = glabel.as_mut()
@@ -2856,7 +2864,14 @@ fn build<'a>(g: &'a Graph, pad: f64) -> io::Result<Model<'a>> {
             }
         }
         let mut bb = (model.bb_ll, model.bb_ur);
-        spline_edges(g, &model.nodes, &mut model.edges, &mut bb, !pos_edges_all)?;
+        spline_edges(
+            g,
+            &model.nodes,
+            &mut model.edges,
+            &mut bb,
+            !pos_edges_all,
+            quiet_arrows,
+        )?;
         model.bb_ll = bb.0;
         model.bb_ur = bb.1;
     }
@@ -3070,7 +3085,18 @@ pub fn render_plain_with_pad(
     ext: bool,
     pad: f64,
 ) -> io::Result<()> {
-    let model = build(g, pad)?;
+    render_plain_with_pad_mode(g, w, y_invert, ext, pad, false)
+}
+
+pub(crate) fn render_plain_with_pad_mode(
+    g: &Graph,
+    w: &mut dyn io::Write,
+    y_invert: bool,
+    ext: bool,
+    pad: f64,
+    quiet_arrows: bool,
+) -> io::Result<()> {
+    let model = build(g, pad, quiet_arrows)?;
     let y_off = model.bb_ur.y + model.bb_ll.y;
     write_plain(
         &model,
@@ -3111,7 +3137,7 @@ pub fn publish_nop_geometry_with_pad(g: &mut Graph, pad: f64) -> io::Result<()> 
         cluster_paths,
         clusters,
     ) = {
-        let model = build(g, pad)?;
+        let model = build(g, pad, false)?;
         let pos: Vec<_> = model
             .nodes
             .iter()

@@ -10,9 +10,9 @@ use crate::common::warn_stderr;
 use crate::common::xlabel;
 use crate::layout_storage::LayoutView;
 use crate::render::fmt::{fmt_f_into, fmt_g};
-use std::cell::Cell;
 use std::io;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 pub const DEFAULT_COLOR: &str = "black";
 pub const DEFAULT_FILL: &str = "lightgrey";
 pub const PENWIDTH_NORMAL: f64 = 1.0;
@@ -1486,8 +1486,9 @@ pub struct RenderContext {
     pub dpi: f64,
     pub layers: bool,
     pub langname: String,
-    anchors: Cell<usize>,
-    loadimage_engine: Cell<Option<LoadImageEngine>>,
+    anchors: Mutex<usize>,
+    loadimage_engine: Mutex<Option<LoadImageEngine>>,
+    max_error: AtomicBool,
 }
 impl Default for RenderContext {
     fn default() -> RenderContext {
@@ -1499,22 +1500,44 @@ impl Default for RenderContext {
             dpi: DEFAULT_DPI,
             layers: false,
             langname: String::new(),
-            anchors: Cell::new(0),
-            loadimage_engine: Cell::new(None),
+            anchors: Mutex::new(0),
+            loadimage_engine: Mutex::new(None),
+            max_error: AtomicBool::new(false),
         }
     }
 }
 impl RenderContext {
     fn next_anchor_id(&self) -> usize {
-        let id = self.anchors.get();
-        self.anchors.set(id + 1);
+        let mut anchors = self
+            .anchors
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let id = *anchors;
+        *anchors = id + 1;
         id
     }
     fn loadimage_engine(&self) -> Option<LoadImageEngine> {
-        self.loadimage_engine.get()
+        *self
+            .loadimage_engine
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
     fn set_loadimage_engine(&self, engine: Option<LoadImageEngine>) {
-        self.loadimage_engine.set(engine);
+        *self
+            .loadimage_engine
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = engine;
+    }
+    pub(crate) fn bump_max_error(&self) {
+        self.max_error.store(true, Ordering::Relaxed);
+    }
+    pub(crate) fn note_max_error(&self, raised: bool) {
+        if raised {
+            self.bump_max_error();
+        }
+    }
+    pub(crate) fn max_error(&self) -> bool {
+        self.max_error.load(Ordering::Relaxed)
     }
 }
 fn image_plugin(
@@ -1786,16 +1809,26 @@ fn parse_tala_table(graph: &Graph, id: NodeId) -> Option<TalaTable> {
         compartment_rows,
     })
 }
+struct NodeSetup {
+    node: NodeRt,
+    error_seen: bool,
+    boundary: Option<String>,
+    unknown_shape: Option<String>,
+}
+struct EdgeSetup {
+    edge: EdgeRt,
+    error_seen: bool,
+}
 fn setup_node(
     graph: &Graph,
     id: NodeId,
     page_fill: &Paint,
-    warned: &mut Vec<String>,
-    boundary: &mut Option<String>,
     loud: bool,
-    error_seen: &mut bool,
     render: &RenderContext,
-) -> NodeRt {
+) -> NodeSetup {
+    let mut error_seen = false;
+    let mut boundary: Option<String> = None;
+    let mut unknown_shape: Option<String> = None;
     let scheme = object_colorscheme(
         graph.node_attr(id, "colorscheme"),
         graph.attr(&[], AttrCat::Node, "colorscheme"),
@@ -1824,6 +1857,7 @@ fn setup_node(
                     color: font.color.clone(),
                     subst: html::SubstCtx::node(&graph.name, &graph.node(id).name),
                     graph,
+                    diag: &diag,
                 };
                 let dimen = match &mut parsed {
                     html::Label::Txt(t) => {
@@ -1860,7 +1894,7 @@ fn setup_node(
             }
         }
         if diag.error {
-            *error_seen = true;
+            error_seen = true;
         }
     } else if is_record {
         label.text = raw_label;
@@ -1920,10 +1954,7 @@ fn setup_node(
             }
         }
         Some(shape::ShapeBind::Unknown) => {
-            if !warned.iter().any(|n| n == shape_name) && shape::user_shape_first_bind(shape_name) {
-                warned.push(shape_name.to_string());
-                warn_stderr(&format!("using box for unknown shape {shape_name}\n"));
-            }
+            unknown_shape = Some(shape_name.to_string());
             let (bound, template) = ("box", shape::bind_box_template());
             let (info, space) = shape::poly_init_quiet(graph, id, &template, &label, width, height);
             label.space = space;
@@ -1977,7 +2008,7 @@ fn setup_node(
         }
         Some(shape::ShapeBind::GeometryOnly(why, ..)) => {
             if boundary.is_none() {
-                *boundary = Some(format!(
+                boundary = Some(format!(
                     "node shape \"{why}\" (shape=\"{shape_name}\") is not implemented in this build"
                 ));
             }
@@ -2024,7 +2055,7 @@ fn setup_node(
     style.wedged &= is_ellipse;
     if let Some(err) = &style_error {
         crate::common::err_stderr(err);
-        *error_seen = true;
+        error_seen = true;
         if !matches!(&shape, Shape::Epsf) {
             crate::common::err_stderr(err);
         }
@@ -2069,7 +2100,7 @@ fn setup_node(
     } else if style.striped || style.wedged {
         page_fill.clone()
     } else if style.filled {
-        match find_stop_color(&fill_name) {
+        match find_stop_color(&fill_name, Some(render)) {
             Some((c0, c1, frac)) => {
                 let fill = to_paint(color::resolve(scheme, &c0));
                 gradient = Some(Gradient {
@@ -2108,7 +2139,7 @@ fn setup_node(
         .and_then(parse_tala_box_center);
     let tala_icon = parse_tala_icon(graph, id, lw + rw, ht).map(Box::new);
     let tala_table = parse_tala_table(graph, id).map(Box::new);
-    NodeRt {
+    let node = NodeRt {
         coord: (0.0, 0.0),
         lw,
         rw,
@@ -2152,6 +2183,12 @@ fn setup_node(
         tala_icon,
         tala_table,
         label_anchor: None,
+    };
+    NodeSetup {
+        node,
+        error_seen,
+        boundary,
+        unknown_shape,
     }
 }
 fn edge_continuation(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
@@ -2179,9 +2216,9 @@ fn setup_edge(
     e: &crate::cgraph::model::Edge,
     loud: bool,
     has_spl: bool,
-    error_seen: &mut bool,
     render: &RenderContext,
-) -> EdgeRt {
+) -> EdgeSetup {
+    let mut error_seen = false;
     let scheme = object_colorscheme(
         e.attrs.get("colorscheme"),
         graph.attr(&[], AttrCat::Edge, "colorscheme"),
@@ -2225,6 +2262,7 @@ fn setup_edge(
                         matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
                     ),
                     graph,
+                    diag: &diag,
                 };
                 let dimen = match &mut parsed {
                     html::Label::Txt(t) => {
@@ -2256,7 +2294,7 @@ fn setup_edge(
                 lp.html = false;
                 lp.text.clone_from(&label_raw);
                 diag.prev(&edge_continuation(graph, e));
-                *error_seen = true;
+                error_seen = true;
                 Some(lp)
             }
         }
@@ -2291,6 +2329,7 @@ fn setup_edge(
                             matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
                         ),
                         graph,
+                        diag: &quiet,
                     };
                     let dimen = match &mut parsed {
                         html::Label::Txt(t) => {
@@ -2370,7 +2409,7 @@ fn setup_edge(
     let style = NodeStyle::from_words(&style_words);
     if let Some(err) = &style_error {
         crate::common::err_stderr(err);
-        *error_seen = true;
+        error_seen = true;
     }
     let mut tapered = false;
     for word in &style_words {
@@ -2413,7 +2452,7 @@ fn setup_edge(
     let mut multicolor_fallback = false;
     let mut multi_segs: Option<Vec<ColorSeg>> = None;
     if multicolor {
-        let (segs, rv) = parse_segs(&color_name);
+        let (segs, rv) = parse_segs(&color_name, Some(render));
         multi_segs = segs;
         multicolor_fallback = rv == 1 || rv == 2;
         if rv > 1 {
@@ -2456,7 +2495,7 @@ fn setup_edge(
             .split(':')
             .map_collect(|w| to_paint(color::resolve(scheme, w)))
     };
-    EdgeRt {
+    let edge = EdgeRt {
         scheme: scheme.clone(),
         tail: e.tail,
         head: e.head,
@@ -2483,7 +2522,8 @@ fn setup_edge(
         arrowsize: attr("arrowsize").and_then(text::c_atof).unwrap_or(1.0),
         sflag,
         eflag,
-    }
+    };
+    EdgeSetup { edge, error_seen }
 }
 fn nop_translate(
     pos: &mut [(f64, f64)],
@@ -3111,6 +3151,71 @@ fn make_cluster_label(graph: &Graph, path: &[usize]) -> Option<GraphLabel> {
         set: false,
     })
 }
+#[derive(Clone, Copy)]
+enum SetupTask {
+    Node(NodeId),
+    Edge(usize),
+}
+enum SetupOutcome {
+    Node(NodeSetup),
+    Edge(EdgeSetup),
+}
+fn color_attr_has_fraction(attrs: &crate::cgraph::model::AttrList) -> bool {
+    attrs.iter().any(|d| {
+        matches!(
+            d.name,
+            "color" | "fillcolor" | "bgcolor" | "pencolor" | "fontcolor"
+        ) && d.defval.contains(';')
+    })
+}
+fn setup_needs_serial(graph: &Graph) -> bool {
+    fn scan(g: &Graph) -> bool {
+        for list in [&g.attrs.graph, &g.attrs.node, &g.attrs.edge, &g.attrs.own] {
+            if color_attr_has_fraction(list) {
+                return true;
+            }
+            if list.iter().any(|d| {
+                (d.name == "shape" && d.defval == "epsf")
+                    || (d.name == "shapefile" && !d.defval.is_empty())
+            }) {
+                return true;
+            }
+        }
+        for (id, _) in g.iter_nodes() {
+            if color_attr_has_fraction(&g.node(id).attrs) {
+                return true;
+            }
+            if g.node_attr(id, "shape") == Some("epsf")
+                || g.node_attr(id, "shapefile").is_some_and(|s| !s.is_empty())
+            {
+                return true;
+            }
+        }
+        if g.edges.iter().any(|e| color_attr_has_fraction(&e.attrs)) {
+            return true;
+        }
+        g.subgraphs.iter().any(scan)
+    }
+    scan(graph)
+}
+fn run_setup_task(
+    graph: &Graph,
+    layout: &LayoutView<'_>,
+    page_fill: &Paint,
+    render: &RenderContext,
+    task: SetupTask,
+) -> SetupOutcome {
+    match task {
+        SetupTask::Node(id) => SetupOutcome::Node(setup_node(graph, id, page_fill, false, render)),
+        SetupTask::Edge(ei) => SetupOutcome::Edge(setup_edge(
+            graph,
+            &graph.edges[ei],
+            false,
+            edge_has_splines(graph, layout, ei),
+            render,
+        )),
+    }
+}
 fn setup_objects(
     graph: &Graph,
     layout: &LayoutView<'_>,
@@ -3130,29 +3235,59 @@ fn setup_objects(
     for list in out_edges.iter_mut() {
         crate::common::sort::sort_by_key(&mut *list, &mut |&ei| (graph.edges[ei].head, ei));
     }
+    let mut tasks = Vec::new();
+    let mut node_seen = vec![false; n_nodes];
+    let mut edge_seen = vec![false; graph.edges.len()];
     for id in 0..n_nodes {
-        if nodes[id].is_none() {
-            nodes[id] = Some(setup_node(
-                graph, id, page_fill, warned, boundary, false, error_seen, render,
-            ));
+        if !node_seen[id] {
+            node_seen[id] = true;
+            tasks.push(SetupTask::Node(id));
         }
         for &ei in &out_edges[id] {
             let head = graph.edges[ei].head;
-            if nodes[head].is_none() {
-                nodes[head] = Some(setup_node(
-                    graph, head, page_fill, warned, boundary, false, error_seen, render,
-                ));
+            if !node_seen[head] {
+                node_seen[head] = true;
+                tasks.push(SetupTask::Node(head));
             }
-            if edges[ei].is_none() {
-                edges[ei] = Some(setup_edge(
-                    graph,
-                    &graph.edges[ei],
-                    false,
-                    edge_has_splines(graph, layout, ei),
-                    error_seen,
-                    render,
-                ));
+            if !edge_seen[ei] {
+                edge_seen[ei] = true;
+                tasks.push(SetupTask::Edge(ei));
             }
+        }
+    }
+    let outcomes: Vec<SetupOutcome> = if setup_needs_serial(graph) || tasks.len() < 32 {
+        tasks
+            .iter()
+            .copied()
+            .map(|task| run_setup_task(graph, layout, page_fill, render, task))
+            .collect()
+    } else {
+        crate::common::datapar::par_map_exact(&tasks, |_, &task| {
+            run_setup_task(graph, layout, page_fill, render, task)
+        })
+    };
+    let had_boundary = boundary.is_some();
+    for (task, outcome) in tasks.into_iter().zip(outcomes) {
+        match (task, outcome) {
+            (SetupTask::Node(id), SetupOutcome::Node(setup)) => {
+                if let Some(name) = setup.unknown_shape
+                    && !warned.iter().any(|n| n == &name)
+                    && shape::user_shape_first_bind(&name)
+                {
+                    warned.push(name.clone());
+                    warn_stderr(&format!("using box for unknown shape {name}\n"));
+                }
+                if !had_boundary && boundary.is_none() && setup.boundary.is_some() {
+                    *boundary = setup.boundary;
+                }
+                *error_seen |= setup.error_seen;
+                nodes[id] = Some(setup.node);
+            }
+            (SetupTask::Edge(ei), SetupOutcome::Edge(setup)) => {
+                *error_seen |= setup.error_seen;
+                edges[ei] = Some(setup.edge);
+            }
+            _ => unreachable!("setup task kind mismatch"),
         }
     }
     (
@@ -3872,12 +4007,8 @@ struct ClusterDraw {
     stripes: Vec<(f64, Paint, bool)>,
     label: Option<crate::common::shape::text::TextLabel>,
 }
-fn cluster_draw(
-    graph: &Graph,
-    path: &[usize],
-    error_seen: &mut bool,
-    render: &RenderContext,
-) -> ClusterDraw {
+fn cluster_draw(graph: &Graph, path: &[usize], render: &RenderContext) -> (ClusterDraw, bool) {
+    let mut error_seen = false;
     let sg = graph.subgraph(path);
     let scheme = object_colorscheme(
         sg.attrs.own.get("colorscheme"),
@@ -3887,7 +4018,7 @@ fn cluster_draw(
     let (style_words, style_error) = parse_style(sg.attrs.own.get("style").unwrap_or(""));
     if let Some(err) = &style_error {
         crate::common::err_stderr(err);
-        *error_seen = true;
+        error_seen = true;
     }
     let mut filled = false;
     let mut radial = false;
@@ -3948,7 +4079,7 @@ fn cluster_draw(
     let fill_name = fillcolor.as_deref().unwrap_or(DEFAULT_FILL).to_string();
     let mut gradient = None;
     let fill = if filled {
-        match find_stop_color(&fill_name) {
+        match find_stop_color(&fill_name, Some(render)) {
             Some((c0, c1, frac)) => {
                 let fill = to_paint(color::resolve(&scheme, &c0));
                 gradient = Some(Gradient {
@@ -3978,15 +4109,13 @@ fn cluster_draw(
     };
     let pen = (peripheries != 0).then(|| to_paint(color::resolve(&scheme, pencolor)));
     let (stripes, rv) = if striped {
-        striped_segs(&fill_name, &scheme)
+        striped_segs(&fill_name, &scheme, Some(render))
     } else {
         (Vec::new(), 0)
     };
     if rv > 1 {
         crate::common::prev_stderr(&format!("in cluster {}\n", sg.name));
-        if rv == 2 {
-            crate::common::bump_max_error();
-        }
+        render.note_max_error(rv == 2);
     }
     let label = match sg.attrs.own.get("label").filter(|l| !l.is_empty()) {
         Some(raw) => {
@@ -4002,20 +4131,23 @@ fn cluster_draw(
         let mut scratch = Vec::new();
         emit_plain_label(&mut scratch, label, &scheme, None);
     }
-    ClusterDraw {
-        scheme,
-        style: Style {
-            gradient,
-            ..Style::shape(fill, Paint::Str("none".into()), penwidth, node_style.pen())
+    (
+        ClusterDraw {
+            scheme,
+            style: Style {
+                gradient,
+                ..Style::shape(fill, Paint::Str("none".into()), penwidth, node_style.pen())
+            },
+            striped,
+            rounded,
+            filled,
+            peripheries,
+            pen,
+            stripes,
+            label,
         },
-        striped,
-        rounded,
-        filled,
-        peripheries,
-        pen,
-        stripes,
-        label,
-    }
+        error_seen,
+    )
 }
 fn cluster_draw_pass(
     graph: &Graph,
@@ -4023,45 +4155,40 @@ fn cluster_draw_pass(
     error_seen: &mut bool,
     render: &RenderContext,
 ) -> Vec<ClusterDraw> {
-    fn walk(
-        graph: &Graph,
-        paths: &[Vec<usize>],
-        children: &[Vec<usize>],
-        slots: &[usize],
-        draws: &mut [Option<ClusterDraw>],
-        error_seen: &mut bool,
-        render: &RenderContext,
-    ) {
+    fn collect_order(children: &[Vec<usize>], slots: &[usize], order: &mut Vec<usize>) {
         for &i in slots {
-            draws[i] = Some(cluster_draw(graph, &paths[i], error_seen, render));
-            walk(
-                graph,
-                paths,
-                children,
-                &children[i + 1],
-                draws,
-                error_seen,
-                render,
-            );
+            order.push(i);
+            collect_order(children, &children[i + 1], order);
         }
     }
     let children = crate::render::plain::cluster_tree(paths);
+    let mut order = Vec::with_capacity(paths.len());
+    collect_order(&children, &children[0], &mut order);
+    let results: Vec<(ClusterDraw, bool)> = if order.len() < 8 {
+        order
+            .iter()
+            .map(|&i| cluster_draw(graph, &paths[i], render))
+            .collect()
+    } else {
+        crate::common::datapar::par_map_exact(&order, |_, &i| {
+            cluster_draw(graph, &paths[i], render)
+        })
+    };
     let mut draws: Vec<Option<ClusterDraw>> = (0..paths.len()).map_collect(|_| None);
-    walk(
-        graph,
-        paths,
-        &children,
-        &children[0],
-        &mut draws,
-        error_seen,
-        render,
-    );
+    for (i, (draw, failed)) in order.into_iter().zip(results) {
+        *error_seen |= failed;
+        draws[i] = Some(draw);
+    }
     draws
         .into_iter()
         .map_collect(|d| d.expect("every cluster is planned"))
 }
-fn striped_segs(clrs: &str, scheme: &color::ColorScheme) -> (Vec<(f64, Paint, bool)>, i32) {
-    let (segs, rv) = parse_segs(clrs);
+fn striped_segs(
+    clrs: &str,
+    scheme: &color::ColorScheme,
+    render: Option<&RenderContext>,
+) -> (Vec<(f64, Paint, bool)>, i32) {
+    let (segs, rv) = parse_segs(clrs, render);
     let mut out = Vec::new();
     let Some(segs) = segs else { return (out, rv) };
     for (i, s) in segs.iter().enumerate() {
@@ -6150,12 +6277,11 @@ fn emit_node_prims(
                             &n.fill_name,
                             &n.scheme,
                             &shape_style(),
+                            Some(ctx.render),
                         );
                         if rv > 1 {
                             crate::common::prev_stderr(&format!("in node {name}\n"));
-                            if rv == 2 {
-                                crate::common::bump_max_error();
-                            }
+                            ctx.render.note_max_error(rv == 2);
                         }
                         filled = false;
                     }
@@ -6171,13 +6297,11 @@ fn emit_node_prims(
                 } else if n.style.striped {
                     if j == 0 {
                         let af = [pts[0], pts[1], pts[2], pts[3]];
-                        let (segs, rv) = striped_segs(&n.fill_name, &n.scheme);
+                        let (segs, rv) = striped_segs(&n.fill_name, &n.scheme, Some(ctx.render));
                         striped_box(&mut out, af, &segs, &shape_style(), true);
                         if rv > 1 {
                             crate::common::prev_stderr(&format!("in node {name}\n"));
-                            if rv == 2 {
-                                crate::common::bump_max_error();
-                            }
+                            ctx.render.note_max_error(rv == 2);
                         }
                     }
                     out.push(Prim::Polygon {
@@ -6745,8 +6869,9 @@ fn html_fill(
     angle: i32,
     radial: bool,
     scheme: &color::ColorScheme,
+    render: Option<&RenderContext>,
 ) -> (Paint, Option<Gradient>) {
-    match find_stop_color(bg) {
+    match find_stop_color(bg, render) {
         Some((c0, c1, frac)) => {
             let fill = resolve_color_name(&c0, scheme);
             let stop = resolve_color_name(c1.as_deref().unwrap_or(DEFAULT_COLOR), scheme);
@@ -6797,7 +6922,7 @@ fn tok_colon(s: &str) -> Vec<&str> {
     }
     out
 }
-fn parse_segs(colorlist: &str) -> (Option<Vec<ColorSeg>>, i32) {
+fn parse_segs(colorlist: &str, render: Option<&RenderContext>) -> (Option<Vec<ColorSeg>>, i32) {
     let mut segs: Vec<ColorSeg> = Vec::new();
     let mut left = 1.0f64;
     let mut rv = 0;
@@ -6813,7 +6938,9 @@ fn parse_segs(colorlist: &str) -> (Option<Vec<ColorSeg>>, i32) {
                             crate::common::err_stderr(&format!(
                                 "Illegal value in \"{colorlist}\" color attribute; float expected after ';'\n"
                             ));
-                            crate::common::bump_max_error();
+                            if let Some(render) = render {
+                                render.bump_max_error();
+                            }
                             return (None, 2);
                         }
                         return (None, 1);
@@ -6859,8 +6986,11 @@ fn parse_segs(colorlist: &str) -> (Option<Vec<ColorSeg>>, i32) {
     }
     (Some(segs), rv)
 }
-fn find_stop_color(colorlist: &str) -> Option<(String, Option<String>, f64)> {
-    let (segs, rv) = parse_segs(colorlist);
+fn find_stop_color(
+    colorlist: &str,
+    render: Option<&RenderContext>,
+) -> Option<(String, Option<String>, f64)> {
+    let (segs, rv) = parse_segs(colorlist, render);
     let segs = segs?;
     if rv != 0 || segs.len() < 2 || segs[0].color.is_none() {
         return None;
@@ -6935,8 +7065,9 @@ fn wedged_ellipse(
     clrs: &str,
     scheme: &color::ColorScheme,
     style: &Style,
+    render: Option<&RenderContext>,
 ) -> i32 {
-    let (segs, rv) = parse_segs(clrs);
+    let (segs, rv) = parse_segs(clrs, render);
     if rv == 1 || rv == 2 {
         return rv;
     }
@@ -6979,8 +7110,9 @@ fn emit_html_rules(
     color: &str,
     nextc: Option<&html::Cell>,
     scheme: &color::ColorScheme,
+    render: Option<&RenderContext>,
 ) {
-    let paint = html_fill(color, 0, false, scheme).0;
+    let paint = html_fill(color, 0, false, scheme, render).0;
     let rule_style = Style {
         fill: paint.clone(),
         stroke: paint,
@@ -7053,6 +7185,7 @@ fn emit_html_tbl(
     scheme: &color::ColorScheme,
     ctx: Option<&HtmlAnchorCtx<'_>>,
 ) {
+    let render = ctx.map(|ctx| ctx.render);
     let do_anchor =
         tbl.data.href.is_some() || tbl.data.target.is_some() || tbl.data.title.is_some();
     let state: Option<(Option<String>, Option<String>, Option<String>, bool)> = ctx.map(|ctx| {
@@ -7122,6 +7255,7 @@ fn emit_html_tbl(
             tbl.data.gradientangle as i32,
             tbl.data.style.radial,
             scheme,
+            render,
         );
         let style = Style {
             fill,
@@ -7166,6 +7300,7 @@ fn emit_html_tbl(
                 &rule_color,
                 tbl.cells.get(i + 1),
                 scheme,
+                render,
             );
         }
     }
@@ -7197,6 +7332,7 @@ fn emit_html_cell(
     scheme: &color::ColorScheme,
     ctx: Option<&HtmlAnchorCtx<'_>>,
 ) {
+    let render = ctx.map(|ctx| ctx.render);
     let do_anchor =
         cell.data.href.is_some() || cell.data.target.is_some() || cell.data.title.is_some();
     let state: Option<(Option<String>, Option<String>, Option<String>, bool)> = ctx.map(|ctx| {
@@ -7266,6 +7402,7 @@ fn emit_html_cell(
             cell.data.gradientangle as i32,
             cell.data.style.radial,
             scheme,
+            render,
         );
         let style = Style {
             fill,
@@ -8040,7 +8177,7 @@ fn background_paint(
         let fill = to_paint(color::resolve(scheme, "white"));
         pen = to_paint(color::resolve(scheme, "transparent"));
         fill
-    } else if let Some((c0, c1, frac)) = find_stop_color(&spec) {
+    } else if let Some((c0, c1, frac)) = find_stop_color(&spec, Some(render)) {
         let radial = parse_style(graph.attr(&[], AttrCat::Graph, "style").unwrap_or(""))
             .0
             .iter()

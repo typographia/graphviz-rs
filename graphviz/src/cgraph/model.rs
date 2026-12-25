@@ -1,7 +1,6 @@
 //! The cgraph object model: graphs, subgraphs, nodes, edges and attributes.
 use crate::cdt::Dict;
-use std::cell::RefCell;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 pub const LOCAL_NAME_PREFIX: char = '%';
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphKind {
@@ -515,7 +514,7 @@ pub struct Graph {
     pub subgraphs: Vec<Graph>,
     pub seq: u64,
     pub attrs: AttrLists,
-    edge_probe: RefCell<EdgeProbe>,
+    edge_probe: Mutex<EdgeProbe>,
     node_table: Vec<Node>,
     pub(crate) anon_seq: u64,
     pub(crate) graph_seq: u64,
@@ -721,7 +720,7 @@ impl Clone for Graph {
             subgraphs: self.subgraphs.clone(),
             seq: self.seq,
             attrs: self.attrs.clone(),
-            edge_probe: self.edge_probe.clone(),
+            edge_probe: Mutex::new(EdgeProbe::default()),
             node_table: self.node_table.clone(),
             anon_seq: self.anon_seq,
             graph_seq: self.graph_seq,
@@ -765,7 +764,7 @@ impl Graph {
             subgraphs: Vec::new(),
             seq: 0,
             attrs: AttrLists::default(),
-            edge_probe: RefCell::new(EdgeProbe::default()),
+            edge_probe: Mutex::new(EdgeProbe::default()),
             node_table: Vec::new(),
             anon_seq: 0,
             graph_seq: 0,
@@ -865,7 +864,7 @@ impl Graph {
             subgraphs: Vec::new(),
             seq,
             attrs,
-            edge_probe: RefCell::new(EdgeProbe::default()),
+            edge_probe: Mutex::new(EdgeProbe::default()),
             node_table: Vec::new(),
             anon_seq: 0,
             graph_seq: 0,
@@ -912,7 +911,10 @@ impl Graph {
             let level = self.subgraph_mut(path);
             level.nodes.remove(name);
             level.edges.retain(|e| e.tail != id && e.head != id);
-            self.edge_probe.borrow_mut().valid = false;
+            self.edge_probe
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .valid = false;
         }
         for i in 0..self.subgraph(path).subgraphs.len() {
             path.push(i);
@@ -994,7 +996,10 @@ impl Graph {
     fn edge_position(&self, tail: NodeId, head: NodeId, key: Option<&str>) -> Option<usize> {
         let mut kbuf = [0u8; 44];
         let k = edge_pair_key_into(&mut kbuf, tail, head);
-        let mut probe = self.edge_probe.borrow_mut();
+        let mut probe = self
+            .edge_probe
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !probe.valid {
             probe.by_pair = Dict::new();
             let mut pkbuf = [0u8; 44];
@@ -1022,7 +1027,10 @@ impl Graph {
         self.edges.push(edge);
         let pos = self.edges.len() - 1;
         let (tail, head) = (self.edges[pos].tail, self.edges[pos].head);
-        let mut probe = self.edge_probe.borrow_mut();
+        let mut probe = self
+            .edge_probe
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !probe.valid {
             return;
         }
@@ -1037,7 +1045,10 @@ impl Graph {
     }
     pub fn retain_edges(&mut self, mut f: impl FnMut(&Edge) -> bool) {
         self.edges.retain(|e| f(e));
-        let mut probe = self.edge_probe.borrow_mut();
+        let mut probe = self
+            .edge_probe
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         probe.valid = false;
         probe.by_pair = Dict::new();
     }

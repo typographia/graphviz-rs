@@ -1916,7 +1916,7 @@ fn cluster_map(g: &Graph, scope: &Scope) -> crate::layout::neato::quad_prog_vpsc
 fn ipsep_node_sizes(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Vec<(f64, f64)> {
     let n = g.iter_nodes().count();
     (0..n).map_collect(|id| {
-        let init = crate::layout::support::nodeinit::common_init_node(g, id, diag, None);
+        let init = crate::layout::support::nodeinit::common_init_node(g, id, diag, None, false);
         (init.poly_w, init.poly_h)
     })
 }
