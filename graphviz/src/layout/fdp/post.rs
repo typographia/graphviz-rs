@@ -181,12 +181,14 @@ fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostSt
     preorder_paths(st, &[], &mut paths);
     np::publish_post_clusters(g, post, &paths, true);
     for id in 0..n_nodes {
-        if let Some(f) = &st.record[id] {
-            g.layout.record_rects[id] = Some(np::record_rects(f));
-        }
-        if let Some(poly) = &st.poly[id] {
-            g.layout.polygon[id] = Some(np::poly_emit(poly, st.width[id], st.height[id]));
-        }
+        np::publish_node_shape(
+            g,
+            id,
+            st.record[id].as_ref().map(np::record_rects),
+            st.poly[id]
+                .as_ref()
+                .map(|poly| np::poly_emit(poly, st.width[id], st.height[id])),
+        );
     }
 }
 pub(crate) fn publish_failed_layout(g: &mut Graph, st: &Fdp) {

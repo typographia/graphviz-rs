@@ -66,7 +66,13 @@ Shared implementation slices landed:
   `install_ortho_routes` owns the ortho route installation walk for all three
   obstacle routers, and `self_arc_chain_by`/`install_self_arc_loop` share the
   self-arc chain changes and clip/label loop between neato and osage.
-  Twopi's `common::selfarc::SelfArcParams` shape adapter remains engine-local.
+  Port-label construction/gating moved into `support::router`
+  (`port_label_requested`, `make_port_labels`), twopi's
+  `common::selfarc::SelfArcParams` adapter is the shared
+  `SelfArcShape`/`self_arc_shape_edge`, and `route_single_edge`/
+  `route_self_arc_single` own single-edge and single-self-arc routing plus
+  port-label installation; neato's datapar path now covers self-arcs and
+  port-label single edges in encounter order with a 1/2/4-thread parity test.
 - T-063: shared postproc helpers in `neato::postproc` (`root_graph_label`,
   `force_labels`, `reset_post_layout_rows`, `publish_post_edge_labels`) are
   used by twopi/circo/osage/patchwork/fdp/sfdp; the local root-label copies
@@ -85,8 +91,16 @@ Shared implementation slices landed:
   dot/neato/osage/sfdp/fdp; neato `publish_post_state` uses the shared rows and
   `publish_post_clusters_slots` driver (with its root-label `set` flag and
   cluster slot map preserved), and `ccomps::build_component_views` owns the
-  dot pack component build loop.  Remaining engine-specific drivers are the
-  dot/neato graph-label/translation walks over their cgraph working rows.
+  dot pack component build loop.  `support::postproc` now owns the graph-label placement, root-label and
+  graph-tree translation recursion (`GraphLabelHost`) and the node/edge/bb
+  translation driver (`DrawingTranslateHost`); dot/neato keep only field
+  adapters and share `common::postproc::translate_bezier_list`.
+  `neato::postproc::{publish_node_shape,publish_resolved_shape}` own the
+  record/polygon writeback used by dot/neato/osage/sfdp/fdp/twopi/patchwork,
+  and `support::pack::{shift_node_coords,shift_edge_artifact,EdgeShiftRows}`
+  own component placement shifts in neato/sfdp. Remaining engine-specific
+  pieces are pack input-graph construction over engine geometry rows and the
+  dot/neato xlabel host read/write adapters.
 - T-063: one shared `support::attrs` late-value helper (`late_double_edge`,
   `late_double_graph*`) replaces the local copies across dot/neato/fdp/twopi/
   osage/patchwork/circo/rich and thin wrappers in dot-state/patchwork-tree;
@@ -114,9 +128,16 @@ Shared implementation slices landed:
   `LayoutResult::to_layout_chunk` own chunk publication, and all 37 algorithms
   now declare schedules. Shared `drawing_ir::tween` primitives are used by
   TALA tweening and layout chunks have a shared tween pass;
-  `tala::tween_chunks` drives the shared chunk tween.
+  `tala::tween_chunks` drives the shared chunk tween.  The dot component
+  pack path now runs the table-driven dot phases truncated before
+  postproc/publish with an atomic-vs-component-schedule hash gate, and the
+  neato pack component is split into scheduled `layout` and `geometry` passes
+  (atomic wrapper retained for wasm) with pack/label and fdp spline
+  preservation gates; `post_state_to_layout_state` no longer takes a cgraph
+  argument.
 
-Next concrete sharing candidates: the remaining router self-arc/ortho
-installation loops, dot/neato postproc attribute publishers, and the
-Brandes–Köpf position core. Every shared phase still needs each using engine's
-gate to stay green before merge.
+Next concrete sharing candidates: the remaining router outer engine-row
+adapters, dot/neato graph/cluster property attribute publishers, pack input
+construction over engine geometry rows, and the Brandes–Köpf position core.
+Every shared phase still needs each using engine's gate to stay green before
+merge.

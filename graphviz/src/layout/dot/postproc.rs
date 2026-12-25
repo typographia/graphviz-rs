@@ -7,10 +7,6 @@ use crate::layout::dot::state::{
 };
 use crate::layout::{DiagLevel, LayoutCtx};
 type Pt = (f64, f64);
-const BOTTOM_IX: usize = 0;
-const RIGHT_IX: usize = 1;
-const TOP_IX: usize = 2;
-const LEFT_IX: usize = 3;
 pub fn dotneato_postprocess(
     ctx: &mut LayoutCtx,
     g: &mut Graph,
@@ -27,11 +23,7 @@ pub fn gv_postprocess(
 ) -> Result<(), LayoutFailureAlias> {
     let rankdir = st.graph(DOT_ROOT).rankdir;
     let flip = st.graph(DOT_ROOT).flip();
-    if flip {
-        place_flip_graph_label(st, DOT_ROOT);
-    } else {
-        place_graph_label(st, DOT_ROOT);
-    }
+    crate::layout::support::postproc::place_graph_labels(&mut DotGraphHost { st }, flip);
     add_x_labels(ctx, g, st)?;
     let mut dimen = (0.0f64, 0.0f64);
     let label_unset = matches!(&st.graph(DOT_ROOT).label, Some(l) if !l.set);
@@ -50,121 +42,144 @@ pub fn gv_postprocess(
         translate_drawing(ctx, g, st, rankdir as i32, offset);
     }
     if label_unset {
-        place_root_label(st, dimen);
+        crate::layout::support::postproc::place_root_graph_label(&mut DotGraphHost { st }, dimen);
     }
     Ok(())
 }
-fn place_flip_graph_label(st: &mut DotState, gi: GraphIx) {
-    let children = st.graph(gi).children.clone();
-    let label_unset = matches!(&st.graph(gi).label, Some(l) if !l.set);
-    if gi != DOT_ROOT && label_unset {
-        let pos_flag = st.graph(gi).label_pos;
-        let bb = st.graph(gi).bb;
-        let p = postproc::place_flip_graph_label_pos(
-            pos_flag,
-            bb,
-            st.graph(gi).border[RIGHT_IX],
-            st.graph(gi).border[LEFT_IX],
-        );
-        let label = st.graph_mut(gi).label.as_mut().expect("checked");
-        label.pos = p;
+struct DotGraphHost<'a> {
+    st: &'a mut DotState,
+}
+
+impl crate::layout::support::postproc::GraphLabelHost for DotGraphHost<'_> {
+    type Id = GraphIx;
+
+    fn root_graph(&self) -> Self::Id {
+        DOT_ROOT
+    }
+
+    fn is_root(&self, id: Self::Id) -> bool {
+        id == DOT_ROOT
+    }
+
+    fn children(&self, id: Self::Id) -> Vec<Self::Id> {
+        self.st.graph(id).children.clone()
+    }
+
+    fn label_unset(&self, id: Self::Id) -> bool {
+        matches!(&self.st.graph(id).label, Some(l) if !l.set)
+    }
+
+    fn label_pos_flag(&self, id: Self::Id) -> u8 {
+        self.st.graph(id).label_pos
+    }
+
+    fn graph_bb(&self, id: Self::Id) -> (Pt, Pt) {
+        self.st.graph(id).bb
+    }
+
+    fn set_graph_bb(&mut self, id: Self::Id, bb: (Pt, Pt)) {
+        self.st.graph_mut(id).bb = bb;
+    }
+
+    fn border(&self, id: Self::Id, index: usize) -> Pt {
+        self.st.graph(id).border[index]
+    }
+
+    fn set_label_pos(&mut self, id: Self::Id, pos: Pt) {
+        let label = self.st.graph_mut(id).label.as_mut().expect("checked");
+        label.pos = pos;
         label.set = true;
     }
-    for c in children {
-        place_flip_graph_label(st, c);
+
+    fn map_label(&mut self, id: Self::Id, rankdir: i32, offset: Pt) {
+        if let Some(l) = self.st.graph_mut(id).label.as_mut() {
+            l.pos = postproc::map_point(l.pos, rankdir, offset);
+        }
     }
 }
-fn place_graph_label(st: &mut DotState, gi: GraphIx) {
-    let children = st.graph(gi).children.clone();
-    let label_unset = matches!(&st.graph(gi).label, Some(l) if !l.set);
-    if gi != DOT_ROOT && label_unset {
-        let pos_flag = st.graph(gi).label_pos;
-        let bb = st.graph(gi).bb;
-        let p = postproc::place_graph_label_pos(
-            pos_flag,
-            bb,
-            st.graph(gi).border[TOP_IX],
-            st.graph(gi).border[BOTTOM_IX],
-        );
-        let label = st.graph_mut(gi).label.as_mut().expect("checked");
-        label.pos = p;
-        label.set = true;
-    }
-    for c in children {
-        place_graph_label(st, c);
-    }
-}
-fn place_root_label(st: &mut DotState, d: Pt) {
-    let pos_flag = st.graph(DOT_ROOT).label_pos;
-    let bb = st.graph(DOT_ROOT).bb;
-    let p = postproc::place_root_label_pos(pos_flag, bb, d);
-    let label = st.graph_mut(DOT_ROOT).label.as_mut().expect("label set");
-    label.pos = p;
-    label.set = true;
-}
+
 pub fn add_label_bb(bb: (Pt, Pt), lp: &state::Label, flipxy: bool) -> (Pt, Pt) {
     postproc::add_label_bb(bb, lp.pos, lp.dimen, flipxy)
 }
-fn map_point(p: Pt, rankdir: i32, offset: Pt) -> Pt {
-    postproc::map_point(p, rankdir, offset)
+struct DotTranslateHost<'a> {
+    g: &'a Graph,
+    st: &'a mut DotState,
+    concentrate: bool,
 }
-fn map_edge(
-    ctx: &mut LayoutCtx,
-    g: &Graph,
-    st: &mut DotState,
-    e: EdgeIx,
-    rankdir: i32,
-    offset: Pt,
-) {
-    let Some(spl) = st.edge[e].spl.as_mut() else {
-        if !ctx.concentrate && st.edge[e].edge_type != IGNORED {
-            ctx.diagnostics.record(
-                DiagLevel::Err,
-                format!(
+
+impl crate::layout::support::postproc::DrawingTranslateHost for DotTranslateHost<'_> {
+    fn node_count(&self) -> usize {
+        self.st.n_real_nodes
+    }
+
+    fn adjust_node_dims(&mut self, id: usize, _rankdir: i32) {
+        let (w, h) = (self.st.node[id].width_in, self.st.node[id].height_in);
+        let (lw, rw, ht) = crate::common::shape::gv_nodesize(w, h);
+        self.st.node[id].lw = lw;
+        self.st.node[id].rw = rw;
+        self.st.node[id].ht = ht;
+    }
+
+    fn node_coord(&self, id: usize) -> Pt {
+        self.st.node[id].coord
+    }
+
+    fn set_node_coord(&mut self, id: usize, coord: Pt) {
+        self.st.node[id].coord = coord;
+    }
+
+    fn map_node_xlabel(&mut self, id: usize, rankdir: i32, offset: Pt) {
+        if let Some(l) = self.st.node[id].xlabel.as_mut() {
+            l.pos = postproc::map_point(l.pos, rankdir, offset);
+        }
+    }
+
+    fn state_gvsplines(&self) -> bool {
+        self.g.layout.state_gvsplines
+    }
+
+    fn out_edges(&self, node: usize) -> Vec<usize> {
+        state::root_out_edges(self.st, self.g, node)
+    }
+
+    fn translate_edge(&mut self, e: usize, rankdir: i32, offset: Pt) -> Option<String> {
+        let edge = &mut self.st.edge[e];
+        if edge.spl.is_none() {
+            if !self.concentrate && edge.edge_type != IGNORED {
+                return Some(format!(
                     "lost {} {} edge\n",
-                    g.node(st.edge[e].tail).name,
-                    g.node(st.edge[e].head).name
-                ),
-            );
+                    self.g.node(edge.tail).name,
+                    self.g.node(edge.head).name
+                ));
+            }
+            return None;
         }
-        return;
-    };
-    for bz in spl.list.iter_mut() {
-        for p in bz.list.iter_mut() {
-            *p = map_point(*p, rankdir, offset);
+        if let Some(spl) = edge.spl.as_mut() {
+            postproc::translate_bezier_list(&mut spl.list, rankdir, offset);
         }
-        if bz.sflag != 0 {
-            bz.sp = map_point(bz.sp, rankdir, offset);
+        for label in [
+            edge.label.as_mut(),
+            edge.xlabel.as_mut(),
+            edge.head_label.as_mut(),
+            edge.tail_label.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            label.pos = postproc::map_point(label.pos, rankdir, offset);
         }
-        if bz.eflag != 0 {
-            bz.ep = map_point(bz.ep, rankdir, offset);
-        }
+        None
     }
-    if let Some(l) = st.edge[e].label.as_mut() {
-        l.pos = map_point(l.pos, rankdir, offset);
-    }
-    if let Some(l) = st.edge[e].xlabel.as_mut() {
-        l.pos = map_point(l.pos, rankdir, offset);
-    }
-    if let Some(l) = st.edge[e].head_label.as_mut() {
-        l.pos = map_point(l.pos, rankdir, offset);
-    }
-    if let Some(l) = st.edge[e].tail_label.as_mut() {
-        l.pos = map_point(l.pos, rankdir, offset);
+
+    fn translate_graphs(&mut self, rankdir: i32, offset: Pt) {
+        crate::layout::support::postproc::translate_graph_tree(
+            &mut DotGraphHost { st: self.st },
+            rankdir,
+            offset,
+        );
     }
 }
-fn translate_bb(st: &mut DotState, gi: GraphIx, rankdir: i32, offset: Pt) {
-    let bb = st.graph(gi).bb;
-    let new_bb = postproc::translate_bbox(bb, rankdir, offset);
-    st.graph_mut(gi).bb = new_bb;
-    if let Some(l) = st.graph_mut(gi).label.as_mut() {
-        l.pos = map_point(l.pos, rankdir, offset);
-    }
-    let clusters = st.graph(gi).clusters.clone();
-    for c in clusters {
-        translate_bb(st, c, rankdir, offset);
-    }
-}
+
 fn translate_drawing(
     ctx: &mut LayoutCtx,
     g: &mut Graph,
@@ -172,30 +187,11 @@ fn translate_drawing(
     rankdir: i32,
     offset: Pt,
 ) {
-    let shift = offset != (0.0, 0.0);
-    if !shift && rankdir == 0 {
-        return;
-    }
-    let n_real = st.n_real_nodes;
-    for id in 0..n_real {
-        if rankdir != 0 {
-            let (w, h) = (st.node[id].width_in, st.node[id].height_in);
-            let (lw, rw, ht) = crate::common::shape::gv_nodesize(w, h);
-            st.node[id].lw = lw;
-            st.node[id].rw = rw;
-            st.node[id].ht = ht;
-        }
-        st.node[id].coord = map_point(st.node[id].coord, rankdir, offset);
-        if let Some(l) = st.node[id].xlabel.as_mut() {
-            l.pos = map_point(l.pos, rankdir, offset);
-        }
-        if g.layout.state_gvsplines {
-            for e in state::root_out_edges(st, g, id) {
-                map_edge(ctx, g, st, e, rankdir, offset);
-            }
-        }
-    }
-    translate_bb(st, DOT_ROOT, rankdir as i32, offset);
+    let concentrate = ctx.concentrate;
+    let mut host = DotTranslateHost { g, st, concentrate };
+    crate::layout::support::postproc::translate_drawing(&mut host, rankdir, offset, |message| {
+        ctx.diagnostics.record(DiagLevel::Err, message);
+    });
 }
 fn have_edge(st: &DotState, et: u16, e: EdgeIx) -> bool {
     et != EDGETYPE_NONE && st.edge[e].spl.is_some()

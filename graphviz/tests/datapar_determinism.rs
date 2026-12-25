@@ -97,6 +97,31 @@ fn neato_spline_routing_output_is_identical_at_1_2_4_threads() {
 }
 
 #[test]
+fn neato_self_arc_and_port_label_routing_is_identical_at_1_2_4_threads() {
+    let graph = r#"digraph routing_labels {
+  splines=true;
+  overlap=false;
+  edge [labelangle=25, labeldistance=2];
+  a [pos="0,0"]; b [pos="120,0"]; c [pos="240,0"];
+  a -> a [headlabel="h", taillabel="t"];
+  a -> b [label="edge", headlabel="H", taillabel="T"];
+  b -> b;
+  b -> c;
+}
+"#;
+    let reference = run_dot_with_threads(&["-Kneato", "-Tplain"], graph, 1);
+    let text = String::from_utf8_lossy(&reference);
+    assert!(text.contains("edge "), "graph must route edges");
+    for threads in [2, 4] {
+        assert_eq!(
+            run_dot_with_threads(&["-Kneato", "-Tplain"], graph, threads),
+            reference,
+            "thread count {threads} changed labeled/self-arc output"
+        );
+    }
+}
+
+#[test]
 fn svg_emission_and_layout_chunk_output_is_identical_at_1_2_4_threads() {
     let graph = svg_graph();
     let reference = run_dot_with_threads(&["-Kdot", "-Tsvg"], &graph, 1);

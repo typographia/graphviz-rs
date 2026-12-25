@@ -54,7 +54,6 @@ impl FourPhaseEngine for CircoPhases<'_> {
             } else {
                 crate::layout::adapter::post_state_to_layout_state(
                     problem,
-                    self.graph,
                     post,
                     &[],
                     self.edge_slots,

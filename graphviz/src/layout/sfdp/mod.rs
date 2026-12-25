@@ -639,40 +639,22 @@ fn pack_subgraphs(
             let members = scope.nodes(g);
             let member_set: crate::common::fxhash::FxHashSet<usize> =
                 members.iter().copied().collect();
-            for &n in &members {
-                coords[n].0 += place.0;
-                coords[n].1 += place.1;
-            }
+            crate::layout::support::pack::shift_node_coords(coords, &members, *place);
             for (ei, e) in g.edges.iter().enumerate() {
                 if member_set.contains(&e.tail) || member_set.contains(&e.head) {
                     let o = &mut outcomes[ci];
-                    for (row, name) in [
-                        (&mut o.label_pos, "label"),
-                        (&mut o.head_label_pos, "headlabel"),
-                        (&mut o.tail_label_pos, "taillabel"),
-                    ] {
-                        if row[ei].is_none()
-                            && crate::layout::support::nodeinit::edge_has_label_record(g, ei, name)
-                        {
-                            row[ei] = Some((0.0, 0.0));
-                        }
-                        if let Some(p) = row[ei].as_mut() {
-                            p.0 += place.0;
-                            p.1 += place.1;
-                        }
-                    }
-                    if let Some(sp) = &mut merged[ei] {
-                        for bez in &mut sp.list {
-                            bez.list = bez
-                                .list
-                                .iter()
-                                .map_collect(|p| (p.0 + place.0, p.1 + place.1));
-                            bez.sp.0 += place.0;
-                            bez.sp.1 += place.1;
-                            bez.ep.0 += place.0;
-                            bez.ep.1 += place.1;
-                        }
-                    }
+                    crate::layout::support::pack::shift_edge_artifact(
+                        g,
+                        ei,
+                        *place,
+                        &mut merged[ei],
+                        crate::layout::support::pack::EdgeShiftRows {
+                            label: &mut o.label_pos,
+                            head_label: &mut o.head_label_pos,
+                            tail_label: &mut o.tail_label_pos,
+                            xlabel: None,
+                        },
+                    );
                 }
             }
         }
@@ -908,29 +890,41 @@ fn publish_sfdp_state(g: &mut Graph, tables: &RouterTables, st: &PostState) {
                 bb: st.graphs[0].bb,
             });
     }
+    let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
     for id in 0..n_nodes {
         let info = &tables.nodes[id];
-        if let Some(root) = &info.record {
-            g.layout.record_rects[id] = Some(neato_post::record_rects(root));
-        } else if g.attr_def(&[], AttrCat::Node, "vertices").is_some() {
-            if let Some(pi) = &info.poly {
-                let width = crate::common::shape::text::late_double_node(
+        let (width, height) = if vertices_declared && info.record.is_none() && info.poly.is_some() {
+            (
+                crate::common::shape::text::late_double_node(
                     g,
                     id,
                     "width",
                     crate::common::shape::DEFAULT_NODE_WIDTH,
                     crate::common::shape::MIN_NODE_WIDTH,
-                );
-                let height = crate::common::shape::text::late_double_node(
+                ),
+                crate::common::shape::text::late_double_node(
                     g,
                     id,
                     "height",
                     crate::common::shape::DEFAULT_NODE_HEIGHT,
                     crate::common::shape::MIN_NODE_HEIGHT,
-                );
-                g.layout.polygon[id] = Some(neato_post::poly_emit(pi, width, height));
-            }
-        }
+                ),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        neato_post::publish_resolved_shape(
+            g,
+            id,
+            info.record.as_ref(),
+            if vertices_declared {
+                info.poly.as_ref()
+            } else {
+                None
+            },
+            width,
+            height,
+        );
     }
 }
 

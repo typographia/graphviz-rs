@@ -53,7 +53,6 @@ impl FourPhaseEngine for PatchworkPhases<'_> {
             *state = match post.as_ref() {
                 Some(post) => crate::layout::adapter::post_state_to_layout_state(
                     problem,
-                    self.graph,
                     post,
                     &prep.graphs.paths[1..],
                     self.edge_slots,

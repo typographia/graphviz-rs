@@ -152,11 +152,9 @@ pub(crate) fn pack_mode_undef(g: &Graph) -> bool {
 pub(crate) fn phase_publish_layout_state(
     problem: &drawing_ir::layout_problem::LayoutProblem,
     layout_state: &mut drawing_ir::layout_problem::LayoutState,
-    graph: &Graph,
     state: &DotState,
     edge_slots: &[Option<usize>],
 ) -> Result<(), LayoutFailure> {
-    *layout_state =
-        crate::layout::adapter::dot_state_to_layout_state(problem, graph, state, edge_slots);
+    *layout_state = crate::layout::adapter::dot_state_to_layout_state(problem, state, edge_slots);
     Ok(())
 }

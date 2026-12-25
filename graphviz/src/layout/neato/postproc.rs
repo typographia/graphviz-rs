@@ -1,8 +1,6 @@
 //! The neato family's post-layout pass — `lib/common/postproc.c`'s
 use crate::cgraph::model::{Bezier, Graph};
-use crate::common::postproc::{
-    self, Pt, place_flip_graph_label_pos, place_graph_label_pos, place_root_label_pos,
-};
+use crate::common::postproc::{self, Pt};
 use crate::layout::DiagLevel;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LabelPost {
@@ -64,6 +62,58 @@ impl PostState {
         self.rankdir as i32
     }
 }
+struct PostGraphHost<'a> {
+    st: &'a mut PostState,
+}
+
+impl crate::layout::support::postproc::GraphLabelHost for PostGraphHost<'_> {
+    type Id = usize;
+
+    fn root_graph(&self) -> Self::Id {
+        0
+    }
+
+    fn is_root(&self, id: Self::Id) -> bool {
+        id == 0
+    }
+
+    fn children(&self, id: Self::Id) -> Vec<Self::Id> {
+        self.st.graphs[id].children.clone()
+    }
+
+    fn label_unset(&self, id: Self::Id) -> bool {
+        matches!(&self.st.graphs[id].label, Some(l) if !l.set)
+    }
+
+    fn label_pos_flag(&self, id: Self::Id) -> u8 {
+        self.st.graphs[id].label_pos
+    }
+
+    fn graph_bb(&self, id: Self::Id) -> (Pt, Pt) {
+        self.st.graphs[id].bb
+    }
+
+    fn set_graph_bb(&mut self, id: Self::Id, bb: (Pt, Pt)) {
+        self.st.graphs[id].bb = bb;
+    }
+
+    fn border(&self, id: Self::Id, index: usize) -> Pt {
+        self.st.graphs[id].border[index]
+    }
+
+    fn set_label_pos(&mut self, id: Self::Id, pos: Pt) {
+        let label = self.st.graphs[id].label.as_mut().expect("checked");
+        label.pos = pos;
+        label.set = true;
+    }
+
+    fn map_label(&mut self, id: Self::Id, rankdir: i32, offset: Pt) {
+        if let Some(l) = self.st.graphs[id].label.as_mut() {
+            l.pos = postproc::map_point(l.pos, rankdir, offset);
+        }
+    }
+}
+
 pub fn dotneato_postprocess(diag: &mut DiagSink, st: &mut PostState) {
     gv_postprocess(diag, st, true);
 }
@@ -286,6 +336,40 @@ pub fn poly_emit(
     }
 }
 
+/// Publish already-resolved record rectangles and/or a polygon row for one
+/// node.  Engines whose geometry lives in precomputed row vectors use this to
+/// avoid repeating the layout-row writeback loop.
+pub fn publish_node_shape(
+    g: &mut Graph,
+    id: usize,
+    record: Option<Vec<crate::cgraph::model::Boxf>>,
+    polygon: Option<crate::cgraph::model::PolyEmit>,
+) {
+    if let Some(rects) = record {
+        g.layout.record_rects[id] = Some(rects);
+    }
+    if let Some(poly) = polygon {
+        g.layout.polygon[id] = Some(poly);
+    }
+}
+
+/// Publish a resolved field tree or polygon polygon for a node whose shape
+/// rows are already computed (fdp/neato/osage/sfdp/twopi).
+pub fn publish_resolved_shape(
+    g: &mut Graph,
+    id: usize,
+    record: Option<&crate::common::shape::Field>,
+    poly: Option<&crate::common::shape::PolyInfo>,
+    width: f64,
+    height: f64,
+) {
+    if let Some(root) = record {
+        g.layout.record_rects[id] = Some(record_rects(root));
+    } else if let Some(poly) = poly {
+        g.layout.polygon[id] = Some(poly_emit(poly, width, height));
+    }
+}
+
 /// Resolve a node's shape template into its published polygon row (the
 /// shared `vertices` attribute pass used by dot and osage).
 pub fn shape_polygon_emit(
@@ -339,11 +423,7 @@ pub fn shape_polygon_emit(
 pub fn gv_postprocess(diag: &mut DiagSink, st: &mut PostState, allow_translation: bool) {
     let rankdir = st.rankdir_i32();
     let flip = st.flip();
-    if flip {
-        place_flip_graph_label(st, 0);
-    } else {
-        place_graph_label(st, 0);
-    }
+    crate::layout::support::postproc::place_graph_labels(&mut PostGraphHost { st }, flip);
     add_xlabels(diag, st);
     let mut dimen = (0.0f64, 0.0f64);
     let label_unset = matches!(&st.graphs[0].label, Some(l) if !l.set);
@@ -361,136 +441,110 @@ pub fn gv_postprocess(diag: &mut DiagSink, st: &mut PostState, allow_translation
         translate_drawing(diag, st, rankdir, offset);
     }
     if label_unset {
-        place_root_label(st, dimen);
+        crate::layout::support::postproc::place_root_graph_label(&mut PostGraphHost { st }, dimen);
     }
 }
 pub fn place_flip_graph_label(st: &mut PostState, gi: usize) {
-    let children = st.graphs[gi].children.clone();
-    let label_unset = matches!(&st.graphs[gi].label, Some(l) if !l.set);
-    if gi != 0 && label_unset {
-        let pos_flag = st.graphs[gi].label_pos;
-        let bb = st.graphs[gi].bb;
-        let p = place_flip_graph_label_pos(
-            pos_flag,
-            bb,
-            st.graphs[gi].border[postproc::RIGHT_IX],
-            st.graphs[gi].border[postproc::LEFT_IX],
-        );
-        let label = st.graphs[gi].label.as_mut().expect("checked");
-        label.pos = p;
-        label.set = true;
-    }
-    for c in children {
-        place_flip_graph_label(st, c);
-    }
+    crate::layout::support::postproc::place_graph_label_subtree(
+        &mut PostGraphHost { st },
+        gi,
+        true,
+    );
 }
 pub fn place_graph_label(st: &mut PostState, gi: usize) {
-    let children = st.graphs[gi].children.clone();
-    let label_unset = matches!(&st.graphs[gi].label, Some(l) if !l.set);
-    if gi != 0 && label_unset {
-        let pos_flag = st.graphs[gi].label_pos;
-        let bb = st.graphs[gi].bb;
-        let p = place_graph_label_pos(
-            pos_flag,
-            bb,
-            st.graphs[gi].border[postproc::TOP_IX],
-            st.graphs[gi].border[postproc::BOTTOM_IX],
-        );
-        let label = st.graphs[gi].label.as_mut().expect("checked");
-        label.pos = p;
-        label.set = true;
-    }
-    for c in children {
-        place_graph_label(st, c);
-    }
+    crate::layout::support::postproc::place_graph_label_subtree(
+        &mut PostGraphHost { st },
+        gi,
+        false,
+    );
 }
 pub fn place_root_label(st: &mut PostState, d: Pt) {
-    let pos_flag = st.graphs[0].label_pos;
-    let bb = st.graphs[0].bb;
-    let p = place_root_label_pos(pos_flag, bb, d);
-    let label = st.graphs[0].label.as_mut().expect("label set");
-    label.pos = p;
-    label.set = true;
+    crate::layout::support::postproc::place_root_graph_label(&mut PostGraphHost { st }, d);
 }
 pub fn translate_bb(st: &mut PostState, gi: usize, rankdir: i32, offset: Pt) {
-    let bb = st.graphs[gi].bb;
-    st.graphs[gi].bb = postproc::translate_bbox(bb, rankdir, offset);
-    if let Some(l) = st.graphs[gi].label.as_mut() {
-        l.pos = postproc::map_point(l.pos, rankdir, offset);
-    }
-    let children = st.graphs[gi].children.clone();
-    for c in children {
-        translate_bb(st, c, rankdir, offset);
-    }
+    crate::layout::support::postproc::translate_graph_subtree(
+        &mut PostGraphHost { st },
+        gi,
+        rankdir,
+        offset,
+    );
 }
-fn map_edge(diag: &mut DiagSink, st: &mut PostState, e: usize, rankdir: i32, offset: Pt) {
-    let Some(spl) = st.edges[e].spl.as_mut() else {
-        if !st.concentrate && !st.edges[e].ignored {
-            diag.push((
-                DiagLevel::Err,
-                format!(
-                    "lost {} {} edge\n",
-                    st.edges[e].tail_name, st.edges[e].head_name
-                ),
-            ));
-        }
-        return;
-    };
-    for bz in spl.iter_mut() {
-        for p in bz.list.iter_mut() {
-            *p = postproc::map_point(*p, rankdir, offset);
-        }
-        if bz.sflag != 0 {
-            bz.sp = postproc::map_point(bz.sp, rankdir, offset);
-        }
-        if bz.eflag != 0 {
-            bz.ep = postproc::map_point(bz.ep, rankdir, offset);
-        }
-    }
-    let edge = &mut st.edges[e];
-    for l in [
-        edge.label.as_mut(),
-        edge.xlabel.as_mut(),
-        edge.head_label.as_mut(),
-        edge.tail_label.as_mut(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        l.pos = postproc::map_point(l.pos, rankdir, offset);
-    }
+struct PostTranslateHost<'a> {
+    st: &'a mut PostState,
 }
-pub fn translate_drawing(diag: &mut DiagSink, st: &mut PostState, rankdir: i32, offset: Pt) {
-    let shift = offset != (0.0, 0.0);
-    if !shift && rankdir == 0 {
-        return;
+
+impl crate::layout::support::postproc::DrawingTranslateHost for PostTranslateHost<'_> {
+    fn node_count(&self) -> usize {
+        self.st.nodes.len()
     }
-    let n_real = st.nodes.len();
-    let mut out_by_tail: Vec<Vec<usize>> = vec![Vec::new(); n_real];
-    if st.state_gvsplines {
-        for (e, ed) in st.edges.iter().enumerate() {
-            if ed.tail_node < n_real {
-                out_by_tail[ed.tail_node].push(e);
-            }
-        }
+
+    fn adjust_node_dims(&mut self, _id: usize, _rankdir: i32) {}
+
+    fn node_coord(&self, id: usize) -> Pt {
+        self.st.nodes[id].coord
     }
-    for id in 0..n_real {
-        if rankdir != 0 {
-            let (w, h) = (st.nodes[id].width_in, st.nodes[id].height_in);
-            let (lw, rw, ht) = crate::common::shape::gv_nodesize(w, h);
-            let _ = (lw, rw, ht);
-        }
-        st.nodes[id].coord = postproc::map_point(st.nodes[id].coord, rankdir, offset);
-        if let Some(l) = st.nodes[id].xlabel.as_mut() {
+
+    fn set_node_coord(&mut self, id: usize, coord: Pt) {
+        self.st.nodes[id].coord = coord;
+    }
+
+    fn map_node_xlabel(&mut self, id: usize, rankdir: i32, offset: Pt) {
+        if let Some(l) = self.st.nodes[id].xlabel.as_mut() {
             l.pos = postproc::map_point(l.pos, rankdir, offset);
         }
-        if st.state_gvsplines {
-            for &e in &out_by_tail[id] {
-                map_edge(diag, st, e, rankdir, offset);
-            }
-        }
     }
-    translate_bb(st, 0, rankdir, offset);
+
+    fn state_gvsplines(&self) -> bool {
+        self.st.state_gvsplines
+    }
+
+    fn out_edges(&self, node: usize) -> Vec<usize> {
+        (0..self.st.edges.len())
+            .filter(|&e| self.st.edges[e].tail_node == node)
+            .collect()
+    }
+
+    fn translate_edge(&mut self, e: usize, rankdir: i32, offset: Pt) -> Option<String> {
+        let edge = &mut self.st.edges[e];
+        if edge.spl.is_none() {
+            if !self.st.concentrate && !edge.ignored {
+                return Some(format!("lost {} {} edge\n", edge.tail_name, edge.head_name));
+            }
+            return None;
+        }
+        if let Some(spl) = edge.spl.as_mut() {
+            postproc::translate_bezier_list(spl, rankdir, offset);
+        }
+        for l in [
+            edge.label.as_mut(),
+            edge.xlabel.as_mut(),
+            edge.head_label.as_mut(),
+            edge.tail_label.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            l.pos = postproc::map_point(l.pos, rankdir, offset);
+        }
+        None
+    }
+
+    fn translate_graphs(&mut self, rankdir: i32, offset: Pt) {
+        crate::layout::support::postproc::translate_graph_tree(
+            &mut PostGraphHost { st: self.st },
+            rankdir,
+            offset,
+        );
+    }
+}
+
+fn translate_drawing(diag: &mut DiagSink, st: &mut PostState, rankdir: i32, offset: Pt) {
+    crate::layout::support::postproc::translate_drawing(
+        &mut PostTranslateHost { st },
+        rankdir,
+        offset,
+        |message| diag.push((DiagLevel::Err, message)),
+    );
 }
 fn have_edge(st: &PostState, e: usize) -> bool {
     st.et != crate::common::spline::EDGETYPE_NONE && st.edges[e].spl.is_some()

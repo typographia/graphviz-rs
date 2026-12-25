@@ -396,6 +396,52 @@ pub(crate) fn install_ortho_routes(
     }
 }
 
+/// Shape-backed self-arc request used by twopi's `common::selfarc` adapter:
+/// the engine resolves the node outline/end shape and passes the member flags
+/// and label sizes; geometry and clipping stay in `common::selfarc`.
+#[cfg_attr(
+    not(feature = "layout-twopi"),
+    allow(dead_code, reason = "shape-backed self-arc adapter used by twopi")
+)]
+pub(crate) struct SelfArcShape<'a> {
+    pub coord: Pt,
+    pub lw: f64,
+    pub rw: f64,
+    pub ht: f64,
+    pub shape: &'a EndShape<'a>,
+    pub tail_port: &'a Port,
+    pub head_port: &'a Port,
+    pub stepx: f64,
+    pub penwidth: f64,
+    pub arrowsize: f64,
+}
+
+#[cfg_attr(
+    not(feature = "layout-twopi"),
+    allow(dead_code, reason = "shape-backed self-arc adapter used by twopi")
+)]
+pub(crate) fn self_arc_shape_edge(
+    shape: &SelfArcShape<'_>,
+    member_flags: &[(u32, u32)],
+    label_sizes: &[Option<Pt>],
+    bb: &mut (Pt, Pt),
+) -> (Vec<Bezier>, Vec<Option<Pt>>) {
+    let params = crate::common::selfarc::SelfArcParams {
+        coord: shape.coord,
+        lw: shape.lw,
+        rw: shape.rw,
+        ht: shape.ht,
+        shape: shape.shape,
+        member_flags,
+        cnt: member_flags.len(),
+        stepx: shape.stepx,
+        penwidth: shape.penwidth,
+        arrowsize: shape.arrowsize,
+        label_sizes,
+    };
+    crate::common::selfarc::make_self_edge(&params, shape.tail_port, shape.head_port, bb)
+}
+
 /// Build the shared self-arc geometry row from one engine's resolved node and
 /// port fields.
 pub(crate) fn self_arc(
@@ -855,6 +901,270 @@ impl RouterDriver {
     }
 }
 
+/// Whether neato's port-label pass is active for an edge: the edge attribute
+/// was declared and either the edge or graph-level value is non-empty.
+pub(crate) fn port_label_requested(g: &Graph, ei: usize) -> bool {
+    let la_decl = g
+        .attr_def(&[], crate::cgraph::model::AttrCat::Edge, "labelangle")
+        .is_some();
+    let ld_decl = g
+        .attr_def(&[], crate::cgraph::model::AttrCat::Edge, "labeldistance")
+        .is_some();
+    let eff = |name: &str, decl: bool| -> bool {
+        if !decl {
+            return false;
+        }
+        match g.edges[ei].attrs.get(name).filter(|v| !v.is_empty()) {
+            Some(_) => true,
+            None => g
+                .attr(&[], crate::cgraph::model::AttrCat::Graph, name)
+                .is_some_and(|v| !v.is_empty()),
+        }
+    };
+    (la_decl && eff("labelangle", true)) || (ld_decl && eff("labeldistance", true))
+}
+
+/// Build and place the head/tail port-label records for one routed edge,
+/// updating `bb` with each placed label extent.  Shared by the neato router
+/// and its parallel single-edge path.
+pub(crate) fn make_port_labels(
+    g: &Graph,
+    ei: usize,
+    list: &[Bezier],
+    bb: &mut (Pt, Pt),
+) -> (Option<Pt>, bool, Option<Pt>, bool) {
+    use crate::common::shape::text::{FontInfo, c_atof, make_edge_label_named};
+    if !port_label_requested(g, ei) {
+        return (None, false, None, false);
+    }
+    let ge = &g.edges[ei];
+    let attr = |name: &str| ge.attrs.get(name).filter(|v| !v.is_empty());
+    let fi = FontInfo {
+        size: attr("fontsize")
+            .and_then(c_atof)
+            .map(|v| v.max(1.0))
+            .unwrap_or(14.0),
+        name: attr("fontname")
+            .map(str::to_string)
+            .unwrap_or_else(|| "Times-Roman".to_string()),
+        color: attr("fontcolor")
+            .map(str::to_string)
+            .unwrap_or_else(|| "black".to_string()),
+    };
+    let lfi = FontInfo {
+        size: attr("labelfontsize")
+            .and_then(c_atof)
+            .map(|v| v.max(1.0))
+            .unwrap_or(fi.size),
+        name: attr("labelfontname")
+            .map(str::to_string)
+            .unwrap_or_else(|| fi.name.clone()),
+        color: attr("labelfontcolor")
+            .map(str::to_string)
+            .unwrap_or_else(|| fi.color.clone()),
+    };
+    let main_text = crate::layout::support::nodeinit::common_init_edge_labels(g, ei)
+        .0
+        .map(|l| l.text);
+    let mut quiet = crate::common::shape::html::HtmlDiag::new(false);
+    let placements = port_label_placements_any(g, ei, list);
+    let mut head_pos = None;
+    let mut head_set = false;
+    if let Some(raw) = ge.attrs.get("headlabel").filter(|v| !v.is_empty()) {
+        let mut label = make_edge_label_named(
+            g,
+            ge,
+            &lfi,
+            raw,
+            main_text.as_deref(),
+            "headlabel",
+            &mut quiet,
+        );
+        if let Some(pos) = placements.head {
+            label.pos = pos;
+            label.set = true;
+            *bb = crate::common::postproc::add_label_bb(*bb, pos, label.dimen, false);
+            head_pos = Some(pos);
+            head_set = true;
+        } else {
+            head_pos = Some((0.0, 0.0));
+        }
+    }
+    let mut tail_pos = None;
+    let mut tail_set = false;
+    if let Some(raw) = ge.attrs.get("taillabel").filter(|v| !v.is_empty()) {
+        let mut label = make_edge_label_named(
+            g,
+            ge,
+            &lfi,
+            raw,
+            main_text.as_deref(),
+            "taillabel",
+            &mut quiet,
+        );
+        if let Some(pos) = placements.tail {
+            label.pos = pos;
+            label.set = true;
+            *bb = crate::common::postproc::add_label_bb(*bb, pos, label.dimen, false);
+            tail_pos = Some(pos);
+            tail_set = true;
+        } else {
+            tail_pos = Some((0.0, 0.0));
+        }
+    }
+    (head_pos, head_set, tail_pos, tail_set)
+}
+
+#[cfg_attr(
+    not(all(feature = "datapar", not(target_family = "wasm"))),
+    allow(dead_code, reason = "used by the neato parallel single-edge path")
+)]
+pub(crate) struct RoutedSingleEdge {
+    pub bezier: Bezier,
+    pub bb: (Pt, Pt),
+    pub head_label: Option<Pt>,
+    pub head_label_set: bool,
+    pub tail_label: Option<Pt>,
+    pub tail_label_set: bool,
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "single-edge route shares the adapter geometry without repacking"
+)]
+#[cfg_attr(
+    not(all(feature = "datapar", not(target_family = "wasm"))),
+    allow(dead_code, reason = "used by the neato parallel single-edge path")
+)]
+pub(crate) fn route_single_edge(
+    g: &Graph,
+    ei: usize,
+    path: &[Pt],
+    obs: &[PPoly],
+    spline_edge: bool,
+    tail_shape: &EndShape<'_>,
+    head_shape: &EndShape<'_>,
+    tail_coord: Pt,
+    head_coord: Pt,
+    tail_port: &Port,
+    head_port: &Port,
+    style: RouteStyle,
+    ortho: bool,
+    base_bb: (Pt, Pt),
+) -> Result<RoutedSingleEdge, ()> {
+    let spline_pts = if spline_edge {
+        route_plan(path, obs.iter(), &mut RouteScratch::default())?
+    } else {
+        crate::layout::support::pathplan::make_polyline(path)
+    };
+    let mut bb = base_bb;
+    let bezier = clip_install_routed(
+        &spline_pts,
+        tail_shape,
+        head_shape,
+        tail_coord,
+        head_coord,
+        tail_port,
+        head_port,
+        style,
+        &mut bb,
+        ortho,
+    );
+    let (head_label, head_label_set, tail_label, tail_label_set) =
+        make_port_labels(g, ei, std::slice::from_ref(&bezier), &mut bb);
+    Ok(RoutedSingleEdge {
+        bezier,
+        bb,
+        head_label,
+        head_label_set,
+        tail_label,
+        tail_label_set,
+    })
+}
+
+#[cfg_attr(
+    not(all(feature = "datapar", not(target_family = "wasm"))),
+    allow(dead_code, reason = "used by the neato parallel single-edge path")
+)]
+pub(crate) struct RoutedSelfArc {
+    pub bezier: Bezier,
+    pub bb: (Pt, Pt),
+    pub label_pos: Option<Pt>,
+    pub label_set: bool,
+    pub head_label: Option<Pt>,
+    pub head_label_set: bool,
+    pub tail_label: Option<Pt>,
+    pub tail_label_set: bool,
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "single self-arc route shares the adapter geometry without repacking"
+)]
+#[cfg_attr(
+    not(all(feature = "datapar", not(target_family = "wasm"))),
+    allow(dead_code, reason = "used by the neato parallel single-edge path")
+)]
+pub(crate) fn route_self_arc_single(
+    g: &Graph,
+    ei: usize,
+    arc: crate::common::spline::SelfArc,
+    stepx: f64,
+    tail_shape: &EndShape<'_>,
+    head_shape: &EndShape<'_>,
+    tail_coord: Pt,
+    head_coord: Pt,
+    tail_port: &Port,
+    head_port: &Port,
+    style: RouteStyle,
+    base_bb: (Pt, Pt),
+) -> RoutedSelfArc {
+    let mut routed_bb = base_bb;
+    let mut bezier = None;
+    let mut arcs = [arc];
+    {
+        let mut clip = |_i: usize, points: [Pt; 7]| {
+            let bez = clip_install_routed(
+                &points,
+                tail_shape,
+                head_shape,
+                tail_coord,
+                head_coord,
+                tail_port,
+                head_port,
+                style,
+                &mut routed_bb,
+                false,
+            );
+            bezier = Some(bez);
+        };
+        crate::common::spline::make_self_edge(&mut arcs, stepx, stepx, &mut clip);
+    }
+    let arc = &arcs[0];
+    let bezier = bezier.expect("self edge clip");
+    let mut label_pos = None;
+    let mut label_set = false;
+    if let Some(pos) = arc.label_pos
+        && let Some(dimen) = arc.label_dimen
+    {
+        routed_bb = crate::common::postproc::add_label_bb(routed_bb, pos, dimen, false);
+        label_pos = Some(pos);
+        label_set = true;
+    }
+    let (head_label, head_label_set, tail_label, tail_label_set) =
+        make_port_labels(g, ei, std::slice::from_ref(&bezier), &mut routed_bb);
+    RoutedSelfArc {
+        bezier,
+        bb: routed_bb,
+        label_pos,
+        label_set,
+        head_label,
+        head_label_set,
+        tail_label,
+        tail_label_set,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1076,6 +1386,83 @@ mod tests {
         assert_eq!(placements.tail, port_label_position(&g, 0, &bez, false));
         let gated = port_label_placements(&g, 1, std::slice::from_ref(&bez));
         assert_eq!(gated, PortLabelPlacements::default());
+    }
+
+    #[test]
+    fn single_edge_router_installs_shared_port_labels() {
+        let mut g = crate::cgraph::parser::parse_dot(
+            "digraph G { a -> b [labelangle=15, labeldistance=2, headlabel=\"h\", taillabel=\"t\"]; }",
+        )
+        .expect("parse dot");
+        g.declare_attr(&[], crate::cgraph::model::AttrCat::Edge, "labelangle");
+        g.declare_attr(&[], crate::cgraph::model::AttrCat::Edge, "labeldistance");
+        assert!(port_label_requested(&g, 0));
+        let tail_port = Port::center();
+        let head_port = Port::center();
+        let route = route_single_edge(
+            &g,
+            0,
+            &[(0.0, 0.0), (10.0, 0.0)],
+            &[],
+            false,
+            &EndShape::None,
+            &EndShape::None,
+            (0.0, 0.0),
+            (10.0, 0.0),
+            &tail_port,
+            &head_port,
+            RouteStyle {
+                sflag: 0,
+                eflag: 0,
+                penwidth: 1.0,
+                arrowsize: 1.0,
+            },
+            false,
+            ((0.0, 0.0), (10.0, 0.0)),
+        )
+        .expect("routed single edge");
+        assert!(route.head_label_set && route.head_label.is_some());
+        assert!(route.tail_label_set && route.tail_label.is_some());
+        assert!(!route.bezier.list.is_empty());
+    }
+
+    #[test]
+    fn self_arc_shape_adapter_emits_geometry_and_label_position() {
+        let mut tail_port = Port::center();
+        tail_port.p = (1.0, 2.0);
+        tail_port.side = 1;
+        let mut head_port = Port::center();
+        head_port.p = (3.0, 4.0);
+        head_port.side = 1;
+        let shape = SelfArcShape {
+            coord: (10.0, 20.0),
+            lw: 5.0,
+            rw: 6.0,
+            ht: 7.0,
+            shape: &EndShape::None,
+            tail_port: &tail_port,
+            head_port: &head_port,
+            stepx: 8.0,
+            penwidth: 1.0,
+            arrowsize: 1.0,
+        };
+        let mut bb = ((0.0, 0.0), (0.0, 0.0));
+        let (beziers, positions) =
+            self_arc_shape_edge(&shape, &[(0, 0)], &[Some((4.0, 2.0))], &mut bb);
+        assert_eq!(beziers.len(), 1);
+        assert_eq!(positions.len(), 1);
+        assert!(positions[0].is_some());
+        assert!(bb.0.0 <= bb.1.0 && bb.0.1 <= bb.1.1);
+    }
+
+    #[test]
+    fn port_label_requested_accepts_graph_level_default() {
+        let mut g = crate::cgraph::parser::parse_dot("digraph G { labelangle=15; a -> b; }")
+            .expect("parse dot");
+        g.declare_attr(&[], crate::cgraph::model::AttrCat::Edge, "labelangle");
+        assert!(port_label_requested(&g, 0));
+        let g2 = crate::cgraph::parser::parse_dot("digraph G { a -> b; }").expect("parse dot");
+        assert!(!port_label_requested(&g2, 0));
     }
 
     #[test]

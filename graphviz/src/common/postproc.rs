@@ -11,6 +11,22 @@ pub fn map_point(p: Pt, rankdir: i32, offset: Pt) -> Pt {
     let p = crate::common::shape::ccwrotatepf(p, 90 * rankdir);
     (p.0 - offset.0, p.1 - offset.1)
 }
+/// Rotate and translate every point of a routed spline, including its
+/// endpoint arrow flags.
+pub fn translate_bezier_list(list: &mut [Bezier], rankdir: i32, offset: Pt) {
+    for bez in list.iter_mut() {
+        for p in bez.list.iter_mut() {
+            *p = map_point(*p, rankdir, offset);
+        }
+        if bez.sflag != 0 {
+            bez.sp = map_point(bez.sp, rankdir, offset);
+        }
+        if bez.eflag != 0 {
+            bez.ep = map_point(bez.ep, rankdir, offset);
+        }
+    }
+}
+
 pub fn add_label_bb(bb: (Pt, Pt), pos: Pt, dimen: Pt, flipxy: bool) -> (Pt, Pt) {
     let mut bb = bb;
     let (width, height) = if flipxy { (dimen.1, dimen.0) } else { dimen };

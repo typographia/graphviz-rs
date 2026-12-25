@@ -2543,7 +2543,7 @@ fn layout_and_adjust(
     }
     Ok(())
 }
-fn layout_neato_pack_component(
+fn neato_pack_component_layout(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
     streams: &mut ProcessStreams,
@@ -2551,13 +2551,10 @@ fn layout_neato_pack_component(
     layout_mode: i32,
     model: i32,
     am: &AdjustData,
-    no_translate: bool,
     ndim: usize,
     st0: &mut NodeInit,
     router_tables: &mut crate::layout::neato::router::RouterTables,
-    coords: &mut [Pt],
-    edge_type: u16,
-) -> Result<GeometryOutcome, LayoutFailure> {
+) -> Result<(), LayoutFailure> {
     crate::layout::support::ccomps::node_induce(g, &comp.path, &comp.members, None);
     let scope = scope_from_path(g, &comp.path);
     layout_and_adjust(
@@ -2582,6 +2579,24 @@ fn layout_neato_pack_component(
         }
     }
     let _et = state::set_edge_type(g, state::EDGETYPE_LINE);
+    Ok(())
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "component geometry pass threads the scaffold state without repacking"
+)]
+fn neato_pack_component_geometry(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    comp: &crate::layout::support::ccomps::Component,
+    no_translate: bool,
+    edge_type: u16,
+    st0: &mut NodeInit,
+    router_tables: &mut crate::layout::neato::router::RouterTables,
+    coords: &mut [Pt],
+) -> Result<GeometryOutcome, LayoutFailure> {
+    let scope = scope_from_path(g, &comp.path);
     geometry_stage(
         g,
         &scope,
@@ -2591,6 +2606,50 @@ fn layout_neato_pack_component(
         edge_type,
         st0,
         ctx,
+    )
+}
+
+#[allow(
+    dead_code,
+    clippy::too_many_arguments,
+    reason = "wasm atomic pack fallback mirrors the two scheduled component passes"
+)]
+fn layout_neato_pack_component(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    streams: &mut ProcessStreams,
+    comp: &crate::layout::support::ccomps::Component,
+    layout_mode: i32,
+    model: i32,
+    am: &AdjustData,
+    no_translate: bool,
+    ndim: usize,
+    st0: &mut NodeInit,
+    router_tables: &mut crate::layout::neato::router::RouterTables,
+    coords: &mut [Pt],
+    edge_type: u16,
+) -> Result<GeometryOutcome, LayoutFailure> {
+    neato_pack_component_layout(
+        g,
+        ctx,
+        streams,
+        comp,
+        layout_mode,
+        model,
+        am,
+        ndim,
+        st0,
+        router_tables,
+    )?;
+    neato_pack_component_geometry(
+        g,
+        ctx,
+        comp,
+        no_translate,
+        edge_type,
+        st0,
+        router_tables,
+        coords,
     )
 }
 
@@ -2670,12 +2729,12 @@ impl drawing_ir::pass::ExecutionScope for NeatoPackScope<'_> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-struct NeatoPackComponentPass;
+struct NeatoPackComponentLayoutPass;
 
 #[cfg(not(target_arch = "wasm32"))]
-impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentPass {
+impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentLayoutPass {
     fn name(&self) -> &str {
-        "neato.pack.component"
+        "neato.pack.component.layout"
     }
 
     fn run(
@@ -2686,7 +2745,7 @@ impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentPass
         let idx = scope
             .current
             .ok_or_else(|| drawing_ir::pass::PassError::Failed {
-                pass: "neato.pack.component".to_string(),
+                pass: "neato.pack.component.layout".to_string(),
                 message: "component anchor missing".to_string(),
             })?;
         let result = {
@@ -2698,15 +2757,12 @@ impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentPass
                 layout_mode,
                 model,
                 am,
-                no_translate,
                 ndim,
-                edge_type,
                 st0,
                 router_tables,
-                coords,
                 ..
             } = scope;
-            layout_neato_pack_component(
+            neato_pack_component_layout(
                 graph,
                 ctx,
                 streams,
@@ -2714,12 +2770,66 @@ impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentPass
                 *layout_mode,
                 *model,
                 am,
-                *no_translate,
                 *ndim,
                 st0,
                 router_tables,
+            )
+        };
+        match result {
+            Ok(()) => Ok(()),
+            Err(failure) => {
+                let message = format!("{failure:?}");
+                scope.failure = Some(failure);
+                Err(drawing_ir::pass::PassError::Failed {
+                    pass: "neato.pack.component.layout".to_string(),
+                    message,
+                })
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct NeatoPackComponentGeometryPass;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentGeometryPass {
+    fn name(&self) -> &str {
+        "neato.pack.component.geometry"
+    }
+
+    fn run(
+        &mut self,
+        scope: &mut NeatoPackScope<'_>,
+        _ctx: &mut drawing_ir::pass::PassContext<'_>,
+    ) -> Result<(), drawing_ir::pass::PassError> {
+        let idx = scope
+            .current
+            .ok_or_else(|| drawing_ir::pass::PassError::Failed {
+                pass: "neato.pack.component.geometry".to_string(),
+                message: "component anchor missing".to_string(),
+            })?;
+        let result = {
+            let NeatoPackScope {
+                graph,
+                ctx,
+                comps,
+                no_translate,
+                edge_type,
+                st0,
+                router_tables,
                 coords,
+                ..
+            } = scope;
+            neato_pack_component_geometry(
+                graph,
+                ctx,
+                &comps[idx],
+                *no_translate,
                 *edge_type,
+                st0,
+                router_tables,
+                coords,
             )
         };
         match result {
@@ -2731,7 +2841,7 @@ impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentPass
                 let message = format!("{failure:?}");
                 scope.failure = Some(failure);
                 Err(drawing_ir::pass::PassError::Failed {
-                    pass: "neato.pack.component".to_string(),
+                    pass: "neato.pack.component.geometry".to_string(),
                     message,
                 })
             }
@@ -2760,7 +2870,8 @@ fn run_neato_pack_component_schedule(
     let schedule = crate::layout::neato::schedule::neato_pack_component_schedule();
     let mut manager: drawing_ir::pass::PassManager<NeatoPackScope<'_>> =
         drawing_ir::pass::PassManager::new();
-    manager.register_layout(NeatoPackComponentPass);
+    manager.register_layout(NeatoPackComponentLayoutPass);
+    manager.register_layout(NeatoPackComponentGeometryPass);
     let mut scope = NeatoPackScope {
         graph: g,
         ctx,
@@ -2913,45 +3024,26 @@ fn pack_path(
             for (ci, (comp, place)) in components.iter().zip(places.iter()).enumerate() {
                 let scope_c = scope_from_path(g, &comp.path);
                 let members: Vec<usize> = scope_c.nodes(g);
+                crate::layout::support::pack::shift_node_coords(coords, &members, *place);
                 for &n in &members {
-                    coords[n].0 += place.0;
-                    coords[n].1 += place.1;
                     st0.pos[n][0] += place.0 / crate::common::shape::POINTS_PER_INCH as f64;
                     st0.pos[n][1] += place.1 / crate::common::shape::POINTS_PER_INCH as f64;
                 }
                 for (ei, e) in g.edges.iter().enumerate() {
                     if members.contains(&e.tail) || members.contains(&e.head) {
                         let o = &mut outcomes[ci];
-                        for (row, name) in [
-                            (&mut o.label_pos, "label"),
-                            (&mut o.head_label_pos, "headlabel"),
-                            (&mut o.tail_label_pos, "taillabel"),
-                            (&mut o.xlabel_pos, "xlabel"),
-                        ] {
-                            if row[ei].is_none()
-                                && crate::layout::support::nodeinit::edge_has_label_record(
-                                    g, ei, name,
-                                )
-                            {
-                                row[ei] = Some((0.0, 0.0));
-                            }
-                            if let Some(p) = row[ei].as_mut() {
-                                p.0 += place.0;
-                                p.1 += place.1;
-                            }
-                        }
-                        if let Some(sp) = &mut merged[ei] {
-                            for bez in &mut sp.list {
-                                bez.list = bez
-                                    .list
-                                    .iter()
-                                    .map_collect(|p| (p.0 + place.0, p.1 + place.1));
-                                bez.sp.0 += place.0;
-                                bez.sp.1 += place.1;
-                                bez.ep.0 += place.0;
-                                bez.ep.1 += place.1;
-                            }
-                        }
+                        crate::layout::support::pack::shift_edge_artifact(
+                            g,
+                            ei,
+                            *place,
+                            &mut merged[ei],
+                            crate::layout::support::pack::EdgeShiftRows {
+                                label: &mut o.label_pos,
+                                head_label: &mut o.head_label_pos,
+                                tail_label: &mut o.tail_label_pos,
+                                xlabel: Some(&mut o.xlabel_pos),
+                            },
+                        );
                     }
                 }
             }
@@ -3525,29 +3617,38 @@ pub(crate) fn publish_post_state(
     let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
     for id in 0..n_nodes {
         let info = &tables.nodes[id];
-        if let Some(root) = &info.record {
-            g.layout.record_rects[id] = Some(np::record_rects(root));
-        } else if vertices_declared && info.poly.is_some() {
-            let width = crate::common::shape::text::late_double_node(
-                g,
-                id,
-                "width",
-                crate::common::shape::DEFAULT_NODE_WIDTH,
-                crate::common::shape::MIN_NODE_WIDTH,
-            );
-            let height = crate::common::shape::text::late_double_node(
-                g,
-                id,
-                "height",
-                crate::common::shape::DEFAULT_NODE_HEIGHT,
-                crate::common::shape::MIN_NODE_HEIGHT,
-            );
-            g.layout.polygon[id] = Some(np::poly_emit(
-                info.poly.as_ref().expect("checked"),
-                width,
-                height,
-            ));
-        }
+        let (width, height) = if vertices_declared && info.record.is_none() && info.poly.is_some() {
+            (
+                crate::common::shape::text::late_double_node(
+                    g,
+                    id,
+                    "width",
+                    crate::common::shape::DEFAULT_NODE_WIDTH,
+                    crate::common::shape::MIN_NODE_WIDTH,
+                ),
+                crate::common::shape::text::late_double_node(
+                    g,
+                    id,
+                    "height",
+                    crate::common::shape::DEFAULT_NODE_HEIGHT,
+                    crate::common::shape::MIN_NODE_HEIGHT,
+                ),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        np::publish_resolved_shape(
+            g,
+            id,
+            info.record.as_ref(),
+            if vertices_declared {
+                info.poly.as_ref()
+            } else {
+                None
+            },
+            width,
+            height,
+        );
     }
     let slots: Vec<usize> = cluster_slots.iter().map(|(slot, _)| *slot).collect();
     np::publish_post_clusters_slots(g, st, effective_cluster_paths, &slots, false, true);

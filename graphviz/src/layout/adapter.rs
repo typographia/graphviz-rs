@@ -352,21 +352,13 @@ pub(crate) fn publish_state(
 
 pub(crate) fn post_state_to_layout_state(
     problem: &LayoutProblem,
-    cgraph: &Graph,
     post: &crate::layout::neato::postproc::PostState,
     cluster_paths: &[Vec<usize>],
     edge_slots: &[Option<usize>],
 ) -> LayoutState {
     let mut state = LayoutState::for_problem(problem);
-    let mut node_lookup: BTreeMap<String, usize> = BTreeMap::new();
-    for (idx, (_, node)) in cgraph.iter_nodes().enumerate() {
-        node_lookup.insert(node.name.clone(), idx);
-    }
     for (ni, node) in problem.nodes.iter().enumerate() {
-        let Some(&node_id) = node_lookup.get(&node.id) else {
-            continue;
-        };
-        let Some(row) = post.nodes.get(node_id) else {
+        let Some(row) = post.nodes.get(ni) else {
             continue;
         };
         let (x, y, w, h) = if row.lw + row.rw > 0.0 && row.ht > 0.0 {
@@ -386,7 +378,7 @@ pub(crate) fn post_state_to_layout_state(
             if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 {
                 (row.coord.0, row.coord.1, width, height)
             } else {
-                finite_position_from_node(cgraph, node_id, node.width, node.height)
+                (row.coord.0, row.coord.1, node.width, node.height)
             }
         };
         state.node_x[ni] = x;
@@ -433,26 +425,10 @@ pub(crate) fn post_state_to_layout_state(
     for (idx, path) in cluster_paths.iter().enumerate() {
         post_index_by_path.insert(path.clone(), idx);
     }
-    let mut path_by_id: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (ci, cluster) in problem.clusters.iter().enumerate() {
-        let parent_path = cluster
-            .parent
-            .and_then(|p| path_by_id.get(&p.to_string()))
-            .cloned()
-            .unwrap_or_default();
-        let name = format!("cluster_{}", sanitize(&cluster.id));
-        let mut path = parent_path;
-        if let Some(sub) = cgraph
-            .subgraph(&path)
-            .subgraphs
-            .iter()
-            .position(|s| s.name == name)
-        {
-            path.push(sub);
-        }
-        path_by_id.insert(ci.to_string(), path.clone());
+    let problem_paths = problem_cluster_paths(problem);
+    for (ci, path) in problem_paths.iter().enumerate() {
         let geom = post_index_by_path
-            .get(&path)
+            .get(path)
             .and_then(|idx| post.graphs.get(idx + 1));
         if let Some(geom) = geom {
             let ((x0, y0), (x1, y1)) = geom.bb;
@@ -618,26 +594,41 @@ pub(crate) fn legacy_state_from_cgraph(
     Ok(publish_state(&graph, problem, &edge_slots))
 }
 
+/// Cluster paths produced by [`prepare_cgraph`] for a [`LayoutProblem`].
+///
+/// `prepare_cgraph` only appends cluster subgraphs, in `problem.clusters`
+/// declaration order, so the path of every cluster can be derived from the
+/// problem alone without reading the cgraph working tree back.
+pub(crate) fn problem_cluster_paths(problem: &LayoutProblem) -> Vec<Vec<usize>> {
+    let mut paths: Vec<Vec<usize>> = Vec::with_capacity(problem.clusters.len());
+    let mut next_child: BTreeMap<Vec<usize>, usize> = BTreeMap::new();
+    for cluster in &problem.clusters {
+        let parent_path = cluster
+            .parent
+            .and_then(|p| paths.get(p as usize))
+            .cloned()
+            .unwrap_or_default();
+        let index = next_child.entry(parent_path.clone()).or_insert(0);
+        let mut path = parent_path;
+        path.push(*index);
+        *index += 1;
+        paths.push(path);
+    }
+    paths
+}
+
 pub(crate) fn dot_state_to_layout_state(
     problem: &LayoutProblem,
-    cgraph: &Graph,
     st: &crate::layout::dot::state::DotState,
     edge_slots: &[Option<usize>],
 ) -> LayoutState {
     use crate::layout::dot::state::DOT_ROOT;
     let mut state = LayoutState::for_problem(problem);
-    let mut node_lookup: BTreeMap<String, usize> = BTreeMap::new();
-    for (idx, (_, node)) in cgraph.iter_nodes().enumerate() {
-        node_lookup.insert(node.name.clone(), idx);
-    }
     for (ni, node) in problem.nodes.iter().enumerate() {
-        let Some(&node_id) = node_lookup.get(&node.id) else {
-            continue;
-        };
-        if node_id >= st.n_real_nodes {
+        if ni >= st.n_real_nodes {
             continue;
         }
-        let dnode = &st.node[node_id];
+        let dnode = &st.node[ni];
         let width = dnode.lw + dnode.rw;
         let height = dnode.ht;
         let (x, y, w, h) = if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0
@@ -648,25 +639,11 @@ pub(crate) fn dot_state_to_layout_state(
             let y1 = dnode.coord.1 + height / 2.0;
             ((x0 + x1) / 2.0, (y0 + y1) / 2.0, width, height)
         } else {
-            let attr_width = cgraph
-                .node(node_id)
-                .attrs
-                .get("width")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .map(|v| v * 72.0)
-                .filter(|v| v.is_finite() && *v > 0.0);
-            let attr_height = cgraph
-                .node(node_id)
-                .attrs
-                .get("height")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .map(|v| v * 72.0)
-                .filter(|v| v.is_finite() && *v > 0.0);
             (
                 dnode.coord.0,
                 dnode.coord.1,
-                attr_width.unwrap_or(node.width),
-                attr_height.unwrap_or(node.height),
+                if node.width > 0.0 { node.width } else { 0.0 },
+                if node.height > 0.0 { node.height } else { 0.0 },
             )
         };
         state.node_x[ni] = x;
@@ -741,25 +718,9 @@ pub(crate) fn dot_state_to_layout_state(
         }
     }
     collect_clusters(st, DOT_ROOT, &mut cluster_geoms_by_path);
-    let mut path_by_id: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (ci, cluster) in problem.clusters.iter().enumerate() {
-        let parent_path = cluster
-            .parent
-            .and_then(|p| path_by_id.get(&p.to_string()))
-            .cloned()
-            .unwrap_or_default();
-        let name = format!("cluster_{}", sanitize(&cluster.id));
-        let mut path = parent_path;
-        if let Some(sub) = cgraph
-            .subgraph(&path)
-            .subgraphs
-            .iter()
-            .position(|s| s.name == name)
-        {
-            path.push(sub);
-        }
-        path_by_id.insert(ci.to_string(), path.clone());
-        if let Some((bb, label_pos, label_dimen)) = cluster_geoms_by_path.get(&path) {
+    let cluster_paths = problem_cluster_paths(problem);
+    for (ci, path) in cluster_paths.iter().enumerate() {
+        if let Some((bb, label_pos, label_dimen)) = cluster_geoms_by_path.get(path) {
             let ((x0, y0), (x1, y1)) = *bb;
             state.cluster_x[ci] = x0;
             state.cluster_y[ci] = y0;
@@ -788,23 +749,15 @@ pub(crate) fn dot_state_to_layout_state(
 
 pub(crate) fn neato_post_to_layout_state(
     problem: &LayoutProblem,
-    cgraph: &Graph,
     tables: &crate::layout::neato::router::RouterTables,
     post: &crate::layout::neato::engine::NeatoPostState,
     edge_slots: &[Option<usize>],
 ) -> LayoutState {
     let st = &post.st;
     let mut state = LayoutState::for_problem(problem);
-    let mut node_lookup: BTreeMap<String, usize> = BTreeMap::new();
-    for (idx, (_, node)) in cgraph.iter_nodes().enumerate() {
-        node_lookup.insert(node.name.clone(), idx);
-    }
     for (ni, node) in problem.nodes.iter().enumerate() {
-        let Some(&node_id) = node_lookup.get(&node.id) else {
-            continue;
-        };
-        let info = &tables.nodes[node_id];
-        let coord = st.nodes[node_id].coord;
+        let info = &tables.nodes[ni];
+        let coord = st.nodes[ni].coord;
         let ((x0, y0), (x1, y1)) = (
             (coord.0 - info.lw, coord.1 - info.ht / 2.0),
             (coord.0 + info.rw, coord.1 + info.ht / 2.0),
@@ -815,32 +768,18 @@ pub(crate) fn neato_post_to_layout_state(
         {
             ((x0 + x1) / 2.0, (y0 + y1) / 2.0, width, height)
         } else {
-            let attr_width = cgraph
-                .node(node_id)
-                .attrs
-                .get("width")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .map(|v| v * 72.0)
-                .filter(|v| v.is_finite() && *v > 0.0);
-            let attr_height = cgraph
-                .node(node_id)
-                .attrs
-                .get("height")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .map(|v| v * 72.0)
-                .filter(|v| v.is_finite() && *v > 0.0);
             (
                 coord.0,
                 coord.1,
-                attr_width.unwrap_or(node.width),
-                attr_height.unwrap_or(node.height),
+                if node.width > 0.0 { node.width } else { 0.0 },
+                if node.height > 0.0 { node.height } else { 0.0 },
             )
         };
         state.node_x[ni] = x;
         state.node_y[ni] = y;
         state.node_width[ni] = w;
         state.node_height[ni] = h;
-        state.node_xlabel_pos[ni] = st.nodes[node_id]
+        state.node_xlabel_pos[ni] = st.nodes[ni]
             .xlabel
             .as_ref()
             .filter(|l| l.set)
@@ -876,25 +815,9 @@ pub(crate) fn neato_post_to_layout_state(
             .filter(|l| l.set)
             .map(|l| Point::new(l.pos.0, l.pos.1));
     }
-    let mut path_by_id: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (ci, cluster) in problem.clusters.iter().enumerate() {
-        let parent_path = cluster
-            .parent
-            .and_then(|p| path_by_id.get(&p.to_string()))
-            .cloned()
-            .unwrap_or_default();
-        let name = format!("cluster_{}", sanitize(&cluster.id));
-        let mut path = parent_path;
-        if let Some(sub) = cgraph
-            .subgraph(&path)
-            .subgraphs
-            .iter()
-            .position(|s| s.name == name)
-        {
-            path.push(sub);
-        }
-        path_by_id.insert(ci.to_string(), path.clone());
-        let Some(slot_idx) = post.effective_cluster_paths.iter().position(|p| p == &path) else {
+    let cluster_paths = problem_cluster_paths(problem);
+    for (ci, path) in cluster_paths.iter().enumerate() {
+        let Some(slot_idx) = post.effective_cluster_paths.iter().position(|p| p == path) else {
             continue;
         };
         let slot = post.cluster_slots[slot_idx].0;

@@ -52,6 +52,20 @@ pub fn dot_layout_schedule() -> Schedule {
         .expect("dot layout schedule is declared in algorithms.td")
 }
 
+/// Component-scoped layout schedule used by the pack path (T-065): the same
+/// table-driven dot phases truncated before `dot.postproc`/`dot.publish`,
+/// because the per-component state is merged and postprocessed globally.
+pub(crate) fn dot_component_layout_schedule() -> Schedule {
+    let mut schedule = dot_layout_schedule();
+    schedule.entries.retain(|entry| match entry {
+        drawing_ir::pass::Entry::Pass(pass) => {
+            pass.name != "dot.postproc" && pass.name != "dot.publish"
+        }
+        _ => true,
+    });
+    schedule
+}
+
 /// Component-anchored middle schedule used by the production pack path
 /// (T-074c): run the per-component layout pass for each connected component,
 /// then the global pack/merge pass.
@@ -112,6 +126,24 @@ fn run_dot_layout_schedule_with(
     layout_state: Option<&mut LayoutState>,
     edge_slots: &[Option<usize>],
 ) -> Result<(), LayoutFailure> {
+    let schedule = dot_layout_schedule();
+    execute_dot_schedule(g, ctx, path, problem, layout_state, edge_slots, &schedule)?;
+    Ok(())
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "scheduled phase executor threads optional LayoutProblem/LayoutState publication"
+)]
+fn execute_dot_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    path: &[usize],
+    problem: Option<&LayoutProblem>,
+    layout_state: Option<&mut LayoutState>,
+    edge_slots: &[Option<usize>],
+    schedule: &Schedule,
+) -> Result<DotState, LayoutFailure> {
     let maxphase = state::late_int_graph_at(g, path, "phase", -1, 1) as i32;
     let mut st = DotState::new();
     let mut manager: PassManager<DotScheduleScope<'_>> = PassManager::new();
@@ -123,25 +155,40 @@ fn run_dot_layout_schedule_with(
     manager.register_layout(PostprocPass);
     manager.register_layout(PublishPass);
 
-    let mut scope = DotScheduleScope {
-        graph: g,
-        ctx,
-        state: &mut st,
-        path,
-        maxphase,
-        failure: None,
-        problem,
-        layout_state,
-        edge_slots,
+    let (result, failure) = {
+        let mut scope = DotScheduleScope {
+            graph: g,
+            ctx,
+            state: &mut st,
+            path,
+            maxphase,
+            failure: None,
+            problem,
+            layout_state,
+            edge_slots,
+        };
+        let result = manager.run(&mut scope, schedule);
+        (result, scope.failure.take())
     };
-    let result = manager.run(&mut scope, &dot_layout_schedule());
-    if let Some(failure) = scope.failure.take() {
+    drop(manager);
+    if let Some(failure) = failure {
         return Err(failure);
     }
     result.map_err(|error| LayoutFailure::Aborted {
         message: error.to_string().into(),
         anchor: "layout/dot/schedule",
-    })
+    })?;
+    Ok(st)
+}
+
+/// Execute one component's dot layout phases through the component schedule.
+pub(crate) fn dot_component_layout_via_schedule(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    path: &[usize],
+) -> Result<DotState, LayoutFailure> {
+    let schedule = dot_component_layout_schedule();
+    execute_dot_schedule(g, ctx, path, None, None, &[], &schedule)
 }
 
 #[cfg(feature = "layout-dot")]
@@ -376,7 +423,6 @@ impl LayoutPass<DotScheduleScope<'_>> for PublishPass {
         if scope.problem.is_some() && scope.layout_state.is_some() {
             let result = {
                 let DotScheduleScope {
-                    graph,
                     state,
                     problem,
                     layout_state,
@@ -385,7 +431,7 @@ impl LayoutPass<DotScheduleScope<'_>> for PublishPass {
                 } = scope;
                 let problem = problem.expect("checked");
                 let layout_state = layout_state.as_deref_mut().expect("checked");
-                phase::phase_publish_layout_state(problem, layout_state, graph, state, edge_slots)
+                phase::phase_publish_layout_state(problem, layout_state, state, edge_slots)
             };
             return match result {
                 Ok(()) => Ok(()),
@@ -465,6 +511,65 @@ mod tests {
         match &schedule.entries[1] {
             drawing_ir::pass::Entry::Pass(pass) => assert_eq!(pass.name, "dot.pack"),
             other => panic!("unexpected entry: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn component_schedule_truncates_before_postproc_and_publish() {
+        let names: Vec<String> = dot_component_layout_schedule()
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                drawing_ir::pass::Entry::Pass(pass) => Some(pass.name.clone()),
+                drawing_ir::pass::Entry::Nested { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "dot.prepare",
+                "dot.rank",
+                "dot.order",
+                "dot.position",
+                "dot.route"
+            ]
+        );
+    }
+
+    #[cfg(feature = "layout-dot")]
+    #[test]
+    fn component_schedule_matches_atomic_component_layout() {
+        use crate::layout::support::ccomps;
+
+        fn prepare(source: &str) -> (Graph, Vec<Vec<usize>>) {
+            let mut g = crate::cgraph::parser::parse_dot(source).expect("parse dot");
+            g.layout.charset = crate::common::shape::html::find_charset(&g);
+            let comps = ccomps::cccomps(&g, &mut |_| {});
+            let views = ccomps::build_component_views(&mut g, &comps);
+            (g, views.into_iter().map(|view| view.path).collect())
+        }
+
+        let source = "digraph parts { a -> b; c -> d [label=\"e\"]; e; f -> f; }";
+        let (mut g_atomic, atomic_paths) = prepare(source);
+        let (mut g_sched, sched_paths) = prepare(source);
+        assert_eq!(atomic_paths, sched_paths);
+        let mut atomic_ctx = LayoutCtx::default();
+        let mut sched_ctx = LayoutCtx::default();
+        for (atomic_path, sched_path) in atomic_paths.iter().zip(&sched_paths) {
+            let atomic = crate::layout::dot::dotinit::dot_layout_at(
+                &mut g_atomic,
+                &mut atomic_ctx,
+                atomic_path,
+            )
+            .expect("atomic component");
+            let scheduled =
+                dot_component_layout_via_schedule(&mut g_sched, &mut sched_ctx, sched_path)
+                    .expect("scheduled component");
+            assert_eq!(
+                layout_state_hash(&atomic),
+                layout_state_hash(&scheduled),
+                "component {sched_path:?}: dot component schedule differs from atomic"
+            );
         }
     }
 

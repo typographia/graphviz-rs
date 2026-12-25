@@ -1028,20 +1028,24 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
     neato_post::publish_post_clusters(g, post, &paths, false);
     let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
     for id in 0..n_nodes {
-        if let Some(root) = &st.node[id].shape_field {
-            g.layout.record_rects[id] = Some(neato_post::record_rects(root));
-        }
-        if vertices_declared && st.node[id].shape_field.is_none() {
+        let polygon = if vertices_declared && st.node[id].shape_field.is_none() {
             let label = st.node[id].label.clone().unwrap_or_default();
-            g.layout.polygon[id] = neato_post::shape_polygon_emit(
+            neato_post::shape_polygon_emit(
                 g,
                 id,
                 &st.node[id].shape_name,
                 &label,
                 st.node[id].width_in,
                 st.node[id].height_in,
-            );
-        }
+            )
+        } else {
+            None
+        };
+        let record = st.node[id]
+            .shape_field
+            .as_ref()
+            .map(neato_post::record_rects);
+        neato_post::publish_node_shape(g, id, record, polygon);
     }
     for e in 0..n_edges {
         if let Some(spl) = &post.edges[e].spl {

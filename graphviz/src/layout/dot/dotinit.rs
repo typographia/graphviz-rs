@@ -844,7 +844,7 @@ impl drawing_ir::pass::LayoutPass<DotPackScope<'_>> for DotComponentLayoutPass {
         let path = scope.views[idx].path.clone();
         let result = {
             let DotPackScope { graph, ctx, .. } = scope;
-            dot_layout_at(graph, ctx, &path)
+            crate::layout::dot::schedule::dot_component_layout_via_schedule(graph, ctx, &path)
         };
         match result {
             Ok(state) => {
@@ -1228,22 +1228,26 @@ pub(crate) fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), Lay
             lw,
             rw,
         });
-        if let Some(root) = &st.node[id].shape_field {
-            g.layout.record_rects[id] = Some(crate::layout::neato::postproc::record_rects(root));
-        }
-        if vertices_declared && st.node[id].shape_field.is_none() {
+        let polygon = if vertices_declared && st.node[id].shape_field.is_none() {
             let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
             let label = st.node[id].label.clone().unwrap_or_default();
             let (w_in, h_in) = super::postproc::node_width_height(st, id);
-            g.layout.polygon[id] = crate::layout::neato::postproc::shape_polygon_emit(
+            crate::layout::neato::postproc::shape_polygon_emit(
                 g,
                 id,
                 &shape_name,
                 &label,
                 w_in,
                 h_in,
-            );
-        }
+            )
+        } else {
+            None
+        };
+        let record = st.node[id]
+            .shape_field
+            .as_ref()
+            .map(crate::layout::neato::postproc::record_rects);
+        crate::layout::neato::postproc::publish_node_shape(g, id, record, polygon);
     }
     for e in 0..n_edges {
         if let Some(spl) = &st.edge[e].spl {

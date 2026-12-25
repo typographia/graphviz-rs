@@ -58,7 +58,6 @@ impl FourPhaseEngine for OsagePhases<'_> {
                 .collect();
             *state = crate::layout::adapter::post_state_to_layout_state(
                 problem,
-                self.graph,
                 post,
                 &cluster_paths,
                 self.edge_slots,
