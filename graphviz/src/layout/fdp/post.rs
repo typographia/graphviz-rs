@@ -173,6 +173,7 @@ fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostSt
         &np::PostRowPublish {
             reset_splines: false,
             root_label_requires_text: false,
+            root_label_requires_set: false,
             node_dims: &|id| (st.lw[id], st.rw[id], st.ht[id]),
         },
     );
@@ -181,29 +182,15 @@ fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostSt
     np::publish_post_clusters(g, post, &paths, true);
     for id in 0..n_nodes {
         if let Some(f) = &st.record[id] {
-            let mut leaves: Vec<((f64, f64), (f64, f64))> = Vec::new();
-            fn collect(f: &crate::common::shape::Field, out: &mut Vec<((f64, f64), (f64, f64))>) {
-                if f.n_flds == 0 {
-                    out.push(f.b);
-                }
-                for i in 0..f.n_flds {
-                    collect(&f.fld[i], out);
-                }
-            }
-            collect(f, &mut leaves);
-            g.layout.record_rects[id] = Some(leaves);
+            g.layout.record_rects[id] = Some(np::record_rects(f));
         }
         if let Some(poly) = &st.poly[id] {
-            g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
-                vertices: poly.vertices.clone(),
-                sides: poly.sides,
-                width: st.width[id],
-                height: st.height[id],
-            });
+            g.layout.polygon[id] = Some(np::poly_emit(poly, st.width[id], st.height[id]));
         }
     }
 }
 pub(crate) fn publish_failed_layout(g: &mut Graph, st: &Fdp) {
+    use crate::layout::neato::postproc as np;
     let n_nodes = st.pos.len();
     g.layout.pos.assign_filled(n_nodes, Some((0.0, 0.0)));
     g.layout
@@ -221,32 +208,15 @@ pub(crate) fn publish_failed_layout(g: &mut Graph, st: &Fdp) {
         st.poly
             .get(id)
             .and_then(|p| p.as_ref())
-            .map(|poly| crate::cgraph::model::PolyEmit {
-                vertices: poly.vertices.clone(),
-                sides: poly.sides,
-                width: st.width[id],
-                height: st.height[id],
-            })
+            .map(|poly| np::poly_emit(poly, st.width[id], st.height[id]))
     }));
     g.layout
         .record_rects
         .assign_vec((0..n_nodes).map_collect(|id| {
-            st.record.get(id).and_then(|f| f.as_ref()).map(|f| {
-                fn collect(
-                    f: &crate::common::shape::Field,
-                    out: &mut Vec<((f64, f64), (f64, f64))>,
-                ) {
-                    if f.n_flds == 0 {
-                        out.push(f.b);
-                    }
-                    for i in 0..f.n_flds {
-                        collect(&f.fld[i], out);
-                    }
-                }
-                let mut leaves: Vec<((f64, f64), (f64, f64))> = Vec::new();
-                collect(f, &mut leaves);
-                leaves
-            })
+            st.record
+                .get(id)
+                .and_then(|f| f.as_ref())
+                .map(|f| np::record_rects(f))
         }));
     g.layout.bb = ((0.0, 0.0), (0.0, 0.0));
     if let Some(l) = &st.root_label {

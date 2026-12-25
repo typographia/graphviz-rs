@@ -703,12 +703,7 @@ fn pack_layout(
     comps: &[crate::layout::support::ccomps::CcComponent],
 ) -> Result<DotState, LayoutFailure> {
     use crate::layout::support::ccomps::{self, ComponentView};
-    let ncc = comps.len();
-    let mut views: Vec<ComponentView> = Vec::with_capacity(ncc);
-    for (i, c) in comps.iter().enumerate() {
-        let created: Vec<usize> = views.iter().map_collect(|v: &ComponentView| v.path[0]);
-        views.push(ccomps::build_component(g, i, &c.members, &created));
-    }
+    let views: Vec<ComponentView> = ccomps::build_component_views(g, comps);
     #[cfg(not(target_arch = "wasm32"))]
     {
         run_pack_component_schedule(g, ctx, &views)
@@ -1178,6 +1173,13 @@ pub(crate) fn layered_apply_phase(g: &mut Graph, prep: &LayeredPrep) -> Result<(
     crate::layout::dot::layered::apply(g, prep.mode, prep.routing, &prep.ends)
 }
 #[cfg(feature = "layout-layered")]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    allow(
+        dead_code,
+        reason = "atomic layered entry used by wasm and the schedule equivalence gate"
+    )
+)]
 pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut prep = layered_prepare(g, ctx)?;
     layered_layout_phase(g, ctx, &mut prep)?;
@@ -1227,104 +1229,20 @@ pub(crate) fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), Lay
             rw,
         });
         if let Some(root) = &st.node[id].shape_field {
-            let mut leaves: Vec<crate::cgraph::model::Boxf> = Vec::new();
-            fn collect(f: &shape::Field, out: &mut Vec<crate::cgraph::model::Boxf>) {
-                if f.n_flds == 0 {
-                    out.push(f.b);
-                }
-                for i in 0..f.n_flds {
-                    collect(&f.fld[i], out);
-                }
-            }
-            collect(root, &mut leaves);
-            g.layout.record_rects[id] = Some(leaves);
+            g.layout.record_rects[id] = Some(crate::layout::neato::postproc::record_rects(root));
         }
         if vertices_declared && st.node[id].shape_field.is_none() {
             let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
-            match shape::bind_shape(&shape_name) {
-                Some(shape::ShapeBind::Matched(_b, template)) => {
-                    let label = st.node[id].label.clone().unwrap_or_default();
-                    let width = text::late_double_node(
-                        g,
-                        id,
-                        "width",
-                        shape::DEFAULT_NODE_WIDTH,
-                        shape::MIN_NODE_WIDTH,
-                    );
-                    let height = text::late_double_node(
-                        g,
-                        id,
-                        "height",
-                        shape::DEFAULT_NODE_HEIGHT,
-                        shape::MIN_NODE_HEIGHT,
-                    );
-                    let (info, _space) = shape::poly_init(g, id, &template, &label, width, height);
-                    let (w_in, h_in) = super::postproc::node_width_height(st, id);
-                    g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
-                        vertices: info.vertices.clone(),
-                        sides: info.sides,
-                        width: w_in,
-                        height: h_in,
-                    });
-                }
-                Some(shape::ShapeBind::GeometryOnly("star", template, desc))
-                | Some(shape::ShapeBind::GeometryOnly("cylinder", template, desc)) => {
-                    let label = st.node[id].label.clone().unwrap_or_default();
-                    let width = text::late_double_node(
-                        g,
-                        id,
-                        "width",
-                        shape::DEFAULT_NODE_WIDTH,
-                        shape::MIN_NODE_WIDTH,
-                    );
-                    let height = text::late_double_node(
-                        g,
-                        id,
-                        "height",
-                        shape::DEFAULT_NODE_HEIGHT,
-                        shape::MIN_NODE_HEIGHT,
-                    );
-                    let (info, _space) =
-                        shape::poly_init_desc(g, id, &template, desc, &label, width, height);
-                    let (w_in, h_in) = super::postproc::node_width_height(st, id);
-                    g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
-                        vertices: info.vertices.clone(),
-                        sides: info.sides,
-                        width: w_in,
-                        height: h_in,
-                    });
-                }
-                Some(shape::ShapeBind::GeometryOnly("point", _, _)) => {}
-                Some(shape::ShapeBind::GeometryOnly(_, _, _)) => {}
-                Some(shape::ShapeBind::Unknown) => {
-                    let label = st.node[id].label.clone().unwrap_or_default();
-                    let width = text::late_double_node(
-                        g,
-                        id,
-                        "width",
-                        shape::DEFAULT_NODE_WIDTH,
-                        shape::MIN_NODE_WIDTH,
-                    );
-                    let height = text::late_double_node(
-                        g,
-                        id,
-                        "height",
-                        shape::DEFAULT_NODE_HEIGHT,
-                        shape::MIN_NODE_HEIGHT,
-                    );
-                    let template = shape::bind_box_template();
-                    let (info, _space) = shape::poly_init(g, id, &template, &label, width, height);
-                    let (w_in, h_in) = super::postproc::node_width_height(st, id);
-                    g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
-                        vertices: info.vertices.clone(),
-                        sides: info.sides,
-                        width: w_in,
-                        height: h_in,
-                    });
-                }
-                Some(shape::ShapeBind::Epsf) => {}
-                None => {}
-            }
+            let label = st.node[id].label.clone().unwrap_or_default();
+            let (w_in, h_in) = super::postproc::node_width_height(st, id);
+            g.layout.polygon[id] = crate::layout::neato::postproc::shape_polygon_emit(
+                g,
+                id,
+                &shape_name,
+                &label,
+                w_in,
+                h_in,
+            );
         }
     }
     for e in 0..n_edges {

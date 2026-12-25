@@ -286,13 +286,12 @@ pub(crate) fn port_label_bezier(list: &[Bezier], head_p: bool) -> Option<&Bezier
     if head_p { list.last() } else { list.first() }
 }
 
-/// Shared self-arc member walk: follow `to_virt` ignoring a self link, then
-/// clamp to one member when concentrating.
-pub(crate) fn self_arc_chain(
+/// Shared self-arc member walk with an explicit successor lookup.
+pub(crate) fn self_arc_chain_by(
     ei: usize,
-    to_virt: &[Option<usize>],
     count: Option<i32>,
     concentrate: bool,
+    mut next_of: impl FnMut(usize) -> Option<usize>,
 ) -> Vec<usize> {
     let cap = if concentrate {
         1
@@ -302,7 +301,7 @@ pub(crate) fn self_arc_chain(
     let mut out = vec![ei];
     let mut cur = ei;
     while out.len() < cap {
-        match to_virt.get(cur).copied().flatten() {
+        match next_of(cur) {
             Some(next) if next != cur => {
                 out.push(next);
                 cur = next;
@@ -311,6 +310,90 @@ pub(crate) fn self_arc_chain(
         }
     }
     out
+}
+
+/// Shared self-arc member walk: follow `to_virt` ignoring a self link, then
+/// clamp to one member when concentrating.
+pub(crate) fn self_arc_chain(
+    ei: usize,
+    to_virt: &[Option<usize>],
+    count: Option<i32>,
+    concentrate: bool,
+) -> Vec<usize> {
+    self_arc_chain_by(ei, count, concentrate, |cur| {
+        to_virt.get(cur).copied().flatten()
+    })
+}
+
+/// Run the shared self-edge construction and label hook for one self-arc
+/// chain.  The clip and label callbacks receive the caller's state through a
+/// single mutable handle so engine adapters keep sole ownership.
+pub(crate) fn install_self_arc_loop<S>(
+    state: &mut S,
+    arcs: &mut [crate::common::spline::SelfArc],
+    nodesep: f64,
+    mut clip: impl FnMut(&mut S, usize, [Pt; 7]) -> Result<(), crate::layout::LayoutFailure>,
+    mut on_label: impl FnMut(&mut S, usize, Option<Pt>) -> Result<(), crate::layout::LayoutFailure>,
+) -> Result<(), crate::layout::LayoutFailure> {
+    let mut failure: Option<crate::layout::LayoutFailure> = None;
+    {
+        let mut clip_wrapper = |i: usize, pts: [Pt; 7]| {
+            if failure.is_none()
+                && let Err(err) = clip(state, i, pts)
+            {
+                failure = Some(err);
+            }
+        };
+        crate::common::spline::make_self_edge(arcs, nodesep, nodesep, &mut clip_wrapper);
+    }
+    if let Some(err) = failure {
+        return Err(err);
+    }
+    for (k, arc) in arcs.iter().enumerate() {
+        on_label(state, k, arc.label_pos)?;
+    }
+    Ok(())
+}
+
+/// Shared port-label placements for one edge's bezier list.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct PortLabelPlacements {
+    pub head: Option<Pt>,
+    pub tail: Option<Pt>,
+}
+
+/// Compute port-label positions after the caller's enable/graph-attr gate.
+pub(crate) fn port_label_placements_any(
+    g: &Graph,
+    ei: usize,
+    list: &[Bezier],
+) -> PortLabelPlacements {
+    let head = port_label_bezier(list, true).and_then(|bez| port_label_position(g, ei, bez, true));
+    let tail =
+        port_label_bezier(list, false).and_then(|bez| port_label_position(g, ei, bez, false));
+    PortLabelPlacements { head, tail }
+}
+
+/// Shared enable gate plus port-label placement computation.
+#[allow(dead_code, reason = "used by the dot/neato-family router engines")]
+pub(crate) fn port_label_placements(g: &Graph, ei: usize, list: &[Bezier]) -> PortLabelPlacements {
+    if !port_label_enabled(g, ei) {
+        return PortLabelPlacements::default();
+    }
+    port_label_placements_any(g, ei, list)
+}
+
+/// Shared ortho route installation walk: invoke `install` for every routed
+/// polyline with its owning edge index.
+pub(crate) fn install_ortho_routes(
+    routes: &crate::layout::support::ortho::OrthoRoutes,
+    mut install: impl FnMut(usize, &[Pt]),
+) {
+    for (rte_ix, poly) in routes.poly.iter().enumerate() {
+        if let Some(ps) = poly {
+            install(routes.edge_of[rte_ix], ps);
+        }
+    }
 }
 
 /// Build the shared self-arc geometry row from one engine's resolved node and
@@ -922,6 +1005,77 @@ mod tests {
         assert_eq!(arc.hp, (13.0, 24.0));
         assert_eq!(arc.np, (10.0, 20.0));
         assert_eq!(arc.label_dimen, Some((8.0, 9.0)));
+    }
+
+    #[test]
+    fn self_arc_chain_by_and_self_arc_loop_share_the_member_walk() {
+        let next = [Some(1usize), Some(2), None];
+        assert_eq!(
+            self_arc_chain_by(0, None, false, |i| next[i]),
+            vec![0, 1, 2]
+        );
+        assert_eq!(self_arc_chain_by(0, None, true, |i| next[i]), vec![0]);
+        assert_eq!(
+            self_arc_chain_by(0, Some(2), false, |i| next[i]),
+            vec![0, 1]
+        );
+
+        let mut arcs = Vec::new();
+        for i in 0..2 {
+            let mut arc = self_arc(
+                (10.0, 10.0),
+                &Port::center(),
+                &Port::center(),
+                2.0,
+                3.0,
+                4.0,
+                Some((5.0, 2.0)),
+            );
+            arc.label_dimen = Some((5.0 + i as f64, 2.0));
+            arcs.push(arc);
+        }
+        let mut visited = (0usize, Vec::new());
+        let result = install_self_arc_loop(
+            &mut visited,
+            &mut arcs,
+            8.0,
+            |state, _i, _pts| {
+                state.0 += 1;
+                Ok(())
+            },
+            |state, k, pos| {
+                if let Some(pos) = pos {
+                    state.1.push((k, pos));
+                }
+                Ok(())
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(visited.0, 2);
+        assert_eq!(visited.1.len(), 2);
+        assert!(arcs.iter().all(|a| a.label_pos.is_some()));
+    }
+
+    #[test]
+    fn port_label_placements_match_single_endpoint_helpers() {
+        let mut g = crate::cgraph::parser::parse_dot(
+            "digraph G { a -> b [labelangle=15, labeldistance=2]; a -> c; }",
+        )
+        .expect("parse dot");
+        g.declare_attr(&[], crate::cgraph::model::AttrCat::Edge, "labelangle");
+        g.declare_attr(&[], crate::cgraph::model::AttrCat::Edge, "labeldistance");
+        let bez = Bezier {
+            list: vec![(0.0, 0.0), (1.0, 1.0), (2.0, 2.0), (3.0, 3.0)],
+            sflag: 0,
+            eflag: 0,
+            sp: (0.0, 0.0),
+            ep: (3.0, 3.0),
+        };
+        let placements = port_label_placements(&g, 0, std::slice::from_ref(&bez));
+        assert_eq!(placements.head, port_label_position(&g, 0, &bez, true));
+        assert_eq!(placements.tail, port_label_position(&g, 0, &bez, false));
+        let gated = port_label_placements(&g, 1, std::slice::from_ref(&bez));
+        assert_eq!(gated, PortLabelPlacements::default());
     }
 
     #[test]

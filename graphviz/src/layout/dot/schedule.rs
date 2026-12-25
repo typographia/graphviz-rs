@@ -746,6 +746,46 @@ mod layered_schedule {
         })
     }
 
+    #[allow(
+        dead_code,
+        reason = "exercised by the LayoutProblem/LayoutState phase equivalence gate"
+    )]
+    pub fn layered_layout_state_via_schedule(
+        problem: &LayoutProblem,
+        options: &LayoutEngineOptions,
+        previous: Option<&LayoutState>,
+    ) -> Result<LayoutState, LayoutFailure> {
+        let (mut graph, edge_slots) = crate::layout::adapter::prepare_cgraph(
+            crate::gvc::Engine::Layered,
+            problem,
+            options,
+            previous,
+        );
+        graph.layout.charset = crate::common::shape::html::find_charset(&graph);
+        let mut ctx = LayoutCtx::default();
+        ctx.concentrate = crate::common::map_bool(
+            graph
+                .attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
+                .unwrap_or_default(),
+        );
+        if crate::layout::profile::effective_engine(&graph, crate::gvc::Engine::Layered)?
+            != crate::gvc::Engine::Layered
+        {
+            crate::gvc::layout(&mut graph, crate::gvc::Engine::Layered)?;
+            return Ok(crate::layout::adapter::publish_state(
+                &graph,
+                problem,
+                &edge_slots,
+            ));
+        }
+        layered_layout_via_schedule(&mut graph, &mut ctx)?;
+        Ok(crate::layout::adapter::publish_state(
+            &graph,
+            problem,
+            &edge_slots,
+        ))
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -788,9 +828,13 @@ mod layered_schedule {
                 layered_layout_via_schedule(&mut sched_g, &mut sched_ctx)
                     .expect("scheduled layered");
                 assert_eq!(atomic_g.layout, sched_g.layout);
+                let mut prod_g = parse(source);
+                crate::gvc::layout(&mut prod_g, crate::gvc::Engine::Layered)
+                    .expect("production layered");
+                assert_eq!(atomic_g.layout, prod_g.layout);
             }
         }
     }
 }
 #[cfg(all(feature = "layout-layered", not(target_arch = "wasm32")))]
-pub use layered_schedule::layered_layout_via_schedule;
+pub use layered_schedule::{layered_layout_state_via_schedule, layered_layout_via_schedule};

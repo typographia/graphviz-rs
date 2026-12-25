@@ -274,6 +274,22 @@ pub(crate) fn compute_cells(
     ))
 }
 
+pub(crate) fn prepare_cells(g: &mut Graph) -> Result<(), LayoutFailure> {
+    let nlist: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
+    let (cells, _w, _h) = compute_cells(g, &nlist)?;
+    for name in ["width", "height", "fixedsize"] {
+        g.declare_attr(&[], AttrCat::Node, name);
+    }
+    for (&id, cell) in nlist.iter().zip(cells.iter()) {
+        let w = cell.x1 - cell.x0;
+        let h = cell.y1 - cell.y0;
+        g.set_node_attr(id, "width", &format!("{w:.9}"));
+        g.set_node_attr(id, "height", &format!("{h:.9}"));
+        g.set_node_attr(id, "fixedsize", "true");
+    }
+    Ok(())
+}
+
 pub(crate) fn strip_treemap_solve(
     g: &Graph,
     _scope: &Scope,

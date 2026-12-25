@@ -118,6 +118,13 @@ pub(crate) fn nop_layout_phase(
 pub(crate) fn nop_publish_phase(g: &mut Graph, diag: &mut crate::layout::Diagnostics) {
     nop_init_edges(g, diag);
 }
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    allow(
+        dead_code,
+        reason = "atomic nop entry used by wasm and the schedule equivalence gate"
+    )
+)]
 pub(crate) fn nop(
     g: &mut Graph,
     diag: &mut crate::layout::Diagnostics,

@@ -13,7 +13,8 @@ use crate::layout::neato::state::{
 use crate::layout::support::pathplan::{self, PPoly, RouteScratch};
 use crate::layout::support::router::{
     ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode, chain_of,
-    clip_install_routed, edge_key, make_obstacle as shared_obstacle, route_edge_chain,
+    clip_install_routed, edge_key, install_ortho_routes, make_obstacle as shared_obstacle,
+    port_label_placements, route_edge_chain, self_arc_chain,
 };
 use crate::layout::{DiagLevel, LayoutFailure};
 type Pt = (f64, f64);
@@ -368,32 +369,29 @@ fn spline_edges_(
             }
         });
         if let Some(routes) = routes {
-            for (rte, poly) in routes.poly.iter().enumerate() {
-                if let Some(ps) = poly {
-                    let ei = routes.edge_of[rte];
-                    let e = &g.edges[ei];
-                    let style = route_style(g, ei);
-                    let tail_data = end_shape_data(g, e.tail, rows);
-                    let head_data = end_shape_data(g, e.head, rows);
-                    let tail_shape = end_shape(g, e.tail, &tail_data);
-                    let head_shape = end_shape(g, e.head, &head_data);
-                    let tail_port = rows.edges[ei].tail_port.clone();
-                    let head_port = rows.edges[ei].head_port.clone();
-                    let b = clip_install_routed(
-                        ps,
-                        &tail_shape,
-                        &head_shape,
-                        rows.nodes[e.tail].coord,
-                        rows.nodes[e.head].coord,
-                        &tail_port,
-                        &head_port,
-                        style,
-                        bb,
-                        true,
-                    );
-                    attached[ei] = Some(b);
-                }
-            }
+            install_ortho_routes(&routes, |ei, ps| {
+                let e = &g.edges[ei];
+                let style = route_style(g, ei);
+                let tail_data = end_shape_data(g, e.tail, rows);
+                let head_data = end_shape_data(g, e.head, rows);
+                let tail_shape = end_shape(g, e.tail, &tail_data);
+                let head_shape = end_shape(g, e.head, &head_data);
+                let tail_port = rows.edges[ei].tail_port.clone();
+                let head_port = rows.edges[ei].head_port.clone();
+                let b = clip_install_routed(
+                    ps,
+                    &tail_shape,
+                    &head_shape,
+                    rows.nodes[e.tail].coord,
+                    rows.nodes[e.head].coord,
+                    &tail_port,
+                    &head_port,
+                    style,
+                    bb,
+                    true,
+                );
+                attached[ei] = Some(b);
+            });
             use_edges = true;
         }
     }
@@ -449,13 +447,12 @@ fn draw_pass(
         } else if count[i] == 0 {
             continue;
         } else if n == e.head {
-            let chain = chain_of(i, to_virt);
             make_self_arcs(
                 g,
                 rows,
-                &chain,
+                to_virt,
+                i,
                 nodesep,
-                count[i],
                 concentrate,
                 &mut ed_spl,
                 bb,
@@ -585,18 +582,17 @@ fn nodesep_of(g: &Graph) -> i64 {
 fn make_self_arcs(
     g: &Graph,
     rows: &mut Tables,
-    chain: &[usize],
+    to_virt: &[Option<usize>],
+    ei: usize,
     nodesep: i64,
-    count: i32,
     concentrate: bool,
     ed_spl: &mut [Option<Bezier>],
     bb: &mut (Pt, Pt),
     out: &mut SplineOut,
 ) {
-    let _ = count;
-    let members = if concentrate { &chain[..1] } else { chain };
-    let (beziers, positions) = self_edge_dispatch(g, rows, members, nodesep, bb);
-    install_self_arcs(g, rows, members, &beziers, &positions, ed_spl, bb, out);
+    let members = self_arc_chain(ei, to_virt, None, concentrate);
+    let (beziers, positions) = self_edge_dispatch(g, rows, &members, nodesep, bb);
+    install_self_arcs(g, rows, &members, &beziers, &positions, ed_spl, bb, out);
 }
 fn install_self_arcs(
     g: &Graph,
@@ -676,8 +672,12 @@ fn make_port_labels(
     if !angle_declared && !dist_declared {
         return;
     }
+    let Some(bez) = ed_spl[i].as_ref() else {
+        return;
+    };
+    let placements = port_label_placements(g, i, std::slice::from_ref(bez));
     if rows.edges[i].head_label.is_some() && !rows.edges[i].head_label_set {
-        if let Some(pos) = place_portlabel(g, rows, i, ed_spl[i].as_ref(), true) {
+        if let Some(pos) = placements.head {
             if let Some(l) = &mut rows.edges[i].head_label {
                 l.pos = pos;
                 l.set = true;
@@ -686,7 +686,7 @@ fn make_port_labels(
         }
     }
     if rows.edges[i].tail_label.is_some() && !rows.edges[i].tail_label_set {
-        if let Some(pos) = place_portlabel(g, rows, i, ed_spl[i].as_ref(), false) {
+        if let Some(pos) = placements.tail {
             if let Some(l) = &mut rows.edges[i].tail_label {
                 l.pos = pos;
                 l.set = true;
@@ -694,20 +694,6 @@ fn make_port_labels(
             }
         }
     }
-}
-fn place_portlabel(
-    g: &Graph,
-    rows: &Tables,
-    i: usize,
-    spl: Option<&Bezier>,
-    head_p: bool,
-) -> Option<Pt> {
-    if !crate::layout::support::router::port_label_enabled(g, i) {
-        return None;
-    }
-    let bez = spl?;
-    let _ = rows;
-    crate::layout::support::router::port_label_position(g, i, bez, head_p)
 }
 fn edge_penwidth(g: &Graph, i: usize) -> f64 {
     let raw = g.edges[i].attrs.get("penwidth");

@@ -20,19 +20,22 @@ phase.
 
 Current status: all 37 registered algorithms declare layout schedules in
 `algorithms.td`. `layout(dot)` expands to `prepare → rank → order → position →
-route → postproc → publish` with a byte-equivalence gate; the default
-single-graph entry keeps the atomic fast path for the CPU budget, while pack
-paths use component-anchored schedules. `layout(layered)` declares prepare →
-layout → apply, `nop1`/`nop2` declare prepare → layout → publish, and
+route → postproc → publish` with a byte-equivalence gate; on non-wasm the
+production single-graph entry now executes that schedule, while the atomic
+entry remains the wasm path and the equivalence reference plus the component
+pack kernel. `layout(layered)` declares prepare → layout → apply,
+`nop1`/`nop2` declare prepare → layout → publish, and
 `neato`/`fdp`/`sfdp`/`twopi`/`circo`/`osage`/`patchwork` plus the dagre/ELK/
 TALA/structured/extra engines declare four-phase `prepare → layout → postproc
 → publish` schedules with atomic-vs-schedule Layout row equality tests.
-On non-wasm builds the production entry points for `neato`, all 26 neato
-scaffold extensions, `fdp`, `sfdp`, `twopi`, `circo`, `osage` and `patchwork`
-now delegate to those schedules; their direct phase sequences are kept as
-`*_layout_direct` for the wasm path and for the equivalence gates (which
+On non-wasm builds the production entry points for `dot`, `nop1`/`nop2`,
+`layered`, `neato`, all 26 neato scaffold extensions, `fdp`, `sfdp`, `twopi`,
+`circo`, `osage` and `patchwork` delegate to those schedules; their direct
+phase sequences are kept as `*_layout_direct` / `dot_layout_entry` / `nop` /
+`layered_layout` for the wasm path and for the equivalence gates (which
 compare direct phases against the scheduled path), and `GraphvizAlgorithm`
-consumes the per-engine `*_layout_state_via_schedule` result directly.
+consumes the per-engine `*_layout_state_via_schedule` result directly
+(including nop1/nop2 and layered).
 `dot/phase.rs` gives all dot phases the unified `(problem, state,
 phase_opts)` signature; rank is split into eleven nano-passes including a
 standalone `acyclic` pass, with an atomic-vs-nano state-hash gate.
@@ -58,7 +61,12 @@ Shared implementation slices landed:
   plan_paths`/`ortho_routes` now own obstacle path planning and ortho route
   input construction, `edge_arrow_flags` owns arrow warning logic, and
   `route_edge_chain` owns straight/multi-spline chain dispatch; neato/osage/
-  twopi call these shared helpers.
+  twopi call these shared helpers.  `port_label_placements(_any)` owns the
+  installed port-label positions for dot/osage/twopi/neato,
+  `install_ortho_routes` owns the ortho route installation walk for all three
+  obstacle routers, and `self_arc_chain_by`/`install_self_arc_loop` share the
+  self-arc chain changes and clip/label loop between neato and osage.
+  Twopi's `common::selfarc::SelfArcParams` shape adapter remains engine-local.
 - T-063: shared postproc helpers in `neato::postproc` (`root_graph_label`,
   `force_labels`, `reset_post_layout_rows`, `publish_post_edge_labels`) are
   used by twopi/circo/osage/patchwork/fdp/sfdp; the local root-label copies
@@ -72,8 +80,13 @@ Shared implementation slices landed:
   edge-label/cluster publication used by fdp/sfdp/twopi/osage/patchwork (with
   fdp's keep-splines and osage's empty-root-label details preserved), removing
   five duplicate attach-row blocks; circo/twopi pack info wrappers call
-  `support::pack::get_pack_info_graph` directly.  Engine-specific postproc
-  attribute publishers remain thin drivers.
+  `support::pack::get_pack_info_graph` directly.  `record_rects`, `poly_emit`
+  and `shape_polygon_emit` own the record-leaf and polygon emission used by
+  dot/neato/osage/sfdp/fdp; neato `publish_post_state` uses the shared rows and
+  `publish_post_clusters_slots` driver (with its root-label `set` flag and
+  cluster slot map preserved), and `ccomps::build_component_views` owns the
+  dot pack component build loop.  Remaining engine-specific drivers are the
+  dot/neato graph-label/translation walks over their cgraph working rows.
 - T-063: one shared `support::attrs` late-value helper (`late_double_edge`,
   `late_double_graph*`) replaces the local copies across dot/neato/fdp/twopi/
   osage/patchwork/circo/rich and thin wrappers in dot-state/patchwork-tree;

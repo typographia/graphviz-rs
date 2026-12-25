@@ -207,42 +207,71 @@ impl LayoutPass<NeatoScheduleScope<'_>> for NamedPhasePass {
             }
             Phase::Publish => {
                 if scope.problem.is_some() && scope.layout_state.is_some() {
-                    let Some(data) = scope.data.as_ref() else {
+                    let result = {
+                        let NeatoScheduleScope {
+                            graph,
+                            ctx,
+                            data,
+                            post,
+                            problem,
+                            layout_state,
+                            edge_slots,
+                            ..
+                        } = scope;
+                        let Some(data) = data.as_mut() else {
+                            return Err(PassError::Failed {
+                                pass: pass_name,
+                                message: "neato.prepare did not run".to_string(),
+                            });
+                        };
+                        let Some(post) = post.as_ref() else {
+                            return Err(PassError::Failed {
+                                pass: pass_name,
+                                message: "neato.postproc did not run".to_string(),
+                            });
+                        };
+                        crate::layout::neato::engine::restore_scaffold_hooks(graph, ctx, data);
+                        let state = crate::layout::adapter::neato_post_to_layout_state(
+                            problem.expect("checked"),
+                            graph,
+                            &data.router_tables,
+                            post,
+                            edge_slots,
+                        );
+                        *layout_state.as_deref_mut().expect("checked") = state;
+                        Ok::<(), LayoutFailure>(())
+                    };
+                    return match result {
+                        Ok(()) => Ok(()),
+                        Err(failure) => record_failure(scope, &pass_name, failure),
+                    };
+                }
+                let result = {
+                    let NeatoScheduleScope {
+                        graph,
+                        ctx,
+                        data,
+                        post,
+                        ..
+                    } = scope;
+                    let Some(data) = data.as_mut() else {
                         return Err(PassError::Failed {
                             pass: pass_name,
                             message: "neato.prepare did not run".to_string(),
                         });
                     };
-                    let Some(post) = scope.post.as_ref() else {
+                    let Some(post) = post.as_ref() else {
                         return Err(PassError::Failed {
                             pass: pass_name,
                             message: "neato.postproc did not run".to_string(),
                         });
                     };
-                    let state = crate::layout::adapter::neato_post_to_layout_state(
-                        scope.problem.expect("checked"),
-                        scope.graph,
-                        &data.router_tables,
-                        post,
-                        scope.edge_slots,
-                    );
-                    *scope.layout_state.as_deref_mut().expect("checked") = state;
-                    return Ok(());
+                    neato_publish(graph, ctx, data, post)
+                };
+                match result {
+                    Ok(()) => Ok(()),
+                    Err(failure) => record_failure(scope, &pass_name, failure),
                 }
-                let Some(data) = scope.data.as_ref() else {
-                    return Err(PassError::Failed {
-                        pass: pass_name,
-                        message: "neato.prepare did not run".to_string(),
-                    });
-                };
-                let Some(post) = scope.post.as_ref() else {
-                    return Err(PassError::Failed {
-                        pass: pass_name,
-                        message: "neato.postproc did not run".to_string(),
-                    });
-                };
-                neato_publish(scope.graph, data, post);
-                Ok(())
             }
         }
     }
@@ -320,6 +349,15 @@ fn run_schedule_with_state(
     };
     let result = manager.run(&mut scope, schedule);
     scope.streams.store();
+    let failed = scope.failure.is_some() || result.is_err();
+    if failed && let Some(data) = scope.data.as_mut() {
+        crate::layout::neato::engine::cleanup_scaffold_failure(
+            scope.graph,
+            scope.ctx,
+            forced_mode,
+            data,
+        );
+    }
     if let Some(failure) = scope.failure.take() {
         return Err(failure);
     }
@@ -384,6 +422,7 @@ pub(crate) fn neato_layout_state_via_schedule(
     Ok(state)
 }
 
+#[allow(dead_code, reason = "used by opt-in scaffold engine schedules")]
 fn overlap_default_from_attr(g: &Graph) -> Option<&'static str> {
     match g.attr(&[], AttrCat::Graph, "overlap") {
         Some(_) => None,
@@ -399,7 +438,7 @@ pub(crate) fn dagre_layout_via_schedule(
 ) -> Result<(), LayoutFailure> {
     let schedule = drawing_ir::pass::algorithm_layout_schedule("dagre")
         .expect("dagre layout schedule is declared in algorithms.td");
-    let r = run_schedule_with(
+    run_schedule_with(
         g,
         ctx,
         &schedule,
@@ -407,13 +446,7 @@ pub(crate) fn dagre_layout_via_schedule(
         Some(state::MODE_DAGRE),
         Some("true"),
         true,
-    );
-    if let Err(err) = r {
-        let _ = ctx.take_pending_edge_labels();
-        return Err(err);
-    }
-    crate::layout::neato::engine::dagre_post_fixups(g, ctx);
-    Ok(())
+    )
 }
 
 #[cfg(feature = "layout-elk-layered")]
@@ -424,23 +457,7 @@ pub(crate) fn elk_layered_layout_via_schedule(
 ) -> Result<(), LayoutFailure> {
     let schedule = drawing_ir::pass::algorithm_layout_schedule("elk.layered")
         .expect("elk.layered layout schedule is declared in algorithms.td");
-    let ends: Vec<(String, String)> = g
-        .edges
-        .iter()
-        .enumerate()
-        .map(|(ei, _)| {
-            (
-                g.edge_attr(&[], ei, "tailport").unwrap_or("").to_string(),
-                g.edge_attr(&[], ei, "headport").unwrap_or("").to_string(),
-            )
-        })
-        .collect();
-    for ei in 0..g.edges.len() {
-        g.set_edge_attr(&[], ei, "tailport", "");
-        g.set_edge_attr(&[], ei, "headport", "");
-    }
-    let saved_port_ends = ctx.port_ends.replace(ends.clone());
-    let r = run_schedule_with(
+    run_schedule_with(
         g,
         ctx,
         &schedule,
@@ -448,13 +465,7 @@ pub(crate) fn elk_layered_layout_via_schedule(
         Some(state::MODE_ELK_LAYERED),
         Some("true"),
         false,
-    );
-    ctx.port_ends = saved_port_ends;
-    for (ei, (t, h)) in ends.into_iter().enumerate() {
-        g.set_edge_attr(&[], ei, "tailport", &t);
-        g.set_edge_attr(&[], ei, "headport", &h);
-    }
-    r
+    )
 }
 
 #[cfg(feature = "layout-tala")]
@@ -465,13 +476,6 @@ pub(crate) fn tala_layout_via_schedule(
 ) -> Result<(), LayoutFailure> {
     let schedule = drawing_ir::pass::algorithm_layout_schedule("tala")
         .expect("tala layout schedule is declared in algorithms.td");
-    crate::layout::neato::tala::prepare_tala_shapes(g);
-    let tween = crate::layout::neato::tala::tween_request(g)?;
-    let prev = match tween {
-        Some(_) => Some(crate::layout::neato::tala::capture_previous_geometry(g)?),
-        None => None,
-    };
-    let no_translate = crate::layout::neato::tala::continuity_notranslate(g);
     run_schedule_with(
         g,
         ctx,
@@ -479,13 +483,8 @@ pub(crate) fn tala_layout_via_schedule(
         "tala",
         Some(state::MODE_TALA),
         Some("true"),
-        no_translate,
-    )?;
-    if let (Some(req), Some(prev)) = (tween, prev.as_ref()) {
-        crate::layout::neato::tala::apply_saved_tween(g, prev, req)?;
-    }
-    crate::layout::neato::tala::publish_tala_geometry(g);
-    Ok(())
+        false,
+    )
 }
 
 #[cfg(feature = "layout-structured")]
@@ -567,6 +566,7 @@ pub(crate) fn near_layout_via_schedule(
     )
 }
 
+#[allow(dead_code, reason = "used by opt-in scaffold engine schedules")]
 fn run_scaffold_via_schedule(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -667,18 +667,6 @@ pub(crate) fn strip_treemap_layout_via_schedule(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    let nlist: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
-    let (cells, _w, _h) = crate::layout::neato::strip_treemap::compute_cells(g, &nlist)?;
-    for name in ["width", "height", "fixedsize"] {
-        g.declare_attr(&[], AttrCat::Node, name);
-    }
-    for (&id, cell) in nlist.iter().zip(cells.iter()) {
-        let w = cell.x1 - cell.x0;
-        let h = cell.y1 - cell.y0;
-        g.set_node_attr(id, "width", &format!("{w:.9}"));
-        g.set_node_attr(id, "height", &format!("{h:.9}"));
-        g.set_node_attr(id, "fixedsize", "true");
-    }
     run_scaffold_via_schedule(
         g,
         ctx,
@@ -902,27 +890,7 @@ pub(crate) fn d2_ports_layout_via_schedule(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    let ends: Vec<(String, String)> = g
-        .edges
-        .iter()
-        .map(|e| {
-            (
-                e.attrs.get("tailport").unwrap_or("").to_string(),
-                e.attrs.get("headport").unwrap_or("").to_string(),
-            )
-        })
-        .collect();
-    let has_any = ends.iter().any(|(t, h)| !t.is_empty() || !h.is_empty());
-    let saved_port_ends = if has_any {
-        for ei in 0..g.edges.len() {
-            g.set_edge_attr(&[], ei, "tailport", "");
-            g.set_edge_attr(&[], ei, "headport", "");
-        }
-        ctx.port_ends.replace(ends)
-    } else {
-        ctx.port_ends.take()
-    };
-    let r = run_scaffold_via_schedule(
+    run_scaffold_via_schedule(
         g,
         ctx,
         "d2.ports",
@@ -930,9 +898,7 @@ pub(crate) fn d2_ports_layout_via_schedule(
         Some(state::MODE_D2_PORTS),
         Some("true"),
         false,
-    );
-    ctx.port_ends = saved_port_ends;
-    r
+    )
 }
 
 #[cfg(test)]
