@@ -298,11 +298,9 @@ fn make_graph_label(g: &Graph, latin1: bool) -> Option<(Label, u8)> {
         DEFAULT_FONTSIZE,
         MIN_FONTSIZE,
     );
-    let fontname =
-        late_nnstring(g.attr(&[], AttrCat::Graph, "fontname"), DEFAULT_FONTNAME).to_string();
-    let fontcolor =
-        late_nnstring(g.attr(&[], AttrCat::Graph, "fontcolor"), DEFAULT_COLOR).to_string();
-    let font = font_info(fontsize, &fontname, &fontcolor);
+    let fontname = late_nnstring(g.attr(&[], AttrCat::Graph, "fontname"), DEFAULT_FONTNAME);
+    let fontcolor = late_nnstring(g.attr(&[], AttrCat::Graph, "fontcolor"), DEFAULT_COLOR);
+    let font = font_info(fontsize, fontname, fontcolor);
     let label = make_graph_like_label(g, &[], raw, &font, latin1);
     let mut bits = match g.attr(&[], AttrCat::Graph, "labelloc") {
         Some(p) if p.starts_with('t') => LABEL_AT_TOP,
@@ -392,7 +390,6 @@ struct Port {
     defined: bool,
     clip: bool,
     dyna: bool,
-    name: String,
 }
 impl Default for Port {
     fn default() -> Port {
@@ -403,7 +400,6 @@ impl Default for Port {
             defined: false,
             clip: true,
             dyna: false,
-            name: String::new(),
         }
     }
 }
@@ -709,11 +705,7 @@ fn spline_port(p: &Port) -> crate::common::shape::Port {
         dyna: p.dyna,
         constrained: false,
         order: 0,
-        name: if p.name.is_empty() {
-            None
-        } else {
-            Some(p.name.clone())
-        },
+        name: None,
     }
 }
 fn node_dims(n: &NodeGeom<'_>) -> crate::common::shape::NodeDims {
@@ -1482,7 +1474,6 @@ fn compass_port(
         defined,
         clip,
         dyna,
-        name: String::new(),
     };
     if unrecognized {
         port.p = match bp {
@@ -2115,9 +2106,9 @@ fn init_node<'a>(g: &'a Graph, id: NodeId) -> io::Result<NodeGeom<'a>> {
     let raw_shape = late_nnstring(g.node_attr(id, "shape"), DEFAULT_NODESHAPE);
     let shape_name = shape::effective_shape_name(g, id, &raw_shape);
     let fontsize = late_double(g.node_attr(id, "fontsize"), DEFAULT_FONTSIZE, MIN_FONTSIZE);
-    let fontname = late_nnstring(g.node_attr(id, "fontname"), DEFAULT_FONTNAME).to_string();
-    let fontcolor = late_nnstring(g.node_attr(id, "fontcolor"), DEFAULT_COLOR).to_string();
-    let font = font_info(fontsize, &fontname, &fontcolor);
+    let fontname = late_nnstring(g.node_attr(id, "fontname"), DEFAULT_FONTNAME);
+    let fontcolor = late_nnstring(g.node_attr(id, "fontcolor"), DEFAULT_COLOR);
+    let font = font_info(fontsize, fontname, fontcolor);
     let raw = g.node_attr(id, "label").unwrap_or("\\N");
     let html_attr = node.attrs.is_html("label");
     let is_record = shape_name == "record" || shape_name == "Mrecord";
@@ -2125,8 +2116,8 @@ fn init_node<'a>(g: &'a Graph, id: NodeId) -> io::Result<NodeGeom<'a>> {
         text::TextLabel {
             text: raw.to_string(),
             fontsize,
-            fontname,
-            fontcolor,
+            fontname: font.name.clone(),
+            fontcolor: font.color.clone(),
             html: html_attr && !raw.is_empty(),
             ..text::TextLabel::default()
         }
@@ -2278,14 +2269,27 @@ fn init_edge<'a>(g: &'a Graph, i: usize, nodes: &[NodeGeom<'a>]) -> io::Result<E
     let head_raw = g.edge_attr(&[], i, "headport").unwrap_or_default();
     let (tname, tcompass, _) = crate::common::shape::chk_port(tail_raw);
     let (hname, hcompass, _) = crate::common::shape::chk_port(head_raw);
-    let fontsize = late_double(
-        g.edge_attr(&[], i, "fontsize"),
-        DEFAULT_FONTSIZE,
-        MIN_FONTSIZE,
-    );
-    let fontname = late_nnstring(g.edge_attr(&[], i, "fontname"), DEFAULT_FONTNAME).to_string();
-    let fontcolor = late_nnstring(g.edge_attr(&[], i, "fontcolor"), DEFAULT_COLOR).to_string();
-    let font = font_info(fontsize, &fontname, &fontcolor);
+    let raw_label = g.edge_attr(&[], i, "label").filter(|raw| !raw.is_empty());
+    let raw_xlabel = g.edge_attr(&[], i, "xlabel").filter(|raw| !raw.is_empty());
+    let raw_head = g
+        .edge_attr(&[], i, "headlabel")
+        .filter(|raw| !raw.is_empty());
+    let raw_tail = g
+        .edge_attr(&[], i, "taillabel")
+        .filter(|raw| !raw.is_empty());
+    let has_exterior = raw_head.is_some() || raw_tail.is_some();
+    let font = (raw_label.is_some() || raw_xlabel.is_some() || has_exterior).then(|| {
+        let fontsize = late_double(
+            g.edge_attr(&[], i, "fontsize"),
+            DEFAULT_FONTSIZE,
+            MIN_FONTSIZE,
+        );
+        font_info(
+            fontsize,
+            late_nnstring(g.edge_attr(&[], i, "fontname"), DEFAULT_FONTNAME),
+            late_nnstring(g.edge_attr(&[], i, "fontcolor"), DEFAULT_COLOR),
+        )
+    });
     let mk = |raw: &str,
               attr: &str,
               font: &crate::common::shape::text::FontInfo,
@@ -2302,31 +2306,39 @@ fn init_edge<'a>(g: &'a Graph, i: usize, nodes: &[NodeGeom<'a>]) -> io::Result<E
         };
         label_from_text(tl)
     };
-    let label = match g.edge_attr(&[], i, "label") {
-        Some(raw) if !raw.is_empty() => Some(mk(raw, "label", &font, None)),
-        _ => None,
-    };
+    let label = raw_label.map(|raw| mk(raw, "label", font.as_ref().expect("edge font"), None));
     let l_text = label.as_ref().map(|l| l.text.as_str());
-    let xlabel = match g.edge_attr(&[], i, "xlabel") {
-        Some(raw) if !raw.is_empty() => Some(mk(raw, "xlabel", &font, l_text)),
-        _ => None,
-    };
-    let lfontsize = late_double(g.edge_attr(&[], i, "labelfontsize"), fontsize, MIN_FONTSIZE);
-    let lfontname = late_nnstring(g.edge_attr(&[], i, "labelfontname"), &fontname).to_string();
-    let lfontcolor = late_nnstring(g.edge_attr(&[], i, "labelfontcolor"), &fontcolor).to_string();
-    let lfont = font_info(lfontsize, &lfontname, &lfontcolor);
-    let head_label = match g.edge_attr(&[], i, "headlabel") {
-        Some(raw) if !raw.is_empty() => Some(mk(raw, "headlabel", &lfont, l_text)),
-        _ => None,
-    };
-    let tail_label = match g.edge_attr(&[], i, "taillabel") {
-        Some(raw) if !raw.is_empty() => Some(mk(raw, "taillabel", &lfont, l_text)),
-        _ => None,
-    };
-    let (mut tail_port, _) = node_port(&nodes[tail], tname, tcompass);
-    tail_port.name = tcompass.unwrap_or(tname).to_string();
-    let (mut head_port, _) = node_port(&nodes[head], hname, hcompass);
-    head_port.name = hcompass.unwrap_or(hname).to_string();
+    let xlabel = raw_xlabel.map(|raw| mk(raw, "xlabel", font.as_ref().expect("edge font"), l_text));
+    let lfont = has_exterior.then(|| {
+        let font = font.as_ref().expect("edge font");
+        font_info(
+            late_double(
+                g.edge_attr(&[], i, "labelfontsize"),
+                font.size,
+                MIN_FONTSIZE,
+            ),
+            late_nnstring(g.edge_attr(&[], i, "labelfontname"), &font.name),
+            late_nnstring(g.edge_attr(&[], i, "labelfontcolor"), &font.color),
+        )
+    });
+    let head_label = raw_head.map(|raw| {
+        mk(
+            raw,
+            "headlabel",
+            lfont.as_ref().expect("edge label font"),
+            l_text,
+        )
+    });
+    let tail_label = raw_tail.map(|raw| {
+        mk(
+            raw,
+            "taillabel",
+            lfont.as_ref().expect("edge label font"),
+            l_text,
+        )
+    });
+    let (tail_port, _) = node_port(&nodes[tail], tname, tcompass);
+    let (head_port, _) = node_port(&nodes[head], hname, hcompass);
     Ok(EdgeGeom {
         index: i,
         tail,
@@ -3585,8 +3597,8 @@ mod ownership_tests {
         );
         assert_eq!(
             std::mem::size_of::<EdgeGeom>(),
-            528,
-            "EdgeGeom keeps only mutable geometry working state (strings borrow the graph)"
+            480,
+            "EdgeGeom keeps only mutable geometry working state (strings borrow the graph; unused port names dropped)"
         );
     }
 }

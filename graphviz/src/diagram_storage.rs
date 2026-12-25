@@ -361,8 +361,6 @@ pub fn attach_diagram_chunk(
 struct ChunkGraphParts {
     edges: Vec<Edge>,
     nodes: Dict<NodeId>,
-    events: Vec<ParseEvent>,
-    cmd_attrs: Vec<(String, String)>,
     attrs: AttrLists,
 }
 
@@ -391,18 +389,6 @@ fn decode_graph_parts(
     for (key, node) in chunk.graph_dict_entries(graph_index)? {
         dict_entries.push((key.to_string(), node as NodeId));
     }
-    let mut events = Vec::with_capacity(record.event_count as usize);
-    for event in chunk.graph_events(graph_index)? {
-        events.push(match event {
-            DiagramEvent::GraphOpen => ParseEvent::GraphOpen,
-            DiagramEvent::SubgraphOpen => ParseEvent::SubgraphOpen,
-            DiagramEvent::Node(id) => ParseEvent::Node(id as NodeId),
-        });
-    }
-    let mut cmd_attrs = Vec::with_capacity(record.cmd_count as usize);
-    for (name, value) in chunk.graph_cmd_attrs(graph_index)? {
-        cmd_attrs.push((name.to_string(), value.to_string()));
-    }
     let attrs = AttrLists {
         graph: AttrList::from_chunk(chunk.clone(), record.graph_attrs)?,
         node: AttrList::from_chunk(chunk.clone(), record.node_attrs)?,
@@ -412,8 +398,6 @@ fn decode_graph_parts(
     Ok(ChunkGraphParts {
         edges,
         nodes: Dict::from_ordered(dict_entries),
-        events,
-        cmd_attrs,
         attrs,
     })
 }
@@ -457,8 +441,6 @@ pub fn graph_from_diagram_chunk(chunk: &Arc<DiagramChunk>) -> Result<Graph, Diag
         root.attrs = root_parts.attrs;
         root.nodes = root_parts.nodes;
         root.edges = root_parts.edges;
-        root.set_parse_events(root_parts.events);
-        root.set_cmd_graph_attrs(root_parts.cmd_attrs);
         root.set_parse_graph_index(0);
     }
     let mut paths: Vec<Vec<usize>> = vec![Vec::new()];
@@ -482,8 +464,6 @@ pub fn graph_from_diagram_chunk(chunk: &Arc<DiagramChunk>) -> Result<Graph, Diag
             graph.attrs = parts.attrs;
             graph.nodes = parts.nodes;
             graph.edges = parts.edges;
-            graph.set_parse_events(parts.events);
-            graph.set_cmd_graph_attrs(parts.cmd_attrs);
             graph.set_parse_graph_index(index);
         }
         paths.push(path);

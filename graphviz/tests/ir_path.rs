@@ -20,7 +20,7 @@ fn laid_out() -> graphviz::cgraph::model::Graph {
     graph
 }
 
-/// Every format named by T-113, gated exactly like the build features.
+/// Every non-SVG format named by T-113, gated exactly like the build features.
 fn format_cases() -> Vec<(Format, &'static str)> {
     let mut cases = vec![
         (Format::Canon, "canon"),
@@ -51,15 +51,19 @@ fn format_cases() -> Vec<(Format, &'static str)> {
             (Format::Ismap, "ismap"),
         ]);
     }
+    cases
+}
+
+fn svg_family() -> Vec<(Format, &'static str)> {
+    let mut cases = vec![(Format::Svg, "svg"), (Format::SvgInline, "svg_inline")];
     #[cfg(feature = "svgz")]
     cases.push((Format::Svgz, "svgz"));
     cases
 }
 
-fn svg_family() -> Vec<(Format, &'static str)> {
-    let mut cases = vec![(Format::Svg, "svg")];
-    #[cfg(feature = "svgz")]
-    cases.push((Format::Svgz, "svgz"));
+fn all_format_cases() -> Vec<(Format, &'static str)> {
+    let mut cases = format_cases();
+    cases.extend(svg_family());
     cases
 }
 
@@ -81,7 +85,7 @@ fn parsed_graph_publishes_diagram_chunk_without_graph_export() {
 
 #[test]
 fn every_format_observes_a_graph_store_read() {
-    for (format, name) in format_cases() {
+    for (format, name) in all_format_cases() {
         let mut graph = laid_out();
         ir_path::reset();
         let job = Job {
@@ -129,9 +133,18 @@ fn svg_family_projects_through_ir_storage() {
             .unwrap_or_else(|err| panic!("render {name}: {err}"));
         let snap = ir_path::snapshot();
         assert_eq!(
+            snap.format_reads.get(name).copied().unwrap_or(0),
+            1,
+            "{name}: render entry point did not read the graph store: {snap:?}"
+        );
+        assert_eq!(
             snap.format_ir_reads.get(name).copied().unwrap_or(0),
             1,
             "{name}: default path did not project through Drawing IR/LayoutIR: {snap:?}"
+        );
+        assert!(
+            graph.is_chunk_backed(),
+            "{name}: rendering replaced the chunk-backed graph store"
         );
         assert_eq!(
             snap.layout_chunk_publishes, 1,
@@ -176,7 +189,7 @@ fn non_svg_formats_render_without_a_second_graph_copy() {
 
 #[test]
 fn render_paths_do_not_use_legacy_graph_bridges() {
-    for (format, name) in format_cases() {
+    for (format, name) in all_format_cases() {
         let mut graph = laid_out();
         ir_path::reset();
         let job = Job {
@@ -323,7 +336,7 @@ fn plain_render_tracks_mutable_geometry_working_rows() {
 
 #[test]
 #[ignore = "T-110/T-113: the plain renderer still materializes NodeGeom (440 B) /
-            EdgeGeom (528 B) geometry working rows per element (labels, ports,
+            EdgeGeom (480 B) geometry working rows per element (labels, ports,
             resolved shapes, clipped splines); node names and shape/style/color
             strings now borrow the graph attribute facade, but turning the
             mutable geometry rows into borrowed views requires rewriting the
@@ -342,7 +355,7 @@ fn plain_render_does_not_copy_elements() {
 
 #[cfg(feature = "tools")]
 mod tools {
-    use super::{format_cases, svg_family};
+    use super::{all_format_cases, svg_family};
     use std::io::Write as _;
     use std::process::{Command, Stdio};
 
@@ -383,6 +396,23 @@ mod tools {
             assert!(
                 run.stderr.contains(&needle),
                 "{tool}: missing `{needle}` in stderr:\n{}",
+                run.stderr
+            );
+        }
+    }
+
+    fn assert_no_legacy_events(run: &Run, tag: &str, tool: &str) {
+        for event in [
+            "diagram-chunk-export",
+            "diagram-chunk-reconstruct",
+            "graph-to-module",
+            "module-to-graph",
+            "layout-state-full-copy",
+        ] {
+            let needle = format!("tag={tag} event={event}");
+            assert!(
+                !run.stderr.contains(&needle),
+                "{tool}: unexpected legacy event `{needle}`; stderr:\n{}",
                 run.stderr
             );
         }
@@ -467,13 +497,14 @@ mod tools {
             ],
             "dot",
         );
+        assert_no_legacy_events(&run, "dot", "dot");
         assert!(run.stdout.contains("<svg"));
     }
 
     #[test]
     fn dot_cli_every_format_reads_chunk_storage() {
         let svg = svg_family();
-        for (_, name) in format_cases().into_iter().chain(svg.iter().copied()) {
+        for (_, name) in all_format_cases() {
             let run = run(
                 env!("CARGO_BIN_EXE_dot"),
                 name,
@@ -508,6 +539,7 @@ mod tools {
                 "dot -T{name}: missing format projection trace; stderr:\n{}",
                 run.stderr
             );
+            assert_no_legacy_events(&run, name, &format!("dot -T{name}"));
             let is_svg = svg.iter().any(|(_, svg_name)| *svg_name == name);
             for event in ["layout-chunk-publish", "layout-chunk-read"] {
                 let needle = format!("tag={name} event={event}");
@@ -574,6 +606,7 @@ mod tools {
                 "T-113 blocker: {tag} never read diagram chunk storage; stderr:\n{}",
                 run.stderr
             );
+            assert_no_legacy_events(&run, tag, tag);
             if tag == "gvgen" {
                 let row_read = format!("tag={tag} event=diagram-chunk-read");
                 assert!(
