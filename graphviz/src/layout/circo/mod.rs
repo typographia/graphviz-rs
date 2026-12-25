@@ -263,12 +263,23 @@ pub(crate) fn circo_publish_phase(
         .expect("circo layout ran before publish");
     attach_rows(g, post, &prep.rows, &splines);
 }
-pub fn circo_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn circo_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut prep = circo_prepare(g, ctx)?;
     circo_layout_phase(g, &mut prep)?;
     let post = circo_postprocess_phase(g, &mut prep)?;
     circo_publish_phase(g, ctx, &mut prep, &post);
     Ok(())
+}
+pub fn circo_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        return schedule::circo_layout_via_schedule(g, ctx);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        circo_layout_direct(g, ctx)
+    }
 }
 fn circo_layout_components(
     g: &Graph,

@@ -7,11 +7,6 @@ use crate::layout::dot::state::{self, DOT_ROOT, DotState, GraphIx, NodeInfo, VNo
 use crate::layout::support::ccomps::Component;
 use crate::layout::support::pack::{self, PackInfo, PackMode};
 const CL_OFFSET: i32 = 8;
-fn get_pack_info_twopi(g: &Graph) -> PackInfo {
-    let mut pinfo = PackInfo::default();
-    let _mode = pack::get_pack_info_graph(g, &[], PackMode::Node, CL_OFFSET, &mut pinfo);
-    pinfo
-}
 pub(super) fn pack_subgraphs_twopi(
     g: &mut Graph,
     rows: &Tables,
@@ -55,7 +50,8 @@ pub(super) fn pack_subgraphs_twopi(
         ..NodeInfo::default()
     });
     let mut layout = crate::cgraph::model::Layout::default();
-    let mut pinfo = get_pack_info_twopi(g);
+    let mut pinfo = PackInfo::default();
+    let _mode = pack::get_pack_info_graph(g, &[], PackMode::Node, CL_OFFSET, &mut pinfo);
     let ret = pack::pack_subgraphs(&mut st, g, &gis, DOT_ROOT, &mut layout, &mut pinfo);
     if ret == 0 {
         for n in 0..n_nodes {

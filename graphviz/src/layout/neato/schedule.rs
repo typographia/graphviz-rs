@@ -1006,7 +1006,7 @@ mod tests {
         for (name, source) in fixtures() {
             let mut atomic_g = parse(source);
             let mut atomic_ctx = ctx_for(&atomic_g);
-            crate::layout::neato::engine::neato_layout(&mut atomic_g, &mut atomic_ctx)
+            crate::layout::neato::engine::neato_layout_direct(&mut atomic_g, &mut atomic_ctx)
                 .unwrap_or_else(|e| panic!("{name}: atomic neato failed: {e:?}"));
             let mut sched_g = parse(source);
             let mut sched_ctx = ctx_for(&sched_g);
@@ -1087,49 +1087,49 @@ mod tests {
         dagre_schedule_matches_atomic_layout,
         "layout-dagre",
         family_fixtures(),
-        crate::layout::neato::engine::dagre_layout,
+        crate::layout::neato::engine::dagre_layout_direct,
         dagre_layout_via_schedule
     );
     family_equivalence_test!(
         elk_layered_schedule_matches_atomic_layout,
         "layout-elk-layered",
         family_fixtures(),
-        crate::layout::neato::engine::elk_layered_layout,
+        crate::layout::neato::engine::elk_layered_layout_direct,
         elk_layered_layout_via_schedule
     );
     family_equivalence_test!(
         tala_schedule_matches_atomic_layout,
         "layout-tala",
         family_fixtures(),
-        crate::layout::neato::engine::tala_layout,
+        crate::layout::neato::engine::tala_layout_direct,
         tala_layout_via_schedule
     );
     family_equivalence_test!(
         grid_schedule_matches_atomic_layout,
         "layout-structured",
         grid_fixtures(),
-        crate::layout::neato::engine::grid_layout,
+        crate::layout::neato::engine::grid_layout_direct,
         grid_layout_via_schedule
     );
     family_equivalence_test!(
         sequence_schedule_matches_atomic_layout,
         "layout-structured",
         family_fixtures(),
-        crate::layout::neato::engine::sequence_layout,
+        crate::layout::neato::engine::sequence_layout_direct,
         sequence_layout_via_schedule
     );
     family_equivalence_test!(
         sequence2_schedule_matches_atomic_layout,
         "layout-sequence2",
         family_fixtures(),
-        crate::layout::neato::engine::sequence2_layout,
+        crate::layout::neato::engine::sequence2_layout_direct,
         sequence2_layout_via_schedule
     );
     family_equivalence_test!(
         near_schedule_matches_atomic_layout,
         "layout-near",
         family_fixtures(),
-        crate::layout::neato::engine::near_layout,
+        crate::layout::neato::engine::near_layout_direct,
         near_layout_via_schedule
     );
     #[cfg(feature = "layout-neato")]
@@ -1240,11 +1240,22 @@ mod tests {
                 "overlap".into(),
                 drawing_ir::layout_bridge::EngineValue::Str("true".into()),
             );
+            let expected = crate::layout::adapter::legacy_state_from_cgraph(
+                Engine::Neato,
+                problem,
+                &options,
+                None,
+            )
+            .unwrap_or_else(|e| panic!("problem {i}: cgraph state failed: {e:?}"));
             let algorithm = GraphvizAlgorithm::new(Engine::Neato);
-            let mut expected = LayoutState::for_problem(problem);
+            let mut public = LayoutState::for_problem(problem);
             algorithm
-                .layout(problem, &options, &mut expected, None)
+                .layout(problem, &options, &mut public, None)
                 .unwrap_or_else(|e| panic!("problem {i}: algorithm failed: {e:?}"));
+            assert_eq!(
+                expected, public,
+                "problem {i}: GraphvizAlgorithm state mismatch"
+            );
             let direct = neato_layout_state_via_schedule(problem, &options, None)
                 .unwrap_or_else(|e| panic!("problem {i}: direct state failed: {e:?}"));
             assert_eq!(expected, direct, "problem {i}: LayoutState mismatch");
@@ -1262,133 +1273,133 @@ mod tests {
         forceatlas2_schedule_matches_atomic_layout,
         "layout-force",
         family_fixtures(),
-        crate::layout::neato::engine::forceatlas2_layout,
+        crate::layout::neato::engine::forceatlas2_layout_direct,
         forceatlas2_layout_via_schedule
     );
     family_equivalence_test!(
         linlog_schedule_matches_atomic_layout,
         "layout-force",
         family_fixtures(),
-        crate::layout::neato::engine::linlog_layout,
+        crate::layout::neato::engine::linlog_layout_direct,
         linlog_layout_via_schedule
     );
     family_equivalence_test!(
         tree_schedule_matches_atomic_layout,
         "layout-tree",
         tree_fixtures(),
-        crate::layout::neato::engine::tree_layout,
+        crate::layout::neato::engine::tree_layout_direct,
         tree_layout_via_schedule
     );
     family_equivalence_test!(
         radial_tree_schedule_matches_atomic_layout,
         "layout-tree-extra",
         tree_fixtures(),
-        crate::layout::neato::engine::radial_tree_layout,
+        crate::layout::neato::engine::radial_tree_layout_direct,
         radial_tree_layout_via_schedule
     );
     family_equivalence_test!(
         strip_treemap_schedule_matches_atomic_layout,
         "layout-treemap-extra",
         family_fixtures(),
-        crate::layout::neato::engine::strip_treemap_layout,
+        crate::layout::neato::engine::strip_treemap_layout_direct,
         strip_treemap_layout_via_schedule
     );
     family_equivalence_test!(
         pivot_mds_schedule_matches_atomic_layout,
         "layout-stress-extra",
         family_fixtures(),
-        crate::layout::neato::engine::pivot_mds_layout,
+        crate::layout::neato::engine::pivot_mds_layout_direct,
         pivot_mds_layout_via_schedule
     );
     family_equivalence_test!(
         maxent_stress_schedule_matches_atomic_layout,
         "layout-stress-extra",
         family_fixtures(),
-        crate::layout::neato::engine::maxent_stress_layout,
+        crate::layout::neato::engine::maxent_stress_layout_direct,
         maxent_stress_layout_via_schedule
     );
     family_equivalence_test!(
         fm3_schedule_matches_atomic_layout,
         "layout-fm3",
         family_fixtures(),
-        crate::layout::neato::engine::fm3_layout,
+        crate::layout::neato::engine::fm3_layout_direct,
         fm3_layout_via_schedule
     );
     family_equivalence_test!(
         elk_force_schedule_matches_atomic_layout,
         "layout-elk-graph",
         family_fixtures(),
-        crate::layout::neato::engine::elk_force_layout,
+        crate::layout::neato::engine::elk_force_layout_direct,
         elk_force_layout_via_schedule
     );
     family_equivalence_test!(
         elk_stress_schedule_matches_atomic_layout,
         "layout-elk-graph",
         family_fixtures(),
-        crate::layout::neato::engine::elk_stress_layout,
+        crate::layout::neato::engine::elk_stress_layout_direct,
         elk_stress_layout_via_schedule
     );
     family_equivalence_test!(
         elk_radial_schedule_matches_atomic_layout,
         "layout-elk-graph",
         family_fixtures(),
-        crate::layout::neato::engine::elk_radial_layout,
+        crate::layout::neato::engine::elk_radial_layout_direct,
         elk_radial_layout_via_schedule
     );
     family_equivalence_test!(
         elk_mrtree_schedule_matches_atomic_layout,
         "layout-elk-graph",
         family_fixtures(),
-        crate::layout::neato::engine::elk_mrtree_layout,
+        crate::layout::neato::engine::elk_mrtree_layout_direct,
         elk_mrtree_layout_via_schedule
     );
     family_equivalence_test!(
         elk_box_schedule_matches_atomic_layout,
         "layout-elk-pack",
         family_fixtures(),
-        crate::layout::neato::engine::elk_box_layout,
+        crate::layout::neato::engine::elk_box_layout_direct,
         elk_box_layout_via_schedule
     );
     family_equivalence_test!(
         elk_fixed_schedule_matches_atomic_layout,
         "layout-elk-pack",
         family_fixtures(),
-        crate::layout::neato::engine::elk_fixed_layout,
+        crate::layout::neato::engine::elk_fixed_layout_direct,
         elk_fixed_layout_via_schedule
     );
     family_equivalence_test!(
         elk_random_schedule_matches_atomic_layout,
         "layout-elk-pack",
         family_fixtures(),
-        crate::layout::neato::engine::elk_random_layout,
+        crate::layout::neato::engine::elk_random_layout_direct,
         elk_random_layout_via_schedule
     );
     family_equivalence_test!(
         elk_spore_overlap_schedule_matches_atomic_layout,
         "layout-elk-pack",
         family_fixtures(),
-        crate::layout::neato::engine::elk_spore_overlap_layout,
+        crate::layout::neato::engine::elk_spore_overlap_layout_direct,
         elk_spore_overlap_layout_via_schedule
     );
     family_equivalence_test!(
         elk_spore_compaction_schedule_matches_atomic_layout,
         "layout-elk-pack",
         family_fixtures(),
-        crate::layout::neato::engine::elk_spore_compaction_layout,
+        crate::layout::neato::engine::elk_spore_compaction_layout_direct,
         elk_spore_compaction_layout_via_schedule
     );
     family_equivalence_test!(
         elk_rectangle_packing_schedule_matches_atomic_layout,
         "layout-elk-pack",
         family_fixtures(),
-        crate::layout::neato::engine::elk_rectangle_packing_layout,
+        crate::layout::neato::engine::elk_rectangle_packing_layout_direct,
         elk_rectangle_packing_layout_via_schedule
     );
     family_equivalence_test!(
         d2_ports_schedule_matches_atomic_layout,
         "layout-d2-ports",
         family_fixtures(),
-        crate::layout::neato::engine::d2_ports_layout,
+        crate::layout::neato::engine::d2_ports_layout_direct,
         d2_ports_layout_via_schedule
     );
 }

@@ -527,12 +527,23 @@ pub(crate) fn sfdp_publish_phase(g: &mut Graph, data: &SfdpPrep, st: &PostState)
     publish_sfdp_state(g, &data.tables, st);
 }
 
-pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn sfdp_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut data = sfdp_prepare(g, ctx);
     sfdp_layout_core(g, ctx, &mut data)?;
     let st = sfdp_postprocess_phase(g, ctx, &data)?;
     sfdp_publish_phase(g, &data, &st);
     Ok(())
+}
+pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        return schedule::sfdp_layout_via_schedule(g, ctx);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        sfdp_layout_direct(g, ctx)
+    }
 }
 fn get_pack_sfdp(g: &Graph, dflt: i32) -> i32 {
     let Some(p) = g.attr(&[], AttrCat::Graph, "pack") else {
@@ -871,13 +882,18 @@ fn build_post_state(
 fn publish_sfdp_state(g: &mut Graph, tables: &RouterTables, st: &PostState) {
     let n_nodes = st.nodes.len();
     let n_edges = st.edges.len();
-    neato_post::reset_post_layout_rows(g, n_nodes, n_edges);
-    g.layout.bb = st.graphs[0].bb;
-    g.layout.has_labels = st.has_labels;
-    if let Some(l) = &st.graphs[0].label {
-        g.layout.root_label_pos = Some(l.pos);
-        g.layout.root_label_dimen = Some(l.dimen);
-    }
+    neato_post::publish_post_rows(
+        g,
+        st,
+        &neato_post::PostRowPublish {
+            reset_splines: true,
+            root_label_requires_text: false,
+            node_dims: &|id| {
+                let info = &tables.nodes[id];
+                (info.lw, info.rw, info.ht)
+            },
+        },
+    );
     for i in 0..n_edges {
         g.layout.splines[i] = st.edges[i]
             .spl
@@ -887,26 +903,8 @@ fn publish_sfdp_state(g: &mut Graph, tables: &RouterTables, st: &PostState) {
                 bb: st.graphs[0].bb,
             });
     }
-    neato_post::publish_post_edge_labels(g, st);
     for id in 0..n_nodes {
-        let coord = st.nodes[id].coord;
-        g.layout.pos[id] = Some(coord);
-        g.layout.node_xlabel_pos[id] = st.nodes[id]
-            .xlabel
-            .as_ref()
-            .filter(|l| l.set)
-            .map(|l| l.pos);
         let info = &tables.nodes[id];
-        let (lw, rw, ht) = (info.lw, info.rw, info.ht);
-        g.layout.node_geom[id] = Some(crate::cgraph::model::NodeGeom {
-            bb: (
-                (coord.0 - lw, coord.1 - ht / 2.0),
-                (coord.0 + rw, coord.1 + ht / 2.0),
-            ),
-            ht,
-            lw,
-            rw,
-        });
         if let Some(root) = &info.record {
             let mut leaves: Vec<crate::cgraph::model::Boxf> = Vec::new();
             fn collect(f: &crate::common::shape::Field, out: &mut Vec<crate::cgraph::model::Boxf>) {

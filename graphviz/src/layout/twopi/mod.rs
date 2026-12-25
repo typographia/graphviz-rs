@@ -298,12 +298,23 @@ pub(crate) fn twopi_publish_phase(
         .expect("twopi layout ran before publish");
     attach_rows(g, post, &prep.rows, &splines);
 }
-pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn twopi_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut prep = twopi_prepare(g, ctx)?;
     twopi_layout_phase(g, &mut prep)?;
     let post = twopi_postprocess_phase(g, &mut prep)?;
     twopi_publish_phase(g, ctx, &mut prep, &post);
     Ok(())
+}
+pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        return schedule::twopi_layout_via_schedule(g, ctx);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        twopi_layout_direct(g, ctx)
+    }
 }
 pub(crate) fn per_tail_edge_walk(g: &Graph) -> Vec<usize> {
     let mut by_tail: Vec<Vec<usize>> = vec![Vec::new(); g.iter_nodes().count()];
@@ -544,32 +555,20 @@ pub(crate) fn build_post_state(
 pub(crate) fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &SplineOut) {
     let n_nodes = rows.nodes.len();
     let n_edges = rows.edges.len();
-    neato_post::reset_post_layout_rows(g, n_nodes, n_edges);
-    g.layout.bb = st.graphs[0].bb;
-    g.layout.has_labels = st.has_labels;
-    if let Some(l) = &st.graphs[0].label {
-        g.layout.root_label_pos = Some(l.pos);
-        g.layout.root_label_dimen = Some(l.dimen);
-    }
+    neato_post::publish_post_rows(
+        g,
+        st,
+        &neato_post::PostRowPublish {
+            reset_splines: true,
+            root_label_requires_text: false,
+            node_dims: &|id| {
+                let r = &rows.nodes[id];
+                (r.lw, r.rw, r.ht)
+            },
+        },
+    );
     for id in 0..n_nodes {
         let r = &rows.nodes[id];
-        g.layout.pos[id] = Some(st.nodes[id].coord);
-        g.layout.node_xlabel_pos[id] = st.nodes[id]
-            .xlabel
-            .as_ref()
-            .filter(|l| l.set)
-            .map(|l| l.pos);
-        let (lw, rw, ht) = (r.lw, r.rw, r.ht);
-        let coord = st.nodes[id].coord;
-        g.layout.node_geom[id] = Some(crate::cgraph::model::NodeGeom {
-            bb: (
-                (coord.0 - lw, coord.1 - ht / 2.0),
-                (coord.0 + rw, coord.1 + ht / 2.0),
-            ),
-            ht,
-            lw,
-            rw,
-        });
         if let Some(rects) = &r.record_rects {
             g.layout.record_rects[id] = Some(rects.clone());
         }
@@ -588,7 +587,6 @@ pub(crate) fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &Sp
             bb: spl.bb,
         });
     }
-    neato_post::publish_post_edge_labels(g, st);
 }
 use crate::common::iter::IteratorExt as _;
 pub(crate) use crate::layout::neato::postproc::root_graph_label;

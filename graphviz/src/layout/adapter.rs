@@ -605,6 +605,19 @@ fn spline_points(spline: &crate::cgraph::model::Spline) -> Vec<Point> {
     bezier_points(&spline.list, spline.bb)
 }
 
+#[cfg(test)]
+pub(crate) fn legacy_state_from_cgraph(
+    engine: Engine,
+    problem: &LayoutProblem,
+    options: &LayoutEngineOptions,
+    previous: Option<&LayoutState>,
+) -> Result<LayoutState, crate::layout::LayoutFailure> {
+    let (mut graph, edge_slots) = prepare_cgraph(engine, problem, options, previous);
+    graph.layout.charset = crate::common::shape::html::find_charset(&graph);
+    crate::gvc::layout(&mut graph, engine)?;
+    Ok(publish_state(&graph, problem, &edge_slots))
+}
+
 pub(crate) fn dot_state_to_layout_state(
     problem: &LayoutProblem,
     cgraph: &Graph,

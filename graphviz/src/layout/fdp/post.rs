@@ -164,33 +164,21 @@ fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostSt
     use crate::layout::neato::postproc as np;
     let n_nodes = post.nodes.len();
     let n_edges = post.edges.len();
-    np::reset_post_layout_rows_keep_splines(g, n_nodes, n_edges);
     if g.layout.splines.len() < n_edges {
         g.layout.splines.resize(n_edges, None);
     }
-    g.layout.bb = post.graphs[0].bb;
-    g.layout.has_labels = post.has_labels;
-    if let Some(l) = &post.graphs[0].label {
-        g.layout.root_label_pos = Some(l.pos);
-        g.layout.root_label_dimen = Some(l.dimen);
-    }
+    np::publish_post_rows(
+        g,
+        post,
+        &np::PostRowPublish {
+            reset_splines: false,
+            root_label_requires_text: false,
+            node_dims: &|id| (st.lw[id], st.rw[id], st.ht[id]),
+        },
+    );
     let mut paths: Vec<Vec<usize>> = Vec::new();
     preorder_paths(st, &[], &mut paths);
-    g.layout.cluster_paths.assign_vec(paths);
-    g.layout
-        .clusters
-        .assign_vec(post.graphs.iter().skip(1).map_collect(|gr| {
-            crate::cgraph::model::ClusterGeom {
-                bb: gr.bb,
-                label_pos: gr
-                    .label
-                    .as_ref()
-                    .filter(|l| !l.text.is_empty())
-                    .map(|l| l.pos),
-                label_dimen: gr.label.as_ref().map(|l| l.dimen),
-            }
-        }));
-    np::publish_post_edge_labels(g, post);
+    np::publish_post_clusters(g, post, &paths, true);
     for id in 0..n_nodes {
         if let Some(f) = &st.record[id] {
             let mut leaves: Vec<((f64, f64), (f64, f64))> = Vec::new();
@@ -205,23 +193,6 @@ fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostSt
             collect(f, &mut leaves);
             g.layout.record_rects[id] = Some(leaves);
         }
-        let coord = post.nodes[id].coord;
-        g.layout.pos[id] = Some(coord);
-        g.layout.node_xlabel_pos[id] = post.nodes[id]
-            .xlabel
-            .as_ref()
-            .filter(|l| l.set)
-            .map(|l| l.pos);
-        let (lw, rw, ht) = (st.lw[id], st.rw[id], st.ht[id]);
-        g.layout.node_geom[id] = Some(crate::cgraph::model::NodeGeom {
-            bb: (
-                (coord.0 - lw, coord.1 - ht / 2.0),
-                (coord.0 + rw, coord.1 + ht / 2.0),
-            ),
-            ht,
-            lw,
-            rw,
-        });
         if let Some(poly) = &st.poly[id] {
             g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
                 vertices: poly.vertices.clone(),

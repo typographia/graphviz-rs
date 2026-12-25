@@ -294,7 +294,8 @@ pub(crate) fn fdp_publish_phase(
         }
     }
 }
-pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn fdp_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut prep = fdp_prepare(g, ctx)?;
     let result = (|| {
         fdp_layout_phase(g, ctx, &mut prep)?;
@@ -307,6 +308,16 @@ pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailur
         fdp_publish_phase(g, &prep, None);
     }
     result
+}
+pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        return schedule::fdp_layout_via_schedule(g, ctx);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        fdp_layout_direct(g, ctx)
+    }
 }
 pub(crate) fn root_graph_label(
     g: &Graph,

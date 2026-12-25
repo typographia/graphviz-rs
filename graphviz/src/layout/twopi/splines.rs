@@ -594,13 +594,9 @@ fn make_self_arcs(
     out: &mut SplineOut,
 ) {
     let _ = count;
-    if chain.len() == 1 || concentrate {
-        let (beziers, positions) = self_edge_dispatch(g, rows, &chain[..1], nodesep, bb);
-        install_self_arcs(g, rows, &chain[..1], &beziers, &positions, ed_spl, bb, out);
-    } else {
-        let (beziers, positions) = self_edge_dispatch(g, rows, chain, nodesep, bb);
-        install_self_arcs(g, rows, chain, &beziers, &positions, ed_spl, bb, out);
-    }
+    let members = if concentrate { &chain[..1] } else { chain };
+    let (beziers, positions) = self_edge_dispatch(g, rows, members, nodesep, bb);
+    install_self_arcs(g, rows, members, &beziers, &positions, ed_spl, bb, out);
 }
 fn install_self_arcs(
     g: &Graph,
@@ -706,11 +702,7 @@ fn place_portlabel(
     spl: Option<&Bezier>,
     head_p: bool,
 ) -> Option<Pt> {
-    let angle_declared = g.attr_def(&[], AttrCat::Edge, "labelangle").is_some();
-    let dist_declared = g.attr_def(&[], AttrCat::Edge, "labeldistance").is_some();
-    let angle_val = g.edges[i].attrs.get("labelangle").unwrap_or("");
-    let dist_val = g.edges[i].attrs.get("labeldistance").unwrap_or("");
-    if (!angle_declared || angle_val.is_empty()) && (!dist_declared || dist_val.is_empty()) {
+    if !crate::layout::support::router::port_label_enabled(g, i) {
         return None;
     }
     let bez = spl?;

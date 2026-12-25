@@ -159,6 +159,77 @@ pub fn publish_post_edge_labels(g: &mut Graph, post: &PostState) {
             .map(|l| l.pos);
     }
 }
+/// Shared post-layout row publication options for the neato-family engines.
+pub struct PostRowPublish<'a> {
+    pub reset_splines: bool,
+    pub root_label_requires_text: bool,
+    pub node_dims: &'a dyn Fn(usize) -> (f64, f64, f64),
+}
+
+/// Publish the common post-state columns (reset, bb, labels, node rows,
+/// edge label rows) into `Graph::layout`.  Engine-specific polygon/record and
+/// spline columns are written by the caller afterwards.
+pub fn publish_post_rows(g: &mut Graph, post: &PostState, opts: &PostRowPublish<'_>) {
+    let n_nodes = post.nodes.len();
+    let n_edges = post.edges.len();
+    if opts.reset_splines {
+        reset_post_layout_rows(g, n_nodes, n_edges);
+    } else {
+        reset_post_layout_rows_keep_splines(g, n_nodes, n_edges);
+    }
+    g.layout.bb = post.graphs[0].bb;
+    g.layout.has_labels = post.has_labels;
+    if let Some(l) = &post.graphs[0].label
+        && (!opts.root_label_requires_text || !l.text.is_empty())
+    {
+        g.layout.root_label_pos = Some(l.pos);
+        g.layout.root_label_dimen = Some(l.dimen);
+    }
+    for id in 0..n_nodes {
+        let coord = post.nodes[id].coord;
+        g.layout.pos[id] = Some(coord);
+        g.layout.node_xlabel_pos[id] = post.nodes[id]
+            .xlabel
+            .as_ref()
+            .filter(|l| l.set)
+            .map(|l| l.pos);
+        let (lw, rw, ht) = (opts.node_dims)(id);
+        g.layout.node_geom[id] = Some(crate::cgraph::model::NodeGeom {
+            bb: (
+                (coord.0 - lw, coord.1 - ht / 2.0),
+                (coord.0 + rw, coord.1 + ht / 2.0),
+            ),
+            ht,
+            lw,
+            rw,
+        });
+    }
+    publish_post_edge_labels(g, post);
+}
+
+/// Publish the cluster subtree rows from a post state.
+pub fn publish_post_clusters(
+    g: &mut Graph,
+    post: &PostState,
+    cluster_paths: &[Vec<usize>],
+    label_pos_requires_text: bool,
+) {
+    g.layout.cluster_paths.assign_vec(cluster_paths.to_vec());
+    g.layout
+        .clusters
+        .assign_vec(post.graphs.iter().skip(1).map_collect(|gr| {
+            crate::cgraph::model::ClusterGeom {
+                bb: gr.bb,
+                label_pos: gr
+                    .label
+                    .as_ref()
+                    .filter(|l| !label_pos_requires_text || !l.text.is_empty())
+                    .map(|l| l.pos),
+                label_dimen: gr.label.as_ref().map(|l| l.dimen),
+            }
+        }));
+}
+
 pub fn gv_postprocess(diag: &mut DiagSink, st: &mut PostState, allow_translation: bool) {
     let rankdir = st.rankdir_i32();
     let flip = st.flip();
@@ -517,3 +588,112 @@ pub fn do_graph_label(g: &Graph, st: &mut PostState, diag: &mut DiagSink) {
     st.graphs[0].label_pos = label_pos;
 }
 use crate::common::iter::IteratorExt as _;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publish_post_rows_and_clusters_write_shared_columns() {
+        let mut g = crate::cgraph::parser::parse_dot("digraph G { a -> b }").expect("parse dot");
+        let post = PostState {
+            graphs: vec![
+                GraphPost {
+                    children: vec![1],
+                    bb: ((-5.0, -6.0), (70.0, 60.0)),
+                    label: Some(LabelPost {
+                        text: "root".into(),
+                        pos: (1.0, 2.0),
+                        dimen: (10.0, 4.0),
+                        set: true,
+                    }),
+                    label_pos: 1,
+                    border: [(0.0, 0.0); 4],
+                },
+                GraphPost {
+                    children: Vec::new(),
+                    bb: ((0.0, 0.0), (30.0, 20.0)),
+                    label: Some(LabelPost {
+                        text: String::new(),
+                        pos: (3.0, 4.0),
+                        dimen: (8.0, 3.0),
+                        set: false,
+                    }),
+                    label_pos: 0,
+                    border: [(0.0, 0.0); 4],
+                },
+            ],
+            nodes: vec![
+                NodePost {
+                    coord: (10.0, 20.0),
+                    xlabel: Some(LabelPost {
+                        text: "xl".into(),
+                        pos: (11.0, 21.0),
+                        dimen: (5.0, 2.0),
+                        set: true,
+                    }),
+                    lw: 4.0,
+                    rw: 6.0,
+                    ht: 8.0,
+                    ..NodePost::default()
+                },
+                NodePost {
+                    coord: (40.0, 50.0),
+                    lw: 3.0,
+                    rw: 3.0,
+                    ht: 6.0,
+                    ..NodePost::default()
+                },
+            ],
+            edges: vec![EdgePost {
+                spl: Some(vec![Bezier {
+                    list: vec![(10.0, 20.0), (20.0, 30.0), (30.0, 40.0), (40.0, 50.0)],
+                    sflag: 1,
+                    eflag: 1,
+                    sp: (10.0, 20.0),
+                    ep: (40.0, 50.0),
+                }]),
+                label: Some(LabelPost {
+                    text: "e".into(),
+                    pos: (25.0, 35.0),
+                    dimen: (6.0, 3.0),
+                    set: true,
+                }),
+                ..EdgePost::default()
+            }],
+            has_labels: 5,
+            ..PostState::default()
+        };
+        let dims = |id: usize| match id {
+            0 => (4.0, 6.0, 8.0),
+            _ => (3.0, 3.0, 6.0),
+        };
+        publish_post_rows(
+            &mut g,
+            &post,
+            &PostRowPublish {
+                reset_splines: false,
+                root_label_requires_text: true,
+                node_dims: &dims,
+            },
+        );
+        assert_eq!(g.layout.pos[0], Some((10.0, 20.0)));
+        assert_eq!(g.layout.pos[1], Some((40.0, 50.0)));
+        assert_eq!(g.layout.node_xlabel_pos[0], Some((11.0, 21.0)));
+        let geom = g.layout.node_geom[0].expect("geom");
+        assert_eq!(geom.bb, ((6.0, 16.0), (16.0, 24.0)));
+        assert_eq!((geom.ht, geom.lw, geom.rw), (8.0, 4.0, 6.0));
+        assert_eq!(g.layout.root_label_pos, Some((1.0, 2.0)));
+        assert_eq!(g.layout.root_label_dimen, Some((10.0, 4.0)));
+        assert_eq!(g.layout.edge_label_pos[0], Some((25.0, 35.0)));
+        assert!(g.layout.edge_label_set[0]);
+        assert_eq!(g.layout.bb, ((-5.0, -6.0), (70.0, 60.0)));
+
+        publish_post_clusters(&mut g, &post, &[vec![0]], true);
+        assert_eq!(g.layout.cluster_paths.len(), 1);
+        assert_eq!(g.layout.cluster_paths[0], vec![0]);
+        assert_eq!(g.layout.clusters[0].bb, ((0.0, 0.0), (30.0, 20.0)));
+        assert_eq!(g.layout.clusters[0].label_pos, None);
+        assert_eq!(g.layout.clusters[0].label_dimen, Some((8.0, 3.0)));
+    }
+}
