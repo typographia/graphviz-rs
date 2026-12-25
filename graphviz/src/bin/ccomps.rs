@@ -495,7 +495,7 @@ fn populate_component(
             continue;
         }
         let node = src.node(old_id);
-        let new_id = dst.add_node_html(dst_path, &node.name, node.html);
+        let new_id = dst.add_node_html(dst_path, src.node_name(old_id), src.node_html(old_id));
         copy_attr_list(&mut dst.node_mut(new_id).attrs, &node.attrs);
         if old_id < map.len() {
             map[old_id] = Some(new_id);
@@ -641,7 +641,7 @@ fn component_edge_count(comp: &Component, do_edges: bool) -> usize {
 
 fn find_node_by_name(g: &Graph, name: &str) -> Option<NodeId> {
     g.iter_live_nodes()
-        .find(|(_, n)| n.name == name)
+        .find(|(id, _)| g.node_name(*id) == name)
         .map(|(id, _)| id)
 }
 

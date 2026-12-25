@@ -16,10 +16,14 @@ type Pt = (f64, f64);
 #[cfg(any(feature = "layout-structured", feature = "layout-near"))]
 fn centers(g: &Graph) -> std::collections::BTreeMap<String, Pt> {
     let mut out = std::collections::BTreeMap::new();
-    for (id, node) in g.iter_nodes() {
+    for (id, _node) in g.iter_nodes() {
         let p = g.layout.pos[id].expect("placed");
-        assert!(p.0.is_finite() && p.1.is_finite(), "{}: {p:?}", node.name);
-        out.insert(node.name.clone(), p);
+        assert!(
+            p.0.is_finite() && p.1.is_finite(),
+            "{}: {p:?}",
+            g.node_name(id)
+        );
+        out.insert(g.node_name(id).to_string(), p);
     }
     out
 }
@@ -57,7 +61,7 @@ mod grid {
 
     fn node_bb(g: &Graph, name: &str) -> (Pt, Pt) {
         let id = (0..g.iter_nodes().count())
-            .find(|&id| g.node(id).name == name)
+            .find(|&id| g.node_name(id) == name)
             .expect("node");
         g.layout.node_geom[id].expect("node geometry").bb
     }
@@ -454,7 +458,10 @@ mod sequence {
     }
 
     fn node_attr(g: &Graph, name: &str, attr: &str) -> String {
-        let (id, _) = g.iter_nodes().find(|(_, n)| n.name == name).expect("node");
+        let (id, _) = g
+            .iter_nodes()
+            .find(|(id, _)| g.node_name(*id) == name)
+            .expect("node");
         g.node(id).attrs.get(attr).unwrap_or("").to_string()
     }
 
@@ -523,12 +530,31 @@ mod sequence {
             cw >= 80.0 && ch >= 20.0,
             "measured caption metrics: {cw} x {ch}"
         );
-        let cap_id = g.iter_nodes().find(|(_, n)| n.name == "cap").unwrap().0;
+        let cap_id = g
+            .iter_nodes()
+            .find(|(id, _)| g.node_name(*id) == "cap")
+            .unwrap()
+            .0;
         let cap_pos = g.layout.pos[cap_id].expect("caption placed");
         assert!(cap_pos.0.is_finite() && cap_pos.1.is_finite());
-        let a_pos = g.layout.pos[g.iter_nodes().find(|(_, n)| n.name == "a").unwrap().0].unwrap();
-        let b_pos = g.layout.pos[g.iter_nodes().find(|(_, n)| n.name == "b").unwrap().0].unwrap();
-        let c_pos = g.layout.pos[g.iter_nodes().find(|(_, n)| n.name == "c").unwrap().0].unwrap();
+        let a_pos = g.layout.pos[g
+            .iter_nodes()
+            .find(|(id, _)| g.node_name(*id) == "a")
+            .unwrap()
+            .0]
+            .unwrap();
+        let b_pos = g.layout.pos[g
+            .iter_nodes()
+            .find(|(id, _)| g.node_name(*id) == "b")
+            .unwrap()
+            .0]
+            .unwrap();
+        let c_pos = g.layout.pos[g
+            .iter_nodes()
+            .find(|(id, _)| g.node_name(*id) == "c")
+            .unwrap()
+            .0]
+            .unwrap();
         // Caption spans a..c, so its center aligns with the middle lane.
         let span_mid = (a_pos.0 + c_pos.0) / 2.0;
         assert!(
@@ -595,7 +621,11 @@ mod sequence {
         let ch: f64 = node_attr(&g, "cap", "sequence-caption-height")
             .parse()
             .unwrap();
-        let cap_id = g.iter_nodes().find(|(_, n)| n.name == "cap").unwrap().0;
+        let cap_id = g
+            .iter_nodes()
+            .find(|(id, _)| g.node_name(*id) == "cap")
+            .unwrap()
+            .0;
         let cp = g.layout.pos[cap_id].expect("caption placed");
         let (cx0, cx1) = (cp.0 - cw / 2.0, cp.0 + cw / 2.0);
         let (cy0, cy1) = (cp.1 - ch / 2.0, cp.1 + ch / 2.0);
@@ -622,7 +652,7 @@ mod sequence2 {
 
     fn node_id(g: &Graph, name: &str) -> usize {
         g.iter_nodes()
-            .find_map(|(id, n)| (n.name == name).then_some(id))
+            .find_map(|(id, _)| (g.node_name(id) == name).then_some(id))
             .expect("node")
     }
 
@@ -862,7 +892,7 @@ mod ports {
 
     fn node_id(g: &Graph, name: &str) -> usize {
         g.iter_nodes()
-            .find_map(|(id, n)| (n.name == name).then_some(id))
+            .find_map(|(id, _)| (g.node_name(id) == name).then_some(id))
             .expect("node")
     }
 

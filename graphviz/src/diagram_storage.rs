@@ -116,7 +116,7 @@ pub fn graph_to_diagram_chunk(graph: &Graph) -> Result<DiagramChunk, DiagramChun
     crate::ir_path::note_diagram_chunk_export();
     let mut builder = DiagramChunkBuilder::new();
     for (id, node) in graph.iter_nodes() {
-        let index = builder.push_node_with(&node.name, node.html, |writer| {
+        let index = builder.push_node_with(graph.node_name(id), graph.node_html(id), |writer| {
             fill_attrs(&node.attrs, writer)
         })?;
         if index as usize != id {
@@ -312,9 +312,9 @@ fn attach_diagram_chunk_impl(
         });
     }
     if validate {
-        for (id, node) in graph.iter_nodes() {
+        for (id, _node) in graph.iter_nodes() {
             let record = chunk.node(id as u32)?;
-            if record.name != node.name || record.html != node.html {
+            if record.name != graph.node_name(id) || record.html != graph.node_html(id) {
                 return Err(DiagramChunkError::CountMismatch {
                     what: "node",
                     expected: id as u32,
@@ -337,6 +337,7 @@ fn attach_diagram_chunk_impl(
         let record = chunk.node(id as u32)?;
         let attrs = &mut graph.node_mut(id).attrs;
         set_chunk_attrs(attrs, &chunk, record.attrs)?;
+        graph.set_node_chunk_row(id, id as u32);
     }
     let mut next = 0u32;
     attach_graph(graph, &chunk, &mut next)?;
@@ -423,9 +424,8 @@ pub fn graph_from_diagram_chunk(chunk: &Arc<DiagramChunk>) -> Result<Graph, Diag
     let node_count = chunk.node_count()?;
     for index in 0..node_count {
         let record = chunk.node(index)?;
-        let node_id = facade.add_node_at(&index.to_string(), &[], record.name, record.html);
         let attrs = AttrList::from_chunk(chunk.clone(), record.attrs)?;
-        facade.graph_mut().node_mut(node_id).attrs = attrs;
+        facade.graph_mut().push_chunk_node(index, attrs);
     }
 
     let root_parts = decode_graph_parts(chunk, 0, &root_record)?;

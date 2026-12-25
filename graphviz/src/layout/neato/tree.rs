@@ -89,7 +89,7 @@ fn build_tree(g: &Graph, nlist: &[usize], vertical: bool) -> Result<Tree, Layout
             let id = nlist
                 .iter()
                 .copied()
-                .find(|&id| g.node(id).name == name)
+                .find(|&id| g.node_name(id) == name)
                 .ok_or_else(|| fail("root is not in the graph"))?;
             index[&id]
         }

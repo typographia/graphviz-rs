@@ -512,7 +512,7 @@ fn cluster_leader(st: &mut DotState, g: &Graph, clust: GraphIx) {
     }
 }
 fn delete_node(g: &mut Graph, st: &mut DotState, gi: GraphIx, id: VNodeId) {
-    let name = g.node(id).name.clone();
+    let name = g.node_name(id).to_string();
     for (d, p) in subtree_paths(st, gi) {
         st.touch_model(d);
         let sub = g.subgraph_mut(&p);
@@ -778,7 +778,7 @@ fn compile_nodes(g: &Graph, xg: &mut Graph, st: &mut DotState, xst: &mut DotStat
     let members = state::members_of(st, g, DOT_ROOT);
     for &id in &members {
         if find(st, id) == id {
-            let name = g.node(id).name.clone();
+            let name = g.node_name(id).to_string();
             let xn = make_xnode(xg, xst, &name);
             st.node[id].rep = Some(xn);
         }
@@ -817,8 +817,8 @@ fn strong(
             merge(xst, e, minlen, weight);
         }
         None => {
-            let tn = xg.node(t).name.clone();
-            let hn = xg.node(h).name.clone();
+            let tn = xg.node_name(t).to_string();
+            let hn = xg.node_name(h).to_string();
             ctx.diagnostics.record(DiagLevel::Err, format!("ranking: failure to create strong constraint edge between nodes {tn} and {hn}\n"));
         }
     }

@@ -55,7 +55,7 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 fn names(g: &Graph) -> Vec<&str> {
-    g.iter_nodes().map(|(_, n)| n.name.as_str()).collect()
+    g.iter_nodes().map(|(id, _)| g.node_name(id)).collect()
 }
 fn node_id(g: &Graph, name: &str) -> graphviz::cgraph::model::NodeId {
     g.nodes
@@ -224,7 +224,7 @@ fn subgraph_cluster_nesting_and_reopening_merge() {
     assert_eq!(names(&g), ["a", "b"]);
     let inner: Vec<_> = g
         .iter_local_nodes(&[0])
-        .map(|(_, n)| n.name.as_str())
+        .map(|(id, _)| g.node_name(id))
         .collect();
     assert_eq!(inner, ["a", "b"]);
 }

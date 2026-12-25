@@ -55,7 +55,7 @@ fn assert_pt_eq(a: Pt, b: Pt, what: &str) {
 
 fn node_index(g: &Graph, name: &str) -> usize {
     g.iter_nodes()
-        .find_map(|(id, n)| (n.name == name).then_some(id))
+        .find_map(|(id, _)| (g.node_name(id) == name).then_some(id))
         .expect("node present")
 }
 
@@ -179,13 +179,13 @@ fn tween_endpoints_match_held_layouts_and_midpoint_interpolates_geometry() {
     // Cubic ease-in-out(0.5) == 0.5 == linear.
     assert_eq!(mid, mid_ease, "ease-in-out midpoint equals linear midpoint");
 
-    for (id, node) in end.iter_nodes() {
+    for (id, _node) in end.iter_nodes() {
         let sp = start.layout.pos[id].expect("start pos");
         let ep = end.layout.pos[id].expect("end pos");
         assert_pt_eq(
             mid.pos[id].expect("mid pos"),
             ((sp.0 + ep.0) / 2.0, (sp.1 + ep.1) / 2.0),
-            &format!("mid pos {}", node.name),
+            &format!("mid pos {}", end.node_name(id)),
         );
         let sg = start.layout.node_geom[id].expect("start geom");
         let eg = end.layout.node_geom[id].expect("end geom");
@@ -199,7 +199,7 @@ fn tween_endpoints_match_held_layouts_and_midpoint_interpolates_geometry() {
                 )
             ),
             "mid node box {}: {:?}",
-            node.name,
+            end.node_name(id),
             mg.bb
         );
         assert!(close(mg.ht, (sg.ht + eg.ht) / 2.0));
@@ -438,13 +438,14 @@ fn prev_dot_for_attr_tween(start: &Graph, end_widths: &[(&str, &str)], tween: &s
          \"tala-tween-easing\"=\"linear\"; direction={layout_direction}; \
          \"tala-prev-seeds\"=\"{seeds}\"; \"tala-prev-direction\"=\"{direction}\"; "
     );
-    for (_, node) in start.iter_nodes() {
-        let id = node_index(start, &node.name);
-        let pos = node_attr(start, &node.name, "pos");
-        let pbox = node_attr(start, &node.name, "tala-prev-box");
+    for (node_id, node) in start.iter_nodes() {
+        let name = start.node_name(node_id);
+        let id = node_index(start, name);
+        let pos = node_attr(start, name, "pos");
+        let pbox = node_attr(start, name, "tala-prev-box");
         let width = end_widths
             .iter()
-            .find_map(|(n, w)| (*n == node.name).then_some(*w))
+            .find_map(|(n, w)| (*n == name).then_some(*w))
             .unwrap_or("1.0");
         let label = node
             .attrs
@@ -453,13 +454,12 @@ fn prev_dot_for_attr_tween(start: &Graph, end_widths: &[(&str, &str)], tween: &s
             .unwrap_or_default();
         let _ = id;
         s.push_str(&format!(
-            "{} [{label}width={width}, height=0.6, pos=\"{pos}\", \"tala-prev-box\"=\"{pbox}\"]; ",
-            node.name
+            "{name} [{label}width={width}, height=0.6, pos=\"{pos}\", \"tala-prev-box\"=\"{pbox}\"]; "
         ));
     }
     for (ei, edge) in start.edges.iter().enumerate() {
-        let tail = start.node(edge.tail).name.clone();
-        let head = start.node(edge.head).name.clone();
+        let tail = start.node_name(edge.tail).to_string();
+        let head = start.node_name(edge.head).to_string();
         let route = edge_attr(start, ei, "tala-prev-route").expect("exported route");
         let label_attr = edge
             .attrs
@@ -519,10 +519,14 @@ fn attr_and_engine_tala_tween_paths_match_library_and_render() {
         attr0.layout.pos, start.layout.pos,
         "attr t=0 node positions"
     );
-    for (id, node) in start.iter_nodes() {
+    for (id, _node) in start.iter_nodes() {
         let a = attr0.layout.node_geom[id].expect("attr geom");
         let b = start.layout.node_geom[id].expect("start geom");
-        assert!(box_close(a.bb, b.bb), "attr t=0 node {} box", node.name);
+        assert!(
+            box_close(a.bb, b.bb),
+            "attr t=0 node {} box",
+            start.node_name(id)
+        );
         assert!(close(a.ht, b.ht) && close(a.lw, b.lw) && close(a.rw, b.rw));
     }
     assert_eq!(
@@ -542,11 +546,11 @@ fn attr_and_engine_tala_tween_paths_match_library_and_render() {
     // Midpoint equals the library API between the two completed graphs.
     let attr_mid = run(&prev_dot_for_attr_tween(&start, &end_widths, "0.5"));
     let lib_mid = tween_layouts(&start, &plain_end, 0.5, TweenEasing::Linear).expect("library mid");
-    for (id, node) in plain_end.iter_nodes() {
+    for (id, _node) in plain_end.iter_nodes() {
         assert_pt_eq(
             attr_mid.layout.pos[id].expect("attr mid pos"),
             lib_mid.pos[id].expect("lib mid pos"),
-            &format!("attr/lib node {} position", node.name),
+            &format!("attr/lib node {} position", plain_end.node_name(id)),
         );
         assert!(
             box_close(
@@ -554,7 +558,7 @@ fn attr_and_engine_tala_tween_paths_match_library_and_render() {
                 lib_mid.node_geom[id].unwrap().bb
             ),
             "attr/lib node {} box",
-            node.name
+            plain_end.node_name(id)
         );
     }
     assert_eq!(attr_mid.layout.splines, lib_mid.splines, "attr/lib routes");

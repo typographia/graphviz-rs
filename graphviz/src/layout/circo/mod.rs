@@ -320,9 +320,9 @@ fn circomps(g: &Graph, rows: &Tables) -> (Derived, Vec<DComponent>) {
     let mut by_name: crate::common::fxhash::FxHashMap<&str, u32> =
         crate::common::fxhash::FxHashMap::default();
     let mut nodes: Vec<DNode> = Vec::new();
-    for (v, node) in g.iter_nodes() {
+    for (v, _node) in g.iter_nodes() {
         let (lw, rw, ht) = (rows.nodes[v].lw, rows.nodes[v].rw, rows.nodes[v].ht);
-        let name = node.name.as_str();
+        let name = g.node_name(v);
         if let Some(&d) = by_name.get(name) {
             dn_of[v] = d;
             nodes[d as usize] = DNode::new(v, lw, rw, ht);

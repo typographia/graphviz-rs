@@ -25,7 +25,7 @@ fn failure_message(source: &str) -> String {
 
 fn node_id(g: &Graph, name: &str) -> usize {
     g.iter_nodes()
-        .find(|(_, n)| n.name == name)
+        .find(|(id, _)| g.node_name(*id) == name)
         .unwrap_or_else(|| panic!("node {name} missing"))
         .0
 }

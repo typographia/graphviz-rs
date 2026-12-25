@@ -64,7 +64,7 @@ pub(crate) fn create_blocktree(
             .members
             .iter()
             .copied()
-            .find(|&m| g.node(dg.nodes[m as usize].orig).name == name);
+            .find(|&m| g.node_name(dg.nodes[m as usize].orig) == name);
     }
     if root.is_none() && n_root_declared {
         for &m in &view.members {

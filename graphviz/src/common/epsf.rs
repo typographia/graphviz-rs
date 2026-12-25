@@ -155,7 +155,7 @@ pub fn init(g: &Graph, id: NodeId) -> Init {
     let Some(path) = crate::common::shape::safefile(g, raw, &mut warnings) else {
         warnings.push(format!(
             "shapefile not set or not found for epsf node {}\n",
-            g.node(id).name
+            g.node_name(id)
         ));
         return Init {
             warnings,

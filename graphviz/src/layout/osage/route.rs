@@ -283,8 +283,8 @@ fn make_spline(
                 DiagLevel::Err,
                 format!(
                     "makeSpline: failed to make spline edge ({}, {})\n",
-                    g.node(st.edge[i].tail).name,
-                    g.node(st.edge[i].head).name
+                    g.node_name(st.edge[i].tail),
+                    g.node_name(st.edge[i].head)
                 ),
             );
             Ok(())
@@ -465,8 +465,8 @@ fn make_port_labels(g: &mut Graph, st: &mut Osage, i: usize) -> Result<(), Layou
         {
             panic!(
                 "splines.c:1389 getsplinepoints: no spline points available for edge ({},{})",
-                g.node(st.edge[i].tail).name,
-                g.node(st.edge[i].head).name
+                g.node_name(st.edge[i].tail),
+                g.node_name(st.edge[i].head)
             );
         }
         return Ok(());

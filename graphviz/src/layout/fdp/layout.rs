@@ -504,7 +504,7 @@ fn derive_graph(
                         GraphRef::Root => graph_name(g, &[]),
                         GraphRef::Cluster(cp) => g.subgraph(cp).name.clone(),
                     };
-                    ctx.diagnostics.record(DiagLevel::Err, format!("node \"{}\" is contained in two non-comparable clusters \"{}\" and \"{}\"\n", g.node(n).name, graph_name(g, path), pname));
+                    ctx.diagnostics.record(DiagLevel::Err, format!("node \"{}\" is contained in two non-comparable clusters \"{}\" and \"{}\"\n", g.node_name(n), graph_name(g, path), pname));
                     return None;
                 }
             }
@@ -512,7 +512,7 @@ fn derive_graph(
             if st.clust_node.get(n).copied().unwrap_or(false) {
                 continue;
             }
-            let dn = dg.mk_derive_node(&g.node(n).name, &mut st.cshadow);
+            let dn = dg.mk_derive_node(&g.node_name(n), &mut st.cshadow);
             st.dnode[n] = Some(dn);
             st.dnode_gen[n] = Some(st.level_epoch);
             dg.dn[dn].id = id;

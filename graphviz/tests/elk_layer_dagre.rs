@@ -20,9 +20,9 @@ fn layout_ok(source: &str, engine: Engine) -> Graph {
 #[cfg(any(feature = "layout-elk-layered", feature = "layout-dagre"))]
 fn positions(g: &Graph) -> Vec<(String, f64, f64)> {
     g.iter_nodes()
-        .map(|(id, node)| {
+        .map(|(id, _node)| {
             let p = g.layout.pos[id].expect("placed");
-            (node.name.clone(), p.0, p.1)
+            (g.node_name(id).to_string(), p.0, p.1)
         })
         .collect()
 }

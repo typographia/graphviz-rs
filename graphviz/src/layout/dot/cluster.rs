@@ -357,7 +357,7 @@ pub fn mark_clusters(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: 
         };
         for n in members {
             if st.node[n].ranktype != NORMAL {
-                let name = g.node(n).name.clone();
+                let name = g.node_name(n).to_string();
                 let gname = g.subgraph(st.graph(gi).path.as_slice()).name.clone();
                 ctx.diagnostics.record(
                     DiagLevel::Warn,
@@ -386,7 +386,7 @@ pub fn mark_clusters(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: 
 }
 fn agdelete(g: &mut Graph, st: &mut DotState, clust: GraphIx, id: VNodeId) {
     let prefix = st.graph(clust).path.clone();
-    let name = g.node(id).name.clone();
+    let name = g.node_name(id).to_string();
     for i in 0..st.graphs.len() {
         let p = st.graphs[i].path.clone();
         if p.starts_with(&prefix) {

@@ -2127,7 +2127,7 @@ fn init_node<'a>(g: &'a Graph, id: NodeId) -> io::Result<NodeGeom<'a>> {
         if tl.html {
             tl
         } else {
-            text::make_simple_text_label(&font, &node.name)
+            text::make_simple_text_label(&font, g.node_name(id))
         }
     } else {
         text::make_plain_label(g, id, &font, raw, true, None)
@@ -2220,8 +2220,8 @@ fn init_node<'a>(g: &'a Graph, id: NodeId) -> io::Result<NodeGeom<'a>> {
     let w = inch2ps(width);
     let mut n = NodeGeom {
         id,
-        name: &node.name,
-        name_html: node.html,
+        name: g.node_name(id),
+        name_html: g.node_html(id),
         pos: Pt::default(),
         coord: Pt::default(),
         width,
@@ -2252,7 +2252,7 @@ fn init_node<'a>(g: &'a Graph, id: NodeId) -> io::Result<NodeGeom<'a>> {
         let mut quiet = html::HtmlDiag::new(false);
         let tl = text::make_node_xlabel(g, id, &font, xl, Some(&n.label.text), &mut quiet);
         let l = if node.attrs.is_html("xlabel") && !tl.html {
-            text::make_simple_text_label(&font, &node.name)
+            text::make_simple_text_label(&font, g.node_name(id))
         } else {
             tl
         };
@@ -2777,7 +2777,7 @@ fn build<'a>(g: &'a Graph, pad: f64, quiet_arrows: bool) -> io::Result<Model<'a>
     let pos_of = |id: NodeId| -> Option<[f64; 2]> { g.layout.pos_attr.get(id).copied().flatten() };
     let failed = g
         .iter_nodes()
-        .any(|(id, n)| pos_of(id).is_none() && !n.name.as_bytes().starts_with(b"cluster"));
+        .any(|(id, _)| pos_of(id).is_none() && !g.node_name(id).as_bytes().starts_with(b"cluster"));
     if failed {
         model.glabel = glabel.map(|(l, _)| (Pt::default(), l.dimen));
         return Ok(track_model_copies(model));

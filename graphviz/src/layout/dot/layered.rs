@@ -141,13 +141,13 @@ fn parse_ports(g: &Graph) -> Result<Vec<NodePorts>, LayoutFailure> {
             if name.is_empty() {
                 return Err(fail(format!(
                     "layered: node '{}' has an unnamed port in ports='{raw}'",
-                    g.node(id).name
+                    g.node_name(id)
                 )));
             }
             if ports.iter().any(|p| p.name == name) {
                 return Err(fail(format!(
                     "layered: node '{}' declares port '{name}' twice",
-                    g.node(id).name
+                    g.node_name(id)
                 )));
             }
             let mut side = None;
@@ -167,14 +167,14 @@ fn parse_ports(g: &Graph) -> Result<Vec<NodePorts>, LayoutFailure> {
                         _ => {
                             return Err(fail(format!(
                                 "layered: node '{}' port '{name}' has invalid position '{part}' (expected x,y in 0..1)",
-                                g.node(id).name
+                                g.node_name(id)
                             )));
                         }
                     }
                 } else {
                     return Err(fail(format!(
                         "layered: node '{}' port '{name}' has invalid part '{part}'",
-                        g.node(id).name
+                        g.node_name(id)
                     )));
                 }
             }
@@ -237,14 +237,14 @@ fn validate(
                 PortMode::FixedOrder if p.side.is_none() => {
                     return Err(fail(format!(
                         "layered fixed_order: node '{}' port '{}' needs a side",
-                        g.node(id).name,
+                        g.node_name(id),
                         p.name
                     )));
                 }
                 PortMode::FixedPos if p.fixed.is_none() => {
                     return Err(fail(format!(
                         "layered fixed_pos: node '{}' port '{}' needs a fixed x,y position",
-                        g.node(id).name,
+                        g.node_name(id),
                         p.name
                     )));
                 }
@@ -263,8 +263,8 @@ fn validate(
             let end = parse_end(raw)?;
             let who = format!(
                 "edge {ei} ({} -> {})",
-                g.node(e.tail).name,
-                g.node(e.head).name
+                g.node_name(e.tail),
+                g.node_name(e.head)
             );
             let node_ports = &ports[node].ports;
             match &end.name {

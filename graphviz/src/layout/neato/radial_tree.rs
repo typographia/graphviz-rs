@@ -71,9 +71,9 @@ fn build_tree(g: &Graph, nlist: &[usize]) -> Result<RadialTree, LayoutFailure> {
     };
     let root = match g.attr(&[], AttrCat::Graph, "root") {
         Some(name) if !name.is_empty() => {
-            if let Some(id) = nlist.iter().copied().find(|&id| g.node(id).name == name) {
+            if let Some(id) = nlist.iter().copied().find(|&id| g.node_name(id) == name) {
                 index[&id]
-            } else if g.iter_nodes().any(|(_, n)| n.name == name) {
+            } else if g.iter_nodes().any(|(id, _)| g.node_name(id) == name) {
                 // The named root belongs to another component of a forest:
                 // fall back to this component's natural root.
                 natural_root

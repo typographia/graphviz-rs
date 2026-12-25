@@ -2076,7 +2076,7 @@ fn getsplinepoints(ctx: &mut LayoutCtx, st: &mut DotState, g: &Graph, e: EdgeIx)
     if spl.is_none() {
         let name = |v: VNodeId| -> String {
             if v < st.n_real_nodes {
-                g.node(v).name.clone()
+                g.node_name(v).to_string()
             } else {
                 "(null)".to_string()
             }
@@ -2393,7 +2393,7 @@ fn make_flat_adj_edges(
             };
             let name = |v: VNodeId| -> String {
                 if v < st.n_real_nodes {
-                    g.node(v).name.clone()
+                    g.node_name(v).to_string()
                 } else {
                     "(null)".to_string()
                 }
@@ -2517,7 +2517,7 @@ fn clone_node_model(
     v: VNodeId,
     subg: Option<&[usize]>,
 ) -> crate::cgraph::model::NodeId {
-    let name = g.node(v).name.clone();
+    let name = g.node_name(v).to_string();
     let path = subg.unwrap_or(&[]).to_vec();
     let id = auxg.add_node(&path, &name);
     for name in NODE_AUX_DECLS {
@@ -4619,7 +4619,7 @@ mod tests {
             };
             let our_at = |name: &str| -> Option<Pt> {
                 (0..st.n_real_nodes)
-                    .find_map(|i| (g.node(i).name == name).then(|| xform(st.node[i].coord)))
+                    .find_map(|i| (g.node_name(i) == name).then(|| xform(st.node[i].coord)))
             };
             let (dx, dy) = {
                 let bb = st.graph(DOT_ROOT).bb;
@@ -4765,7 +4765,7 @@ mod tests {
             }
         }
         let our_at = |name: &str| -> Option<Pt> {
-            (0..st.n_real_nodes).find_map(|i| (g.node(i).name == name).then_some(st.node[i].coord))
+            (0..st.n_real_nodes).find_map(|i| (g.node_name(i) == name).then_some(st.node[i].coord))
         };
         let (dx, dy) = {
             let bb = st.graph(DOT_ROOT).bb;

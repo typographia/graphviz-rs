@@ -1686,7 +1686,7 @@ pub(crate) fn d2_ports_solve(
     for (local, &global) in nlist.iter().enumerate() {
         let name = g
             .iter_nodes()
-            .find_map(|(id, node)| (id == global).then(|| node.name.clone()))
+            .find_map(|(id, _)| (id == global).then(|| g.node_name(id).to_string()))
             .unwrap_or_default();
         name_to_local.insert(name.clone(), local);
         let dims = &tables.nodes[global].dims;
@@ -2688,7 +2688,7 @@ pub(crate) fn d2_ports_solve(
             let head = head.trim();
             (0..g.edges.len()).find(|&j| {
                 let ej = &g.edges[j];
-                g.node(ej.tail).name == tail && g.node(ej.head).name == head
+                g.node_name(ej.tail) == tail && g.node_name(ej.head) == head
             })
         } else {
             None

@@ -1156,7 +1156,7 @@ fn layout_same_topology(start: &Graph, end: &Graph) -> bool {
         return false;
     }
     for id in 0..n {
-        if start.node(id).name != end.node(id).name {
+        if start.node_name(id) != end.node_name(id) {
             return false;
         }
     }
@@ -1167,8 +1167,8 @@ fn layout_same_topology(start: &Graph, end: &Graph) -> bool {
         if a.tail != b.tail
             || a.head != b.head
             || a.key != b.key
-            || start.node(a.tail).name != end.node(b.tail).name
-            || start.node(a.head).name != end.node(b.head).name
+            || start.node_name(a.tail) != end.node_name(b.tail)
+            || start.node_name(a.head) != end.node_name(b.head)
         {
             return false;
         }
@@ -1179,8 +1179,8 @@ fn layout_same_topology(start: &Graph, end: &Graph) -> bool {
 fn edge_identity(g: &Graph, ei: usize) -> (String, String, String) {
     let e = &g.edges[ei];
     (
-        g.node(e.tail).name.clone(),
-        g.node(e.head).name.clone(),
+        g.node_name(e.tail).to_string(),
+        g.node_name(e.head).to_string(),
         e.key.clone(),
     )
 }
@@ -1189,8 +1189,8 @@ fn edge_label_key(g: &Graph, ei: usize) -> String {
     let e = &g.edges[ei];
     format!(
         "{}->{}[{}]",
-        g.node(e.tail).name,
-        g.node(e.head).name,
+        g.node_name(e.tail),
+        g.node_name(e.head),
         e.key
     )
 }
@@ -1213,13 +1213,13 @@ fn match_tween_graphs(start: &Graph, end: &Graph) -> TweenMatches {
     let mut start_by_name: BTreeMap<String, usize> = BTreeMap::new();
     for id in 0..n_start {
         start_by_name
-            .entry(start.node(id).name.clone())
+            .entry(start.node_name(id).to_string())
             .or_insert(id);
     }
     let mut end_to_start_node = vec![None; n_end];
     let mut start_to_end_node = vec![None; n_start];
     for id in 0..n_end {
-        if let Some(&sid) = start_by_name.get(&end.node(id).name) {
+        if let Some(&sid) = start_by_name.get(end.node_name(id)) {
             end_to_start_node[id] = Some(sid);
             start_to_end_node[sid] = Some(id);
         }
@@ -1538,7 +1538,7 @@ fn collect_enter_exit(
                 .unwrap_or_else(|| box_center(geom.bb));
             let anchor = incident_edge_pivot(end, end_layout, eid).unwrap_or(center);
             entering.push(TweenNodeGeometry {
-                name: end.node(eid).name.clone(),
+                name: end.node_name(eid).to_string(),
                 center,
                 size: box_size(geom.bb),
                 bb: geom.bb,
@@ -1561,7 +1561,7 @@ fn collect_enter_exit(
                 .unwrap_or_else(|| box_center(geom.bb));
             let anchor = incident_edge_pivot(end, end_layout, eid).unwrap_or(center);
             entering.push(TweenNodeGeometry {
-                name: end.node(eid).name.clone(),
+                name: end.node_name(eid).to_string(),
                 center,
                 size: box_size(geom.bb),
                 bb: geom.bb,
@@ -1599,7 +1599,7 @@ fn collect_enter_exit(
         let size0 = box_size(geom.bb);
         let size = (size0.0 * scale, size0.1 * scale);
         exiting.push(TweenNodeGeometry {
-            name: start.node(sid).name.clone(),
+            name: start.node_name(sid).to_string(),
             center,
             size,
             bb: box_from_center_size(center, size),
@@ -2802,7 +2802,7 @@ fn load_table_model(g: &Graph, id: usize) -> Option<TableModel> {
         } else if let Some(v) = g.node_attr(id, "label").filter(|v| !v.trim().is_empty()) {
             vec![v.trim().to_string()]
         } else {
-            vec![g.node(id).name.clone()]
+            vec![g.node_name(id).to_string()]
         };
         if grid.is_empty() {
             let mut field_rows: Vec<Vec<String>> = Vec::new();
@@ -4157,7 +4157,7 @@ fn has_explicit_font_attrs(g: &Graph, id: usize) -> bool {
 fn estimate_node_label_dims(g: &Graph, id: usize) -> (f64, f64) {
     let raw = match g.node_attr(id, "label") {
         Some(s) => s.to_string(),
-        None => g.node(id).name.clone(),
+        None => g.node_name(id).to_string(),
     };
     if raw.trim().is_empty() {
         return (0.0, 0.0);
@@ -4942,7 +4942,7 @@ fn resolve_container_ref(
         }
     }
     for (li, &gid) in nlist.iter().enumerate() {
-        if gid < g.iter_nodes().count() && g.node(gid).name == raw && is_container_node(g, gid) {
+        if gid < g.iter_nodes().count() && g.node_name(gid) == raw && is_container_node(g, gid) {
             return Some(ContainerResolved::Node(li));
         }
     }
@@ -6389,6 +6389,7 @@ fn paint_visibility_postprocess(
             continue;
         };
         let node = g.node(gid);
+        let _ = gid;
         let style = node.attrs.get("style").unwrap_or("").to_ascii_lowercase();
         let words: Vec<&str> = style.split(',').map(str::trim).collect();
         let invis = words.iter().any(|w| *w == "invis" || *w == "invisible");
@@ -6425,7 +6426,7 @@ fn paint_visibility_postprocess(
             {
                 let raw = match node.attrs.get("label") {
                     Some(l) => l,
-                    None => node.name.as_str(),
+                    None => g.node_name(gid),
                 };
                 !raw.trim().is_empty()
                     && paint_alpha_range(Some(node.attrs.get("fontcolor").unwrap_or("black"))).1 > 0
@@ -13828,7 +13829,7 @@ pub fn extract_nested_graph_info(g: &Graph) -> NestedGraphInfo {
                 (geom.bb.0.1 + geom.bb.1.1) / 2.0,
             );
             anchors.push(NestedHintAnchor {
-                node: g.node(gid).name.clone(),
+                node: g.node_name(gid).to_string(),
                 x,
                 y,
                 width: (geom.bb.1.0 - geom.bb.0.0).max(0.0),
@@ -13892,7 +13893,7 @@ pub fn apply_nested_graph_info(g: &mut Graph, info: &NestedGraphInfo) -> usize {
             host.anchors.iter().map(|a| (a.node.as_str(), a)).collect();
         let node_ids: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
         for id in node_ids {
-            let name = g.node(id).name.clone();
+            let name = g.node_name(id).to_string();
             if let Some(anchor) = anchor_names.get(name.as_str()) {
                 let x_in = anchor.x / POINTS_PER_INCH;
                 let y_in = anchor.y / POINTS_PER_INCH;
@@ -15887,7 +15888,7 @@ mod cluster_tests {
         assert_eq!(clusters[1].parent, Some(0));
         assert_eq!(clusters[0].children, vec![1]);
         let nlist: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
-        let name_of = |li: usize| g.node(nlist[li]).name.as_str();
+        let name_of = |li: usize| g.node_name(nlist[li]);
         let direct = |c: &ClusterInfo| -> Vec<&str> {
             c.direct_nodes.iter().map(|&li| name_of(li)).collect()
         };

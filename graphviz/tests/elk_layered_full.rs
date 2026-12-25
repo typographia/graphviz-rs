@@ -12,9 +12,9 @@ fn layout_ok(source: &str) -> Graph {
 }
 fn positions(g: &Graph) -> Vec<(String, f64, f64)> {
     g.iter_nodes()
-        .map(|(id, n)| {
+        .map(|(id, _node)| {
             let p = g.layout.pos[id].expect("placed");
-            (n.name.clone(), p.0, p.1)
+            (g.node_name(id).to_string(), p.0, p.1)
         })
         .collect()
 }
@@ -112,7 +112,10 @@ fn assert_deterministic(source: &str) {
     }
 }
 fn node_box(g: &Graph, name: &str) -> ((f64, f64), (f64, f64)) {
-    let (id, _) = g.iter_nodes().find(|(_, n)| n.name == name).expect("node");
+    let (id, _) = g
+        .iter_nodes()
+        .find(|(id, _)| g.node_name(*id) == name)
+        .expect("node");
     g.layout.node_geom[id].expect("geom").bb
 }
 

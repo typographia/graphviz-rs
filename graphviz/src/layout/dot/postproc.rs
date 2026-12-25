@@ -148,8 +148,8 @@ impl crate::layout::support::postproc::DrawingTranslateHost for DotTranslateHost
             if !self.concentrate && edge.edge_type != IGNORED {
                 return Some(format!(
                     "lost {} {} edge\n",
-                    self.g.node(edge.tail).name,
-                    self.g.node(edge.head).name
+                    self.g.node_name(edge.tail),
+                    self.g.node_name(edge.head)
                 ));
             }
             return None;

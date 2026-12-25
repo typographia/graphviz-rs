@@ -69,9 +69,9 @@ pub(crate) fn nop_prepare(
     let port_warnings = collect_unrecognized_ports(g);
     let graph = g.name.clone();
     let mut no_pos = None;
-    for (id, node) in g.iter_nodes() {
-        if pos[id].is_none() && !node.name.as_bytes().starts_with(b"cluster") {
-            no_pos = Some((node.name.clone(), graph));
+    for (id, _node) in g.iter_nodes() {
+        if pos[id].is_none() && !g.node_name(id).as_bytes().starts_with(b"cluster") {
+            no_pos = Some((g.node_name(id).to_string(), graph.clone()));
             break;
         }
     }
@@ -173,8 +173,8 @@ fn nop_init_edges(g: &mut Graph, diag: &mut crate::layout::Diagnostics) {
                 Err(UserSplineError::Empty) => None,
                 Err(kind) => {
                     if crate::common::once("nop2 user_spline pos") {
-                        let tail = g.node(e.tail).name.as_str();
-                        let head = g.node(e.head).name.as_str();
+                        let tail = g.node_name(e.tail);
+                        let head = g.node_name(e.head);
                         let text = match kind {
                             UserSplineError::PointCount => format!(
                                 "pos attribute for edge ({tail},{head}) doesn't have 3n+1 points\n"

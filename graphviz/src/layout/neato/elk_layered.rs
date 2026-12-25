@@ -663,7 +663,7 @@ fn parse_node_ports(
 ) -> Result<Vec<NodePorts>, LayoutFailure> {
     let mut result = Vec::with_capacity(nlist.len());
     for &gid in nlist.iter() {
-        let name = g.node(gid).name.clone();
+        let name = g.node_name(gid).to_string();
         let mut mode = base.port_constraints;
         for attr in ["elk.portConstraints", "port_constraints", "portConstraints"] {
             if let Some(raw) = g.node_attr(gid, attr) {
@@ -884,8 +884,8 @@ fn validate_edge_ends(
                 let Some(pdef) = node_ports[li].ports.iter().find(|p| &p.name == pname) else {
                     return Err(fail(format!(
                         "elk-layered: edge {ei} ({} -> {}) {} names undeclared port '{pname}'",
-                        g.node(e.tail).name,
-                        g.node(e.head).name,
+                        g.node_name(e.tail),
+                        g.node_name(e.head),
                         if is_tail { "tailport" } else { "headport" }
                     )));
                 };

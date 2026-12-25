@@ -227,7 +227,7 @@ fn make_node_label(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
-                    subst: shape::html::SubstCtx::node(&g.name, &g.node(id).name),
+                    subst: shape::html::SubstCtx::node(&g.name, &g.node_name(id)),
                     graph: g,
                     diag: &html_diag,
                 };
@@ -256,13 +256,13 @@ fn make_node_label(
                     label.text = "<TABLE>".to_string();
                 }
                 if html_diag.raised() {
-                    html_diag.prev(&format!("in label of node {}\n", g.node(id).name));
+                    html_diag.prev(&format!("in label of node {}\n", g.node_name(id)));
                 }
             }
             None => {
                 label.html = false;
                 label.text = raw.to_string();
-                html_diag.prev(&format!("in label of node {}\n", g.node(id).name));
+                html_diag.prev(&format!("in label of node {}\n", g.node_name(id)));
             }
         }
         if html_diag.error {

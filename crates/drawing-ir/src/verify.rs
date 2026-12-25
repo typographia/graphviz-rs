@@ -324,6 +324,8 @@ pub struct VerifyScratch {
     last_op_len: u32,
     last_op_hash: u64,
     has_last_op: bool,
+    last_op_verifier: Option<(&'static str, schema_gen::OpVerifier)>,
+    last_chunk_verifier: Option<(&'static str, schema_gen::ChunkOpVerifier)>,
 }
 
 impl VerifyScratch {
@@ -612,9 +614,19 @@ fn verify_block(ops: &[Operation], scratch: &mut VerifyScratch, errors: &mut Vec
     let identity_arena_mark = scratch.identity_arena.len();
     for op in ops {
         let error_mark = errors.len();
+        let verifier = match scratch.last_op_verifier {
+            Some((name, verifier)) if name == op.name.as_str() => Some(verifier),
+            _ => match schema_gen::op_schema(&op.name) {
+                Some((info, verifier)) => {
+                    scratch.last_op_verifier = Some((info.name, verifier));
+                    Some(verifier)
+                }
+                None => None,
+            },
+        };
         let own_id = {
             let scope = scratch.scope_view();
-            if let Some((_, verifier)) = schema_gen::op_schema(&op.name) {
+            if let Some(verifier) = verifier {
                 verifier(op, &scope, errors)
             } else {
                 errors.push(VerifyError {

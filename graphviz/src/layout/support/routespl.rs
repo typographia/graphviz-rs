@@ -48,7 +48,7 @@ pub fn routepolylines(
 }
 fn edge_node_name(st: &DotState, g: &Graph, v: VNodeId) -> String {
     if v < st.n_real_nodes {
-        g.node(v).name.clone()
+        g.node_name(v).to_string()
     } else {
         "(null)".to_string()
     }

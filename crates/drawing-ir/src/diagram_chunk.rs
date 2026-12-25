@@ -2041,6 +2041,48 @@ impl DiagramChunkBuilder {
         self.nodes.rows()
     }
 
+    /// Borrow one node record's name straight out of the mutable blob.
+    pub fn node_name(&self, row: u32) -> Result<&str, DiagramChunkError> {
+        let limit = self.nodes.rows();
+        if row >= limit {
+            return Err(DiagramChunkError::RowOutOfRange {
+                what: "node",
+                row,
+                count: limit,
+            });
+        }
+        let start = self.nodes.u32_at("name_start", row)?;
+        let len = self.nodes.u32_at("name_len", row)?;
+        let bytes = self
+            .blob
+            .get(
+                start as usize
+                    ..(start as usize).checked_add(len as usize).ok_or(
+                        DiagramChunkError::Chunk(ChunkError::LengthMismatch {
+                            expected: usize::MAX,
+                            actual: start as usize,
+                        }),
+                    )?,
+            )
+            .ok_or(DiagramChunkError::InvalidUtf8)?;
+        std::str::from_utf8(bytes).map_err(|_| DiagramChunkError::InvalidUtf8)
+    }
+
+    /// Read one node record's HTML flag while the chunk is still mutable.
+    pub fn node_html(&self, row: u32) -> Result<bool, DiagramChunkError> {
+        let limit = self.nodes.rows();
+        if row >= limit {
+            return Err(DiagramChunkError::RowOutOfRange {
+                what: "node",
+                row,
+                count: limit,
+            });
+        }
+        self.nodes
+            .bool_at("html", row)
+            .map_err(DiagramChunkError::from)
+    }
+
     pub fn edge_rows(&self) -> u32 {
         self.edges.rows()
     }
@@ -2561,6 +2603,25 @@ mod tests {
         assert_eq!(chunk.attr_len(table).unwrap(), 3);
         assert!(chunk.attr_get(table, "shape").unwrap().unwrap().print);
         assert!(chunk.attr_get(table, "missing").unwrap().is_none());
+    }
+
+    #[test]
+    fn builder_exposes_node_rows_before_freeze() {
+        let mut b = DiagramChunkBuilder::new();
+        let table = b.create_attr_table();
+        b.push_node_with_table("a", false, table).unwrap();
+        b.push_node_with_table("<b>x</b>", true, table).unwrap();
+        assert_eq!(b.node_name(0).unwrap(), "a");
+        assert!(!b.node_html(0).unwrap());
+        assert_eq!(b.node_name(1).unwrap(), "<b>x</b>");
+        assert!(b.node_html(1).unwrap());
+        assert!(matches!(
+            b.node_name(2),
+            Err(DiagramChunkError::RowOutOfRange { what: "node", .. })
+        ));
+        let chunk = b.finish().unwrap();
+        assert_eq!(chunk.node(1).unwrap().name, "<b>x</b>");
+        assert!(chunk.node(1).unwrap().html);
     }
 
     #[test]

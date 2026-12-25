@@ -519,8 +519,8 @@ pub fn graph_to_module(graph: &Graph) -> Module {
         let mut dot = vec![
             ("attributes", attrlist_to_attr(&node.attrs)),
             ("index", Attr::int(id as i64)),
-            ("name", Attr::str(node.name.clone())),
-            ("html", Attr::bool(node.html)),
+            ("name", Attr::str(graph.node_name(id).to_string())),
+            ("html", Attr::bool(graph.node_html(id))),
             ("label_html", Attr::bool(label_html)),
             (
                 "memberships",
@@ -982,8 +982,10 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
             let node_id = *recorded_to_node
                 .get(&recorded)
                 .ok_or_else(|| fe(format!("cluster references unknown node index {recorded}")))?;
-            let node = facade.graph().node(node_id);
-            let key = node_dict_key(&node.name, node.html);
+            let key = node_dict_key(
+                facade.graph().node_name(node_id),
+                facade.graph().node_html(node_id),
+            );
             dict.insert(&key, node_id);
         }
         facade.graph_mut().subgraph_mut(actual_path).nodes = dict;

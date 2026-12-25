@@ -11,10 +11,14 @@ use graphviz::gvc::Engine;
 #[cfg(any(feature = "layout-near", feature = "layout-structured"))]
 fn centers(g: &Graph) -> std::collections::BTreeMap<String, (f64, f64)> {
     let mut out = std::collections::BTreeMap::new();
-    for (id, node) in g.iter_nodes() {
+    for (id, _node) in g.iter_nodes() {
         let p = g.layout.pos[id].expect("placed");
-        assert!(p.0.is_finite() && p.1.is_finite(), "{}: {p:?}", node.name);
-        out.insert(node.name.clone(), p);
+        assert!(
+            p.0.is_finite() && p.1.is_finite(),
+            "{}: {p:?}",
+            g.node_name(id)
+        );
+        out.insert(g.node_name(id).to_string(), p);
     }
     out
 }
@@ -197,7 +201,7 @@ mod grid {
 
     fn node_bb(g: &Graph, name: &str) -> ((f64, f64), (f64, f64)) {
         let id = (0..g.iter_nodes().count())
-            .find(|&id| g.node(id).name == name)
+            .find(|&id| g.node_name(id) == name)
             .expect("node");
         g.layout.node_geom[id].expect("node geometry").bb
     }
@@ -372,10 +376,10 @@ mod grid {
             let verts = spline_vertices(&g, ei);
             assert!(verts.len() >= 2);
             let e = &g.edges[ei];
-            let cell = if g.node(e.tail).name == "bar" {
-                g.node(e.head).name.clone()
+            let cell = if g.node_name(e.tail) == "bar" {
+                g.node_name(e.head).to_string()
             } else {
-                g.node(e.tail).name.clone()
+                g.node_name(e.tail).to_string()
             };
             let cell_y = c[&cell].1;
             for p in &verts {
@@ -405,10 +409,10 @@ mod grid {
             let verts = spline_vertices(&g, ei);
             assert!(verts.len() >= 2);
             let e = &g.edges[ei];
-            let cell = if g.node(e.tail).name == "bar" {
-                g.node(e.head).name.clone()
+            let cell = if g.node_name(e.tail) == "bar" {
+                g.node_name(e.head).to_string()
             } else {
-                g.node(e.tail).name.clone()
+                g.node_name(e.tail).to_string()
             };
             let cell_x = c[&cell].0;
             for p in &verts {

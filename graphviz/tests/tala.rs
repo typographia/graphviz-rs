@@ -30,10 +30,14 @@ fn failure_message(source: &str) -> String {
 
 fn centers(g: &Graph) -> BTreeMap<String, Pt> {
     let mut out = BTreeMap::new();
-    for (id, node) in g.iter_nodes() {
+    for (id, _node) in g.iter_nodes() {
         let p = g.layout.pos[id].expect("placed");
-        assert!(p.0.is_finite() && p.1.is_finite(), "{}: {p:?}", node.name);
-        out.insert(node.name.clone(), p);
+        assert!(
+            p.0.is_finite() && p.1.is_finite(),
+            "{}: {p:?}",
+            g.node_name(id)
+        );
+        out.insert(g.node_name(id).to_string(), p);
     }
     out
 }
@@ -724,10 +728,13 @@ fn placement_proxy(boxes: &[(usize, (Pt, Pt))], g: &Graph) -> f64 {
 fn analytic_baseline_boxes(g: &Graph, names: &[&str]) -> Vec<(usize, (Pt, Pt))> {
     let mut ids = BTreeMap::new();
     let mut dims = BTreeMap::new();
-    for (id, node) in g.iter_nodes() {
-        ids.insert(node.name.clone(), id);
+    for (id, _node) in g.iter_nodes() {
+        ids.insert(g.node_name(id).to_string(), id);
         let bb = g.layout.node_geom[id].expect("node geometry").bb;
-        dims.insert(node.name.clone(), (bb.1.0 - bb.0.0, bb.1.1 - bb.0.1));
+        dims.insert(
+            g.node_name(id).to_string(),
+            (bb.1.0 - bb.0.0, bb.1.1 - bb.0.1),
+        );
     }
     let gap = 20.0;
     let flow_gap = 60.0;
@@ -1027,9 +1034,9 @@ fn tala_prescale_spreads_multi_edge_ports_on_one_side() {
 
 fn node_bboxes_by_name(g: &Graph) -> BTreeMap<String, (Pt, Pt)> {
     let mut out = BTreeMap::new();
-    for (id, node) in g.iter_nodes() {
+    for (id, _node) in g.iter_nodes() {
         let geom = g.layout.node_geom[id].expect("node geometry");
-        out.insert(node.name.clone(), geom.bb);
+        out.insert(g.node_name(id).to_string(), geom.bb);
     }
     out
 }
@@ -1854,7 +1861,7 @@ fn cluster_bb(g: &Graph, name: &str) -> (Pt, Pt) {
 fn node_bb_named(g: &Graph, name: &str) -> (Pt, Pt) {
     let (id, _) = g
         .iter_nodes()
-        .find(|(_, n)| n.name == name)
+        .find(|(id, _)| g.node_name(*id) == name)
         .unwrap_or_else(|| panic!("node {name} missing"));
     g.layout.node_geom[id].expect("node geometry").bb
 }

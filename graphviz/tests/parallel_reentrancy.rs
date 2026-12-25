@@ -22,9 +22,9 @@ fn snapshot(source: &str, engine: Engine) -> String {
 
 fn frame(g: &Graph) -> String {
     let mut out = String::new();
-    for (id, node) in g.iter_nodes() {
+    for (id, _node) in g.iter_nodes() {
         let p = g.layout.pos[id].expect("placed");
-        out.push_str(&format!("{}:{:.6},{:.6}\n", node.name, p.0, p.1));
+        out.push_str(&format!("{}:{:.6},{:.6}\n", g.node_name(id), p.0, p.1));
     }
     for (ei, spline) in g.layout.splines.iter().enumerate() {
         let Some(spline) = spline else { continue };

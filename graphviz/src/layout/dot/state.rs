@@ -1137,9 +1137,12 @@ digraph G {
         let cl = (0..st.graphs.len())
             .find(|&gi| g.subgraph(&st.graph(gi).path).name == "cluster_C")
             .expect("cluster_C");
-        let (d, _) = g.iter_nodes().find(|(_, n)| n.name == "d").expect("node d");
+        let (d, _) = g
+            .iter_nodes()
+            .find(|(id, _)| g.node_name(*id) == "d")
+            .expect("node d");
         let path = st.graph(cl).path.clone();
-        let name = g.node(d).name.clone();
+        let name = g.node_name(d).to_string();
         g.subgraph_mut(&path).nodes.remove(&name);
         g.subgraph_mut(&path)
             .edges

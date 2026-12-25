@@ -17,7 +17,10 @@ fn chain_graph(pairs: &[(&str, &str)]) -> (Graph, Vec<NodeId>) {
     (g, ids)
 }
 fn member_names(g: &Graph, members: &[NodeId]) -> Vec<String> {
-    members.iter().map(|&m| g.node(m).name.clone()).collect()
+    members
+        .iter()
+        .map(|&m| g.node_name(m).to_string())
+        .collect()
 }
 #[test]
 fn empty_graph_yields_no_components() {
@@ -153,8 +156,8 @@ fn node_induce_pulls_internal_edges_only() {
     for comp in &comps {
         let names = member_names(&g, &comp.members);
         for e in &g.subgraph(&comp.path).edges {
-            assert!(names.contains(&g.node(e.tail).name));
-            assert!(names.contains(&g.node(e.head).name));
+            assert!(names.iter().any(|n| n == g.node_name(e.tail)));
+            assert!(names.iter().any(|n| n == g.node_name(e.head)));
         }
     }
     assert_eq!(node_induce(&mut g, &[], &[], Some(&[])), 0);

@@ -387,8 +387,8 @@ fn draw_straight_pass(
                     .expect("chain member walked")
             }),
             same_direction,
-            tail_name: g.node(g.edges[ei].tail).name.clone(),
-            head_name: g.node(g.edges[ei].head).name.clone(),
+            tail_name: g.node_name(g.edges[ei].tail).to_string(),
+            head_name: g.node_name(g.edges[ei].head).to_string(),
         });
     }
     let st = RouterState {
@@ -594,8 +594,8 @@ pub(crate) fn make_spline(
                 crate::layout::DiagLevel::Err,
                 format!(
                     "makeSpline: failed to make spline edge ({},{})\n",
-                    g.node(g.edges[ei].tail).name,
-                    g.node(g.edges[ei].head).name
+                    g.node_name(g.edges[ei].tail),
+                    g.node_name(g.edges[ei].head)
                 ),
             );
         }
@@ -1057,8 +1057,8 @@ fn spline_edges_obstacle(
                     path: paths[ei].as_ref().expect("vconfig ran"),
                     tail,
                     head,
-                    tail_name: &g.node(tail).name,
-                    head_name: &g.node(head).name,
+                    tail_name: &g.node_name(tail),
+                    head_name: &g.node_name(head),
                     sflag: style.sflag,
                     eflag: style.eflag,
                     penwidth: style.penwidth,

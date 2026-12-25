@@ -609,7 +609,7 @@ fn do_ordering_for_nodes(
                 DiagLevel::Err,
                 format!(
                     "ordering '{ordering}' not recognized for node '{}'.\n",
-                    g.node(n).name
+                    g.node_name(n)
                 ),
             );
         }
@@ -2370,7 +2370,7 @@ fn agnameof_graph<'a>(g: &'a Graph, st: &DotState, gi: GraphIx) -> &'a str {
 }
 fn agnameof_node(g: &Graph, n: VNodeId) -> String {
     if n < g.n_nodes() {
-        g.node(n).name.clone()
+        g.node_name(n).to_string()
     } else {
         format!("%{n}")
     }

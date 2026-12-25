@@ -294,12 +294,12 @@ mod tala_channels {
         );
         let na = g
             .iter_nodes()
-            .find(|(_, n)| n.name == "a")
+            .find(|(id, _)| g.node_name(*id) == "a")
             .map(|(id, _)| id)
             .expect("node a");
         let nb = g
             .iter_nodes()
-            .find(|(_, n)| n.name == "b")
+            .find(|(id, _)| g.node_name(*id) == "b")
             .map(|(id, _)| id)
             .expect("node b");
         let ch_a = g.layout.node_channel[na].expect("node a channel");
@@ -366,7 +366,7 @@ mod tala_channels {
         .expect("tween frame");
         let cid = frame
             .iter_nodes()
-            .find(|(_, n)| n.name == "c")
+            .find(|(id, _)| frame.node_name(*id) == "c")
             .map(|(id, _)| id)
             .expect("entering node c");
         let ch = frame.layout.node_channel[cid].expect("entering channel");

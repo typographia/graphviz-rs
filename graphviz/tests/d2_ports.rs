@@ -57,7 +57,7 @@ fn node_bb(g: &Graph, id: usize) -> (Pt, Pt) {
 
 fn node_id(g: &Graph, name: &str) -> usize {
     g.iter_nodes()
-        .find_map(|(id, node)| (node.name == name).then_some(id))
+        .find_map(|(id, _)| (g.node_name(id) == name).then_some(id))
         .unwrap_or_else(|| panic!("node {name}"))
 }
 
@@ -377,11 +377,11 @@ fn differs_from_generic_engine_and_routes_orthogonally() {
     gvc::layout(&mut neato, Engine::Neato).expect("neato");
     let pa: BTreeMap<&str, Pt> = ports
         .iter_nodes()
-        .map(|(id, n)| (n.name.as_str(), ports.layout.pos[id].unwrap()))
+        .map(|(id, _)| (ports.node_name(id), ports.layout.pos[id].unwrap()))
         .collect();
     let pb: BTreeMap<&str, Pt> = neato
         .iter_nodes()
-        .map(|(id, n)| (n.name.as_str(), neato.layout.pos[id].unwrap()))
+        .map(|(id, _)| (neato.node_name(id), neato.layout.pos[id].unwrap()))
         .collect();
     let differs = pa
         .iter()

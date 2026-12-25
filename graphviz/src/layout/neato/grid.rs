@@ -428,7 +428,7 @@ fn parse_grid_map(
 fn item_map_keys(ctx: &GridCtx<'_>, item: ItemKind) -> Vec<String> {
     let mut keys = Vec::new();
     match item {
-        ItemKind::Node(global) => keys.push(ctx.g.node(global).name.clone()),
+        ItemKind::Node(global) => keys.push(ctx.g.node_name(global).to_string()),
         ItemKind::Cluster(ci) => {
             let path = &ctx.clusters[ci].path;
             let name = ctx.g.subgraph(path).name.clone();
@@ -1379,7 +1379,7 @@ fn plan_cell_position(
         let pos = CellPos::parse(trimmed).ok_or_else(|| {
             fail(format!(
                 "node {}: invalid cell-label-pos \"{raw}\"",
-                ctx.g.node(global).name
+                ctx.g.node_name(global)
             ))
         })?;
         return Ok(Some(pos));
