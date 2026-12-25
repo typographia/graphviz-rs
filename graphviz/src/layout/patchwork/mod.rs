@@ -222,12 +222,26 @@ pub(crate) fn patchwork_publish_phase(
     }
     Ok(())
 }
-pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn patchwork_layout_direct(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
     let mut prep = patchwork_prepare(g, ctx)?;
     patchwork_layout_phase(g, ctx, &mut prep)?;
     let post = patchwork_postprocess_phase(g, ctx, &prep)?;
     patchwork_publish_phase(g, &prep, post.as_ref())?;
     Ok(())
+}
+pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        return schedule::patchwork_layout_via_schedule(g, ctx);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        patchwork_layout_direct(g, ctx)
+    }
 }
 fn build_post_state(
     g: &Graph,
@@ -297,43 +311,17 @@ fn attach_rows(
     inits: &[Option<tree::NodeInit>],
 ) -> Result<(), LayoutFailure> {
     let n_nodes = st.nodes.len();
-    let n_edges = st.edges.len();
-    neato_post::reset_post_layout_rows(g, n_nodes, n_edges);
-    g.layout.bb = st.graphs[0].bb;
-    g.layout.has_labels = st.has_labels;
-    g.layout
-        .cluster_paths
-        .assign_vec(graphs.paths[1..].to_vec());
-    g.layout
-        .clusters
-        .assign_vec(
-            (1..st.graphs.len()).map_collect(|gi| crate::cgraph::model::ClusterGeom {
-                bb: st.graphs[gi].bb,
-                label_pos: st.graphs[gi].label.as_ref().map(|l| l.pos),
-                label_dimen: st.graphs[gi].label.as_ref().map(|l| l.dimen),
-            }),
-        );
-    if let Some(l) = &st.graphs[0].label {
-        g.layout.root_label_pos = Some(l.pos);
-        g.layout.root_label_dimen = Some(l.dimen);
-    }
+    neato_post::publish_post_rows(
+        g,
+        st,
+        &neato_post::PostRowPublish {
+            reset_splines: true,
+            root_label_requires_text: false,
+            node_dims: &|id| (geo[id].lw, geo[id].rw, geo[id].ht),
+        },
+    );
+    neato_post::publish_post_clusters(g, st, &graphs.paths[1..], false);
     for id in 0..n_nodes {
-        g.layout.pos[id] = Some(st.nodes[id].coord);
-        g.layout.node_xlabel_pos[id] = st.nodes[id]
-            .xlabel
-            .as_ref()
-            .filter(|l| l.set)
-            .map(|l| l.pos);
-        let (lw, rw, ht) = (geo[id].lw, geo[id].rw, geo[id].ht);
-        g.layout.node_geom[id] = Some(crate::cgraph::model::NodeGeom {
-            bb: (
-                (st.nodes[id].coord.0 - lw, st.nodes[id].coord.1 - ht / 2.0),
-                (st.nodes[id].coord.0 + rw, st.nodes[id].coord.1 + ht / 2.0),
-            ),
-            ht,
-            lw,
-            rw,
-        });
         if let Some(init) = &inits[id] {
             if let Some(poly) = &init.poly {
                 g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {

@@ -146,12 +146,23 @@ pub(crate) fn osage_publish_phase(
 ) -> Result<(), LayoutFailure> {
     attach_rows(g, &prep.st, post)
 }
-pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn osage_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut prep = osage_prepare(g, ctx)?;
     osage_layout_phase(g, ctx, &mut prep)?;
     let post = osage_postprocess_phase(g, ctx, &prep)?;
     osage_publish_phase(g, &prep, &post)?;
     Ok(())
+}
+pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        return schedule::osage_layout_via_schedule(g, ctx);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        osage_layout_direct(g, ctx)
+    }
 }
 fn set_ratio(g: &Graph) -> (i32, Option<f64>) {
     const R_FILL: i32 = 1;
@@ -999,52 +1010,22 @@ fn build_post_state(g: &Graph, st: &Osage, state_gvsplines: bool) -> PostState {
     }
 }
 fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), LayoutFailure> {
-    use crate::cgraph::model::{ClusterGeom, NodeGeom, PolyEmit, Spline};
+    use crate::cgraph::model::{PolyEmit, Spline};
     let n_nodes = st.node.len();
     let n_edges = st.edge.len();
-    neato_post::reset_post_layout_rows(g, n_nodes, n_edges);
-    g.layout.bb = post.graphs[0].bb;
-    g.layout.has_labels = post.has_labels;
-    g.layout
-        .cluster_paths
-        .assign_vec(st.graphs[1..].iter().map_collect(|r| r.path.clone()));
-    g.layout.clusters.assign_vec(
-        st.graphs[1..]
-            .iter()
-            .zip(post.graphs[1..].iter())
-            .map_collect(|(_row, posted)| ClusterGeom {
-                bb: posted.bb,
-                label_pos: posted.label.as_ref().map(|l| l.pos),
-                label_dimen: posted.label.as_ref().map(|l| l.dimen),
-            }),
+    neato_post::publish_post_rows(
+        g,
+        post,
+        &neato_post::PostRowPublish {
+            reset_splines: true,
+            root_label_requires_text: true,
+            node_dims: &|id| (st.node[id].lw, st.node[id].rw, st.node[id].ht),
+        },
     );
-    if st.graphs[0]
-        .label
-        .as_ref()
-        .is_some_and(|l| !l.text.is_empty())
-    {
-        g.layout.root_label_pos = post.graphs[0].label.as_ref().map(|l| l.pos);
-        g.layout.root_label_dimen = post.graphs[0].label.as_ref().map(|l| l.dimen);
-    }
+    let paths: Vec<Vec<usize>> = st.graphs[1..].iter().map_collect(|r| r.path.clone());
+    neato_post::publish_post_clusters(g, post, &paths, false);
     let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
     for id in 0..n_nodes {
-        g.layout.pos[id] = Some(post.nodes[id].coord);
-        g.layout.node_xlabel_pos[id] = post.nodes[id]
-            .xlabel
-            .as_ref()
-            .filter(|l| l.set)
-            .map(|l| l.pos);
-        let (lw, rw, ht) = (st.node[id].lw, st.node[id].rw, st.node[id].ht);
-        let placed = post.nodes[id].coord;
-        g.layout.node_geom[id] = Some(NodeGeom {
-            bb: (
-                (placed.0 - lw, placed.1 - ht / 2.0),
-                (placed.0 + rw, placed.1 + ht / 2.0),
-            ),
-            ht,
-            lw,
-            rw,
-        });
         if let Some(root) = &st.node[id].shape_field {
             let mut leaves: Vec<Boxf> = Vec::new();
             fn collect(f: &shape::Field, out: &mut Vec<Boxf>) {
@@ -1150,7 +1131,6 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
             });
         }
     }
-    neato_post::publish_post_edge_labels(g, post);
     Ok(())
 }
 pub(crate) struct Osage {

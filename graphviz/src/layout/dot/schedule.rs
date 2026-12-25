@@ -572,11 +572,22 @@ mod tests {
             } else {
                 drawing_ir::layout_bridge::RankDir::Tb
             };
+            let expected = crate::layout::adapter::legacy_state_from_cgraph(
+                Engine::Dot,
+                problem,
+                &options,
+                None,
+            )
+            .unwrap_or_else(|e| panic!("problem {i}: cgraph state failed: {e:?}"));
             let algorithm = GraphvizAlgorithm::new(Engine::Dot);
-            let mut expected = LayoutState::for_problem(problem);
+            let mut public = LayoutState::for_problem(problem);
             algorithm
-                .layout(problem, &options, &mut expected, None)
+                .layout(problem, &options, &mut public, None)
                 .unwrap_or_else(|e| panic!("problem {i}: algorithm failed: {e:?}"));
+            assert_eq!(
+                expected, public,
+                "problem {i}: GraphvizAlgorithm state mismatch"
+            );
             let direct = dot_layout_state_via_schedule(problem, &options, None)
                 .unwrap_or_else(|e| panic!("problem {i}: direct state failed: {e:?}"));
             assert_eq!(expected, direct, "problem {i}: LayoutState mismatch");

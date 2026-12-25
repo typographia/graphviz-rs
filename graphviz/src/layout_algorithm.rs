@@ -123,6 +123,78 @@ impl LayoutAlgorithm for GraphvizAlgorithm {
         negotiate_requirements(self, problem)?;
 
         let previous_state = previous.map(|prev| LayoutState::from_result(problem, prev));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let direct: Option<Result<LayoutState, crate::layout::LayoutFailure>> = match self
+                .engine
+            {
+                #[cfg(feature = "layout-dot")]
+                Engine::Dot => Some(crate::layout::dot::schedule::dot_layout_state_via_schedule(
+                    problem,
+                    options,
+                    previous_state.as_ref(),
+                )),
+                #[cfg(feature = "layout-neato")]
+                Engine::Neato => Some(
+                    crate::layout::neato::schedule::neato_layout_state_via_schedule(
+                        problem,
+                        options,
+                        previous_state.as_ref(),
+                    ),
+                ),
+                #[cfg(feature = "layout-fdp")]
+                Engine::Fdp => Some(crate::layout::fdp::schedule::fdp_layout_state_via_schedule(
+                    problem,
+                    options,
+                    previous_state.as_ref(),
+                )),
+                #[cfg(feature = "layout-sfdp")]
+                Engine::Sfdp => Some(
+                    crate::layout::sfdp::schedule::sfdp_layout_state_via_schedule(
+                        problem,
+                        options,
+                        previous_state.as_ref(),
+                    ),
+                ),
+                #[cfg(feature = "layout-twopi")]
+                Engine::Twopi => Some(
+                    crate::layout::twopi::schedule::twopi_layout_state_via_schedule(
+                        problem,
+                        options,
+                        previous_state.as_ref(),
+                    ),
+                ),
+                #[cfg(feature = "layout-circo")]
+                Engine::Circo => Some(
+                    crate::layout::circo::schedule::circo_layout_state_via_schedule(
+                        problem,
+                        options,
+                        previous_state.as_ref(),
+                    ),
+                ),
+                #[cfg(feature = "layout-osage")]
+                Engine::Osage => Some(
+                    crate::layout::osage::schedule::osage_layout_state_via_schedule(
+                        problem,
+                        options,
+                        previous_state.as_ref(),
+                    ),
+                ),
+                #[cfg(feature = "layout-patchwork")]
+                Engine::Patchwork => Some(
+                    crate::layout::patchwork::schedule::patchwork_layout_state_via_schedule(
+                        problem,
+                        options,
+                        previous_state.as_ref(),
+                    ),
+                ),
+                _ => None,
+            };
+            if let Some(result) = direct {
+                *state = result.map_err(|err| LayoutError::Engine(format!("{err:?}")))?;
+                return Ok(());
+            }
+        }
         let (mut cgraph, edge_slots) = crate::layout::adapter::prepare_cgraph(
             self.engine,
             problem,

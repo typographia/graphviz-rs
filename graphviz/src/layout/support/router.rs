@@ -259,6 +259,86 @@ pub(crate) fn port_label_anchor(bez: &Bezier, head_p: bool) -> Option<(Pt, Pt)> 
     }
 }
 
+/// Whether the engine's port-label pass is enabled for this edge: declared
+/// `labelangle`/`labeldistance` plus a non-empty edge value (dot, osage and
+/// twopi all use the same gate).
+pub(crate) fn port_label_enabled(g: &Graph, ei: usize) -> bool {
+    let angle_declared = g
+        .attr_def(&[], crate::cgraph::model::AttrCat::Edge, "labelangle")
+        .is_some();
+    let dist_declared = g
+        .attr_def(&[], crate::cgraph::model::AttrCat::Edge, "labeldistance")
+        .is_some();
+    let angle_empty =
+        !angle_declared || g.edges[ei].attrs.get("labelangle").unwrap_or("").is_empty();
+    let dist_empty = !dist_declared
+        || g.edges[ei]
+            .attrs
+            .get("labeldistance")
+            .unwrap_or("")
+            .is_empty();
+    !(angle_empty && dist_empty)
+}
+
+/// Pick the bezier segment a port label attaches to (last for head, first for
+/// tail), matching the three router adapters.
+pub(crate) fn port_label_bezier(list: &[Bezier], head_p: bool) -> Option<&Bezier> {
+    if head_p { list.last() } else { list.first() }
+}
+
+/// Shared self-arc member walk: follow `to_virt` ignoring a self link, then
+/// clamp to one member when concentrating.
+pub(crate) fn self_arc_chain(
+    ei: usize,
+    to_virt: &[Option<usize>],
+    count: Option<i32>,
+    concentrate: bool,
+) -> Vec<usize> {
+    let cap = if concentrate {
+        1
+    } else {
+        count.map(|c| c.max(0) as usize).unwrap_or(usize::MAX)
+    };
+    let mut out = vec![ei];
+    let mut cur = ei;
+    while out.len() < cap {
+        match to_virt.get(cur).copied().flatten() {
+            Some(next) if next != cur => {
+                out.push(next);
+                cur = next;
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
+/// Build the shared self-arc geometry row from one engine's resolved node and
+/// port fields.
+pub(crate) fn self_arc(
+    coord: Pt,
+    tail_port: &Port,
+    head_port: &Port,
+    lw: f64,
+    rw: f64,
+    ht: f64,
+    label_dimen: Option<Pt>,
+) -> crate::common::spline::SelfArc {
+    crate::common::spline::SelfArc {
+        tp: (coord.0 + tail_port.p.0, coord.1 + tail_port.p.1),
+        hp: (coord.0 + head_port.p.0, coord.1 + head_port.p.1),
+        np: coord,
+        lw,
+        rw,
+        ht,
+        tail_side: tail_port.side,
+        head_side: head_port.side,
+        flip: false,
+        label_dimen,
+        label_pos: None,
+    }
+}
+
 /// Shared port-label position for one routed bezier segment.
 pub(crate) fn port_label_position(g: &Graph, ei: usize, bez: &Bezier, head_p: bool) -> Option<Pt> {
     let (pe, pf) = port_label_anchor(bez, head_p)?;
@@ -790,6 +870,58 @@ mod tests {
         assert_eq!(equiv.leader_of[4], Some(2));
         assert_eq!(chain_of(0, &equiv.to_virt), vec![0, 3, 1]);
         assert_eq!(chain_of(2, &equiv.to_virt), vec![2, 4]);
+    }
+
+    #[test]
+    fn port_label_gate_and_slot_follow_shared_rules() {
+        let mut g =
+            crate::cgraph::parser::parse_dot("digraph G { a -> b [labelangle=15]; a -> c; }")
+                .expect("parse dot");
+        g.declare_attr(&[], crate::cgraph::model::AttrCat::Edge, "labelangle");
+        assert!(port_label_enabled(&g, 0));
+        assert!(!port_label_enabled(&g, 1));
+        let b0 = Bezier {
+            list: vec![(0.0, 0.0), (1.0, 1.0), (2.0, 2.0), (3.0, 3.0)],
+            sflag: 0,
+            eflag: 0,
+            sp: (0.0, 0.0),
+            ep: (3.0, 3.0),
+        };
+        let b1 = Bezier {
+            list: vec![(4.0, 4.0), (5.0, 5.0), (6.0, 6.0), (7.0, 7.0)],
+            sflag: 0,
+            eflag: 0,
+            sp: (4.0, 4.0),
+            ep: (7.0, 7.0),
+        };
+        let list = [b0, b1];
+        assert_eq!(
+            port_label_bezier(&list, false).expect("tail").list[0],
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            port_label_bezier(&list, true).expect("head").list[0],
+            (4.0, 4.0)
+        );
+    }
+
+    #[test]
+    fn self_arc_helpers_clamp_and_build_shared_rows() {
+        let to_virt = [Some(1), Some(2), None];
+        assert_eq!(self_arc_chain(0, &to_virt, None, false), vec![0, 1, 2]);
+        assert_eq!(self_arc_chain(0, &to_virt, None, true), vec![0]);
+        assert_eq!(self_arc_chain(0, &to_virt, Some(2), false), vec![0, 1]);
+        let mut tp = Port::center();
+        tp.p = (1.0, 2.0);
+        tp.side = 1;
+        let mut hp = Port::center();
+        hp.p = (3.0, 4.0);
+        hp.side = 2;
+        let arc = self_arc((10.0, 20.0), &tp, &hp, 5.0, 6.0, 7.0, Some((8.0, 9.0)));
+        assert_eq!(arc.tp, (11.0, 22.0));
+        assert_eq!(arc.hp, (13.0, 24.0));
+        assert_eq!(arc.np, (10.0, 20.0));
+        assert_eq!(arc.label_dimen, Some((8.0, 9.0)));
     }
 
     #[test]

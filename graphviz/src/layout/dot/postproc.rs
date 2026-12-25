@@ -422,30 +422,15 @@ pub fn place_portlabel(
     if st.edge[e].edge_type == IGNORED {
         return false;
     }
-    let angle_declared = g.attr_def(&[], AttrCat::Edge, "labelangle").is_some();
-    let dist_declared = g.attr_def(&[], AttrCat::Edge, "labeldistance").is_some();
-    let angle_empty =
-        !angle_declared || g.edges[e].attrs.get("labelangle").unwrap_or("").is_empty();
-    let dist_empty = !dist_declared
-        || g.edges[e]
-            .attrs
-            .get("labeldistance")
-            .unwrap_or("")
-            .is_empty();
-    if angle_empty && dist_empty {
+    if !crate::layout::support::router::port_label_enabled(g, e) {
         return false;
     }
     if !getsplinepoints(st, e) {
         return false;
     }
     let spl = st.edge[e].spl.as_ref().expect("checked");
-    if spl.list.is_empty() {
+    let Some(bez) = crate::layout::support::router::port_label_bezier(&spl.list, head_p) else {
         return false;
-    }
-    let bez = if head_p {
-        spl.list.last().expect("non-empty")
-    } else {
-        &spl.list[0]
     };
     let Some(pos) = crate::layout::support::router::port_label_position(g, e, bez, head_p) else {
         return false;

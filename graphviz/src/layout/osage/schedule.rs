@@ -187,7 +187,7 @@ mod tests {
         for (name, source) in fixtures() {
             let mut atomic_g = parse(source);
             let mut atomic_ctx = ctx_for(&atomic_g);
-            crate::layout::osage::osage_layout(&mut atomic_g, &mut atomic_ctx)
+            crate::layout::osage::osage_layout_direct(&mut atomic_g, &mut atomic_ctx)
                 .unwrap_or_else(|e| panic!("{name}: atomic osage failed: {e:?}"));
             let mut sched_g = parse(source);
             let mut sched_ctx = ctx_for(&sched_g);
@@ -263,11 +263,22 @@ mod tests {
 
         for (i, problem) in problems.iter().enumerate() {
             let options = LayoutEngineOptions::default();
+            let expected = crate::layout::adapter::legacy_state_from_cgraph(
+                Engine::Osage,
+                problem,
+                &options,
+                None,
+            )
+            .unwrap_or_else(|e| panic!("problem {i}: cgraph state failed: {e:?}"));
             let algorithm = GraphvizAlgorithm::new(Engine::Osage);
-            let mut expected = LayoutState::for_problem(problem);
+            let mut public = LayoutState::for_problem(problem);
             algorithm
-                .layout(problem, &options, &mut expected, None)
+                .layout(problem, &options, &mut public, None)
                 .unwrap_or_else(|e| panic!("problem {i}: algorithm failed: {e:?}"));
+            assert_eq!(
+                expected, public,
+                "problem {i}: GraphvizAlgorithm state mismatch"
+            );
             let direct = osage_layout_state_via_schedule(problem, &options, None)
                 .unwrap_or_else(|e| panic!("problem {i}: direct state failed: {e:?}"));
             assert_eq!(expected, direct, "problem {i}: LayoutState mismatch");

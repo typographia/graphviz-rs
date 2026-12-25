@@ -12,7 +12,7 @@ use crate::layout::support::cycles::{bend, cycle_centroid_from};
 use crate::layout::support::pathplan::{self, PPoly};
 use crate::layout::support::router::{
     ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode,
-    clip_install_routed, edge_key, make_obstacle as shared_obstacle,
+    clip_install_routed, edge_key, make_obstacle as shared_obstacle, self_arc,
 };
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 pub(crate) fn spline_edges0(
@@ -408,25 +408,15 @@ fn make_self_arcs(
     let mut arcs: Vec<spline::SelfArc> = chain.iter().map_collect(|&k| {
         let n = st.edge[k].tail;
         let row = &st.node[n];
-        spline::SelfArc {
-            tp: (
-                row.coord.0 + st.edge[k].tail_port.p.0,
-                row.coord.1 + st.edge[k].tail_port.p.1,
-            ),
-            hp: (
-                row.coord.0 + st.edge[k].head_port.p.0,
-                row.coord.1 + st.edge[k].head_port.p.1,
-            ),
-            np: row.coord,
-            lw: row.lw,
-            rw: row.rw,
-            ht: row.ht,
-            tail_side: st.edge[k].tail_port.side,
-            head_side: st.edge[k].head_port.side,
-            flip: false,
-            label_dimen: st.edge[k].label.as_ref().map(|l| l.dimen),
-            label_pos: None,
-        }
+        self_arc(
+            row.coord,
+            &st.edge[k].tail_port,
+            &st.edge[k].head_port,
+            row.lw,
+            row.rw,
+            row.ht,
+            st.edge[k].label.as_ref().map(|l| l.dimen),
+        )
     });
     let nodesep = st.nodesep;
     let mut failure: Option<LayoutFailure> = None;
@@ -490,17 +480,7 @@ fn make_port_labels(g: &mut Graph, st: &mut Osage, i: usize) -> Result<(), Layou
     Ok(())
 }
 fn place_portlabel(g: &Graph, st: &mut Osage, i: usize, head_p: bool) -> bool {
-    let angle_declared = g.attr_def(&[], AttrCat::Edge, "labelangle").is_some();
-    let dist_declared = g.attr_def(&[], AttrCat::Edge, "labeldistance").is_some();
-    let angle_empty =
-        !angle_declared || g.edges[i].attrs.get("labelangle").unwrap_or("").is_empty();
-    let dist_empty = !dist_declared
-        || g.edges[i]
-            .attrs
-            .get("labeldistance")
-            .unwrap_or("")
-            .is_empty();
-    if angle_empty && dist_empty {
+    if !crate::layout::support::router::port_label_enabled(g, i) {
         return false;
     }
     let Some(spl) = st.edge[i].spl.as_ref() else {
@@ -510,13 +490,8 @@ fn place_portlabel(g: &Graph, st: &mut Osage, i: usize, head_p: bool) -> bool {
             g.node(st.edge[i].head).name
         );
     };
-    if spl.list.is_empty() {
+    let Some(bez) = crate::layout::support::router::port_label_bezier(&spl.list, head_p) else {
         return false;
-    }
-    let bez = if head_p {
-        spl.list.last().expect("non-empty")
-    } else {
-        &spl.list[0]
     };
     let Some(pos) = crate::layout::support::router::port_label_position(g, i, bez, head_p) else {
         return false;

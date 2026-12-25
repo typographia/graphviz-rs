@@ -4,16 +4,13 @@ use crate::cgraph::model::Graph;
 use crate::layout::LayoutFailure;
 use crate::layout::support::pack::{self, NodePackGraph, PackInfo, PackMode};
 const CL_OFFSET: i32 = 8;
-fn get_pack_info_circo(g: &Graph, pinfo: &mut PackInfo) -> PackMode {
-    pack::get_pack_info_graph(g, &[], PackMode::Node, CL_OFFSET, pinfo)
-}
 pub(crate) fn pack_subgraphs_circo(
     g: &Graph,
     dg: &mut Derived,
     views: &[CompView],
 ) -> Result<(), LayoutFailure> {
     let mut pinfo = PackInfo::default();
-    let _mode = get_pack_info_circo(g, &mut pinfo);
+    let _mode = pack::get_pack_info_graph(g, &[], PackMode::Node, CL_OFFSET, &mut pinfo);
     let mut packs: Vec<NodePackGraph> = Vec::with_capacity(views.len());
     for view in views {
         let mut bb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));

@@ -27,6 +27,12 @@ layout → apply, `nop1`/`nop2` declare prepare → layout → publish, and
 `neato`/`fdp`/`sfdp`/`twopi`/`circo`/`osage`/`patchwork` plus the dagre/ELK/
 TALA/structured/extra engines declare four-phase `prepare → layout → postproc
 → publish` schedules with atomic-vs-schedule Layout row equality tests.
+On non-wasm builds the production entry points for `neato`, all 26 neato
+scaffold extensions, `fdp`, `sfdp`, `twopi`, `circo`, `osage` and `patchwork`
+now delegate to those schedules; their direct phase sequences are kept as
+`*_layout_direct` for the wasm path and for the equivalence gates (which
+compare direct phases against the scheduled path), and `GraphvizAlgorithm`
+consumes the per-engine `*_layout_state_via_schedule` result directly.
 `dot/phase.rs` gives all dot phases the unified `(problem, state,
 phase_opts)` signature; rank is split into eleven nano-passes including a
 standalone `acyclic` pass, with an atomic-vs-nano state-hash gate.
@@ -41,11 +47,14 @@ Shared implementation slices landed:
   `EdgeKey`/`edge_key`/`cmp_edge_keys`/`equivalent_edges`/`chain_of` replace
   the three equivalence-grouping and chain copies, and `osage/route.rs` uses
   `neato::legal::plegal_arrangement` instead of its local 300-line copy.  The
-  engine-specific spline/self-arc/label installation loops remain adapters
+  engine-specific spline/self-arc/ortho installation loops remain adapters
   over the shared driver; their repeated `clip_and_install` argument assembly
   now runs through `RouteStyle`/`clip_install_routed` in `support::router`
   (including twopi's custom penwidth/arrowsize parsing), and dot port-label
-  placement delegates to the shared `port_label_position`.  `RouterDriver::
+  placement delegates to the shared `port_label_position`.  `port_label_enabled`
+  and `port_label_bezier` now own the port-label gate and first/last bezier
+  choice for dot/osage/twopi/neato; `self_arc`/`self_arc_chain` own the shared
+  self-arc row and chain construction used by neato/osage.  `RouterDriver::
   plan_paths`/`ortho_routes` now own obstacle path planning and ortho route
   input construction, `edge_arrow_flags` owns arrow warning logic, and
   `route_edge_chain` owns straight/multi-spline chain dispatch; neato/osage/
@@ -59,7 +68,12 @@ Shared implementation slices landed:
   before/after counts, warning text, slot order, set-label handling and
   cluster object order stay engine-specific only through host reads/writes.
   Dot port-label placement delegates to `support::router::port_label_position`.
-  Engine-specific postproc attribute publishers remain thin drivers.
+  `publish_post_rows`/`publish_post_clusters` own the reset/bb/node-geometry/
+  edge-label/cluster publication used by fdp/sfdp/twopi/osage/patchwork (with
+  fdp's keep-splines and osage's empty-root-label details preserved), removing
+  five duplicate attach-row blocks; circo/twopi pack info wrappers call
+  `support::pack::get_pack_info_graph` directly.  Engine-specific postproc
+  attribute publishers remain thin drivers.
 - T-063: one shared `support::attrs` late-value helper (`late_double_edge`,
   `late_double_graph*`) replaces the local copies across dot/neato/fdp/twopi/
   osage/patchwork/circo/rich and thin wrappers in dot-state/patchwork-tree;
@@ -79,13 +93,17 @@ Shared implementation slices landed:
   `publish_state` and adds `post_state_to_layout_state`; the dot/neato
   `publish` phases plus the fdp/sfdp/twopi/circo/osage/patchwork schedules
   can publish `LayoutState` directly from their working state, each with an
-  equivalence gate against `GraphvizAlgorithm`. `LayoutState::to_layout_chunk`/
+  equivalence gate against `GraphvizAlgorithm`. On non-wasm the production
+  engine entries delegate to these schedules and keep `*_layout_direct` for
+  wasm and direct-vs-scheduled equivalence tests; `GraphvizAlgorithm` routes
+  dot/neato/fdp/sfdp/twopi/circo/osage/patchwork through their direct
+  `LayoutState` schedule publishers. `LayoutState::to_layout_chunk`/
   `LayoutResult::to_layout_chunk` own chunk publication, and all 37 algorithms
   now declare schedules. Shared `drawing_ir::tween` primitives are used by
   TALA tweening and layout chunks have a shared tween pass;
   `tala::tween_chunks` drives the shared chunk tween.
 
-Next concrete sharing candidates: the remaining router self-arc/multi-spline
-installation loops and engine-specific postproc attribute publishers, then the
+Next concrete sharing candidates: the remaining router self-arc/ortho
+installation loops, dot/neato postproc attribute publishers, and the
 Brandes–Köpf position core. Every shared phase still needs each using engine's
 gate to stay green before merge.

@@ -185,7 +185,7 @@ mod tests {
         for (name, source) in fixtures() {
             let mut atomic_g = parse(source);
             let mut atomic_ctx = ctx_for(&atomic_g);
-            crate::layout::fdp::fdp_layout(&mut atomic_g, &mut atomic_ctx)
+            crate::layout::fdp::fdp_layout_direct(&mut atomic_g, &mut atomic_ctx)
                 .unwrap_or_else(|e| panic!("{name}: atomic fdp failed: {e:?}"));
             let mut sched_g = parse(source);
             let mut sched_ctx = ctx_for(&sched_g);
@@ -265,11 +265,22 @@ mod tests {
                 "start".into(),
                 drawing_ir::layout_bridge::EngineValue::Int(1),
             );
+            let expected = crate::layout::adapter::legacy_state_from_cgraph(
+                Engine::Fdp,
+                problem,
+                &options,
+                None,
+            )
+            .unwrap_or_else(|e| panic!("problem {i}: cgraph state failed: {e:?}"));
             let algorithm = GraphvizAlgorithm::new(Engine::Fdp);
-            let mut expected = LayoutState::for_problem(problem);
+            let mut public = LayoutState::for_problem(problem);
             algorithm
-                .layout(problem, &options, &mut expected, None)
+                .layout(problem, &options, &mut public, None)
                 .unwrap_or_else(|e| panic!("problem {i}: algorithm failed: {e:?}"));
+            assert_eq!(
+                expected, public,
+                "problem {i}: GraphvizAlgorithm state mismatch"
+            );
             let direct = fdp_layout_state_via_schedule(problem, &options, None)
                 .unwrap_or_else(|e| panic!("problem {i}: direct state failed: {e:?}"));
             assert_eq!(expected, direct, "problem {i}: LayoutState mismatch");

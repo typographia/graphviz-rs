@@ -12,7 +12,7 @@ use crate::layout::support::attrs::late_double_graph;
 use crate::layout::support::router::{
     ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode, chain_of,
     clip_install_routed, edge_key, make_obstacle as shared_obstacle, path_between,
-    route_edge_chain,
+    port_label_bezier, route_edge_chain, self_arc, self_arc_chain,
 };
 #[derive(Clone)]
 pub struct NodeShapeInfo {
@@ -1152,11 +1152,7 @@ fn make_port_labels(
         .map(|l| l.text);
     let mut quiet = crate::common::shape::html::HtmlDiag::new(false);
     let place = |head_p: bool| -> Option<Pt> {
-        let bez = if head_p {
-            spl.list.last()?
-        } else {
-            spl.list.first()?
-        };
+        let bez = port_label_bezier(&spl.list, head_p)?;
         crate::layout::support::router::port_label_position(g, ei, bez, head_p)
     };
     let mut head_pos = None;
@@ -1225,32 +1221,18 @@ pub(crate) fn self_arcs(
     splines: &std::cell::RefCell<Vec<Option<Spline>>>,
     labels: Option<&SelfArcLabels<'_>>,
 ) {
-    let mut members: Vec<usize> = chain_of(ei, to_virt);
-    if concentrate || members.len() == 1 {
-        members.truncate(1);
-    }
+    let members = self_arc_chain(ei, to_virt, None, concentrate);
     let tail = g.edges[ei].tail;
     let info = &tables.nodes[tail];
     let np = coords[tail];
-    let mut arcs: Vec<spline::SelfArc> = members.iter().map_collect(|&m| {
+    let arcs: Vec<spline::SelfArc> = members.iter().map_collect(|&m| {
         let (tp, hp) = &tables.ports[m];
         let label_dimen = crate::layout::support::nodeinit::common_init_edge_labels(g, m)
             .0
             .map(|l| l.dimen);
-        spline::SelfArc {
-            tp: (tp.p.0 + np.0, tp.p.1 + np.1),
-            hp: (hp.p.0 + np.0, hp.p.1 + np.1),
-            np,
-            lw: info.lw,
-            rw: info.rw,
-            ht: info.ht,
-            tail_side: tp.side,
-            head_side: hp.side,
-            flip: false,
-            label_dimen,
-            label_pos: None,
-        }
+        self_arc(np, tp, hp, info.lw, info.rw, info.ht, label_dimen)
     });
+    let mut arcs = arcs;
     let stepx = tables.nodesep;
     let mut clip = |i: usize, pts: [Pt; 7]| {
         let m = members[i];
