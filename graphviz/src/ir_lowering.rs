@@ -239,6 +239,145 @@ fn d2_object_prop<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
     })
 }
 
+fn d2_node_language(op: &Operation) -> Option<String> {
+    let kind = attr_dict(op, "d2_node").and_then(|map| attr_str_opt_from(map, "label_kind"))?;
+    if kind == "markdown" {
+        return Some("markdown".to_string());
+    }
+    let tag = kind.strip_prefix("block:")?;
+    let full = match tag {
+        "md" | "markdown" => "markdown",
+        "tex" | "latex" => "latex",
+        "js" => "javascript",
+        "go" => "golang",
+        "py" => "python",
+        "rb" => "ruby",
+        "ts" => "typescript",
+        other => other,
+    };
+    Some(full.to_string())
+}
+
+fn d2_edge_language(op: &Operation) -> Option<String> {
+    let kind = attr_dict(op, "d2_edge")
+        .and_then(|map| attr_dict_from(map, "props"))
+        .and_then(|props| attr_str_opt_from(props, "label_kind"))?;
+    if kind == "markdown" {
+        return Some("markdown".to_string());
+    }
+    let tag = kind.strip_prefix("block:")?;
+    let full = match tag {
+        "md" | "markdown" => "markdown",
+        "tex" | "latex" => "latex",
+        "js" => "javascript",
+        "go" => "golang",
+        "py" => "python",
+        "rb" => "ruby",
+        "ts" => "typescript",
+        other => other,
+    };
+    Some(full.to_string())
+}
+
+fn d2_explicit_node_shape(op: &Operation) -> Option<&str> {
+    attr_str_opt(op, "shape")
+        .or_else(|| {
+            attr_dict(op, "geometry").and_then(|map| match map.get("shape") {
+                Some(Attr::Str(s)) => Some(s.as_str()),
+                _ => None,
+            })
+        })
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn d2_effective_language(op: &Operation) -> Option<String> {
+    if let Some(shape) = d2_explicit_node_shape(op)
+        && shape.trim().eq_ignore_ascii_case("code")
+    {
+        return Some("text".to_string());
+    }
+    d2_node_language(op)
+}
+
+fn d2_effective_node_shape(op: &Operation) -> String {
+    if let Some(shape) = d2_explicit_node_shape(op) {
+        return shape.trim().to_ascii_lowercase();
+    }
+    match d2_effective_language(op).as_deref() {
+        Some("markdown" | "latex") => "text".to_string(),
+        Some(_) => "code".to_string(),
+        None => "rect".to_string(),
+    }
+}
+
+fn d2_label_is_markdown(op: &Operation) -> bool {
+    d2_effective_language(op).as_deref() == Some("markdown")
+}
+
+fn d2_markdown_label_size(label: &str, family: &str, size: f64) -> (f64, f64) {
+    let metrics = DialectProfile::D2.metrics();
+    let (w, h) = crate::d2_markdown::measure_markdown(
+        &metrics,
+        label,
+        family,
+        "Source Code Pro",
+        size as i32,
+    );
+    (w as f64, h as f64)
+}
+
+fn d2_code_label_size(label: &str, size: i32) -> (f64, f64) {
+    let metrics = DialectProfile::D2.metrics();
+    let style = crate::dialect_profile::D2FontStyle::Regular;
+    let (w, h) = metrics.measure_d2_precise_style(label, "Source Code Pro", size, style, 1.3, true);
+    let w = metrics.d2_scale_unicode_style(w, label, "Source Code Pro", size, style, false);
+    let w = w.ceil() as i32;
+    let mut h = h.ceil() as i32;
+    let lines: Vec<&str> = label.split('\n').collect();
+    let has_leading =
+        !lines.is_empty() && lines.first().map(|l| l.trim().is_empty()).unwrap_or(false);
+    let mut num_trailing = 0usize;
+    for l in lines.iter().rev() {
+        if l.trim().is_empty() {
+            num_trailing += 1;
+        } else {
+            break;
+        }
+    }
+    if has_leading && num_trailing < lines.len() {
+        h += size;
+    }
+    h += (1.3 * f64::from(size * num_trailing as i32)).ceil() as i32;
+    (w as f64, h as f64)
+}
+
+fn d2_node_label_size(
+    op: Option<&Operation>,
+    label: &str,
+    family: &str,
+    size: f64,
+    bold: bool,
+    italic: bool,
+) -> (f64, f64) {
+    if let Some(op) = op {
+        let language = d2_effective_language(op);
+        let shape = d2_effective_node_shape(op);
+        if let Some(language) = language.as_deref() {
+            if language == "markdown" {
+                return d2_markdown_label_size(label, family, size);
+            }
+            if language == "latex" {
+                return d2_label_size(label, family, size, bold, italic);
+            }
+            if shape == "code" {
+                return d2_code_label_size(label, size as i32);
+            }
+            return d2_markdown_label_size(label, family, size);
+        }
+    }
+    d2_label_size(label, family, size, bold, italic)
+}
+
 fn d2_columns(op: &Operation, key: &str) -> Vec<(String, String, Vec<String>)> {
     let Some(Attr::Array(items)) = attr_dict(op, "d2_node").and_then(|map| map.get(key)) else {
         return Vec::new();
@@ -548,26 +687,13 @@ fn d2_sql_table_size(
 }
 
 fn d2_node_size(op: &Operation, default_family: &str) -> Option<(f64, f64)> {
-    let raw_shape = op
-        .attrs
-        .get("shape")
-        .and_then(|v| match v {
-            Attr::Str(s) => Some(s.as_str()),
-            _ => None,
-        })
-        .or_else(|| {
-            attr_dict(op, "geometry").and_then(|map| match map.get("shape") {
-                Some(Attr::Str(s)) => Some(s.as_str()),
-                _ => None,
-            })
-        })
-        .unwrap_or("rect");
-    let shape = raw_shape.trim().to_ascii_lowercase();
-    let shape = match shape.as_str() {
+    let effective_shape = d2_effective_node_shape(op);
+    let shape = match effective_shape.as_str() {
         "" => "rect",
         "sql-table" => "sql_table",
         other => other,
     };
+    let language = d2_effective_language(op);
     let label = attr_str_opt(op, "label").unwrap_or("");
     let desired_width = d2_desired_size(op, "width");
     let desired_height = d2_desired_size(op, "height");
@@ -615,7 +741,22 @@ fn d2_node_size(op: &Operation, default_family: &str) -> Option<(f64, f64)> {
     let (family, size, style_bold, style_italic) = d2_font_from_style(op, default_family);
     let bold = shape != "text" || style_bold;
     let metrics = DialectProfile::D2.metrics();
-    let (tw, th) = metrics.measure_d2_go(label, family, size, bold, style_italic);
+    let (tw, th) = match language.as_deref() {
+        Some("markdown") => {
+            let (w, h) = d2_markdown_label_size(label, family, size as f64);
+            (w as i32, h as i32)
+        }
+        Some("latex") => metrics.measure_d2_go(label, family, size, bold, style_italic),
+        Some(_) if shape == "code" => {
+            let (w, h) = d2_code_label_size(label, size);
+            (w as i32, h as i32)
+        }
+        Some(_) => {
+            let (w, h) = d2_markdown_label_size(label, family, size as f64);
+            (w as i32, h as i32)
+        }
+        None => metrics.measure_d2_go(label, family, size, bold, style_italic),
+    };
     let with_label_padding =
         desired_width == 0.0 && desired_height == 0.0 && shape != "text" && !label.is_empty();
     let (label_pad_x, label_pad_y) = if shape == "code" {
@@ -671,6 +812,10 @@ fn d2_node_size(op: &Operation, default_family: &str) -> Option<(f64, f64)> {
     } else {
         fit_h
     };
+    if language.is_some() {
+        w = desired_width.max(fit_w);
+        h = desired_height.max(fit_h);
+    }
     if matches!(shape, "square" | "circle") {
         let side = w.max(h);
         w = side;
@@ -711,6 +856,14 @@ fn d2_edge_label_size(op: &Operation, default_family: &str) -> Option<(f64, f64)
         Some(Attr::Bool(v)) => *v,
         _ => style_italic || edge_style_raw(op, "italic").is_none(),
     };
+    if let Some(language) = d2_edge_language(op) {
+        if language == "markdown" {
+            return Some(d2_markdown_label_size(label, family, size as f64));
+        }
+        if language != "latex" {
+            return Some(d2_code_label_size(label, size));
+        }
+    }
     let metrics = DialectProfile::D2.metrics();
     let (w, h) = metrics.measure_d2_go(label, family, size, style_bold, italic);
     Some((w as f64, h as f64))
@@ -1719,6 +1872,9 @@ fn materialize_non_graph(
     for op in ops {
         let mut lines: Vec<String> = Vec::new();
         let mut title: Option<String> = None;
+        if profile == DialectProfile::D2 && op.name == "diagram.text" {
+            continue;
+        }
         match op.name.as_str() {
             "diagram.table" => {
                 let right = materialize_table(
@@ -2614,6 +2770,188 @@ fn d2_round6(value: f64) -> f64 {
     (value * 1_000_000.0).round() / 1_000_000.0
 }
 
+fn d2_round6_f64(value: f64) -> f64 {
+    format!("{:.6}", value).parse().unwrap_or(value)
+}
+
+fn d2_bezier_curve_segment(
+    p1: (f64, f64),
+    p2: (f64, f64),
+    p3: (f64, f64),
+    p4: (f64, f64),
+    t0: f64,
+    t1: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64)) {
+    let u0 = 1.0 - t0;
+    let u1 = 1.0 - t1;
+    let q1 = (
+        (u0 * u0 * u0) * p1.0
+            + (3.0 * t0 * u0 * u0) * p2.0
+            + (3.0 * t0 * t0 * u0) * p3.0
+            + t0 * t0 * t0 * p4.0,
+        (u0 * u0 * u0) * p1.1
+            + (3.0 * t0 * u0 * u0) * p2.1
+            + (3.0 * t0 * t0 * u0) * p3.1
+            + t0 * t0 * t0 * p4.1,
+    );
+    let q2 = (
+        (u0 * u0 * u1) * p1.0
+            + (2.0 * t0 * u0 * u1 + u0 * u0 * t1) * p2.0
+            + (t0 * t0 * u1 + 2.0 * u0 * t0 * t1) * p3.0
+            + t0 * t0 * t1 * p4.0,
+        (u0 * u0 * u1) * p1.1
+            + (2.0 * t0 * u0 * u1 + u0 * u0 * t1) * p2.1
+            + (t0 * t0 * u1 + 2.0 * u0 * t0 * t1) * p3.1
+            + t0 * t0 * t1 * p4.1,
+    );
+    let q3 = (
+        (u0 * u1 * u1) * p1.0
+            + (t0 * u1 * u1 + 2.0 * u0 * t1 * u1) * p2.0
+            + (2.0 * t0 * t1 * u1 + u0 * t1 * t1) * p3.0
+            + t0 * t1 * t1 * p4.0,
+        (u0 * u1 * u1) * p1.1
+            + (t0 * u1 * u1 + 2.0 * u0 * t1 * u1) * p2.1
+            + (2.0 * t0 * t1 * u1 + u0 * t1 * t1) * p3.1
+            + t0 * t1 * t1 * p4.1,
+    );
+    let q4 = (
+        (u1 * u1 * u1) * p1.0
+            + (3.0 * t1 * u1 * u1) * p2.0
+            + (3.0 * t1 * t1 * u1) * p3.0
+            + t1 * t1 * t1 * p4.0,
+        (u1 * u1 * u1) * p1.1
+            + (3.0 * t1 * u1 * u1) * p2.1
+            + (3.0 * t1 * t1 * u1) * p3.1
+            + t1 * t1 * t1 * p4.1,
+    );
+    (q1, q2, q3, q4)
+}
+
+fn d2_split_segments(
+    segments: &[PathSegment],
+    percentage: f64,
+) -> Option<(Vec<PathSegment>, Vec<PathSegment>)> {
+    let mut total_len = 0.0f64;
+    let mut prev = (0.0f64, 0.0f64);
+    for seg in segments {
+        match seg.cmd {
+            'M' => {
+                if seg.args.len() >= 2 {
+                    prev = (seg.args[0], seg.args[1]);
+                }
+            }
+            'L' => {
+                if seg.args.len() >= 2 {
+                    let next = (seg.args[0], seg.args[1]);
+                    total_len += ((next.0 - prev.0).powi(2) + (next.1 - prev.1).powi(2)).sqrt();
+                    prev = next;
+                }
+            }
+            'C' => {
+                if seg.args.len() >= 6 {
+                    let next = (seg.args[4], seg.args[5]);
+                    total_len += ((next.0 - prev.0).powi(2) + (next.1 - prev.1).powi(2)).sqrt();
+                    prev = next;
+                }
+            }
+            _ => return None,
+        }
+    }
+    let mut path1: Vec<PathSegment> = Vec::new();
+    let mut path2: Vec<PathSegment> = Vec::new();
+    let mut sum_lens = 0.0f64;
+    let mut past_half = false;
+    let mut prev = (0.0f64, 0.0f64);
+    for seg in segments {
+        let cur;
+        let cur_len;
+        match seg.cmd {
+            'M' => {
+                if seg.args.len() < 2 {
+                    return None;
+                }
+                cur = (seg.args[0], seg.args[1]);
+                cur_len = 0.0;
+            }
+            'L' => {
+                if seg.args.len() < 2 {
+                    return None;
+                }
+                cur = (seg.args[0], seg.args[1]);
+                cur_len = ((cur.0 - prev.0).powi(2) + (cur.1 - prev.1).powi(2)).sqrt();
+            }
+            'C' => {
+                if seg.args.len() < 6 {
+                    return None;
+                }
+                cur = (seg.args[4], seg.args[5]);
+                cur_len = ((cur.0 - prev.0).powi(2) + (cur.1 - prev.1).powi(2)).sqrt();
+            }
+            _ => return None,
+        }
+        sum_lens += cur_len;
+        if past_half {
+            path2.push(seg.clone());
+        } else if sum_lens < total_len * percentage || seg.cmd == 'M' && sum_lens == 0.0 {
+            path1.push(seg.clone());
+        } else {
+            let t = (total_len * percentage - sum_lens + cur_len) / cur_len;
+            match seg.cmd {
+                'L' => {
+                    let nx = (cur.0 - prev.0) * t + prev.0;
+                    let ny = (cur.1 - prev.1) * t + prev.1;
+                    path1.push(PathSegment::new('L', vec![nx, ny]));
+                    path2.push(PathSegment::new('M', vec![nx, ny]));
+                    path2.push(PathSegment::new('L', vec![cur.0, cur.1]));
+                }
+                'C' => {
+                    let h1 = (seg.args[0], seg.args[1]);
+                    let h2 = (seg.args[2], seg.args[3]);
+                    let (_, q2, q3, q4) = d2_bezier_curve_segment(prev, h1, h2, cur, 0.0, 0.5);
+                    path1.push(PathSegment::new(
+                        'C',
+                        vec![
+                            d2_round6_f64(q2.0),
+                            d2_round6_f64(q2.1),
+                            d2_round6_f64(q3.0),
+                            d2_round6_f64(q3.1),
+                            d2_round6_f64(q4.0),
+                            d2_round6_f64(q4.1),
+                        ],
+                    ));
+                    let (q1, q2, q3, q4) = d2_bezier_curve_segment(prev, h1, h2, cur, 0.5, 1.0);
+                    path2.push(PathSegment::new(
+                        'M',
+                        vec![d2_round6_f64(q1.0), d2_round6_f64(q1.1)],
+                    ));
+                    path2.push(PathSegment::new(
+                        'C',
+                        vec![
+                            d2_round6_f64(q2.0),
+                            d2_round6_f64(q2.1),
+                            d2_round6_f64(q3.0),
+                            d2_round6_f64(q3.1),
+                            d2_round6_f64(q4.0),
+                            d2_round6_f64(q4.1),
+                        ],
+                    ));
+                }
+                'M' if path2.len() >= 2 => {
+                    path2.push(seg.clone());
+                }
+                _ => {}
+            }
+            past_half = true;
+        }
+        prev = cur;
+    }
+    if path2.is_empty() {
+        None
+    } else {
+        Some((path1, path2))
+    }
+}
+
 fn d2_round_segments(segments: &[PathSegment]) -> Vec<PathSegment> {
     segments
         .iter()
@@ -3358,7 +3696,7 @@ fn d2_fill_for<'a>(
         "diamond" => palette.n4.as_str(),
         "cloud" | "callout" => palette.n7.as_str(),
         "queue" | "parallelogram" | "hexagon" => palette.n5.as_str(),
-        "sequence_diagram" | "text" => palette.n7.as_str(),
+        "sequence_diagram" | "text" | "code" => palette.n7.as_str(),
         _ => fallback,
     };
     std::borrow::Cow::Borrowed(token)
@@ -5731,14 +6069,14 @@ fn d2_adjust_layout_result(
     let mut adj_nodes = Vec::with_capacity(layout.nodes.len());
     for node in &layout.nodes {
         let op = node_ops.get(&node.id).copied();
-        let raw_shape = op
-            .and_then(|op| attr_str_opt(op, "shape"))
-            .unwrap_or("rect");
-        let shape_key = match raw_shape.trim().to_ascii_lowercase().as_str() {
-            "" => "rect".to_string(),
-            "sql-table" => "sql_table".to_string(),
-            other => other.to_string(),
-        };
+        let shape_key = op
+            .map(d2_effective_node_shape)
+            .map(|shape| match shape.as_str() {
+                "" => "rect".to_string(),
+                "sql-table" => "sql_table".to_string(),
+                other => other.to_string(),
+            })
+            .unwrap_or_else(|| "rect".to_string());
         let level = d2_node_level(op, &cluster_parents);
         let (margin, padding) = d2_spacing_for(
             op,
@@ -5897,7 +6235,7 @@ fn d2_node_label_info(
     let size = d2_font_size_for(Some(op), shape, is_container, level, fallback_size);
     let bold = d2_text_bold(Some(op), shape, is_container);
     let italic = d2_text_italic(Some(op));
-    let (lw, lh) = d2_label_size(label, family, size, bold, italic);
+    let (lw, lh) = d2_node_label_size(Some(op), label, family, size, bold, italic);
     let has_icon = attr_str_opt(op, "icon").is_some() || d2_object_prop(op, "icon").is_some();
     let near = d2_object_prop(op, "label.near").and_then(d2_near_to_position);
     let pos = if let Some(pos) = near {
@@ -6063,14 +6401,14 @@ fn d2_build_plan(
     let mut node_infos: BTreeMap<String, D2NodeInfo> = BTreeMap::new();
     for node in &layout.nodes {
         let op = node_ops.get(&node.id).copied();
-        let raw_shape = op
-            .and_then(|op| attr_str_opt(op, "shape"))
-            .unwrap_or("rect");
-        let shape_key = match raw_shape.trim().to_ascii_lowercase().as_str() {
-            "" => "rect".to_string(),
-            "sql-table" => "sql_table".to_string(),
-            other => other.to_string(),
-        };
+        let shape_key = op
+            .map(d2_effective_node_shape)
+            .map(|shape| match shape.as_str() {
+                "" => "rect".to_string(),
+                "sql-table" => "sql_table".to_string(),
+                other => other.to_string(),
+            })
+            .unwrap_or_else(|| "rect".to_string());
         let width = if node.width > 0.0 { node.width } else { 1.0 };
         let height = if node.height > 0.0 { node.height } else { 1.0 };
         let box_ = D2Box {
@@ -6747,14 +7085,18 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
     let has_graph =
         !layout.nodes.is_empty() || !layout.clusters.is_empty() || !layout.edges.is_empty();
     let has_non_graph = ops.iter().any(|op| {
-        matches!(
-            op.name.as_str(),
-            "diagram.table"
-                | "diagram.chart"
-                | "diagram.text"
-                | "plantuml.extension"
-                | "plantuml.metadata"
-        )
+        if profile == DialectProfile::D2 {
+            matches!(op.name.as_str(), "plantuml.extension" | "plantuml.metadata")
+        } else {
+            matches!(
+                op.name.as_str(),
+                "diagram.table"
+                    | "diagram.chart"
+                    | "diagram.text"
+                    | "plantuml.extension"
+                    | "plantuml.metadata"
+            )
+        }
     });
     let has_content = has_graph || has_non_graph;
     let d2_cluster_parent_map = if profile == DialectProfile::D2 {
@@ -6902,7 +7244,20 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                 .min(cw.min(ch) / 2.0);
             let cluster_shape_start = builder.children.len();
             let cluster_paths = d2_shape_paths(&shape, x, y, cw, ch);
-            if !cluster_paths.is_empty() {
+            if matches!(shape.as_str(), "circle" | "oval") {
+                builder.shape_typed_styled(
+                    format!("cluster-shape:{}", cluster.id),
+                    "ellipse",
+                    x,
+                    y,
+                    cw,
+                    ch,
+                    fill.as_ref(),
+                    stroke.as_ref(),
+                    stroke_width,
+                    &stroke_extra,
+                );
+            } else if !cluster_paths.is_empty() {
                 for (idx, d) in cluster_paths.into_iter().enumerate() {
                     let mut geometry = BTreeMap::new();
                     geometry.insert("shape".to_string(), Attr::str("path"));
@@ -6966,7 +7321,7 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                 let bold = d2_text_bold(op, &shape, true);
                 let italic = d2_text_italic(op);
                 let color = d2_text_color(op, italic, d2_palette.n1.as_str(), d2_palette);
-                let (lw, lh) = d2_label_size(label, family, size, bold, italic);
+                let (lw, lh) = d2_node_label_size(op, label, family, size, bold, italic);
                 let has_icon = op.is_some_and(|op| {
                     attr_str_opt(op, "icon").is_some() || d2_object_prop(op, "icon").is_some()
                 });
@@ -7068,21 +7423,28 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
         let op = node_ops.get(&node.id).copied();
         let lines = op.map(label_lines).unwrap_or_default();
         let geom = op.and_then(|op| attr_dict(op, "geometry"));
-        let raw_shape = op
-            .and_then(|op| attr_str_opt(op, "shape"))
-            .or_else(|| {
-                geom.as_ref().and_then(|map| match map.get("shape") {
-                    Some(Attr::Str(s)) => Some(s.as_str()),
-                    _ => None,
+        let raw_shape = if profile == DialectProfile::D2 {
+            op.map(d2_effective_node_shape)
+                .unwrap_or_else(|| "rect".to_string())
+        } else {
+            op.and_then(|op| attr_str_opt(op, "shape"))
+                .or_else(|| {
+                    geom.as_ref().and_then(|map| match map.get("shape") {
+                        Some(Attr::Str(s)) => Some(s.as_str()),
+                        _ => None,
+                    })
                 })
-            })
-            .unwrap_or("rect");
+                .unwrap_or("rect")
+                .to_string()
+        };
+        let raw_shape = raw_shape.as_str();
         let shape_key = raw_shape.trim().to_ascii_lowercase();
         let shape_key = match shape_key.as_str() {
-            "" => "rect",
-            "sql-table" => "sql_table",
-            other => other,
+            "" => "rect".to_string(),
+            "sql-table" => "sql_table".to_string(),
+            other => other.to_string(),
         };
+        let shape_key = shape_key.as_str();
         node_shapes.insert(node.id.clone(), shape_key.to_string());
         let d2_level = if profile == DialectProfile::D2 {
             d2_node_level(op, &d2_cluster_parent_map)
@@ -7176,8 +7538,14 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
             if !lines.is_empty() {
                 if profile == DialectProfile::D2 {
                     let label_text = op.and_then(|op| attr_str_opt(op, "label")).unwrap_or("");
-                    let (lw, lh) =
-                        d2_label_size(label_text, font_family, font_size, text_bold, text_italic);
+                    let (lw, lh) = d2_node_label_size(
+                        op,
+                        label_text,
+                        font_family,
+                        font_size,
+                        text_bold,
+                        text_italic,
+                    );
                     let (ltx, lty) = d2_label_top_left(
                         "INSIDE_MIDDLE_CENTER",
                         center_x - width / 2.0,
@@ -7187,21 +7555,23 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                         lw,
                         lh,
                     );
-                    let _ = builder.text_styled_full(
-                        format!("node-label:{}", node.id),
-                        ltx + lw / 2.0,
-                        lty + font_size,
-                        &lines,
-                        "middle",
-                        font_size,
-                        text_color.as_ref(),
-                        Some(font_family),
-                        text_bold,
-                        text_italic,
-                        d2_style_flag(op, "underline"),
-                        None,
-                        node_text_opacity,
-                    );
+                    if !op.is_some_and(d2_label_is_markdown) {
+                        let _ = builder.text_styled_full(
+                            format!("node-label:{}", node.id),
+                            ltx + lw / 2.0,
+                            lty + font_size,
+                            &lines,
+                            "middle",
+                            font_size,
+                            text_color.as_ref(),
+                            Some(font_family),
+                            text_bold,
+                            text_italic,
+                            d2_style_flag(op, "underline"),
+                            None,
+                            node_text_opacity,
+                        );
+                    }
                 } else {
                     let _ = builder.text_styled_italic(
                         format!("node-label:{}", node.id),
@@ -7601,8 +7971,14 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
             if profile == DialectProfile::D2 {
                 let label_text = op.and_then(|op| attr_str_opt(op, "label")).unwrap_or("");
                 let has_icon = op.is_some_and(|op| attr_str_opt(op, "icon").is_some());
-                let (lw, lh) =
-                    d2_label_size(label_text, font_family, font_size, text_bold, text_italic);
+                let (lw, lh) = d2_node_label_size(
+                    op,
+                    label_text,
+                    font_family,
+                    font_size,
+                    text_bold,
+                    text_italic,
+                );
                 let pos = op
                     .and_then(|op| d2_node_prop(op, "label.near"))
                     .and_then(d2_near_to_position)
@@ -7617,21 +7993,23 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                 let (ltx, lty) = d2_label_top_left(pos, bx, by, bw, bh, lw, lh);
                 let tx = ltx + lw / 2.0;
                 let ty = lty + font_size;
-                let _ = builder.text_styled_full(
-                    format!("node-label:{}", node.id),
-                    tx,
-                    ty,
-                    &lines,
-                    "middle",
-                    font_size,
-                    text_color.as_ref(),
-                    Some(font_family),
-                    text_bold,
-                    text_italic,
-                    profile == DialectProfile::D2 && d2_style_flag(op, "underline"),
-                    None,
-                    node_text_opacity,
-                );
+                if !op.is_some_and(d2_label_is_markdown) {
+                    let _ = builder.text_styled_full(
+                        format!("node-label:{}", node.id),
+                        tx,
+                        ty,
+                        &lines,
+                        "middle",
+                        font_size,
+                        text_color.as_ref(),
+                        Some(font_family),
+                        text_bold,
+                        text_italic,
+                        profile == DialectProfile::D2 && d2_style_flag(op, "underline"),
+                        None,
+                        node_text_opacity,
+                    );
+                }
                 max_x = max_x.max(ltx + lw);
                 max_y = max_y.max(lty + lh);
             } else {
@@ -7693,7 +8071,7 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
 
     let value_ids = drawing_ir::semantics::value_id_map(module);
     let mut d2_mask_cutouts: Vec<(String, Vec<(f64, f64, f64, f64)>)> = Vec::new();
-    let mut last_d2_path_id: Option<String> = None;
+    let mut last_d2_path_ids: Vec<String> = Vec::new();
     if profile == DialectProfile::D2 {
         for (id, bbox) in &node_boxes {
             let Some(op) = node_ops.get(id).copied() else {
@@ -7717,6 +8095,7 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
         }
     }
     for edge in &layout.edges {
+        last_d2_path_ids.clear();
         let edge_start = builder.children.len();
         let op = edge_ops.get(&edge.id).copied();
         let mut points: Vec<Point> = edge
@@ -7766,9 +8145,11 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
             1.0
         };
         let mut edge_extra = theme_stroke_extra(&theme, true, true);
+        let edge_animated = op.is_some_and(|op| edge_style_bool(op, "animated", false));
         let d2_edge_dash = if profile == DialectProfile::D2 {
             op.and_then(|op| edge_style_f64(op, "stroke-dash"))
                 .filter(|v| v.is_finite() && *v > 0.0)
+                .or_else(|| edge_animated.then_some(5.0))
                 .map(|dash| {
                     let scale = (-0.6 * edge_stroke_width + 10.6).log10() * 0.5 + 0.5;
                     let scaled = edge_stroke_width * dash;
@@ -7897,19 +8278,55 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                     d2_marker_attr(true, dst_arrowhead, stroke, edge_stroke_width, None),
                 );
             }
-            let markers = (!marker_map.is_empty()).then_some(Attr::Dict(marker_map));
             let segments = d2_round_segments(&segments);
             let path_id = format!("edge-path:{}", edge.id);
-            builder.path_styled_marked(
-                path_id.clone(),
-                &segments,
-                stroke,
-                edge_stroke_width,
-                &edge_extra,
-                markers,
-            );
-            d2_mask_cutouts.push((path_id.clone(), Vec::new()));
-            last_d2_path_id = Some(path_id);
+            let bidirectional_animated = edge_animated
+                && ((src_arrowhead.is_none() && dst_arrowhead.is_none())
+                    || (!src_arrowhead.is_none() && !dst_arrowhead.is_none()));
+            let mut split_written = false;
+            if bidirectional_animated
+                && let Some((path1, path2)) = d2_split_segments(&segments, 0.5)
+            {
+                let path2_id = format!("edge-path:{}:1", edge.id);
+                let mut markers1 = marker_map.clone();
+                markers1.remove("end");
+                let mut markers2 = marker_map.clone();
+                markers2.remove("start");
+                let markers1 = (!markers1.is_empty()).then_some(Attr::Dict(markers1));
+                let markers2 = (!markers2.is_empty()).then_some(Attr::Dict(markers2));
+                builder.path_styled_marked(
+                    path_id.clone(),
+                    &path1,
+                    stroke,
+                    edge_stroke_width,
+                    &edge_extra,
+                    markers1,
+                );
+                builder.path_styled_marked(
+                    path2_id.clone(),
+                    &path2,
+                    stroke,
+                    edge_stroke_width,
+                    &edge_extra,
+                    markers2,
+                );
+                d2_mask_cutouts.push((path_id.clone(), Vec::new()));
+                d2_mask_cutouts.push((path2_id.clone(), Vec::new()));
+                last_d2_path_ids = vec![path_id.clone(), path2_id];
+                split_written = true;
+            }
+            if !split_written {
+                builder.path_styled_marked(
+                    path_id.clone(),
+                    &segments,
+                    stroke,
+                    edge_stroke_width,
+                    &edge_extra,
+                    (!marker_map.is_empty()).then_some(Attr::Dict(marker_map)),
+                );
+                d2_mask_cutouts.push((path_id.clone(), Vec::new()));
+                last_d2_path_ids = vec![path_id.clone()];
+            }
         } else {
             builder.path_styled(
                 format!("edge-path:{}", edge.id),
@@ -7951,11 +8368,14 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                     let tl_y = (mid.y - lh / 2.0).round();
                     d2_edge_icon_mask =
                         Some((tl_x - 8.0 - 32.0 - 2.0, tl_y, lw + 8.0 + 32.0 + 4.0, lh));
-                } else if let Some(path_id) = &last_d2_path_id
-                    && let Some((_, rects)) =
-                        d2_mask_cutouts.iter_mut().find(|(id, _)| id == path_id)
-                {
-                    rects.push((icon_x - 2.0, icon_y, 36.0, 32.0));
+                } else {
+                    for path_id in &last_d2_path_ids {
+                        if let Some((_, rects)) =
+                            d2_mask_cutouts.iter_mut().find(|(id, _)| id == path_id)
+                        {
+                            rects.push((icon_x - 2.0, icon_y, 36.0, 32.0));
+                        }
+                    }
                 }
             }
         }
@@ -8076,14 +8496,15 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                 }
                 max_x = max_x.max(tl_x + label_w - ox);
                 max_y = max_y.max(tl_y + label_h - oy);
-                if let Some(path_id) = &last_d2_path_id
-                    && let Some((_, rects)) =
+                for path_id in &last_d2_path_ids {
+                    if let Some((_, rects)) =
                         d2_mask_cutouts.iter_mut().find(|(id, _)| id == path_id)
-                {
-                    if let Some(mask_rect) = d2_edge_icon_mask {
-                        rects.push(mask_rect);
-                    } else {
-                        rects.push((tl_x - 2.0, tl_y, label_w + 4.0, label_h));
+                    {
+                        if let Some(mask_rect) = d2_edge_icon_mask {
+                            rects.push(mask_rect);
+                        } else {
+                            rects.push((tl_x - 2.0, tl_y, label_w + 4.0, label_h));
+                        }
                     }
                 }
                 (tl_x + label_w / 2.0, tl_y + label_size as f64)

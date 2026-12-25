@@ -186,10 +186,10 @@ pub(crate) fn prepare_cgraph(
             if label.width > 0.0 || label.height > 0.0 {
                 attrs.set("width", &format!("{}", label.width));
                 attrs.set("height", &format!("{}", label.height));
-                attrs.set("labelpos", "c");
-                attrs.set("labeloffset", "0");
             }
         }
+        attrs.set("labelpos", "c");
+        attrs.set("labeloffset", "0");
         if let Some(port) = &edge.source_port {
             attrs.set("tailport", port);
         }

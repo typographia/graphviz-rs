@@ -866,6 +866,30 @@ impl<'a> Parser<'a> {
                         }
                         continue;
                     }
+                    if ch == '\\' {
+                        self.bump();
+                        match self.peek() {
+                            Some('\n') => {
+                                self.bump();
+                                while matches!(self.peek(), Some(' ' | '\t' | '\r')) {
+                                    self.bump();
+                                }
+                                if matches!(self.peek(), None | Some('\n')) {
+                                    break;
+                                }
+                                continue;
+                            }
+                            Some(esc) => {
+                                raw.push(decode_escape(esc));
+                                self.bump();
+                                continue;
+                            }
+                            None => {
+                                raw.push('\\');
+                                break;
+                            }
+                        }
+                    }
                     if matches!(ch, '\n' | '\r' | ';' | '#' | '{' | '}' | '[' | ']') {
                         break;
                     }
@@ -1300,6 +1324,7 @@ struct EdgeRec {
     to_name: String,
     scope: Vec<String>,
     label: Option<String>,
+    label_kind: String,
     arrow: String,
     props: BTreeMap<String, String>,
     edge_kind: String,
@@ -1324,6 +1349,7 @@ struct PendingEdge {
     to_ref: PathKey,
     arrow: String,
     label: Option<String>,
+    label_kind: String,
     props: BTreeMap<String, String>,
     scope: Vec<String>,
     seq_group: Option<usize>,
@@ -1609,7 +1635,7 @@ impl<'a> Lowerer<'a> {
         label: String,
         parent: Option<String>,
         props_in: BTreeMap<String, String>,
-        explicit_label_kind: Option<&ValueKind>,
+        explicit_label_kind: Option<String>,
         seq_group: Option<usize>,
         line: u32,
         col: u32,
@@ -1630,36 +1656,31 @@ impl<'a> Lowerer<'a> {
                 sequence = map;
             }
         }
-        let label_kind = match explicit_label_kind {
-            Some(ValueKind::Block(tag)) => block_label_kind(tag),
-            Some(ValueKind::DoubleQuoted | ValueKind::SingleQuoted) => "quoted".to_string(),
-            Some(ValueKind::Array) => "array".to_string(),
-            _ => "plain".to_string(),
-        };
+        let label_kind = explicit_label_kind.unwrap_or_else(|| "plain".to_string());
         let label_bar = label.clone();
         let id = format!("node:{}", self.nodes.len());
-        if let Some(ValueKind::Block(tag)) = explicit_label_kind {
-            if tag == "md" || tag == "markdown" {
-                let text_id = format!("text:{}", self.texts.len());
-                self.texts.push(TextRec {
-                    id: text_id,
-                    text_kind: "markdown".to_string(),
-                    content: label_bar.clone(),
-                    language: Some("md".to_string()),
-                    line,
-                    col,
-                });
-            } else if !tag.is_empty() {
-                let text_id = format!("text:{}", self.texts.len());
-                self.texts.push(TextRec {
-                    id: text_id,
-                    text_kind: "code".to_string(),
-                    content: label_bar.clone(),
-                    language: Some(tag.clone()),
-                    line,
-                    col,
-                });
-            }
+        if label_kind == "markdown" {
+            let text_id = format!("text:{}", self.texts.len());
+            self.texts.push(TextRec {
+                id: text_id,
+                text_kind: "markdown".to_string(),
+                content: label_bar.clone(),
+                language: Some("md".to_string()),
+                line,
+                col,
+            });
+        } else if let Some(tag) = label_kind.strip_prefix("block:")
+            && !tag.is_empty()
+        {
+            let text_id = format!("text:{}", self.texts.len());
+            self.texts.push(TextRec {
+                id: text_id,
+                text_kind: "code".to_string(),
+                content: label_bar.clone(),
+                language: Some(tag.to_string()),
+                line,
+                col,
+            });
         }
         let key = path.join(".");
         self.nodes.push(NodeRec {
@@ -1878,7 +1899,7 @@ impl<'a> Lowerer<'a> {
             }
             flatten_into(block, &prop_key, &mut new_props, &|s| self.substitute(s));
         } else if let Some(label) = &entry.label {
-            new_props.insert(prop_key, self.substitute(&label.text));
+            new_props.insert(prop_key.clone(), self.substitute(&label.text));
         } else {
             return true;
         }
@@ -1889,6 +1910,11 @@ impl<'a> Lowerer<'a> {
                 }
                 if let Some(label) = new_props.get("label") {
                     self.nodes[idx].label = label.clone();
+                    if prop_key == "label"
+                        && let Some(value) = &entry.label
+                    {
+                        self.nodes[idx].label_kind = label_kind_of(&value.kind);
+                    }
                 }
                 let props = self.nodes[idx].props.clone();
                 self.nodes[idx].style = self.extract_style(&props);
@@ -1951,6 +1977,12 @@ impl<'a> Lowerer<'a> {
             (path, parent_cluster.clone())
         };
         let explicit_label = entry.label.as_ref().map(|v| self.substitute(&v.text));
+        let prop_label_kind = block_label_prop_kind(entry.block.as_ref());
+        let entry_label_kind = entry
+            .label
+            .as_ref()
+            .map(|v| label_kind_of(&v.kind))
+            .or_else(|| prop_label_kind.clone());
         let default_label = segments
             .last()
             .cloned()
@@ -1972,10 +2004,17 @@ impl<'a> Lowerer<'a> {
                     if let Some(explicit) = &explicit_label {
                         let node = &mut self.nodes[idx];
                         node.label = explicit.clone();
+                        if let Some(value) = &entry.label {
+                            node.label_kind = label_kind_of(&value.kind);
+                        } else if let Some(kind) = &prop_label_kind {
+                            node.label_kind = kind.clone();
+                        }
                         if seq_group.is_some() {
                             node.sequence
                                 .insert("participant".to_string(), Attr::str(explicit.clone()));
                         }
+                    } else if let Some(kind) = &prop_label_kind {
+                        self.nodes[idx].label_kind = kind.clone();
                     }
                     let (props, classes) = self.merge_classes(&buffer_props);
                     {
@@ -2040,7 +2079,7 @@ impl<'a> Lowerer<'a> {
                 label,
                 effective_parent,
                 buffer_props,
-                entry.label.as_ref().map(|v| &v.kind),
+                entry_label_kind.clone(),
                 seq_group,
                 entry.line,
                 entry.col,
@@ -2083,7 +2122,7 @@ impl<'a> Lowerer<'a> {
                 label,
                 effective_parent,
                 buffer_props,
-                entry.label.as_ref().map(|v| &v.kind),
+                entry_label_kind.clone(),
                 seq_group,
                 entry.line,
                 entry.col,
@@ -2158,7 +2197,7 @@ impl<'a> Lowerer<'a> {
             label,
             effective_parent,
             buffer_props,
-            entry.label.as_ref().map(|v| &v.kind),
+            entry_label_kind.clone(),
             seq_group,
             entry.line,
             entry.col,
@@ -2202,12 +2241,18 @@ impl<'a> Lowerer<'a> {
             .map(|v| self.substitute(&v.text))
             .or_else(|| props.get("label").cloned())
             .filter(|s| !s.is_empty());
+        let label_kind = edge
+            .label
+            .as_ref()
+            .map(|v| label_kind_of(&v.kind))
+            .unwrap_or_else(|| "plain".to_string());
         for segment in &edge.segments {
             self.pending_edges.push(PendingEdge {
                 from_ref: segment.from.clone(),
                 to_ref: segment.to.clone(),
                 arrow: segment.arrow.clone(),
                 label: label.clone(),
+                label_kind: label_kind.clone(),
                 props: props.clone(),
                 scope: scope.to_vec(),
                 seq_group,
@@ -2386,6 +2431,7 @@ impl<'a> Lowerer<'a> {
                 to_name,
                 scope: edge.scope.clone(),
                 label: edge.label,
+                label_kind: edge.label_kind,
                 arrow,
                 props: edge.props,
                 edge_kind,
@@ -2564,6 +2610,30 @@ fn parse_finite_f64(raw: &str) -> Option<f64> {
 
 fn parse_positive_f64(raw: &str) -> Option<f64> {
     parse_finite_f64(raw).filter(|v| *v > 0.0)
+}
+
+fn label_kind_of(kind: &ValueKind) -> String {
+    match kind {
+        ValueKind::Block(tag) => block_label_kind(tag),
+        ValueKind::DoubleQuoted | ValueKind::SingleQuoted => "quoted".to_string(),
+        ValueKind::Array => "array".to_string(),
+        ValueKind::Plain => "plain".to_string(),
+    }
+}
+
+fn block_label_prop_kind(block: Option<&AstBlock>) -> Option<String> {
+    let block = block?;
+    for entry in block.entries() {
+        if !is_property_entry(entry) || entry.key.quoted {
+            continue;
+        }
+        if entry.key.raw() == "label"
+            && let Some(value) = &entry.label
+        {
+            return Some(label_kind_of(&value.kind));
+        }
+    }
+    None
 }
 
 fn block_label_kind(tag: &str) -> String {
@@ -2811,7 +2881,11 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
                     .unwrap_or_else(|| edge.to_id.clone()),
             ),
         );
-        d2.insert("props".to_string(), attr_map_from_strings(&edge.props));
+        let mut d2_props = edge.props.clone();
+        if edge.label_kind != "plain" {
+            d2_props.insert("label_kind".to_string(), edge.label_kind.clone());
+        }
+        d2.insert("props".to_string(), attr_map_from_strings(&d2_props));
         let (tail, tail_ty) = match edge.from_node {
             Some(index) => (node_ssa[index], "diagram.node"),
             None => (
