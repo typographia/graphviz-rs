@@ -123,7 +123,6 @@ impl LayoutAlgorithm for GraphvizAlgorithm {
         negotiate_requirements(self, problem)?;
 
         let previous_state = previous.map(|prev| LayoutState::from_result(problem, prev));
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let direct: Option<Result<LayoutState, crate::layout::LayoutFailure>> = match self
                 .engine
@@ -134,14 +133,6 @@ impl LayoutAlgorithm for GraphvizAlgorithm {
                     options,
                     previous_state.as_ref(),
                 )),
-                #[cfg(feature = "layout-neato")]
-                Engine::Neato => Some(
-                    crate::layout::neato::schedule::neato_layout_state_via_schedule(
-                        problem,
-                        options,
-                        previous_state.as_ref(),
-                    ),
-                ),
                 #[cfg(feature = "layout-fdp")]
                 Engine::Fdp => Some(crate::layout::fdp::schedule::fdp_layout_state_via_schedule(
                     problem,
@@ -204,7 +195,12 @@ impl LayoutAlgorithm for GraphvizAlgorithm {
                         previous_state.as_ref(),
                     ))
                 }
-                _ => None,
+                engine => crate::layout::neato::schedule::scaffold_layout_state_via_schedule(
+                    engine,
+                    problem,
+                    options,
+                    previous_state.as_ref(),
+                ),
             };
             if let Some(result) = direct {
                 *state = result.map_err(|err| LayoutError::Engine(format!("{err:?}")))?;

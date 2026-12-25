@@ -3,7 +3,6 @@ pub(crate) mod blockpath;
 pub(crate) mod blocktree;
 pub(crate) mod circpos;
 pub(crate) mod pack;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod schedule;
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
 use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode};
@@ -263,7 +262,7 @@ pub(crate) fn circo_publish_phase(
         .expect("circo layout ran before publish");
     attach_rows(g, post, &prep.rows, &splines);
 }
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn circo_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut prep = circo_prepare(g, ctx)?;
     circo_layout_phase(g, &mut prep)?;
@@ -272,14 +271,7 @@ pub(crate) fn circo_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<
     Ok(())
 }
 pub fn circo_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return schedule::circo_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        circo_layout_direct(g, ctx)
-    }
+    schedule::circo_layout_via_schedule(g, ctx)
 }
 fn circo_layout_components(
     g: &Graph,

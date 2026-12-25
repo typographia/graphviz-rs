@@ -1,6 +1,5 @@
 //! The osage layout engine (M2 W3) — `lib/osage` behind the P25
 mod route;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod schedule;
 use crate::cgraph::model::{AttrCat, Boxf, Graph, NodeId, Pt};
 use crate::common::postproc::{BOTTOM_IX, TOP_IX};
@@ -146,7 +145,7 @@ pub(crate) fn osage_publish_phase(
 ) -> Result<(), LayoutFailure> {
     attach_rows(g, &prep.st, post)
 }
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn osage_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut prep = osage_prepare(g, ctx)?;
     osage_layout_phase(g, ctx, &mut prep)?;
@@ -155,14 +154,7 @@ pub(crate) fn osage_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<
     Ok(())
 }
 pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return schedule::osage_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        osage_layout_direct(g, ctx)
-    }
+    schedule::osage_layout_via_schedule(g, ctx)
 }
 fn set_ratio(g: &Graph) -> (i32, Option<f64>) {
     const R_FILL: i32 = 1;

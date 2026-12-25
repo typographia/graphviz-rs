@@ -3,7 +3,6 @@
 pub(crate) mod multilevel;
 pub(crate) mod postprocess;
 pub(crate) mod quadtree;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod schedule;
 pub(crate) mod sparse;
 pub(crate) mod spring_electrical;
@@ -11,7 +10,7 @@ use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::rng::{GlibcRand, Lcg48, ProcessStreams};
 use crate::layout::neato::adjust::{self, AdjustData};
 use crate::layout::neato::engine::{
-    GeometryOutcome, NodeInit, compute_bb_at, edge_key_map, geometry_stage, get_pack_mode_info,
+    GeometryOutcome, NodeInit, edge_key_map, geometry_stage, get_pack_mode_info,
     grow_bb_by_set_edge_labels, run_adjust, scope_from_key_map, scope_from_path,
 };
 use crate::layout::neato::postproc::{self as neato_post, EdgePost, NodePost, PostState};
@@ -531,7 +530,7 @@ pub(crate) fn sfdp_publish_phase(g: &mut Graph, data: &SfdpPrep, st: &PostState)
     publish_sfdp_state(g, &data.tables, st);
 }
 
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn sfdp_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut data = sfdp_prepare(g, ctx);
     sfdp_layout_core(g, ctx, &mut data)?;
@@ -540,14 +539,7 @@ pub(crate) fn sfdp_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
     Ok(())
 }
 pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return schedule::sfdp_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        sfdp_layout_direct(g, ctx)
-    }
+    schedule::sfdp_layout_via_schedule(g, ctx)
 }
 fn get_pack_sfdp(g: &Graph, dflt: i32) -> i32 {
     let Some(p) = g.attr(&[], AttrCat::Graph, "pack") else {
@@ -596,42 +588,33 @@ fn pack_subgraphs(
     for (ci, comp) in comps.iter().enumerate() {
         let scope = scope_from_key_map(g, &comp.path, &by_key);
         let c_nodes = scope.nodes(g);
-        let mut nodes = Vec::with_capacity(c_nodes.len());
-        let mut out_edges = Vec::with_capacity(c_nodes.len());
-        for &n in &c_nodes {
-            let info = &tables.nodes[n];
-            nodes.push((coords[n], info.lw + info.rw, info.ht));
-            let mut oe = Vec::new();
-            for ei in scope.out_edges(g, n) {
-                let head = g.edges[ei].head;
-                oe.push((merged[ei].clone(), coords[head]));
-            }
-            out_edges.push(oe);
-        }
-        let bb: Pt2 = if c_nodes.is_empty() {
-            ((0.0, 0.0), (0.0, 0.0))
-        } else {
-            let mut bb = compute_bb_at(&c_nodes, tables, coords);
-            for spl in outcomes[ci].splines.iter().flatten() {
-                for bez in &spl.list {
-                    for p in &bez.list {
-                        bb.0.0 = bb.0.0.min(p.0);
-                        bb.0.1 = bb.0.1.min(p.1);
-                        bb.1.0 = bb.1.0.max(p.0);
-                        bb.1.1 = bb.1.1.max(p.1);
-                    }
-                }
-            }
+        let mut graph = crate::layout::support::pack::node_pack_graph(
+            &c_nodes,
+            |n| {
+                let info = &tables.nodes[n];
+                (coords[n], info.lw + info.rw, info.ht)
+            },
+            |n| {
+                scope
+                    .out_edges(g, n)
+                    .into_iter()
+                    .map(|ei| {
+                        let head = g.edges[ei].head;
+                        (merged[ei].clone(), coords[head])
+                    })
+                    .collect()
+            },
+        );
+        if !c_nodes.is_empty() {
+            crate::layout::support::pack::expand_bb_by_splines(
+                &mut graph.bb,
+                &outcomes[ci].splines,
+            );
             for ei in 0..outcomes[ci].label_pos.len() {
-                grow_bb_by_set_edge_labels(tables, &outcomes[ci], ei, &mut bb);
+                grow_bb_by_set_edge_labels(tables, &outcomes[ci], ei, &mut graph.bb);
             }
-            bb
-        };
-        packs.push(NodePackGraph {
-            bb,
-            nodes,
-            out_edges,
-        });
+        }
+        packs.push(graph);
     }
     if let Some(places) = crate::layout::support::pack::poly_graphs_nodes(&mut packs, pinfo) {
         for (ci, (comp, place)) in comps.iter().zip(places.iter()).enumerate() {

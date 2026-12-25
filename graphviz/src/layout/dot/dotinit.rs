@@ -704,21 +704,9 @@ fn pack_layout(
 ) -> Result<DotState, LayoutFailure> {
     use crate::layout::support::ccomps::{self, ComponentView};
     let views: Vec<ComponentView> = ccomps::build_component_views(g, comps);
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        run_pack_component_schedule(g, ctx, &views)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let mut comp_states = Vec::with_capacity(views.len());
-        for v in &views {
-            comp_states.push(dot_layout_at(g, ctx, &v.path)?);
-        }
-        pack_layout_finish(g, ctx, &views, &comp_states)
-    }
+    run_pack_component_schedule(g, ctx, &views)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn run_pack_component_schedule(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -752,7 +740,6 @@ fn run_pack_component_schedule(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct DotPackScope<'a> {
     graph: &'a mut Graph,
     ctx: &'a mut LayoutCtx,
@@ -763,7 +750,6 @@ struct DotPackScope<'a> {
     failure: Option<LayoutFailure>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl drawing_ir::pass::ExecutionScope for DotPackScope<'_> {
     fn content_hash(&self) -> u64 {
         const OFFSET: u64 = 0xcbf29ce484222325;
@@ -821,10 +807,8 @@ impl drawing_ir::pass::ExecutionScope for DotPackScope<'_> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct DotComponentLayoutPass;
 
-#[cfg(not(target_arch = "wasm32"))]
 impl drawing_ir::pass::LayoutPass<DotPackScope<'_>> for DotComponentLayoutPass {
     fn name(&self) -> &str {
         "dot.component.layout"
@@ -863,10 +847,8 @@ impl drawing_ir::pass::LayoutPass<DotPackScope<'_>> for DotComponentLayoutPass {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct DotPackLayoutPass;
 
-#[cfg(not(target_arch = "wasm32"))]
 impl drawing_ir::pass::LayoutPass<DotPackScope<'_>> for DotPackLayoutPass {
     fn name(&self) -> &str {
         "dot.pack"
@@ -1172,13 +1154,10 @@ pub(crate) fn layered_layout_phase(
 pub(crate) fn layered_apply_phase(g: &mut Graph, prep: &LayeredPrep) -> Result<(), LayoutFailure> {
     crate::layout::dot::layered::apply(g, prep.mode, prep.routing, &prep.ends)
 }
-#[cfg(feature = "layout-layered")]
-#[cfg_attr(
-    not(target_arch = "wasm32"),
-    allow(
-        dead_code,
-        reason = "atomic layered entry used by wasm and the schedule equivalence gate"
-    )
+#[cfg(all(feature = "layout-layered", test))]
+#[allow(
+    dead_code,
+    reason = "atomic layered entry used by the schedule equivalence gate"
 )]
 pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut prep = layered_prepare(g, ctx)?;

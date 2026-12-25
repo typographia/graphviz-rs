@@ -12,7 +12,7 @@ use crate::layout::support::cycles::{bend, cycle_centroid_from};
 use crate::layout::support::pathplan::{self, PPoly};
 use crate::layout::support::router::{
     ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode,
-    clip_install_routed, edge_key, install_ortho_routes, install_self_arc_loop,
+    clipped_spline, edge_key, install_ortho_routes, install_self_arc_loop,
     make_obstacle as shared_obstacle, port_label_placements, self_arc, self_arc_chain_by,
 };
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
@@ -238,7 +238,7 @@ fn install_ortho_spline(
     let tail_coord = st.node[tail].coord;
     let head_coord = st.node[head].coord;
     let mut root_bb = st.graphs[0].bb;
-    let bez = clip_install_routed(
+    st.edge[i].spl = Some(clipped_spline(
         ps,
         &tail_shape,
         &head_shape,
@@ -249,12 +249,8 @@ fn install_ortho_spline(
         style,
         &mut root_bb,
         true,
-    );
+    ));
     st.graphs[0].bb = root_bb;
-    st.edge[i].spl = Some(crate::cgraph::model::Spline {
-        list: vec![bez],
-        bb: ((0.0, 0.0), (0.0, 0.0)),
-    });
     Ok(())
 }
 fn make_polyline_edge(
@@ -459,43 +455,50 @@ fn make_port_labels(g: &mut Graph, st: &mut Osage, i: usize) -> Result<(), Layou
     if !angle_declared && !dist_declared {
         return Ok(());
     }
-    let Some(spl) = st.edge[i].spl.as_ref() else {
-        if crate::layout::support::router::port_label_enabled(g, i)
-            && (st.edge[i].head_label.is_some() || st.edge[i].tail_label.is_some())
-        {
-            panic!(
-                "splines.c:1389 getsplinepoints: no spline points available for edge ({},{})",
-                g.node_name(st.edge[i].tail),
-                g.node_name(st.edge[i].head)
-            );
-        }
-        return Ok(());
-    };
-    let placements = port_label_placements(g, i, &spl.list);
-    for (head_p, pos) in [(true, placements.head), (false, placements.tail)] {
-        let Some(pos) = pos else { continue };
-        let wants = if head_p {
-            st.edge[i].head_label.is_some()
-                && !st.edge[i].head_label.as_ref().is_some_and(|l| l.set)
-        } else {
-            st.edge[i].tail_label.is_some()
-                && !st.edge[i].tail_label.as_ref().is_some_and(|l| l.set)
+    let placements = {
+        let Some(spl) = st.edge[i].spl.as_ref() else {
+            if crate::layout::support::router::port_label_enabled(g, i)
+                && (st.edge[i].head_label.is_some() || st.edge[i].tail_label.is_some())
+            {
+                panic!(
+                    "splines.c:1389 getsplinepoints: no spline points available for edge ({},{})",
+                    g.node_name(st.edge[i].tail),
+                    g.node_name(st.edge[i].head)
+                );
+            }
+            return Ok(());
         };
-        if !wants {
-            continue;
-        }
-        let dimen = {
-            let l = if head_p {
-                st.edge[i].head_label.as_mut().expect("ED_head_label")
+        port_label_placements(g, i, &spl.list)
+    };
+        };
+        port_label_placements(g, i, &spl.list)
+    };
+    struct OsagePortLabelHost<'a> {
+        st: &'a mut Osage,
+        edge: usize,
+    }
+    impl crate::layout::support::router::PortLabelHost for OsagePortLabelHost<'_> {
+        fn place_port_label(&mut self, head: bool, pos: Pt) {
+            let row = &mut self.st.edge[self.edge];
+            let label = if head {
+                &mut row.head_label
             } else {
-                st.edge[i].tail_label.as_mut().expect("ED_tail_label")
+                &mut row.tail_label
             };
+            let Some(l) = label.as_mut() else { return };
+            if l.set {
+                return;
+            }
             l.pos = pos;
             l.set = true;
-            l.dimen
-        };
-        update_bb(st, pos, dimen);
+            let dimen = l.dimen;
+            update_bb(self.st, pos, dimen);
+        }
     }
+    crate::layout::support::router::install_port_label_placements(
+        placements,
+        &mut OsagePortLabelHost { st, edge: i },
+    );
     Ok(())
 }
 fn update_bb(st: &mut Osage, pos: Pt, dimen: Pt) {
@@ -539,7 +542,7 @@ fn install_spline(
     let tail_coord = st.node[tail].coord;
     let head_coord = st.node[head].coord;
     let mut root_bb = st.graphs[0].bb;
-    let bez = clip_install_routed(
+    st.edge[i].spl = Some(clipped_spline(
         ps,
         &tail_shape,
         &head_shape,
@@ -550,12 +553,8 @@ fn install_spline(
         style,
         &mut root_bb,
         false,
-    );
+    ));
     st.graphs[0].bb = root_bb;
-    st.edge[i].spl = Some(crate::cgraph::model::Spline {
-        list: vec![bez],
-        bb: ((0.0, 0.0), (0.0, 0.0)),
-    });
     Ok(())
 }
 fn node_dims(g: &Graph, id: NodeId, row: &super::NodeRow) -> shape::NodeDims {

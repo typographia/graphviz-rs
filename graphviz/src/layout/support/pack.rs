@@ -1269,6 +1269,54 @@ pub struct NodePackGraph {
     pub nodes: Vec<(Pt, f64, f64)>,
     pub out_edges: Vec<Vec<(Option<Spline>, Pt)>>,
 }
+
+/// Build one packer input graph from engine geometry closures: node centre
+/// and outline size plus each node's outgoing spline/head-coordinate rows.
+/// The bounding box is derived from the node boxes, matching every engine's
+/// pre-pack box before splines and labels widen it.
+pub fn node_pack_graph(
+    members: &[usize],
+    mut node: impl FnMut(usize) -> (Pt, f64, f64),
+    mut out_edges: impl FnMut(usize) -> Vec<(Option<Spline>, Pt)>,
+) -> NodePackGraph {
+    let mut nodes = Vec::with_capacity(members.len());
+    let mut out = Vec::with_capacity(members.len());
+    let mut bb: Boxf = if members.is_empty() {
+        ((0.0, 0.0), (0.0, 0.0))
+    } else {
+        ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN))
+    };
+    for &member in members {
+        let (coord, xsize, ysize) = node(member);
+        if !members.is_empty() {
+            bb.0.0 = bb.0.0.min(coord.0 - xsize / 2.0);
+            bb.0.1 = bb.0.1.min(coord.1 - ysize / 2.0);
+            bb.1.0 = bb.1.0.max(coord.0 + xsize / 2.0);
+            bb.1.1 = bb.1.1.max(coord.1 + ysize / 2.0);
+        }
+        nodes.push((coord, xsize, ysize));
+        out.push(out_edges(member));
+    }
+    NodePackGraph {
+        bb,
+        nodes,
+        out_edges: out,
+    }
+}
+
+/// Widen a packer input bounding box by every routed spline point.
+pub fn expand_bb_by_splines(bb: &mut Boxf, splines: &[Option<Spline>]) {
+    for spl in splines.iter().flatten() {
+        for bez in &spl.list {
+            for p in &bez.list {
+                bb.0.0 = bb.0.0.min(p.0);
+                bb.0.1 = bb.0.1.min(p.1);
+                bb.1.0 = bb.1.0.max(p.0);
+                bb.1.1 = bb.1.1.max(p.1);
+            }
+        }
+    }
+}
 fn gen_poly_nodes(
     gi: usize,
     graphs: &[NodePackGraph],
@@ -1465,11 +1513,39 @@ pub fn shift_node_coords(coords: &mut [Pt], members: &[usize], offset: Pt) {
 }
 #[cfg(test)]
 mod gate_tests {
-    use super::compute_step;
+    use super::{compute_step, expand_bb_by_splines, node_pack_graph};
+    use crate::cgraph::model::{Bezier, Spline};
     #[test]
     fn compute_step_counts_the_margin_on_both_sides() {
         let bbs = [((0.0, 0.0), (3.0, 3.0)), ((0.0, 0.0), (3.0, 3.0))];
         assert_eq!(compute_step(2, &bbs, 8), 2);
         assert_eq!(compute_step(2, &bbs, 1), 1);
+    }
+
+    #[test]
+    fn node_pack_graph_builds_rows_and_bbox_from_geometry() {
+        let graph = node_pack_graph(
+            &[1, 4],
+            |n| ((10.0 * n as f64, 5.0), 4.0, 2.0),
+            |n| vec![(None, (n as f64, 0.0))],
+        );
+        assert_eq!(graph.nodes.len(), 2);
+        assert_eq!(graph.out_edges.len(), 2);
+        assert_eq!(graph.bb, ((8.0, 4.0), (42.0, 6.0)));
+        let mut bb = graph.bb;
+        let spline = Spline {
+            list: vec![Bezier {
+                list: vec![(-3.0, 1.0), (50.0, 9.0)],
+                sflag: 0,
+                eflag: 0,
+                sp: (0.0, 0.0),
+                ep: (0.0, 0.0),
+            }],
+            bb: ((0.0, 0.0), (0.0, 0.0)),
+        };
+        expand_bb_by_splines(&mut bb, &[Some(spline)]);
+        assert_eq!(bb, ((-3.0, 1.0), (50.0, 9.0)));
+        let empty = node_pack_graph(&[], |_| ((0.0, 0.0), 1.0, 1.0), |_| Vec::new());
+        assert_eq!(empty.bb, ((0.0, 0.0), (0.0, 0.0)));
     }
 }

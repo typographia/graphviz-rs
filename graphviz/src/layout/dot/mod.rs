@@ -27,7 +27,7 @@ pub(crate) mod layered;
 #[cfg(feature = "layout-dot")]
 pub mod mincross;
 pub mod ns;
-#[cfg(all(feature = "layout-dot", not(target_arch = "wasm32")))]
+#[cfg(feature = "layout-dot")]
 pub mod phase;
 #[cfg(feature = "layout-dot")]
 pub mod position;
@@ -37,6 +37,6 @@ pub mod postproc;
 pub mod rank;
 #[cfg(feature = "layout-dot")]
 pub mod sameport;
-#[cfg(all(feature = "layout-dot", not(target_arch = "wasm32")))]
+#[cfg(feature = "layout-dot")]
 pub mod schedule;
 pub mod state;

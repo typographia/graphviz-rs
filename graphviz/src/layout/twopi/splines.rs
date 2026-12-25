@@ -12,9 +12,9 @@ use crate::layout::neato::state::{
 use crate::layout::support::pathplan::{self, PPoly, RouteScratch};
 use crate::layout::support::router::{
     ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode,
-    SelfArcShape, chain_of, clip_install_routed, edge_key, install_ortho_routes,
-    make_obstacle as shared_obstacle, port_label_placements, route_edge_chain, self_arc_chain,
-    self_arc_shape_edge,
+    SelfArcShape, chain_of, clip_install_routed, clipped_spline, edge_key, install_ortho_routes,
+    make_obstacle as shared_obstacle, port_label_placements, route_edge_chain,
+    routed_clipped_spline, self_arc_chain, self_arc_shape_edge,
 };
 use crate::layout::{DiagLevel, LayoutFailure};
 type Pt = (f64, f64);
@@ -666,33 +666,40 @@ fn make_port_labels(
     bb: &mut (Pt, Pt),
     _out: &mut SplineOut,
 ) {
-    let angle_declared = g.attr_def(&[], AttrCat::Edge, "labelangle").is_some();
-    let dist_declared = g.attr_def(&[], AttrCat::Edge, "labeldistance").is_some();
-    if !angle_declared && !dist_declared {
-        return;
-    }
     let Some(bez) = ed_spl[i].as_ref() else {
         return;
     };
     let placements = port_label_placements(g, i, std::slice::from_ref(bez));
-    if rows.edges[i].head_label.is_some() && !rows.edges[i].head_label_set {
-        if let Some(pos) = placements.head {
-            if let Some(l) = &mut rows.edges[i].head_label {
-                l.pos = pos;
-                l.set = true;
-                *bb = crate::common::postproc::add_label_bb(*bb, l.pos, l.dimen, false);
+    struct TwopiPortLabelHost<'a> {
+        rows: &'a mut Tables,
+        bb: &'a mut (Pt, Pt),
+        edge: usize,
+    }
+    impl crate::layout::support::router::PortLabelHost for TwopiPortLabelHost<'_> {
+        fn place_port_label(&mut self, head: bool, pos: Pt) {
+            let row = &mut self.rows.edges[self.edge];
+            let (label, flag) = if head {
+                (&mut row.head_label, row.head_label_set)
+            } else {
+                (&mut row.tail_label, row.tail_label_set)
+            };
+            if flag {
+                return;
             }
+            let Some(l) = label.as_mut() else { return };
+            l.pos = pos;
+            l.set = true;
+            *self.bb = crate::common::postproc::add_label_bb(*self.bb, l.pos, l.dimen, false);
         }
     }
-    if rows.edges[i].tail_label.is_some() && !rows.edges[i].tail_label_set {
-        if let Some(pos) = placements.tail {
-            if let Some(l) = &mut rows.edges[i].tail_label {
-                l.pos = pos;
-                l.set = true;
-                *bb = crate::common::postproc::add_label_bb(*bb, l.pos, l.dimen, false);
-            }
-        }
-    }
+    crate::layout::support::router::install_port_label_placements(
+        placements,
+        &mut TwopiPortLabelHost {
+            rows,
+            bb,
+            edge: i,
+        },
+    );
 }
 fn edge_penwidth(g: &Graph, i: usize) -> f64 {
     let raw = g.edges[i].attrs.get("penwidth");
@@ -833,7 +840,7 @@ fn make_straight_edge(
         let head_shape = end_shape(g, ei.head, &head_data);
         let tail_port = rows.edges[i].tail_port.clone();
         let head_port = rows.edges[i].head_port.clone();
-        let b = clip_install_routed(
+        let mut routed = clipped_spline(
             seg,
             &tail_shape,
             &head_shape,
@@ -845,11 +852,9 @@ fn make_straight_edge(
             bb,
             false,
         );
-        ed_spl[i] = Some(b.clone());
-        out.spl[i] = Some(Spline {
-            list: vec![b],
-            bb: *bb,
-        });
+        routed.bb = *bb;
+        ed_spl[i] = routed.list.first().cloned();
+        out.spl[i] = Some(routed);
         make_port_labels(g, rows, i, ed_spl, bb, out);
     };
     make_straight_edges(&router, &slots, curved_centroid, &mut clip);
@@ -866,9 +871,28 @@ fn make_spline(
     out: &mut SplineOut,
     sink: &mut Vec<(DiagLevel, String)>,
 ) -> Result<(), LayoutFailure> {
-    let routed = crate::layout::support::router::route_plan(line, obs.iter(), scratch);
-    let Ok(spline_pts) = routed else {
-        let ei = &g.edges[e];
+    let ei = &g.edges[e];
+    let style = route_style(g, e);
+    let tail_data = end_shape_data(g, ei.tail, rows);
+    let head_data = end_shape_data(g, ei.head, rows);
+    let tail_shape = end_shape(g, ei.tail, &tail_data);
+    let head_shape = end_shape(g, ei.head, &head_data);
+    let tail_port = rows.edges[e].tail_port.clone();
+    let head_port = rows.edges[e].head_port.clone();
+    let Ok(mut routed) = routed_clipped_spline(
+        line,
+        obs.iter(),
+        scratch,
+        &tail_shape,
+        &head_shape,
+        rows.nodes[ei.tail].coord,
+        rows.nodes[ei.head].coord,
+        &tail_port,
+        &head_port,
+        style,
+        bb,
+        false,
+    ) else {
         sink.push((
             DiagLevel::Err,
             format!(
@@ -879,31 +903,9 @@ fn make_spline(
         ));
         return Ok(());
     };
-    let ei = &g.edges[e];
-    let style = route_style(g, e);
-    let tail_data = end_shape_data(g, ei.tail, rows);
-    let head_data = end_shape_data(g, ei.head, rows);
-    let tail_shape = end_shape(g, ei.tail, &tail_data);
-    let head_shape = end_shape(g, ei.head, &head_data);
-    let tail_port = rows.edges[e].tail_port.clone();
-    let head_port = rows.edges[e].head_port.clone();
-    let b = clip_install_routed(
-        &spline_pts,
-        &tail_shape,
-        &head_shape,
-        rows.nodes[ei.tail].coord,
-        rows.nodes[ei.head].coord,
-        &tail_port,
-        &head_port,
-        style,
-        bb,
-        false,
-    );
-    ed_spl[e] = Some(b.clone());
-    out.spl[e] = Some(Spline {
-        list: vec![b],
-        bb: *bb,
-    });
+    routed.bb = *bb;
+    ed_spl[e] = routed.list.first().cloned();
+    out.spl[e] = Some(routed);
     make_port_labels(g, rows, e, ed_spl, bb, out);
     Ok(())
 }
@@ -925,7 +927,7 @@ fn make_polyline(
     let head_shape = end_shape(g, ei.head, &head_data);
     let tail_port = rows.edges[e].tail_port.clone();
     let head_port = rows.edges[e].head_port.clone();
-    let b = clip_install_routed(
+    let mut routed = clipped_spline(
         &pts,
         &tail_shape,
         &head_shape,
@@ -937,11 +939,9 @@ fn make_polyline(
         bb,
         false,
     );
-    ed_spl[e] = Some(b.clone());
-    _out.spl[e] = Some(Spline {
-        list: vec![b],
-        bb: *bb,
-    });
+    routed.bb = *bb;
+    ed_spl[e] = routed.list.first().cloned();
+    _out.spl[e] = Some(routed);
     make_port_labels(g, rows, e, ed_spl, bb, _out);
 }
 fn make_obstacle(

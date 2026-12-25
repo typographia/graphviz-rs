@@ -1,5 +1,5 @@
 //! Shared geometry for the neato-family edge routers (neato, osage, twopi).
-use crate::cgraph::model::{Bezier, Graph};
+use crate::cgraph::model::{Bezier, Graph, Spline};
 use crate::common::shape::PolyInfo;
 use crate::common::shape::Port;
 use crate::common::spline::EndShape;
@@ -362,6 +362,27 @@ pub(crate) struct PortLabelPlacements {
     pub tail: Option<Pt>,
 }
 
+/// Row adapter for [`install_port_label_placements`]: the engine applies one
+/// already-computed placement to its unset head/tail label record and updates
+/// its own bounding box.
+pub(crate) trait PortLabelHost {
+    fn place_port_label(&mut self, head: bool, pos: Pt);
+}
+
+/// Install shared head/tail port-label placements into an engine row.
+#[allow(dead_code, reason = "shared by the neato-family router engines")]
+pub(crate) fn install_port_label_placements(
+    placements: PortLabelPlacements,
+    host: &mut impl PortLabelHost,
+) {
+    if let Some(pos) = placements.head {
+        host.place_port_label(true, pos);
+    }
+    if let Some(pos) = placements.tail {
+        host.place_port_label(false, pos);
+    }
+}
+
 /// Compute port-label positions after the caller's enable/graph-attr gate.
 pub(crate) fn port_label_placements_any(
     g: &Graph,
@@ -576,6 +597,76 @@ pub(crate) fn clip_install_routed(
         bb,
         ortho,
     )
+}
+
+/// Clip one routed polyline against the shared end shapes and wrap it as the
+/// engine spline row (empty bbox, matching every neato-family router).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared spline install threads the engine geometry without repacking"
+)]
+pub(crate) fn clipped_spline(
+    pts: &[Pt],
+    tail_shape: &EndShape<'_>,
+    head_shape: &EndShape<'_>,
+    tail_coord: Pt,
+    head_coord: Pt,
+    tail_port: &Port,
+    head_port: &Port,
+    style: RouteStyle,
+    bb: &mut (Pt, Pt),
+    ortho: bool,
+) -> Spline {
+    Spline {
+        list: vec![clip_install_routed(
+            pts,
+            tail_shape,
+            head_shape,
+            tail_coord,
+            head_coord,
+            tail_port,
+            head_port,
+            style,
+            bb,
+            ortho,
+        )],
+        bb: ((0.0, 0.0), (0.0, 0.0)),
+    }
+}
+
+/// Route a line around obstacles with the shared planner and clip/install it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared obstacle route threads the engine geometry without repacking"
+)]
+#[allow(dead_code, reason = "shared by the neato-family obstacle spline installs")]
+pub(crate) fn routed_clipped_spline<'a>(
+    path: &[Pt],
+    obs: impl IntoIterator<Item = &'a PPoly>,
+    scratch: &mut RouteScratch,
+    tail_shape: &EndShape<'_>,
+    head_shape: &EndShape<'_>,
+    tail_coord: Pt,
+    head_coord: Pt,
+    tail_port: &Port,
+    head_port: &Port,
+    style: RouteStyle,
+    bb: &mut (Pt, Pt),
+    ortho: bool,
+) -> Result<Spline, ()> {
+    let pts = route_plan(path, obs, scratch)?;
+    Ok(clipped_spline(
+        &pts,
+        tail_shape,
+        head_shape,
+        tail_coord,
+        head_coord,
+        tail_port,
+        head_port,
+        style,
+        bb,
+        ortho,
+    ))
 }
 
 #[allow(
@@ -1463,6 +1554,36 @@ mod tests {
         assert!(port_label_requested(&g, 0));
         let g2 = crate::cgraph::parser::parse_dot("digraph G { a -> b; }").expect("parse dot");
         assert!(!port_label_requested(&g2, 0));
+    }
+
+    #[test]
+    fn port_label_host_installs_head_and_tail_placements() {
+        struct Host {
+            head: Option<Pt>,
+            tail: Option<Pt>,
+        }
+        impl PortLabelHost for Host {
+            fn place_port_label(&mut self, head: bool, pos: Pt) {
+                if head {
+                    self.head = Some(pos);
+                } else {
+                    self.tail = Some(pos);
+                }
+            }
+        }
+        let mut host = Host {
+            head: None,
+            tail: None,
+        };
+        install_port_label_placements(
+            PortLabelPlacements {
+                head: Some((1.0, 2.0)),
+                tail: Some((3.0, 4.0)),
+            },
+            &mut host,
+        );
+        assert_eq!(host.head, Some((1.0, 2.0)));
+        assert_eq!(host.tail, Some((3.0, 4.0)));
     }
 
     #[test]

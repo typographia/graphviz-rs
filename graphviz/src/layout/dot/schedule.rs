@@ -700,7 +700,7 @@ mod tests {
     }
 }
 
-#[cfg(all(feature = "layout-layered", not(target_arch = "wasm32")))]
+#[cfg(feature = "layout-layered")]
 #[allow(
     dead_code,
     reason = "exercised by the layered schedule equivalence gate"
@@ -941,5 +941,5 @@ mod layered_schedule {
         }
     }
 }
-#[cfg(all(feature = "layout-layered", not(target_arch = "wasm32")))]
+#[cfg(feature = "layout-layered")]
 pub use layered_schedule::{layered_layout_state_via_schedule, layered_layout_via_schedule};
