@@ -6,6 +6,7 @@ use crate::ir::{
     SymbolTable, manifest_max_id, unpack_range,
 };
 use crate::schema_gen::{self, AttributeRecord, OpInfo, OperationRecord, PortInfo, Shape};
+use std::cell::Cell;
 use std::fmt;
 
 pub(crate) enum Symbols<'a> {
@@ -59,8 +60,47 @@ const SUCCESSOR_OFFSETS: [usize; 1] = record_offsets::<1>(schema_gen::SUCCESSOR_
 const SUCCESSOR_ROW_LEN: usize =
     record_row_len::<1>(schema_gen::SUCCESSOR_RECORD_COLUMNS, &SUCCESSOR_OFFSETS);
 
+#[derive(Clone, Copy)]
+pub(crate) struct RawChunk<'a> {
+    payload: &'a [u8],
+    records: u32,
+}
+
+impl<'a> RawChunk<'a> {
+    #[inline(always)]
+    fn new(chunk: &ChunkRef<'a>) -> RawChunk<'a> {
+        RawChunk {
+            payload: chunk.payload(),
+            records: chunk.records(),
+        }
+    }
+
+    #[inline(always)]
+    fn records(&self) -> u32 {
+        self.records
+    }
+
+    #[inline(always)]
+    fn payload(&self) -> &'a [u8] {
+        self.payload
+    }
+
+    fn raw_bytes(&self, start: usize, len: usize) -> Result<&'a [u8], ChunkError> {
+        let end = start.checked_add(len).ok_or(ChunkError::LengthMismatch {
+            expected: self.payload.len(),
+            actual: usize::MAX,
+        })?;
+        self.payload
+            .get(start..end)
+            .ok_or(ChunkError::LengthMismatch {
+                expected: self.payload.len(),
+                actual: end,
+            })
+    }
+}
+
 #[inline(always)]
-fn row_bytes<'a>(chunk: &ChunkRef<'a>, row: u32, row_len: usize) -> Result<&'a [u8], ChunkError> {
+fn row_bytes<'a>(chunk: &RawChunk<'a>, row: u32, row_len: usize) -> Result<&'a [u8], ChunkError> {
     let records = chunk.records();
     if row >= records {
         return Err(ChunkError::RowOutOfRange { row, records });
@@ -121,15 +161,18 @@ fn validate_columns(chunk: &ChunkRef<'_>, expected: &[ColumnSpec]) -> Result<(),
     Ok(())
 }
 
+const KEY_CACHE_LEN: usize = 128;
+
 pub(crate) struct ChunkView<'a> {
-    ops: ChunkRef<'a>,
-    operands: ChunkRef<'a>,
-    operand_types: ChunkRef<'a>,
-    results: ChunkRef<'a>,
-    attrs: ChunkRef<'a>,
-    attr_bytes: ChunkRef<'a>,
-    regions: ChunkRef<'a>,
+    ops: RawChunk<'a>,
+    operands: RawChunk<'a>,
+    operand_types: RawChunk<'a>,
+    results: RawChunk<'a>,
+    attrs: RawChunk<'a>,
+    attr_bytes: RawChunk<'a>,
+    regions: RawChunk<'a>,
     symbols: Symbols<'a>,
+    key_cache: [Cell<(u64, u16)>; KEY_CACHE_LEN],
 }
 
 impl<'a> ChunkView<'a> {
@@ -141,33 +184,41 @@ impl<'a> ChunkView<'a> {
                 .map(|chunk| chunk.view())
                 .ok_or(ChunkError::TooShort)
         };
-        let view = ChunkView {
-            ops: get(manifest.ops)?,
-            operands: get(manifest.operands)?,
-            operand_types: get(manifest.operand_types)?,
-            results: get(manifest.results)?,
-            attrs: get(manifest.attrs)?,
-            attr_bytes: get(manifest.attr_bytes)?,
-            regions: get(manifest.regions)?,
-            symbols: Symbols::Table(module.index.symbols()),
-        };
+        let ops = get(manifest.ops)?;
+        let operands = get(manifest.operands)?;
+        let operand_types = get(manifest.operand_types)?;
+        let results = get(manifest.results)?;
+        let attrs = get(manifest.attrs)?;
+        let attr_bytes = get(manifest.attr_bytes)?;
+        let regions = get(manifest.regions)?;
         let successors = get(manifest.successors)?;
         if successors.records() > 0 {
-            let bytes = row_bytes(&successors, 0, SUCCESSOR_ROW_LEN)?;
+            let raw = RawChunk::new(&successors);
+            let bytes = row_bytes(&raw, 0, SUCCESSOR_ROW_LEN)?;
             let _ = read_u32(
                 bytes,
                 SUCCESSOR_OFFSETS[schema_gen::SUCCESSOR_RECORD_VALUE_COL],
             );
         }
-        validate_columns(&view.ops, schema_gen::OPERATION_RECORD_COLUMNS)?;
-        validate_columns(&view.operands, schema_gen::VALUE_RECORD_COLUMNS)?;
-        validate_columns(&view.operand_types, schema_gen::TYPE_RECORD_COLUMNS)?;
-        validate_columns(&view.results, schema_gen::RESULT_RECORD_COLUMNS)?;
-        validate_columns(&view.attrs, schema_gen::ATTRIBUTE_RECORD_COLUMNS)?;
-        validate_columns(&view.attr_bytes, schema_gen::BYTE_RECORD_COLUMNS)?;
-        validate_columns(&view.regions, schema_gen::REGION_RECORD_COLUMNS)?;
+        validate_columns(&ops, schema_gen::OPERATION_RECORD_COLUMNS)?;
+        validate_columns(&operands, schema_gen::VALUE_RECORD_COLUMNS)?;
+        validate_columns(&operand_types, schema_gen::TYPE_RECORD_COLUMNS)?;
+        validate_columns(&results, schema_gen::RESULT_RECORD_COLUMNS)?;
+        validate_columns(&attrs, schema_gen::ATTRIBUTE_RECORD_COLUMNS)?;
+        validate_columns(&attr_bytes, schema_gen::BYTE_RECORD_COLUMNS)?;
+        validate_columns(&regions, schema_gen::REGION_RECORD_COLUMNS)?;
         validate_columns(&successors, schema_gen::SUCCESSOR_RECORD_COLUMNS)?;
-        Ok(view)
+        Ok(ChunkView {
+            ops: RawChunk::new(&ops),
+            operands: RawChunk::new(&operands),
+            operand_types: RawChunk::new(&operand_types),
+            results: RawChunk::new(&results),
+            attrs: RawChunk::new(&attrs),
+            attr_bytes: RawChunk::new(&attr_bytes),
+            regions: RawChunk::new(&regions),
+            symbols: Symbols::Table(module.index.symbols()),
+            key_cache: empty_key_cache(),
+        })
     }
 
     fn from_container(container: &'a ContainerView<'_>) -> Result<ChunkView<'a>, ChunkError> {
@@ -175,33 +226,41 @@ impl<'a> ChunkView<'a> {
         let get = |id: ChunkId| -> Result<ChunkRef<'a>, ChunkError> {
             container.chunk(id).cloned().ok_or(ChunkError::TooShort)
         };
-        let view = ChunkView {
-            ops: get(manifest.ops)?,
-            operands: get(manifest.operands)?,
-            operand_types: get(manifest.operand_types)?,
-            results: get(manifest.results)?,
-            attrs: get(manifest.attrs)?,
-            attr_bytes: get(manifest.attr_bytes)?,
-            regions: get(manifest.regions)?,
-            symbols: Symbols::Slices(container.resolved_symbol_slices()),
-        };
+        let ops = get(manifest.ops)?;
+        let operands = get(manifest.operands)?;
+        let operand_types = get(manifest.operand_types)?;
+        let results = get(manifest.results)?;
+        let attrs = get(manifest.attrs)?;
+        let attr_bytes = get(manifest.attr_bytes)?;
+        let regions = get(manifest.regions)?;
         let successors = get(manifest.successors)?;
         if successors.records() > 0 {
-            let bytes = row_bytes(&successors, 0, SUCCESSOR_ROW_LEN)?;
+            let raw = RawChunk::new(&successors);
+            let bytes = row_bytes(&raw, 0, SUCCESSOR_ROW_LEN)?;
             let _ = read_u32(
                 bytes,
                 SUCCESSOR_OFFSETS[schema_gen::SUCCESSOR_RECORD_VALUE_COL],
             );
         }
-        validate_columns(&view.ops, schema_gen::OPERATION_RECORD_COLUMNS)?;
-        validate_columns(&view.operands, schema_gen::VALUE_RECORD_COLUMNS)?;
-        validate_columns(&view.operand_types, schema_gen::TYPE_RECORD_COLUMNS)?;
-        validate_columns(&view.results, schema_gen::RESULT_RECORD_COLUMNS)?;
-        validate_columns(&view.attrs, schema_gen::ATTRIBUTE_RECORD_COLUMNS)?;
-        validate_columns(&view.attr_bytes, schema_gen::BYTE_RECORD_COLUMNS)?;
-        validate_columns(&view.regions, schema_gen::REGION_RECORD_COLUMNS)?;
+        validate_columns(&ops, schema_gen::OPERATION_RECORD_COLUMNS)?;
+        validate_columns(&operands, schema_gen::VALUE_RECORD_COLUMNS)?;
+        validate_columns(&operand_types, schema_gen::TYPE_RECORD_COLUMNS)?;
+        validate_columns(&results, schema_gen::RESULT_RECORD_COLUMNS)?;
+        validate_columns(&attrs, schema_gen::ATTRIBUTE_RECORD_COLUMNS)?;
+        validate_columns(&attr_bytes, schema_gen::BYTE_RECORD_COLUMNS)?;
+        validate_columns(&regions, schema_gen::REGION_RECORD_COLUMNS)?;
         validate_columns(&successors, schema_gen::SUCCESSOR_RECORD_COLUMNS)?;
-        Ok(view)
+        Ok(ChunkView {
+            ops: RawChunk::new(&ops),
+            operands: RawChunk::new(&operands),
+            operand_types: RawChunk::new(&operand_types),
+            results: RawChunk::new(&results),
+            attrs: RawChunk::new(&attrs),
+            attr_bytes: RawChunk::new(&attr_bytes),
+            regions: RawChunk::new(&regions),
+            symbols: Symbols::Slices(container.resolved_symbol_slices()),
+            key_cache: empty_key_cache(),
+        })
     }
 
     #[inline(always)]
@@ -209,6 +268,20 @@ impl<'a> ChunkView<'a> {
         self.symbols
             .resolve(id)
             .ok_or(ChunkError::UnknownSymbol(id))
+    }
+
+    #[inline(always)]
+    fn key_id(&self, symbol: SymbolId) -> Result<u16, ChunkError> {
+        let slot = ((symbol.0 as usize).wrapping_mul(0x9e37_79b1) >> 25) & (KEY_CACHE_LEN - 1);
+        let cell = &self.key_cache[slot];
+        let (stored, id) = cell.get();
+        if stored == u64::from(symbol.0) + 1 {
+            return Ok(id);
+        }
+        let name = self.symbol(symbol)?;
+        let id = schema_gen::AttrKeyId::from_name(name).map_or(0, |key| key.as_u16());
+        cell.set((u64::from(symbol.0) + 1, id));
+        Ok(id)
     }
 
     #[inline(always)]
@@ -238,11 +311,15 @@ impl<'a> ChunkView<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn attr_at(&self, cursor: &mut u32) -> Result<(&'a str, Val<'_, 'a>), ChunkError> {
+    pub(crate) fn attr_at(
+        &self,
+        cursor: &mut u32,
+    ) -> Result<(u16, SymbolId, Val<'_, 'a>), ChunkError> {
         let node = self.attr(*cursor)?;
-        let key = self.symbol(node.record.key)?;
+        let key = node.record.key;
+        let key_id = self.key_id(key)?;
         *cursor += 1;
-        Ok((key, Val::Node(node)))
+        Ok((key_id, key, Val::Node(node)))
     }
 
     #[inline(always)]
@@ -365,6 +442,10 @@ impl<'a> ChunkView<'a> {
             ),
         ))
     }
+}
+
+fn empty_key_cache() -> [Cell<(u64, u16)>; KEY_CACHE_LEN] {
+    std::array::from_fn(|_| Cell::new((0, 0)))
 }
 
 fn chunk_error(error: ChunkError) -> VerifyError {
@@ -1212,7 +1293,8 @@ pub(crate) fn check_algorithm_options_record(
     let mut engine = None;
     let mut options = None;
     while cursor < attr_end {
-        let (key, value) = view.attr_at(&mut cursor)?;
+        let (_, key_symbol, value) = view.attr_at(&mut cursor)?;
+        let key = view.symbol(key_symbol)?;
         if key == "engine" {
             engine = Some(value);
         }
@@ -1458,14 +1540,23 @@ impl<'m, 'a> Val<'m, 'a> {
     pub(crate) fn next_dict_entry(
         &self,
         cursor: &mut u32,
-    ) -> Result<(&'a str, Val<'m, 'a>), ChunkError> {
+    ) -> Result<(u16, SymbolId, Val<'m, 'a>), ChunkError> {
         let Val::Node(node) = self else {
             return Err(ChunkError::BadColumnBlock);
         };
         let child = node.view.attr(*cursor)?;
         *cursor += 1;
-        let key = node.view.symbol(child.record.key)?;
-        Ok((key, Val::Node(child)))
+        let key_symbol = child.record.key;
+        let key_id = node.view.key_id(key_symbol)?;
+        Ok((key_id, key_symbol, Val::Node(child)))
+    }
+
+    #[inline(always)]
+    pub(crate) fn key_name(&self, symbol: SymbolId) -> Result<&'a str, ChunkError> {
+        match self {
+            Val::Node(node) => node.view.symbol(symbol),
+            _ => Err(ChunkError::BadColumnBlock),
+        }
     }
 }
 
@@ -1626,6 +1717,98 @@ pub(crate) fn for_each_dict<'m, 'a>(
     Ok(())
 }
 
+fn scan_non_finite_children(
+    view: &ChunkView<'_>,
+    start_row: u32,
+    child_count: u32,
+    found: &mut bool,
+) -> Result<u32, ChunkError> {
+    let records = view.attrs.records();
+    let start = (start_row as usize)
+        .checked_mul(ATTR_ROW_LEN)
+        .ok_or(ChunkError::BadColumnBlock)?;
+    let rest = view
+        .attrs
+        .payload()
+        .get(start..)
+        .ok_or(ChunkError::RowOutOfRange {
+            row: start_row,
+            records,
+        })?;
+    let (rows, _) = rest.as_chunks::<ATTR_ROW_LEN>();
+    let mut rows = rows.iter();
+    let mut stack = [0u32; 64];
+    let mut spill: Vec<u32> = Vec::new();
+    let mut depth = 0usize;
+    let mut pending = child_count;
+    let mut consumed = 0u32;
+    while pending > 0 {
+        let bytes = rows.next().ok_or(ChunkError::LengthMismatch {
+            expected: (start_row as usize)
+                .saturating_add(consumed as usize)
+                .saturating_add(1)
+                .saturating_mul(ATTR_ROW_LEN),
+            actual: view.attrs.payload().len(),
+        })?;
+        consumed = consumed.checked_add(1).ok_or(ChunkError::BadColumnBlock)?;
+        pending -= 1;
+        let kind = read_u8(bytes, ATTR_OFFSETS[schema_gen::ATTRIBUTE_RECORD_KIND_COL]);
+        let bits = read_u64(bytes, ATTR_OFFSETS[schema_gen::ATTRIBUTE_RECORD_BITS_COL]);
+        let children = read_u32(
+            bytes,
+            ATTR_OFFSETS[schema_gen::ATTRIBUTE_RECORD_CHILD_COUNT_COL],
+        );
+        match kind {
+            ATTR_FLOAT => {
+                if !f64::from_bits(bits).is_finite() {
+                    *found = true;
+                }
+            }
+            ATTR_F64_ARRAY | ATTR_F64_MATRIX => {
+                let record = AttributeRecord {
+                    kind,
+                    key: SymbolId::default(),
+                    bits,
+                    child_count: children,
+                };
+                let bytes = dense_bytes(view, &record, 8)?;
+                if bytes
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .any(|chunk| !f64::from_le_bytes(*chunk).is_finite())
+                {
+                    *found = true;
+                }
+            }
+            ATTR_ARRAY | ATTR_DICT if children > 0 => {
+                if depth < stack.len() {
+                    stack[depth] = pending;
+                } else {
+                    if depth == stack.len() {
+                        spill.extend_from_slice(&stack);
+                    }
+                    spill.push(pending);
+                }
+                depth += 1;
+                pending = children;
+            }
+            _ => {}
+        }
+        while pending == 0 && depth > 0 {
+            depth -= 1;
+            pending = if depth < stack.len() {
+                stack[depth]
+            } else {
+                spill[depth - stack.len()]
+            };
+        }
+    }
+    start_row
+        .checked_add(consumed)
+        .ok_or(ChunkError::BadColumnBlock)
+}
+
 fn contains_non_finite(value: Val<'_, '_>, cursor: &mut u32) -> Result<bool, ChunkError> {
     match value {
         Val::Float(number) => Ok(!number.is_finite()),
@@ -1654,22 +1837,15 @@ fn contains_non_finite(value: Val<'_, '_>, cursor: &mut u32) -> Result<bool, Chu
                     .any(|chunk| !f64::from_le_bytes(*chunk).is_finite()))
             }
             ATTR_I64_ARRAY | ATTR_U32_ARRAY | ATTR_BOOL_ARRAY => Ok(false),
-            ATTR_ARRAY => {
+            ATTR_ARRAY | ATTR_DICT => {
                 let mut found = false;
-                for_each_array_elem(value, cursor, |_, item, cursor| {
-                    let bad = contains_non_finite(item, cursor)?;
-                    found |= bad;
-                    Ok(())
-                })?;
-                Ok(found)
-            }
-            ATTR_DICT => {
-                let mut found = false;
-                for_each_dict(value, cursor, |_, _key_symbol, item, cursor| {
-                    let bad = contains_non_finite(item, cursor)?;
-                    found |= bad;
-                    Ok(())
-                })?;
+                let end = scan_non_finite_children(
+                    node.view,
+                    *cursor,
+                    node.record.child_count,
+                    &mut found,
+                )?;
+                *cursor = end;
                 Ok(found)
             }
             _ => Ok(false),

@@ -2330,6 +2330,7 @@ fn emit_chunk_struct_verifier(
     out: &mut String,
     schema: &Schema,
     attr_index: &std::collections::HashMap<&str, usize>,
+    key_ids: &std::collections::BTreeMap<String, u16>,
     attr: &AttrType,
 ) {
     let id = ident(&attr.name);
@@ -2357,15 +2358,15 @@ fn emit_chunk_struct_verifier(
     out.push_str("    let mut remaining = value.dict_len()?;\n");
     out.push_str("    while remaining > 0 {\n");
     out.push_str("        remaining -= 1;\n");
-    out.push_str("        let (key, item) = value.next_dict_entry(cursor)?;\n");
-    out.push_str("        match key {\n");
+    out.push_str("        let (key_id, key_symbol, item) = value.next_dict_entry(cursor)?;\n");
+    out.push_str("        match key_id {\n");
     let mut seen_for_key = vec![None; attr.keys.len()];
     for (slot, (key_index, _)) in required_keys.iter().enumerate() {
         seen_for_key[*key_index] = Some(slot);
     }
     for (key_index, (name, kind, _)) in attr.keys.iter().enumerate() {
-        let key_lit = rstr(name);
-        let _ = writeln!(out, "            {key_lit} => {{");
+        let key_id = *key_ids.get(name).expect("struct key has an AttrKeyId");
+        let _ = writeln!(out, "            {key_id} => {{");
         if let Some(slot) = seen_for_key[key_index] {
             let _ = writeln!(out, "                seen_{slot} = true;");
         }
@@ -2373,11 +2374,11 @@ fn emit_chunk_struct_verifier(
         out.push_str("            }\n");
     }
     if attr.open {
-        out.push_str("            _ => {\n                if check_blobs && crate::verify::chunks::is_private_blob(key) {\n                    has_blob = true;\n                }\n                crate::verify::chunks::check_open_extra(attr, key, item, cursor, errors)?;\n            }\n");
+        out.push_str("            _ => {\n                let key = item.key_name(key_symbol)?;\n                if check_blobs && crate::verify::chunks::is_private_blob(key) {\n                    has_blob = true;\n                }\n                crate::verify::chunks::check_open_extra(attr, key, item, cursor, errors)?;\n            }\n");
     } else {
         let _ = writeln!(
             out,
-            "            _ => {{\n                if check_blobs && crate::verify::chunks::is_private_blob(key) {{\n                    has_blob = true;\n                }}\n                crate::verify::undeclared_key_error(attr, key, {type_name}, {declared}, errors);\n                crate::verify::chunks::skip_children(item, cursor)?;\n            }}"
+            "            _ => {{\n                let key = item.key_name(key_symbol)?;\n                if check_blobs && crate::verify::chunks::is_private_blob(key) {{\n                    has_blob = true;\n                }}\n                crate::verify::undeclared_key_error(attr, key, {type_name}, {declared}, errors);\n                crate::verify::chunks::skip_children(item, cursor)?;\n            }}"
         );
     }
     out.push_str("        }\n    }\n");
@@ -2399,47 +2400,48 @@ fn emit_chunk_op_attr_check(
     attr: &AttrPort,
 ) {
     let indent = "                    ";
+    let key_lit = rstr(&attr.name);
     match storage_kind(&attr.kind) {
         "I64" => {
             let _ = writeln!(
                 out,
-                "{indent}crate::verify::chunks::expect_attr_i64(key, value, &mut cursor, errors)?;"
+                "{indent}crate::verify::chunks::expect_attr_i64({key_lit}, value, &mut cursor, errors)?;"
             );
         }
         "F64" => {
             let _ = writeln!(
                 out,
-                "{indent}crate::verify::chunks::expect_attr_f64(key, value, &mut cursor, errors)?;"
+                "{indent}crate::verify::chunks::expect_attr_f64({key_lit}, value, &mut cursor, errors)?;"
             );
         }
         "Bool" => {
             let _ = writeln!(
                 out,
-                "{indent}crate::verify::chunks::expect_attr_bool(key, value, &mut cursor, errors)?;"
+                "{indent}crate::verify::chunks::expect_attr_bool({key_lit}, value, &mut cursor, errors)?;"
             );
         }
         "Str" => {
             let _ = writeln!(
                 out,
-                "{indent}crate::verify::chunks::expect_attr_str(key, value, &mut cursor, errors)?;"
+                "{indent}crate::verify::chunks::expect_attr_str({key_lit}, value, &mut cursor, errors)?;"
             );
         }
         "Bytes" => {
             let _ = writeln!(
                 out,
-                "{indent}crate::verify::chunks::expect_attr_bytes(key, value, &mut cursor, errors)?;"
+                "{indent}crate::verify::chunks::expect_attr_bytes({key_lit}, value, &mut cursor, errors)?;"
             );
         }
         "Unit" => {
             let _ = writeln!(
                 out,
-                "{indent}crate::verify::chunks::expect_attr_unit(key, value, &mut cursor, errors)?;"
+                "{indent}crate::verify::chunks::expect_attr_unit({key_lit}, value, &mut cursor, errors)?;"
             );
         }
         "Type" => {
             let _ = writeln!(
                 out,
-                "{indent}crate::verify::chunks::expect_attr_type(key, value, &mut cursor, errors)?;"
+                "{indent}crate::verify::chunks::expect_attr_type({key_lit}, value, &mut cursor, errors)?;"
             );
         }
         _ => {
@@ -2451,7 +2453,7 @@ fn emit_chunk_op_attr_check(
                         let declared = rstr(&attr_type.values.join(", "));
                         let _ = writeln!(
                             out,
-                            "{indent}crate::verify::chunks::check_enum_value(key, {name_lit}, {declared}, enum_accepts_{id}, value, &mut cursor, errors)?;"
+                            "{indent}crate::verify::chunks::check_enum_value({key_lit}, {name_lit}, {declared}, enum_accepts_{id}, value, &mut cursor, errors)?;"
                         );
                     }
                     Some("Struct") => {
@@ -2459,7 +2461,7 @@ fn emit_chunk_op_attr_check(
                         let blobs = op.dialect == "layout" && attr.name == "metadata";
                         let _ = writeln!(
                             out,
-                            "{indent}verify_chunk_attr_{id}(key, value, &mut cursor, {blobs}, errors)?;"
+                            "{indent}verify_chunk_attr_{id}({key_lit}, value, &mut cursor, {blobs}, errors)?;"
                         );
                     }
                     _ => {
@@ -2467,12 +2469,12 @@ fn emit_chunk_op_attr_check(
                         if attr.kind.starts_with("list<") {
                             let _ = writeln!(
                                 out,
-                                "{indent}crate::verify::chunks::check_opaque_list(key, value, {kind_lit}, &mut cursor, errors)?;"
+                                "{indent}crate::verify::chunks::check_opaque_list({key_lit}, value, {kind_lit}, &mut cursor, errors)?;"
                             );
                         } else {
                             let _ = writeln!(
                                 out,
-                                "{indent}crate::verify::chunks::check_opaque_other(key, value, {kind_lit}, &mut cursor, errors)?;"
+                                "{indent}crate::verify::chunks::check_opaque_other({key_lit}, value, {kind_lit}, &mut cursor, errors)?;"
                             );
                         }
                     }
@@ -2482,12 +2484,12 @@ fn emit_chunk_op_attr_check(
                 if attr.kind.starts_with("list<") {
                     let _ = writeln!(
                         out,
-                        "{indent}crate::verify::chunks::check_opaque_list(key, value, {kind_lit}, &mut cursor, errors)?;"
+                        "{indent}crate::verify::chunks::check_opaque_list({key_lit}, value, {kind_lit}, &mut cursor, errors)?;"
                     );
                 } else {
                     let _ = writeln!(
                         out,
-                        "{indent}crate::verify::chunks::check_opaque_other(key, value, {kind_lit}, &mut cursor, errors)?;"
+                        "{indent}crate::verify::chunks::check_opaque_other({key_lit}, value, {kind_lit}, &mut cursor, errors)?;"
                     );
                 }
             }
@@ -2499,6 +2501,7 @@ fn emit_chunk_op_verifier(
     out: &mut String,
     schema: &Schema,
     attr_index: &std::collections::HashMap<&str, usize>,
+    key_ids: &std::collections::BTreeMap<String, u16>,
     index: usize,
     op: &Op,
 ) {
@@ -2541,17 +2544,26 @@ fn emit_chunk_op_verifier(
     }
     out.push_str("    let attr_end = record.attr_start.checked_add(record.attr_count).ok_or(crate::ir::ChunkError::BadColumnBlock)?;\n");
     out.push_str("    let mut cursor = record.attr_start;\n");
-    out.push_str("    while cursor < attr_end {\n        let (key, value) = view.attr_at(&mut cursor)?;\n        match key {\n");
+    out.push_str("    while cursor < attr_end {\n        let (key_id, key_symbol, value) = view.attr_at(&mut cursor)?;\n        match key_id {\n");
     let has_id_attr = op.attrs.iter().any(|attr| attr.name == "id");
     let has_metadata_attr = op.attrs.iter().any(|attr| attr.name == "metadata");
     if !has_id_attr {
-        out.push_str("            \"id\" => {\n                if let Some(s) = value.as_str()? {\n                    own_id = Some(s);\n                }\n                crate::verify::unknown_attribute(key, errors);\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n");
+        let id = key_ids["id"];
+        let _ = writeln!(
+            out,
+            "            {id} => {{\n                if let Some(s) = value.as_str()? {{\n                    own_id = Some(s);\n                }}\n                crate::verify::unknown_attribute(\"id\", errors);\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }}"
+        );
     }
     if op.dialect == "layout" && !has_metadata_attr {
-        out.push_str("            \"metadata\" => {\n                if value.is_dict()? {\n                    crate::verify::chunks::check_metadata_blobs(value, errors)?;\n                }\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n                crate::verify::unknown_attribute(key, errors);\n            }\n");
+        let id = key_ids["metadata"];
+        let _ = writeln!(
+            out,
+            "            {id} => {{\n                if value.is_dict()? {{\n                    crate::verify::chunks::check_metadata_blobs(value, errors)?;\n                }}\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n                crate::verify::unknown_attribute(\"metadata\", errors);\n            }}"
+        );
     }
     for (column_index, attr) in op.attrs.iter().enumerate() {
-        let _ = writeln!(out, "            {} => {{", rstr(&attr.name));
+        let key_id = *key_ids.get(&attr.name).expect("op attr has an AttrKeyId");
+        let _ = writeln!(out, "            {key_id} => {{");
         if let Some(slot) = seen_for_attr[column_index] {
             let _ = writeln!(out, "                seen_{slot} = true;");
         }
@@ -2568,9 +2580,9 @@ fn emit_chunk_op_verifier(
         out.push_str("            }\n");
     }
     if op.has_verifier {
-        out.push_str("            _ if key.starts_with(\"discardable.\") => {\n                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n            _ => {\n                crate::verify::unknown_attribute(key, errors);\n                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n");
+        out.push_str("            _ => {\n                let key = view.symbol(key_symbol)?;\n                if !key.starts_with(\"discardable.\") {\n                    crate::verify::unknown_attribute(key, errors);\n                }\n                crate::verify::chunks::check_unknown_id_reference(view, record, op_name, key, value, errors)?;\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n");
     } else {
-        out.push_str("            _ if key.starts_with(\"discardable.\") => {\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n            _ => {\n                crate::verify::unknown_attribute(key, errors);\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n");
+        out.push_str("            _ => {\n                let key = view.symbol(key_symbol)?;\n                if !key.starts_with(\"discardable.\") {\n                    crate::verify::unknown_attribute(key, errors);\n                }\n                crate::verify::chunks::skip_children(value, &mut cursor)?;\n            }\n");
     }
     out.push_str("        }\n    }\n    if cursor != attr_end {\n        return Err(crate::ir::ChunkError::BadColumnBlock);\n    }\n");
     let has_algorithm_options = op
@@ -2602,11 +2614,36 @@ fn emit_chunk_op_verifier(
     out.push_str("    Ok(own_id)\n}\n");
 }
 
+fn attr_key_ids(schema: &Schema) -> std::collections::BTreeMap<String, u16> {
+    let mut key_set = BTreeSet::new();
+    for op in &schema.ops {
+        for attr in &op.attrs {
+            key_set.insert(attr.name.clone());
+        }
+    }
+    for attr in &schema.attrs {
+        for (key, _, _) in &attr.keys {
+            key_set.insert(key.clone());
+        }
+    }
+    key_set
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| {
+            (
+                name,
+                u16::try_from(index + 1).expect("attr key id fits u16"),
+            )
+        })
+        .collect()
+}
+
 fn render_verifier_schema(
     out: &mut String,
     schema: &Schema,
     attr_index: &std::collections::HashMap<&str, usize>,
 ) {
+    let key_ids = attr_key_ids(schema);
     let mut fn_enums: BTreeSet<usize> = BTreeSet::new();
     let mut fn_structs: BTreeSet<usize> = BTreeSet::new();
     let mut enum_accepts: BTreeSet<usize> = BTreeSet::new();
@@ -2692,10 +2729,10 @@ fn render_verifier_schema(
     out.push_str("];\n");
     out.push_str("\n#[rustfmt::skip]\npub fn op_schema(name: &str) -> Option<(&'static OpInfo, OpVerifier)> {\n    let index = op_schema_index(name)?;\n    Some((&OPS[index], OP_VERIFIERS[index]))\n}\n");
     for index in &fn_structs {
-        emit_chunk_struct_verifier(out, schema, attr_index, &schema.attrs[*index]);
+        emit_chunk_struct_verifier(out, schema, attr_index, &key_ids, &schema.attrs[*index]);
     }
     for (index, op) in schema.ops.iter().enumerate() {
-        emit_chunk_op_verifier(out, schema, attr_index, index, op);
+        emit_chunk_op_verifier(out, schema, attr_index, &key_ids, index, op);
     }
     out.push_str("\n#[rustfmt::skip]\npub(crate) type ChunkOpVerifier = for<'m, 'a, 's> fn(&'m crate::verify::chunks::ChunkView<'a>, &OperationRecord, &'a str, &crate::verify::Scope<'s>, &mut Vec<crate::verify::VerifyError>) -> Result<Option<&'a str>, crate::ir::ChunkError>;\n");
     out.push_str(

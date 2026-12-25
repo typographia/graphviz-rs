@@ -446,9 +446,17 @@ pub fn render_dot_via_ir_with_options(
     source: &str,
     options: &DotIrOptions,
 ) -> Result<DotIrRender, IrPipelineError> {
-    let artifacts = run_pipeline_impl(source, options, None, true)?;
-    let svg =
-        render_from_artifacts_with_backend(&artifacts, options.inline_svg, options.render_backend)?;
+    let render_draw_inside = options.render_backend == SvgRenderBackend::DrawIr;
+    let (artifacts, rendered_draw) =
+        run_pipeline_impl_inner(source, options, None, true, render_draw_inside)?;
+    let svg = match rendered_draw {
+        Some(svg) => svg,
+        None => render_from_artifacts_with_backend(
+            &artifacts,
+            options.inline_svg,
+            options.render_backend,
+        )?,
+    };
     Ok(DotIrRender { svg, artifacts })
 }
 
@@ -671,6 +679,17 @@ fn run_pipeline_impl(
     callback: Option<Box<dyn StageCallback>>,
     record_render: bool,
 ) -> Result<DotPipelineArtifacts, IrPipelineError> {
+    run_pipeline_impl_inner(source, options, callback, record_render, false)
+        .map(|(artifacts, _)| artifacts)
+}
+
+fn run_pipeline_impl_inner(
+    source: &str,
+    options: &DotIrOptions,
+    callback: Option<Box<dyn StageCallback>>,
+    record_render: bool,
+    render_draw_inside: bool,
+) -> Result<(DotPipelineArtifacts, Option<String>), IrPipelineError> {
     let resolved = resolve_engine(&options.engine)?;
     validate_layout_options(&resolved.algorithm, &options.layout_options)
         .map_err(IrPipelineError::Pipeline)?;
@@ -698,9 +717,14 @@ fn run_pipeline_impl(
     let diagram_chunk = graph_to_diagram_chunk(&graph).map_err(diagram_error)?;
     let layout = LayoutResult::from_layout_module(&layout_module)?;
 
-    // Stage 4: DrawIR/SceneIR materialization.
     let draw_module = build_draw_module(&graph, &text_module)?;
-    verify_stage(&draw_module)?;
+    let rendered_draw = {
+        let verified_draw = VerifiedModule::verify_ref(&draw_module)
+            .map_err(|errors| IrPipelineError::Pipeline(PipelineError::Verification(errors)))?;
+        render_draw_inside
+            .then(|| render_drawir_module_verified(&verified_draw, options.inline_svg))
+            .transpose()?
+    };
 
     // Stage 5: record the executable schedule and provenance trace (data).
     let hashes = dot_stage_hashes(
@@ -718,19 +742,22 @@ fn run_pipeline_impl(
         hashes,
     )?;
 
-    Ok(DotPipelineArtifacts {
-        engine: resolved.algorithm,
-        engine_version: crate::VERSION.to_string(),
-        text_module,
-        layout_module,
-        draw_module,
-        schedule,
-        trace,
-        layout,
-        stages,
-        diagram_chunk,
-        layout_state,
-    })
+    Ok((
+        DotPipelineArtifacts {
+            engine: resolved.algorithm,
+            engine_version: crate::VERSION.to_string(),
+            text_module,
+            layout_module,
+            draw_module,
+            schedule,
+            trace,
+            layout,
+            stages,
+            diagram_chunk,
+            layout_state,
+        },
+        rendered_draw,
+    ))
 }
 
 /// FNV-1a content hash of raw source text (the `normalize` stage input).

@@ -132,15 +132,22 @@ verifier 校验。verifier 是 fail-closed 的：
   `source_id`/`target_id` 两套表示必须指向同一元素。
 - **chunk-backed verifier**：`ir-tblgen` 除 owned `verify_op_N` 外还生成直接
   读取 `StorageModule`/`ContainerView` 扁平 attr 记录的 `verify_chunk_op_N`
-  与 `verify_chunk_attr_*`（单遍 cursor、直接 `match` 键分派、dense 数组快速
-  有限性检查、metadata blob 与 struct 校验融合）；`verify_storage_at_boundary`
+  与 `verify_chunk_attr_*`；属性键分发使用生成闭集 `AttrKeyId` 数值 match
+  （`ChunkView` 持有 raw payload 切片并用无分配 direct-mapped cache 缓存
+  `SymbolId -> AttrKeyId`，仅错误/未知键路径解析 key 名），不透明 list/dict
+  的有限性检查走单遍迭代扫描，热路径无分配且无 `format!`；dense 数组快速
+  有限性检查与 metadata blob/struct 校验融合。`verify_storage_at_boundary`
   与 `verify_container_at_boundary`（以及 `StorageModule`/`ContainerView`/
   `Session` 上的 `verify_at_boundary`/`verify_with_scratch` 方法）复用调用方
-  owned `VerifyScratch`（warm 后 0 alloc），边界入口每次调用拥有独立 scratch；
-  容器解析期预校验符号 UTF-8 并暴露零拷贝切片；`bitcode::encode`/`decode` 与
+  owned `VerifyScratch`（warm 后 0 alloc）；边界入口通过互斥隔离的 scratch
+  pool（最多缓存 4 份，调用期独占、嵌套/并发隔离）做到稳态 0 alloc。容器
+  解析期预校验符号 UTF-8 并暴露零拷贝切片；`bitcode::encode`/`decode` 与
   `ir-opt` 容器解码在边界走 chunk verifier（解码在 `to_model` 前 fail-closed），
   patch 修订回退解码校验并保持错误 parity；`tests/verify_chunks.rs` 固定
-  owned/storage/container/Session/bitcode 逐错 parity。
+  owned/storage/container/Session/bitcode 逐错 parity 与多线程 scratch 隔离。
+  wideflat-m `verify_cost`：layout storage boundary/warm 7.83/8.12 ms、
+  container 8.20/8.41 ms，全部 0 alloc/0 B/0 realloc；owned layout 仍
+  33.48 ms（`BTreeMap<String, Attr>` 表示下限，非生成 verifier 成本）。
 - **verified-module 路径**：`VerifiedModule<'a>` 只能由边界校验构造
   （`verify`/`verify_ref` owned 路径，或 `from_storage`/`from_container` 及
   warm-scratch 变体直接走 chunk verifier 后再解码，不在 owned 属性树上重复
@@ -151,7 +158,12 @@ verifier 校验。verifier 是 fail-closed 的：
   container 入口，`bitcode::decode`/`ir-opt` 解码使用 `from_container`。
   `tests/verified_path.rs` 固定 owned/storage/container/token 输出与逐错 parity。
   默认 owned 生产者仍需 T-014/T-003 chunk 直写与按行 façade 才能避免 owned
-  `BTreeMap` 遍历下限；当前策略是单次边界校验并禁止阶段间重复校验。
+  `BTreeMap` 遍历下限；当前策略是单次边界校验并禁止阶段间重复校验（D2
+  legacy render 与 DOT DrawIR render 的重复 verify 已删除；默认 DOT SVG
+  保持 chunk-only 路径）。`SymbolTable` 使用连续 arena + ends（wire 不变），
+  降低 `StorageModule::from_model`/Session 的符号分配；wideflat-m
+  `storage_build` 约 115–159 ms，仍远高于 chunk verifier 成本，不能把
+  owned→StorageModule 转换当作校验捷径。
 
 ### 3.1 公共部分如何抽取
 
