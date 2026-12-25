@@ -31,6 +31,8 @@ pub mod gvc;
 pub mod gvmap;
 pub mod ir_frontend;
 pub mod ir_lowering;
+#[cfg(feature = "text-plantuml")]
+mod plantuml_profile;
 pub mod ir_path;
 pub mod ir_pipeline;
 #[cfg(feature = "ir-stats")]

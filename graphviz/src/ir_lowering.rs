@@ -1776,6 +1776,70 @@ fn plantuml_text_profile(
     }
 }
 
+fn plantuml_unsupported_release_profile(
+    ops: &[&Operation],
+    profile: DialectProfile,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    if profile != DialectProfile::PlantUml {
+        return None;
+    }
+    let kind = ops.iter().find_map(|op| {
+        if op.name != "plantuml.extension" {
+            return None;
+        }
+        let map = attr_dict(op, "extension")?;
+        attr_str_opt_from(map, "kind")
+    })?;
+    if kind != "project" {
+        return None;
+    }
+    let lines = [
+        (
+            "Diagram not supported by this release of PlantUML",
+            true,
+            "plantuml-unsupported-title",
+        ),
+        (
+            "PlantUML version 1.2026.2 / bb8550d [2026-02-27 17:45:29 UTC]",
+            false,
+            "plantuml-unsupported-version",
+        ),
+        (
+            "License GPL",
+            false,
+            "plantuml-unsupported-license",
+        ),
+    ];
+    let dm = metrics.inner();
+    let base = dm.measure_with_family("", "SansSerif", 12.0, false, false);
+    let x = 5.0;
+    let mut max_right = 0.0f64;
+    for (index, (text, bold, id)) in lines.iter().enumerate() {
+        let measure = dm.measure_with_family(text, "SansSerif", 12.0, *bold, false);
+        max_right = max_right.max(x + measure.width);
+        let baseline = x + base.ascent + (base.ascent + (base.height - base.ascent)) * index as f64;
+        let _ = builder.text_styled(
+            (*id).to_string(),
+            x,
+            baseline,
+            &[(*text).to_string()],
+            "start",
+            12.0,
+            "#000000",
+            Some("sans-serif"),
+            *bold,
+        );
+    }
+    let last_baseline = x + base.ascent + (base.ascent + (base.height - base.ascent)) * 2.0;
+    let width = (max_right + 1.0).ceil().max(10.0);
+    let height = (last_baseline + (base.height - base.ascent))
+        .ceil()
+        .max(10.0);
+    Some((width, height))
+}
+
 fn plantuml_title_profile(
     ops: &[&Operation],
     profile: DialectProfile,
@@ -1857,6 +1921,24 @@ fn materialize_non_graph(
     profile: DialectProfile,
 ) -> Option<ContentLayout> {
     let theme = profile.theme();
+    #[cfg(feature = "text-plantuml")]
+    if profile == DialectProfile::PlantUml
+        && let Some((w, h)) =
+            crate::plantuml_profile::materialize_extension_profile(ops, metrics, builder)
+    {
+        return Some(ContentLayout {
+            width: w,
+            height: h,
+            exact_canvas: Some((w, h)),
+        });
+    }
+    if let Some((w, h)) = plantuml_unsupported_release_profile(ops, profile, metrics, builder) {
+        return Some(ContentLayout {
+            width: w,
+            height: h,
+            exact_canvas: Some((w, h)),
+        });
+    }
     if let Some((w, h)) = plantuml_title_profile(ops, profile, builder) {
         return Some(ContentLayout {
             width: w,
@@ -7186,6 +7268,23 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
     }
 
     let content = materialize_non_graph(&ops, &metrics, &font, &mut builder, 8.0, profile);
+    let mut custom_canvas: Option<(f64, f64)> = None;
+    #[cfg(feature = "text-plantuml")]
+    if profile == DialectProfile::PlantUml && layout.clusters.is_empty() {
+        let node_list: Vec<&Operation> = ops
+            .iter()
+            .copied()
+            .filter(|op| op.name == "diagram.node")
+            .collect();
+        if node_list.len() == layout.nodes.len() {
+            custom_canvas = crate::plantuml_profile::materialize_graph_profile(
+                &node_list,
+                layout.edges.len(),
+                &metrics,
+                &mut builder,
+            );
+        }
+    }
     let exact_canvas = content.as_ref().and_then(|layout| layout.exact_canvas);
     if let Some(layout) = &content {
         max_x = max_x.max(layout.width);
@@ -7197,6 +7296,9 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
         .unwrap_or(0.0);
 
     for cluster in &layout.clusters {
+        if custom_canvas.is_some() {
+            continue;
+        }
         let op = cluster_ops.get(&cluster.id).copied();
         let label = op.and_then(|op| attr_str_opt(op, "label"));
         let plan_box = if profile == DialectProfile::D2 {
@@ -7419,6 +7521,9 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
     let mut node_label_boxes: BTreeMap<String, ((f64, f64, f64, f64), &'static str)> =
         BTreeMap::new();
     for node in &layout.nodes {
+        if custom_canvas.is_some() {
+            continue;
+        }
         let node_start = builder.children.len();
         let op = node_ops.get(&node.id).copied();
         let lines = op.map(label_lines).unwrap_or_default();
@@ -8095,6 +8200,9 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
         }
     }
     for edge in &layout.edges {
+        if custom_canvas.is_some() {
+            continue;
+        }
         last_d2_path_ids.clear();
         let edge_start = builder.children.len();
         let op = edge_ops.get(&edge.id).copied();
@@ -8559,6 +8667,9 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
     if let Some(plan) = &d2_plan {
         width = plan.width;
         height = plan.height;
+    } else if let Some((ew, eh)) = custom_canvas {
+        width = ew;
+        height = eh;
     } else if let Some((ew, eh)) = exact_canvas {
         width = ew;
         height = eh;
@@ -8638,10 +8749,14 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
     ]);
     let scene_id = builder.next;
     builder.next += 1;
+    let mut scene_metadata = doc_metadata.unwrap_or_default();
+    if profile == DialectProfile::PlantUml {
+        scene_metadata.insert("source_frontend".to_string(), Attr::str("plantuml"));
+    }
     let mut scene = Operation::new("draw.scene")
         .with_attr("id", Attr::str("shared-scene"))
         .with_attr("canvas", canvas)
-        .with_attr("metadata", Attr::Dict(doc_metadata.unwrap_or_default()))
+        .with_attr("metadata", Attr::Dict(scene_metadata))
         .with_region(builder.children)
         .with_result(scene_id, Type::new("draw.scene"));
     scene.span = None;

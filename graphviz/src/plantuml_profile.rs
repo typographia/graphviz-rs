@@ -1,0 +1,4313 @@
+use crate::dialect_profile::DialectTextMetrics;
+use crate::frontends::common::DrawBuilder;
+use drawing_ir::text_metrics::MemoizedMetrics;
+use drawing_ir::{Attr, Operation};
+use std::collections::BTreeMap;
+
+struct Extension<'a> {
+    kind: &'a str,
+    source: &'a str,
+}
+
+fn extension<'a>(ops: &[&'a Operation]) -> Option<Extension<'a>> {
+    for op in ops {
+        if op.name != "plantuml.extension" {
+            continue;
+        }
+        let Some(Attr::Dict(map)) = op.attrs.get("extension") else {
+            continue;
+        };
+        let kind = match map.get("kind") {
+            Some(Attr::Str(kind)) => kind.as_str(),
+            _ => continue,
+        };
+        let source = match map.get("source") {
+            Some(Attr::Str(source)) => source.as_str(),
+            _ => "",
+        };
+        return Some(Extension { kind, source });
+    }
+    None
+}
+
+fn text_width(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    text: &str,
+    family: &str,
+    size: f64,
+    bold: bool,
+    italic: bool,
+) -> f64 {
+    metrics
+        .inner()
+        .measure_with_family(text, family, size, bold, italic)
+        .width
+}
+
+fn font_ascent(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    family: &str,
+    size: f64,
+    bold: bool,
+    italic: bool,
+) -> f64 {
+    metrics
+        .inner()
+        .measure_with_family("", family, size, bold, italic)
+        .ascent
+}
+
+fn canvas_dim(raw: f64) -> f64 {
+    if raw.is_finite() && raw > 0.0 {
+        ((raw + 1.0) as i32).max(10) as f64
+    } else {
+        10.0
+    }
+}
+
+fn points_attr(points: &[(f64, f64)]) -> Attr {
+    Attr::Array(
+        points
+            .iter()
+            .flat_map(|(x, y)| [Attr::float(*x), Attr::float(*y)])
+            .collect(),
+    )
+}
+
+fn path_d(segments: &[char], values: &[f64]) -> String {
+    let mut out = String::new();
+    let mut index = 0usize;
+    for cmd in segments {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push(*cmd);
+        let count = match cmd {
+            'M' | 'L' | 'T' => 2,
+            'C' => 6,
+            _ => 0,
+        };
+        for _ in 0..count {
+            if let Some(v) = values.get(index) {
+                out.push(' ');
+                out.push_str(&format!("{v}"));
+                index += 1;
+            }
+        }
+    }
+    out
+}
+
+fn line_geometry(builder: &mut DrawBuilder, id: String, x1: f64, y1: f64, x2: f64, y2: f64, stroke: &str, width: f64) {
+    let mut geometry = BTreeMap::new();
+    geometry.insert("shape".to_string(), Attr::str("line"));
+    geometry.insert(
+        "points".to_string(),
+        points_attr(&[(x1, y1), (x2, y2)]),
+    );
+    builder.shape_geometry_styled(id, geometry, "none", stroke, width, &[]);
+}
+
+fn polygon_fill_geometry(builder: &mut DrawBuilder, id: String, d: String, fill: &str) {
+    let mut geometry = BTreeMap::new();
+    geometry.insert("shape".to_string(), Attr::str("path"));
+    geometry.insert("d".to_string(), Attr::str(d));
+    builder.shape_geometry_styled(id, geometry, fill, "none", 0.0, &[]);
+}
+
+fn path_geometry(builder: &mut DrawBuilder, id: String, d: String, stroke: &str, width: f64) {
+    let mut geometry = BTreeMap::new();
+    geometry.insert("shape".to_string(), Attr::str("path"));
+    geometry.insert("d".to_string(), Attr::str(d));
+    builder.shape_geometry_styled(id, geometry, "none", stroke, width, &[]);
+}
+
+fn rounded_rect(
+    builder: &mut DrawBuilder,
+    id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    rx: f64,
+    ry: f64,
+    fill: &str,
+    stroke: &str,
+    stroke_width: f64,
+) {
+    let mut geometry = BTreeMap::new();
+    geometry.insert("shape".to_string(), Attr::str("rect"));
+    geometry.insert("x".to_string(), Attr::float(x));
+    geometry.insert("y".to_string(), Attr::float(y));
+    geometry.insert("width".to_string(), Attr::float(width));
+    geometry.insert("height".to_string(), Attr::float(height));
+    geometry.insert("rx".to_string(), Attr::float(rx));
+    geometry.insert("ry".to_string(), Attr::float(ry));
+    builder.shape_geometry_styled(id, geometry, fill, stroke, stroke_width, &[]);
+}
+
+struct WireBlock {
+    name: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+struct WireLink {
+    x: f64,
+    line_start: f64,
+    arrow_tip: f64,
+    line_end: f64,
+}
+
+fn parse_wire(source: &str) -> Option<(Vec<(String, f64, f64)>, Vec<(String, String)>)> {
+    let mut blocks = Vec::new();
+    let mut links = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('\'') {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix('*') {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                continue;
+            }
+            let mut width = 0.0;
+            let mut height = 0.0;
+            let name = if let Some((head, tail)) = rest.split_once('[') {
+                if let Some(end) = tail.find(']') {
+                    let dim = &tail[..end];
+                    let mut parts = dim.split(['x', '*']);
+                    if let (Some(w), Some(h)) = (parts.next(), parts.next()) {
+                        width = w.trim().parse().unwrap_or(0.0);
+                        height = h.trim().parse().unwrap_or(0.0);
+                    }
+                }
+                head.trim().to_string()
+            } else {
+                rest.split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            };
+            if !name.is_empty() {
+                blocks.push((name, width, height));
+            }
+            continue;
+        }
+        if let Some((from_part, to_part)) = trimmed.split_once("-->") {
+            let from = from_part.trim().to_string();
+            let to = to_part
+                .trim()
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !from.is_empty() && !to.is_empty() {
+                links.push((from, to));
+            }
+        }
+    }
+    if blocks.is_empty() {
+        None
+    } else {
+        Some((blocks, links))
+    }
+}
+
+fn draw_wire(
+    source: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let (raw_blocks, raw_links) = parse_wire(source)?;
+    let mut cursor_y = 10.0f64;
+    let mut blocks: Vec<WireBlock> = Vec::new();
+    let mut prev_height: Option<f64> = None;
+    for (name, width, height) in raw_blocks {
+        let width = if width > 0.0 { width } else { 100.0 };
+        let height = if height > 0.0 { height } else { 100.0 };
+        cursor_y += 10.0;
+        if let Some(prev) = prev_height {
+            cursor_y += prev;
+        }
+        let y = cursor_y;
+        cursor_y += 10.0;
+        prev_height = Some(height);
+        blocks.push(WireBlock {
+            name,
+            x: 10.0,
+            y,
+            width,
+            height,
+        });
+    }
+    let mut out_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut vlinks = Vec::new();
+    for (from, to) in raw_links {
+        let Some(fb) = blocks.iter().find(|b| b.name == from) else {
+            continue;
+        };
+        let Some(tb) = blocks.iter().find(|b| b.name == to) else {
+            continue;
+        };
+        let count = out_counts.entry(from).or_insert(0);
+        let x = fb.x + 5.0 + (*count as f64) * 15.0;
+        *count += 1;
+        let start_y = fb.y + fb.height;
+        vlinks.push(WireLink {
+            x,
+            line_start: start_y + 1.0,
+            arrow_tip: tb.y - 2.0,
+            line_end: tb.y - 1.0,
+        });
+    }
+    let margin = 10.0f64;
+    let font_size = 12.0f64;
+    let ascent = font_ascent(metrics, "SansSerif", font_size, false, false);
+    let mut max_x = 0.0f64;
+    let mut max_y = 0.0f64;
+    for bl in &blocks {
+        max_x = max_x.max(bl.x + bl.width - 1.0);
+        max_y = max_y.max(bl.y + bl.height - 1.0);
+        let tw = text_width(metrics, &bl.name, "SansSerif", font_size, false, false);
+        max_x = max_x.max(bl.x + 5.0 + tw);
+        max_y = max_y.max(bl.y + 1.5);
+    }
+    let nbsp_tw = text_width(metrics, "\u{00a0}", "SansSerif", font_size, false, false);
+    max_x = max_x.max(5.0 + nbsp_tw);
+    max_y = max_y.max(1.5);
+    for vl in &vlinks {
+        max_x = max_x.max(vl.x + 5.0);
+        max_y = max_y.max(vl.arrow_tip);
+        max_y = max_y.max(vl.line_end);
+    }
+    for bl in &blocks {
+        let rx = bl.x + margin;
+        let ry = bl.y + margin;
+        builder.shape_typed_styled(
+            format!("wire-block:{}", bl.name),
+            "rect",
+            rx,
+            ry,
+            bl.width,
+            bl.height,
+            "none",
+            "#000000",
+            1.0,
+            &[],
+        );
+        let tw = text_width(metrics, &bl.name, "SansSerif", font_size, false, false);
+        let _ = builder.text_styled(
+            format!("wire-label:{}", bl.name),
+            rx + 5.0,
+            ry + ascent,
+            std::slice::from_ref(&bl.name),
+            "start",
+            font_size,
+            "#000000",
+            Some("sans-serif"),
+            false,
+        );
+        let _ = tw;
+    }
+    let _ = builder.text_styled(
+        "wire-top".to_string(),
+        margin + 5.0,
+        ascent + margin,
+        &["\u{00a0}".to_string()],
+        "start",
+        font_size,
+        "#000000",
+        Some("sans-serif"),
+        false,
+    );
+    for (index, vl) in vlinks.iter().enumerate() {
+        let vx = vl.x + margin;
+        let arrow_y = vl.arrow_tip + margin;
+        let d = path_d(
+            &['M', 'L', 'L', 'L'],
+            &[vx, arrow_y, vx + 5.0, arrow_y - 5.0, vx - 5.0, arrow_y - 5.0, vx, arrow_y],
+        );
+        polygon_fill_geometry(builder, format!("wire-arrow:{index}"), d, "#000000");
+        line_geometry(
+            builder,
+            format!("wire-line:{index}"),
+            vx,
+            vl.line_start + margin,
+            vx,
+            vl.line_end + margin,
+            "#000000",
+            1.0,
+        );
+    }
+    Some((
+        canvas_dim(max_x + 1.0 + 2.0 * margin),
+        canvas_dim(max_y + 1.0 + 2.0 * margin),
+    ))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlowDir {
+    North,
+    South,
+    East,
+    West,
+}
+
+impl FlowDir {
+    fn from_char(c: char) -> Option<Self> {
+        match c.to_ascii_lowercase() {
+            'n' => Some(Self::North),
+            's' => Some(Self::South),
+            'e' => Some(Self::East),
+            'w' => Some(Self::West),
+            _ => None,
+        }
+    }
+
+    fn opposite(self) -> Self {
+        match self {
+            Self::North => Self::South,
+            Self::South => Self::North,
+            Self::East => Self::West,
+            Self::West => Self::East,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FlowPos {
+    xmin: i32,
+    ymin: i32,
+    xmax: i32,
+    ymax: i32,
+}
+
+impl FlowPos {
+    fn root() -> Self {
+        Self {
+            xmin: 0,
+            ymin: 0,
+            xmax: 1,
+            ymax: 1,
+        }
+    }
+
+    fn move_dir(self, dir: FlowDir, delta: i32) -> Self {
+        match dir {
+            FlowDir::North => Self {
+                ymin: self.ymin - delta,
+                ymax: self.ymax - delta,
+                ..self
+            },
+            FlowDir::South => Self {
+                ymin: self.ymin + delta,
+                ymax: self.ymax + delta,
+                ..self
+            },
+            FlowDir::East => Self {
+                xmin: self.xmin + delta,
+                xmax: self.xmax + delta,
+                ..self
+            },
+            FlowDir::West => Self {
+                xmin: self.xmin - delta,
+                xmax: self.xmax - delta,
+                ..self
+            },
+        }
+    }
+
+    fn center_x(self) -> i32 {
+        (self.xmin + self.xmax + 1) / 2
+    }
+
+    fn center_y(self) -> i32 {
+        (self.ymin + self.ymax + 1) / 2
+    }
+}
+
+struct FlowNode {
+    id: String,
+    label: String,
+    placement: Option<FlowDir>,
+}
+
+struct FlowLink {
+    from: String,
+    to: String,
+    dir: FlowDir,
+}
+
+fn parse_flow(source: &str) -> Option<(Vec<FlowNode>, Vec<FlowLink>)> {
+    let mut nodes: Vec<FlowNode> = Vec::new();
+    let mut links: Vec<FlowLink> = Vec::new();
+    let mut last_id: Option<String> = None;
+    for raw in source.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('"') || trimmed.starts_with('\'') {
+            continue;
+        }
+        let mut dir = FlowDir::South;
+        let mut rest = trimmed;
+        if let Some(first) = trimmed.chars().next()
+            && let Some(parsed) = FlowDir::from_char(first)
+        {
+            let after = &trimmed[first.len_utf8()..];
+            if after.starts_with(char::is_whitespace) {
+                dir = parsed;
+                rest = after.trim_start();
+            }
+        }
+        if let Some((id, tail)) = rest.split_once(char::is_whitespace) {
+            let label = tail.trim();
+            if let Some(label) = label.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+                && id.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+            {
+                let placement = if nodes.is_empty() { None } else { Some(dir) };
+                if let Some(from) = last_id.take() {
+                    links.push(FlowLink {
+                        from,
+                        to: id.to_string(),
+                        dir,
+                    });
+                }
+                nodes.push(FlowNode {
+                    id: id.to_string(),
+                    label: label.to_string(),
+                    placement,
+                });
+                last_id = Some(id.to_string());
+                continue;
+            }
+        }
+        if rest.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+            && let Some(from) = last_id.clone()
+        {
+            links.push(FlowLink {
+                from,
+                to: rest.to_string(),
+                dir,
+            });
+            continue;
+        }
+        return None;
+    }
+    if nodes.is_empty() {
+        None
+    } else {
+        Some((nodes, links))
+    }
+}
+
+struct FlowLayoutNode {
+    label: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    text_x: f64,
+    text_y: f64,
+}
+
+struct FlowLayoutPath {
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+}
+
+fn draw_flow(
+    source: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let (nodes_in, links_in) = parse_flow(source)?;
+    let mut positions: BTreeMap<String, FlowPos> = BTreeMap::new();
+    let mut last_id: Option<String> = None;
+    for node in &nodes_in {
+        let pos = if let Some(dir) = node.placement {
+            let mut last = *positions.get(last_id.as_ref()?)?;
+            let mut candidate = last.move_dir(dir, 2);
+            let mut guard = 0;
+            while positions.values().any(|existing| *existing == candidate) {
+                let start = candidate;
+                for pos in positions.values_mut() {
+                    if pos.xmax < start.xmin || pos.ymax < start.ymin {
+                        continue;
+                    }
+                    *pos = pos.move_dir(FlowDir::East, 2);
+                }
+                last = *positions.get(last_id.as_ref()?)?;
+                candidate = last.move_dir(dir, 2);
+                guard += 1;
+                if guard > 1000 {
+                    return None;
+                }
+            }
+            candidate
+        } else {
+            FlowPos::root()
+        };
+        positions.insert(node.id.clone(), pos);
+        last_id = Some(node.id.clone());
+    }
+    let min_x = positions.values().map(|p| p.xmin).min().unwrap_or(0);
+    let min_y = positions.values().map(|p| p.ymin).min().unwrap_or(0);
+    let max_x = positions.values().map(|p| p.xmax).max().unwrap_or(1);
+    let max_y = positions.values().map(|p| p.ymax).max().unwrap_or(1);
+    let size_x = 100.0f64;
+    let size_y = 35.0f64;
+    let box_margin = 10.0f64;
+    let font_size = 14.0f64;
+    let line_height = metrics
+        .inner()
+        .measure_with_family("", "Serif", font_size, false, false)
+        .height;
+    let ascent = font_ascent(metrics, "Serif", font_size, false, false);
+    let origin_x = -(min_x as f64) * size_x;
+    let origin_y = -(min_y as f64) * size_y;
+    let mut layout_nodes: Vec<FlowLayoutNode> = Vec::new();
+    let mut node_index: BTreeMap<String, usize> = BTreeMap::new();
+    for node in &nodes_in {
+        let pos = *positions.get(&node.id)?;
+        let tw = text_width(metrics, &node.label, "Serif", font_size, false, false);
+        let width = tw + 2.0 * box_margin;
+        let height = line_height + 2.0 * box_margin;
+        let delta_x = size_x * 2.0 - width;
+        let delta_y = size_y * 2.0 - height;
+        let x = origin_x + (pos.xmin as f64) * size_x + delta_x / 2.0;
+        let y = origin_y + (pos.ymin as f64) * size_y + delta_y / 2.0;
+        let index = layout_nodes.len();
+        node_index.insert(node.id.clone(), index);
+        layout_nodes.push(FlowLayoutNode {
+            label: node.label.clone(),
+            x,
+            y,
+            width,
+            height,
+            text_x: x + box_margin,
+            text_y: y + box_margin + ascent,
+        });
+    }
+    let mut layout_paths: Vec<FlowLayoutPath> = Vec::new();
+    for link in &links_in {
+        let from_idx = *node_index.get(&link.from)?;
+        let to_idx = *node_index.get(&link.to)?;
+        let from_pos = *positions.get(&link.from)?;
+        let to_pos = *positions.get(&link.to)?;
+        let start_center = (
+            origin_x + (from_pos.center_x() as f64) * size_x,
+            origin_y + (from_pos.center_y() as f64) * size_y,
+        );
+        let dest_center = (
+            origin_x + (to_pos.center_x() as f64) * size_x,
+            origin_y + (to_pos.center_y() as f64) * size_y,
+        );
+        let from_node = &layout_nodes[from_idx];
+        let to_node = &layout_nodes[to_idx];
+        let (x1, y1) = move_point(start_center, from_node.width, from_node.height, link.dir);
+        let (x2, y2) = move_point(
+            dest_center,
+            to_node.width,
+            to_node.height,
+            link.dir.opposite(),
+        );
+        let _ = (from_pos == to_pos, from_pos, to_pos);
+        layout_paths.push(FlowLayoutPath { x1, y1, x2, y2 });
+    }
+    for (index, node) in layout_nodes.iter().enumerate() {
+        rounded_rect(
+            builder,
+            format!("flow-node:{index}"),
+            node.x,
+            node.y,
+            node.width,
+            node.height,
+            12.5,
+            12.5,
+            "#FEFECE",
+            "#A80036",
+            1.5,
+        );
+        let _ = builder.text_styled(
+            format!("flow-label:{index}"),
+            node.text_x,
+            node.text_y,
+            std::slice::from_ref(&node.label),
+            "start",
+            font_size,
+            "#000000",
+            Some("Serif"),
+            false,
+        );
+    }
+    for (index, path) in layout_paths.iter().enumerate() {
+        line_geometry(
+            builder,
+            format!("flow-line:{index}"),
+            path.x1,
+            path.y1,
+            path.x2,
+            path.y2,
+            "#A80036",
+            1.0,
+        );
+        builder.shape_typed_styled(
+            format!("flow-dot:{index}"),
+            "ellipse",
+            path.x2 + 0.5 - 3.5,
+            path.y2 + 0.5 - 3.5,
+            7.0,
+            7.0,
+            "#A80036",
+            "#A80036",
+            1.0,
+            &[],
+        );
+    }
+    Some((
+        canvas_dim(((max_x - min_x + 1) as f64) * size_x),
+        canvas_dim(((max_y - min_y + 1) as f64) * size_y),
+    ))
+}
+
+fn move_point(center: (f64, f64), width: f64, height: f64, dir: FlowDir) -> (f64, f64) {
+    match dir {
+        FlowDir::South => (center.0, center.1 + height / 2.0),
+        FlowDir::North => (center.0, center.1 - height / 2.0),
+        FlowDir::East => (center.0 + width / 2.0, center.1),
+        FlowDir::West => (center.0 - width / 2.0, center.1),
+    }
+}
+
+pub(crate) fn materialize_extension_profile(
+    ops: &[&Operation],
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let ext = extension(ops)?;
+    match ext.kind {
+        "wire" => draw_wire(ext.source, metrics, builder),
+        "flow" => draw_flow(ext.source, metrics, builder),
+        "regex" => draw_regex(ext.source, metrics, builder),
+        "files" => draw_files(ext.source, metrics, builder),
+        "hcl" => draw_hcl(ext.source, metrics, builder),
+        "wbs" => draw_wbs(ext.source, metrics, builder),
+        "bpm" => draw_bpm(ext.source, metrics, builder),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug)]
+enum RegexExpr {
+    Terminal(String),
+    Sequence(Vec<RegexExpr>),
+    Alternation(Vec<RegexExpr>),
+    Optional(Box<RegexExpr>),
+    Repetition(Box<RegexExpr>),
+    Group(Box<RegexExpr>),
+    RegexGroup(Vec<String>),
+    RepetitionLabeled(Box<RegexExpr>, String),
+}
+
+#[derive(Clone, Copy)]
+struct TileDim {
+    width: f64,
+    h1: f64,
+    h2: f64,
+}
+
+fn parse_regex_expr(source: &str) -> Option<RegexExpr> {
+    let body: String = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("");
+    let chars: Vec<char> = body.chars().collect();
+    if chars.is_empty() {
+        return Some(RegexExpr::Terminal(String::new()));
+    }
+    let (expr, next) = parse_regex_alt(&chars, 0)?;
+    if next < chars.len() {
+        return None;
+    }
+    Some(expr)
+}
+
+fn parse_regex_alt(chars: &[char], mut pos: usize) -> Option<(RegexExpr, usize)> {
+    let (first, next) = parse_regex_concat(chars, pos)?;
+    let mut branches = vec![first];
+    pos = next;
+    while pos < chars.len() && chars[pos] == '|' {
+        pos += 1;
+        let (branch, next) = parse_regex_concat(chars, pos)?;
+        branches.push(branch);
+        pos = next;
+    }
+    if branches.len() == 1 {
+        Some((branches.remove(0), pos))
+    } else {
+        Some((RegexExpr::Alternation(branches), pos))
+    }
+}
+
+fn regex_literal_merge(items: Vec<RegexExpr>) -> RegexExpr {
+    let mut merged: Vec<RegexExpr> = Vec::new();
+    let mut literal = String::new();
+    for item in items {
+        match item {
+            RegexExpr::Terminal(text) => literal.push_str(&text),
+            other => {
+                if !literal.is_empty() {
+                    merged.push(RegexExpr::Terminal(std::mem::take(&mut literal)));
+                }
+                merged.push(other);
+            }
+        }
+    }
+    if !literal.is_empty() {
+        merged.push(RegexExpr::Terminal(literal));
+    }
+    match merged.len() {
+        0 => RegexExpr::Terminal(String::new()),
+        1 => merged.remove(0),
+        _ => RegexExpr::Sequence(merged),
+    }
+}
+
+fn apply_regex_quantifier(chars: &[char], start: usize, inner: RegexExpr) -> (RegexExpr, usize) {
+    if start >= chars.len() {
+        return (inner, start);
+    }
+    match chars[start] {
+        '?' => (RegexExpr::Optional(Box::new(inner)), start + 1),
+        '*' => (
+            RegexExpr::Optional(Box::new(RegexExpr::Repetition(Box::new(inner)))),
+            start + 1,
+        ),
+        '+' => (RegexExpr::Repetition(Box::new(inner)), start + 1),
+        '{' => {
+            let mut pos = start + 1;
+            let mut min = String::new();
+            while pos < chars.len() && chars[pos].is_ascii_digit() {
+                min.push(chars[pos]);
+                pos += 1;
+            }
+            let mut label = if pos < chars.len() && chars[pos] == ',' {
+                pos += 1;
+                let mut max = String::new();
+                while pos < chars.len() && chars[pos].is_ascii_digit() {
+                    max.push(chars[pos]);
+                    pos += 1;
+                }
+                format!("{{{min},{max}}}")
+            } else {
+                format!("{{{min}}}")
+            };
+            if pos < chars.len() && chars[pos] == '}' {
+                pos += 1;
+            } else {
+                label = format!("{{{min}}}");
+            }
+            (
+                RegexExpr::RepetitionLabeled(Box::new(inner), label),
+                pos,
+            )
+        }
+        _ => (inner, start),
+    }
+}
+
+fn parse_regex_concat(chars: &[char], mut pos: usize) -> Option<(RegexExpr, usize)> {
+    let mut items = Vec::new();
+    while pos < chars.len() {
+        match chars[pos] {
+            '|' | ')' => break,
+            '(' => {
+                let (inner, next) = parse_regex_alt(chars, pos + 1)?;
+                pos = next;
+                if pos < chars.len() && chars[pos] == ')' {
+                    pos += 1;
+                }
+                let inner = RegexExpr::Group(Box::new(inner));
+                let (quant, next) = apply_regex_quantifier(chars, pos, inner);
+                items.push(quant);
+                pos = next;
+            }
+            '[' => {
+                let mut raw = String::new();
+                pos += 1;
+                while pos < chars.len() && chars[pos] != ']' {
+                    if chars[pos] == '\\' && pos + 1 < chars.len() {
+                        raw.push(chars[pos]);
+                        raw.push(chars[pos + 1]);
+                        pos += 2;
+                    } else {
+                        raw.push(chars[pos]);
+                        pos += 1;
+                    }
+                }
+                if pos < chars.len() {
+                    pos += 1;
+                }
+                let group = RegexExpr::RegexGroup(regex_group_split(&raw));
+                let (quant, next) = apply_regex_quantifier(chars, pos, group);
+                items.push(quant);
+                pos = next;
+            }
+            '.' => {
+                pos += 1;
+                let (quant, next) =
+                    apply_regex_quantifier(chars, pos, RegexExpr::Terminal(".".to_string()));
+                items.push(quant);
+                pos = next;
+            }
+            '\\' if pos + 1 < chars.len() => {
+                let c1 = chars[pos + 1];
+                let text = if matches!(
+                    c1,
+                    '.' | '*'
+                        | '\\'
+                        | '?'
+                        | '^'
+                        | '$'
+                        | '|'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | '<'
+                        | '>'
+                ) {
+                    c1.to_string()
+                } else {
+                    format!("\\{c1}")
+                };
+                pos += 2;
+                let (quant, next) =
+                    apply_regex_quantifier(chars, pos, RegexExpr::Terminal(text));
+                items.push(quant);
+                pos = next;
+            }
+            c => {
+                pos += 1;
+                let (quant, next) =
+                    apply_regex_quantifier(chars, pos, RegexExpr::Terminal(c.to_string()));
+                items.push(quant);
+                pos = next;
+            }
+        }
+    }
+    Some((regex_literal_merge(items), pos))
+}
+
+fn regex_group_split(raw: &str) -> Vec<String> {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if i + 2 < chars.len() && chars[i + 1] == '-' {
+            out.push(format!("{}-{}", chars[i], chars[i + 2]));
+            i += 3;
+        } else if i + 1 < chars.len() && chars[i] == '\\' {
+            out.push(format!("\\{}", chars[i + 1]));
+            i += 2;
+        } else {
+            out.push(chars[i].to_string());
+            i += 1;
+        }
+    }
+    out
+}
+
+fn regex_text_width(metrics: &MemoizedMetrics<DialectTextMetrics>, text: &str, size: f64) -> f64 {
+    text_width(metrics, text, "SansSerif", size, false, false)
+}
+
+fn regex_tile_dim(metrics: &MemoizedMetrics<DialectTextMetrics>, expr: &RegexExpr) -> TileDim {
+    const FONT: f64 = 14.0;
+    const BOX_PAD: f64 = 5.0;
+    const ALT_MARGINX: f64 = 12.0;
+    const CONCAT_MARGINX: f64 = 20.0;
+    const ALT_GAP: f64 = 10.0;
+    match expr {
+        RegexExpr::Terminal(text) => {
+            let tw = regex_text_width(metrics, text, FONT);
+            let th = metrics
+                .inner()
+                .measure_with_family("", "SansSerif", FONT, false, false)
+                .height;
+            let half = (th + 2.0 * BOX_PAD) / 2.0;
+            TileDim {
+                width: tw + 2.0 * BOX_PAD,
+                h1: half,
+                h2: half,
+            }
+        }
+        RegexExpr::RegexGroup(items) => {
+            let mut max_w = 0.0f64;
+            for item in items {
+                max_w = max_w.max(regex_text_width(metrics, item, FONT));
+            }
+            let elem_h = metrics
+                .inner()
+                .measure_with_family("", "SansSerif", FONT, false, false)
+                .height;
+            let half = elem_h * items.len() as f64 / 2.0;
+            TileDim {
+                width: max_w + 10.0,
+                h1: half,
+                h2: half,
+            }
+        }
+        RegexExpr::Sequence(parts) => {
+            let mut width = 0.0;
+            let mut h1 = 0.0f64;
+            let mut h2 = 0.0f64;
+            for (index, part) in parts.iter().enumerate() {
+                let dim = regex_tile_dim(metrics, part);
+                width += dim.width;
+                if index + 1 < parts.len() {
+                    width += CONCAT_MARGINX;
+                }
+                h1 = h1.max(dim.h1);
+                h2 = h2.max(dim.h2);
+            }
+            TileDim { width, h1, h2 }
+        }
+        RegexExpr::Alternation(alts) => {
+            let mut max_w = 0.0f64;
+            let first = regex_tile_dim(metrics, &alts[0]);
+            let mut h2 = first.h2;
+            for alt in alts {
+                max_w = max_w.max(regex_tile_dim(metrics, alt).width);
+            }
+            for alt in alts.iter().skip(1) {
+                let dim = regex_tile_dim(metrics, alt);
+                h2 += dim.h1 + dim.h2 + ALT_GAP;
+            }
+            TileDim {
+                width: max_w + 4.0 * ALT_MARGINX,
+                h1: first.h1,
+                h2,
+            }
+        }
+        RegexExpr::Optional(inner) => {
+            let dim = regex_tile_dim(metrics, inner);
+            TileDim {
+                width: dim.width + 2.0 * 24.0,
+                h1: 10.0,
+                h2: 10.0 + dim.h1 + dim.h2,
+            }
+        }
+        RegexExpr::Repetition(inner) => {
+            let dim = regex_tile_dim(metrics, inner);
+            TileDim {
+                width: dim.width + 2.0 * 15.0,
+                h1: 12.0 + dim.h1,
+                h2: dim.h2,
+            }
+        }
+        RegexExpr::RepetitionLabeled(inner, _) => {
+            let dim = regex_tile_dim(metrics, inner);
+            TileDim {
+                width: dim.width + 2.0 * 15.0,
+                h1: 12.0 + dim.h1 + 15.0,
+                h2: dim.h2,
+            }
+        }
+        RegexExpr::Group(inner) => regex_tile_dim(metrics, inner),
+    }
+}
+
+fn round4(v: f64) -> f64 {
+    (v * 10000.0).round() / 10000.0
+}
+
+fn fmt4(v: f64) -> String {
+    let rounded = round4(v);
+    if rounded == 0.0 {
+        return "0".to_string();
+    }
+    let mut out = format!("{rounded:.4}");
+    while out.ends_with('0') {
+        out.pop();
+    }
+    if out.ends_with('.') {
+        out.pop();
+    }
+    out
+}
+
+struct RegexDraw<'a> {
+    metrics: &'a MemoizedMetrics<DialectTextMetrics>,
+    builder: &'a mut DrawBuilder,
+    count: usize,
+}
+
+impl RegexDraw<'_> {
+    fn next_id(&mut self, prefix: &str) -> String {
+        self.count += 1;
+        format!("{prefix}:{}", self.count)
+    }
+
+    fn hline(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, width: f64) {
+        let id = self.next_id("regex-line");
+        line_geometry(self.builder, id, x1, y1, x2, y2, "#181818", width);
+    }
+
+    fn vline(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, width: f64) {
+        let id = self.next_id("regex-line");
+        line_geometry(self.builder, id, x1, y1, x2, y2, "#181818", width);
+    }
+
+    fn curve(&mut self, d: String, width: f64) {
+        let id = self.next_id("regex-path");
+        path_geometry(self.builder, id, d, "#181818", width);
+    }
+
+    fn arrow(&mut self, x: f64, y: f64, left: bool) {
+        let id = self.next_id("regex-arrow");
+        let tip_x = if left { x - 6.0 } else { x + 6.0 };
+        let d = format!(
+            "M{} {} L{} {} L{} {} L{} {} L{} {}",
+            fmt4(x),
+            fmt4(y),
+            fmt4(x),
+            fmt4(y - 3.0),
+            fmt4(tip_x),
+            fmt4(y),
+            fmt4(x),
+            fmt4(y + 3.0),
+            fmt4(x),
+            fmt4(y)
+        );
+        polygon_fill_geometry(self.builder, id, d, "#181818");
+    }
+
+    fn boxed(&mut self, x: f64, y: f64, w: f64, h: f64, dashed: bool) {
+        let mut geometry = BTreeMap::new();
+        geometry.insert("shape".to_string(), Attr::str("rect"));
+        geometry.insert("x".to_string(), Attr::float(x));
+        geometry.insert("y".to_string(), Attr::float(y));
+        geometry.insert("width".to_string(), Attr::float(w));
+        geometry.insert("height".to_string(), Attr::float(h));
+        let id = self.next_id("regex-box");
+        if dashed {
+            self.builder.shape_geometry_styled(
+                id,
+                geometry,
+                "none",
+                "#181818",
+                1.0,
+                &[("dash", "5,5")],
+            );
+        } else {
+            self.builder
+                .shape_geometry_styled(id, geometry, "none", "#181818", 0.5, &[]);
+        }
+    }
+
+    fn text(&mut self, x: f64, y: f64, text: &str, size: f64) {
+        let id = self.next_id("regex-text");
+        let _ = self.builder.text_styled(
+            id,
+            x,
+            y,
+            &[text.to_string()],
+            "start",
+            size,
+            "#000000",
+            Some("sans-serif"),
+            false,
+        );
+    }
+
+    fn zigzag(
+        &mut self,
+        ox: f64,
+        oy: f64,
+        width: f64,
+        height: f64,
+        ctrl: f64,
+        up: bool,
+    ) {
+        let xm = width / 2.0;
+        let ym = height / 2.0;
+        let d = if !up {
+            format!(
+                "M{} {} C{} {} {} {} {} {} C{} {} {} {} {} {}",
+                fmt4(ox),
+                fmt4(oy),
+                fmt4(ox + ctrl),
+                fmt4(oy),
+                fmt4(ox + xm),
+                fmt4(oy + ym - ctrl),
+                fmt4(ox + xm),
+                fmt4(oy + ym),
+                fmt4(ox + xm),
+                fmt4(oy + ym + ctrl),
+                fmt4(ox + width - ctrl),
+                fmt4(oy + height),
+                fmt4(ox + width),
+                fmt4(oy + height)
+            )
+        } else {
+            format!(
+                "M{} {} C{} {} {} {} {} {} C{} {} {} {} {} {}",
+                fmt4(ox),
+                fmt4(oy + height),
+                fmt4(ox + ctrl),
+                fmt4(oy + height),
+                fmt4(ox + xm),
+                fmt4(oy + ym + ctrl),
+                fmt4(ox + xm),
+                fmt4(oy + ym),
+                fmt4(ox + xm),
+                fmt4(oy + ym - ctrl),
+                fmt4(ox + width - ctrl),
+                fmt4(oy),
+                fmt4(ox + width),
+                fmt4(oy)
+            )
+        };
+        self.curve(d, 1.0);
+    }
+
+    fn corner(&mut self, delta: f64, cx: f64, cy: f64, kind: char, width: f64) {
+        let a = delta / 4.0;
+        let d = match kind {
+            's' => {
+                let _ = width;
+                format!(
+                    "M{} {} C{} {} {} {} {} {}",
+                    fmt4(cx),
+                    fmt4(cy - delta),
+                    fmt4(cx),
+                    fmt4(cy - a),
+                    fmt4(cx + a),
+                    fmt4(cy),
+                    fmt4(cx + delta),
+                    fmt4(cy)
+                )
+            }
+            'e' => format!(
+                "M{} {} C{} {} {} {} {} {}",
+                fmt4(cx),
+                fmt4(cy - delta),
+                fmt4(cx),
+                fmt4(cy - a),
+                fmt4(cx - a),
+                fmt4(cy),
+                fmt4(cx - delta),
+                fmt4(cy)
+            ),
+            'n' => format!(
+                "M{} {} C{} {} {} {} {} {}",
+                fmt4(cx - delta),
+                fmt4(cy),
+                fmt4(cx - a),
+                fmt4(cy),
+                fmt4(cx),
+                fmt4(cy + a),
+                fmt4(cx),
+                fmt4(cy + delta)
+            ),
+            _ => format!(
+                "M{} {} C{} {} {} {} {} {}",
+                fmt4(cx),
+                fmt4(cy + delta),
+                fmt4(cx),
+                fmt4(cy + a),
+                fmt4(cx + a),
+                fmt4(cy),
+                fmt4(cx + delta),
+                fmt4(cy)
+            ),
+        };
+        self.curve(d, width);
+    }
+
+    fn corner_sw(&mut self, delta: f64, cx: f64, cy: f64) {
+        let a = delta / 4.0;
+        let d = format!(
+            "M{} {} C{} {} {} {} {} {}",
+            fmt4(cx),
+            fmt4(cy - delta),
+            fmt4(cx),
+            fmt4(cy - a),
+            fmt4(cx + a),
+            fmt4(cy),
+            fmt4(cx + delta),
+            fmt4(cy)
+        );
+        self.curve(d, 1.0);
+    }
+
+    fn corner_se(&mut self, delta: f64, cx: f64, cy: f64) {
+        let a = delta / 4.0;
+        let d = format!(
+            "M{} {} C{} {} {} {} {} {}",
+            fmt4(cx),
+            fmt4(cy - delta),
+            fmt4(cx),
+            fmt4(cy - a),
+            fmt4(cx - a),
+            fmt4(cy),
+            fmt4(cx - delta),
+            fmt4(cy)
+        );
+        self.curve(d, 1.0);
+    }
+
+    fn corner_ne(&mut self, delta: f64, cx: f64, cy: f64) {
+        let a = delta / 4.0;
+        let d = format!(
+            "M{} {} C{} {} {} {} {} {}",
+            fmt4(cx - delta),
+            fmt4(cy),
+            fmt4(cx - a),
+            fmt4(cy),
+            fmt4(cx),
+            fmt4(cy + a),
+            fmt4(cx),
+            fmt4(cy + delta)
+        );
+        self.curve(d, 1.0);
+    }
+
+    fn corner_nw(&mut self, delta: f64, cx: f64, cy: f64) {
+        let a = delta / 4.0;
+        let d = format!(
+            "M{} {} C{} {} {} {} {} {}",
+            fmt4(cx),
+            fmt4(cy + delta),
+            fmt4(cx),
+            fmt4(cy + a),
+            fmt4(cx + a),
+            fmt4(cy),
+            fmt4(cx + delta),
+            fmt4(cy)
+        );
+        self.curve(d, 1.0);
+    }
+
+    fn thin_corner(&mut self, delta: f64, cx: f64, cy: f64, kind: char) {
+        self.corner(delta, cx, cy, kind, 0.5);
+    }
+
+    fn brace(&mut self, ox: f64, oy: f64, width: f64) {
+        let delta = 5.0;
+        self.thin_corner(delta, ox, oy, 'w');
+        self.thin_corner(delta, ox + width / 2.0, oy, 'e');
+        self.thin_corner(delta, ox + width / 2.0, oy, 's');
+        self.thin_corner(delta, ox + width, oy, 'n');
+        self.hline(ox + delta, oy, ox + width / 2.0 - delta, oy, 0.5);
+        self.hline(
+            ox + width / 2.0 + delta,
+            oy,
+            ox + width - delta,
+            oy,
+            0.5,
+        );
+    }
+
+    fn draw(
+        &mut self,
+        expr: &RegexExpr,
+        x: f64,
+        top_y: f64,
+        line_pos: f64,
+        dim: &TileDim,
+    ) {
+        const FONT: f64 = 14.0;
+        const STROKE: f64 = 1.0;
+        match expr {
+            RegexExpr::Terminal(text) => {
+                let tw = regex_text_width(self.metrics, text, FONT);
+                let bw = tw + 10.0;
+                let th = self
+                    .metrics
+                    .inner()
+                    .measure_with_family("", "SansSerif", FONT, false, false)
+                    .height;
+                let bh = th + 10.0;
+                let box_y = line_pos - bh / 2.0;
+                self.boxed(x, box_y, bw, bh, false);
+                let asc = font_ascent(self.metrics, "SansSerif", FONT, false, false);
+                self.text(x + 5.0, box_y + asc + 5.0, text, FONT);
+            }
+            RegexExpr::RegexGroup(items) => {
+                let elem_h = self
+                    .metrics
+                    .inner()
+                    .measure_with_family("", "SansSerif", FONT, false, false)
+                    .height;
+                let mut max_ew = 0.0f64;
+                for item in items {
+                    max_ew = max_ew.max(regex_text_width(self.metrics, item, FONT));
+                }
+                let text_h = elem_h * items.len() as f64;
+                let box_w = max_ew + 10.0;
+                let box_h = text_h;
+                let box_x = x;
+                let box_y = line_pos - text_h / 2.0;
+                self.boxed(box_x, box_y, box_w, box_h, true);
+                let asc = font_ascent(self.metrics, "SansSerif", FONT, false, false);
+                let mut ey = 0.0f64;
+                for (index, item) in items.iter().enumerate() {
+                    let tw = regex_text_width(self.metrics, item, FONT);
+                    let _ = tw;
+                    self.text(box_x + 5.0, box_y + ey + asc, item, FONT);
+                    if index > 0 {
+                        self.hline(box_x, box_y + ey, box_x + box_w, box_y + ey, 0.3);
+                    }
+                    ey += elem_h;
+                }
+            }
+            RegexExpr::Sequence(parts) => {
+                let full = regex_tile_dim(self.metrics, expr);
+                let full_line = line_pos;
+                let mut cx = x;
+                self.hline(cx, full_line, cx, full_line, STROKE);
+                for (index, part) in parts.iter().enumerate() {
+                    let d = regex_tile_dim(self.metrics, part);
+                    let part_top = top_y + (full.h1 - d.h1);
+                    let part_line = part_top + d.h1;
+                    self.draw(part, cx, part_top, part_line, &d);
+                    cx += d.width;
+                    if index + 1 < parts.len() {
+                        self.hline(cx, full_line, cx + 20.0, full_line, STROKE);
+                        cx += 20.0;
+                    }
+                }
+            }
+            RegexExpr::Alternation(alts) => {
+                let alt_dim = regex_tile_dim(self.metrics, expr);
+                let full_w = alt_dim.width;
+                let r = full_w;
+                let q = r - 12.0;
+                let p = q - 12.0;
+                let alt_line = line_pos;
+                let mut tile_y = top_y;
+                let mut last_line = alt_line;
+                for (index, alt) in alts.iter().enumerate() {
+                    let d = regex_tile_dim(self.metrics, alt);
+                    let tile_line = tile_y + d.h1;
+                    last_line = tile_line;
+                    self.draw(alt, x + 24.0, tile_y, tile_line, &d);
+                    if index == 0 {
+                        self.hline(x, tile_line, x + 24.0, tile_line, STROKE);
+                        self.hline(x + 24.0 + d.width, tile_line, x + r, tile_line, STROKE);
+                    } else if index + 1 < alts.len() {
+                        self.corner_sw(12.0, x + 12.0, tile_line);
+                        self.hline(x + 24.0 + d.width, tile_line, x + p, tile_line, STROKE);
+                        self.corner_se(12.0, x + q, tile_line);
+                    } else {
+                        self.hline(x + 24.0 + d.width, tile_line, x + p, tile_line, STROKE);
+                    }
+                    tile_y += d.h1 + d.h2 + 10.0;
+                }
+                let height = last_line - alt_line;
+                self.corner_sw(12.0, x + 12.0, alt_line + height);
+                if height > 24.0 {
+                    self.vline(
+                        x + 12.0,
+                        alt_line + 12.0,
+                        x + 12.0,
+                        alt_line + height - 12.0,
+                        STROKE,
+                    );
+                }
+                self.corner_ne(12.0, x + 12.0, alt_line);
+                self.corner_se(12.0, x + q, alt_line + height);
+                if height > 24.0 {
+                    self.vline(
+                        x + q,
+                        alt_line + 12.0,
+                        x + q,
+                        alt_line + height - 12.0,
+                        STROKE,
+                    );
+                }
+                self.corner_nw(12.0, x + q, alt_line);
+            }
+            RegexExpr::Optional(inner) => {
+                let d = regex_tile_dim(self.metrics, inner);
+                let full_w = d.width + 48.0;
+                let lp = line_pos;
+                self.hline(x, lp, x + full_w, lp, STROKE);
+                if full_w > 25.0 {
+                    let arrow_x = x * 0.6 + (x + full_w) * 0.4 - 2.0;
+                    self.arrow(arrow_x, lp, false);
+                }
+                let zw = 24.0;
+                let zh = 20.0 + d.h1 - 10.0;
+                self.zigzag(x, lp, zw, zh, 9.0, false);
+                self.zigzag(x + full_w - zw, lp, zw, zh, 9.0, true);
+                let inner_x = x + 24.0;
+                let inner_top = top_y + 20.0;
+                let inner_line = inner_top + d.h1;
+                self.draw(inner, inner_x, inner_top, inner_line, &d);
+            }
+            RegexExpr::Repetition(inner) => {
+                let d = regex_tile_dim(self.metrics, inner);
+                let full_w = d.width + 30.0;
+                let h1 = 12.0 + d.h1;
+                let lp = top_y + h1;
+                self.corner_sw(8.0, x + 8.0, lp);
+                self.vline(x + 8.0, top_y + 13.0, x + 8.0, top_y + h1 - 8.0, STROKE);
+                self.corner_nw(8.0, x + 8.0, top_y + 5.0);
+                let hline_y = top_y + 5.0;
+                let hline_x1 = x + 15.0;
+                let hline_x2 = x + full_w - 15.0;
+                self.hline(hline_x1, hline_y, hline_x2, hline_y, STROKE);
+                let anti = hline_x1 * 0.4 + hline_x2 * 0.6 - 2.0;
+                self.arrow(anti, hline_y, true);
+                self.corner_se(8.0, x + full_w - 8.0, lp);
+                self.vline(
+                    x + full_w - 8.0,
+                    top_y + 13.0,
+                    x + full_w - 8.0,
+                    top_y + h1 - 8.0,
+                    STROKE,
+                );
+                self.corner_ne(8.0, x + full_w - 8.0, top_y + 5.0);
+                self.hline(x, lp, x + 15.0, lp, STROKE);
+                self.hline(x + full_w - 15.0, lp, x + full_w, lp, STROKE);
+                let inner_top = top_y + 12.0;
+                let inner_line = inner_top + d.h1;
+                self.draw(inner, x + 15.0, inner_top, inner_line, &d);
+            }
+            RegexExpr::RepetitionLabeled(inner, label) => {
+                let d = regex_tile_dim(self.metrics, inner);
+                let full_w = d.width + 30.0;
+                let h1 = 12.0 + d.h1 + 15.0;
+                let lp = top_y + h1;
+                self.corner_sw(8.0, x + 8.0, lp);
+                let vline_top = top_y + 28.0;
+                let vline_bot = top_y + h1 - 8.0;
+                self.vline(x + 8.0, vline_top, x + 8.0, vline_bot, STROKE);
+                self.corner_nw(8.0, x + 8.0, top_y + 20.0);
+                let hline_y = top_y + 20.0;
+                let hline_x1 = x + 15.0;
+                let hline_x2 = x + full_w - 15.0;
+                self.hline(hline_x1, hline_y, hline_x2, hline_y, STROKE);
+                let anti = hline_x1 * 0.4 + hline_x2 * 0.6 - 2.0;
+                self.arrow(anti, hline_y, true);
+                self.corner_se(8.0, x + full_w - 8.0, lp);
+                self.vline(
+                    x + full_w - 8.0,
+                    vline_top,
+                    x + full_w - 8.0,
+                    vline_bot,
+                    STROKE,
+                );
+                self.corner_ne(8.0, x + full_w - 8.0, top_y + 20.0);
+                self.hline(x, lp, x + 15.0, lp, STROKE);
+                self.hline(x + full_w - 15.0, lp, x + full_w, lp, STROKE);
+                let inner_top = top_y + 27.0;
+                let inner_line = inner_top + d.h1;
+                self.draw(inner, x + 15.0, inner_top, inner_line, &d);
+                self.brace(x, top_y + 10.0, full_w);
+                let label_size = 12.0;
+                let label_tw = regex_text_width(self.metrics, label, label_size);
+                let label_base = top_y
+                    + (self
+                        .metrics
+                        .inner()
+                        .measure_with_family("", "SansSerif", label_size, false, false)
+                        .height
+                        - self
+                            .metrics
+                            .inner()
+                            .measure_with_family("", "SansSerif", label_size, false, false)
+                            .ascent);
+                self.text(
+                    x + (full_w - label_tw) / 2.0,
+                    label_base,
+                    label,
+                    label_size,
+                );
+            }
+            RegexExpr::Group(inner) => self.draw(inner, x, top_y, line_pos, dim),
+        }
+    }
+}
+
+fn draw_regex(
+    source: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let expr = parse_regex_expr(source)?;
+    let dim = regex_tile_dim(metrics, &expr);
+    let tile_w = dim.width;
+    let tile_h = dim.h1 + dim.h2;
+    let offset = 10.0;
+    let top_y = offset;
+    let line_pos = top_y + dim.h1;
+    let mut draw = RegexDraw {
+        metrics,
+        builder,
+        count: 0,
+    };
+    draw.draw(&expr, offset, top_y, line_pos, &dim);
+    Some((
+        canvas_dim(tile_w + 21.0),
+        canvas_dim(tile_h + 20.0),
+    ))
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum FilesKind {
+    Folder,
+    File,
+}
+
+struct FilesEntry {
+    name: String,
+    kind: FilesKind,
+    children: Vec<FilesEntry>,
+}
+
+fn files_add_entry(children: &mut Vec<FilesEntry>, raw: &str) {
+    match raw.find('/') {
+        None => children.push(FilesEntry {
+            name: raw.to_string(),
+            kind: FilesKind::File,
+            children: Vec::new(),
+        }),
+        Some(index) => {
+            let folder = &raw[..index];
+            let remain = &raw[index + 1..];
+            let position = children
+                .iter()
+                .position(|c| c.kind == FilesKind::Folder && c.name == folder);
+            let idx = match position {
+                Some(idx) => idx,
+                None => {
+                    children.push(FilesEntry {
+                        name: folder.to_string(),
+                        kind: FilesKind::Folder,
+                        children: Vec::new(),
+                    });
+                    children.len() - 1
+                }
+            };
+            if !remain.is_empty() {
+                files_add_entry(&mut children[idx].children, remain);
+            }
+        }
+    }
+}
+
+struct FilesFlatEntry<'a> {
+    entry: &'a FilesEntry,
+    level: usize,
+    y_base: f64,
+}
+
+fn files_walk<'a>(entries: &'a [FilesEntry], level: usize, out: &mut Vec<FilesFlatEntry<'a>>) {
+    for entry in entries {
+        out.push(FilesFlatEntry {
+            entry,
+            level,
+            y_base: 0.0,
+        });
+        files_walk(&entry.children, level + 1, out);
+    }
+}
+
+type FilePt = (f64, f64);
+
+const FILE_FOLD: &[(char, &[FilePt])] = &[
+    ('M', &[(28.9088, 15.5918)]),
+    ('L', &[(23.6587, 10.3418)]),
+    ('C', &[(23.4482, 10.1313), (23.1559, 10.0), (22.8333, 10.0)]),
+    ('C', &[(22.1893, 10.0), (21.6673, 10.5227), (21.6667, 11.1667)]),
+    ('C', &[(21.6667, 11.4887), (21.7973, 11.7809), (22.0085, 11.9921)]),
+    ('L', &[(19.7574, 14.2432)]),
+    ('L', &[(25.0074, 19.4932)]),
+    ('L', &[(27.2585, 17.2421)]),
+    ('C', &[(27.4697, 17.4527), (27.7613, 17.5833), (28.0833, 17.5833)]),
+    ('C', &[(28.7273, 17.5833), (29.2506, 17.0607), (29.25, 16.4167)]),
+    ('C', &[(29.25, 16.0947), (29.1193, 15.803), (28.9088, 15.5918)]),
+];
+
+const FILE_BODY: &[(char, &[FilePt])] = &[
+    ('M', &[(22.8333, 10.0)]),
+    ('L', &[(14.0833, 10.0)]),
+    ('C', &[(12.7948, 10.0), (11.75, 11.0448), (11.75, 12.3333)]),
+    ('L', &[(11.75, 28.6667)]),
+    ('C', &[(11.75, 29.9553), (12.7948, 31.0), (14.0833, 31.0)]),
+    ('L', &[(26.9167, 31.0)]),
+    ('C', &[(28.2053, 31.0), (29.25, 29.9553), (29.25, 28.6667)]),
+    ('L', &[(29.25, 16.4167)]),
+    ('L', &[(24.0, 16.4167)]),
+    ('C', &[(23.4167, 16.4167), (22.8333, 15.8333), (22.8333, 15.25)]),
+    ('L', &[(22.8333, 10.0)]),
+];
+
+const FILE_DETAIL: &[(char, &[FilePt])] = &[
+    ('M', &[(22.8333, 10.0)]),
+    ('L', &[(21.6667, 10.0)]),
+    ('L', &[(21.6667, 15.25)]),
+    ('C', &[(21.6667, 16.5386), (22.7114, 17.5833), (24.0, 17.5833)]),
+    ('L', &[(29.25, 17.5833)]),
+    ('L', &[(29.25, 16.4167)]),
+    ('L', &[(24.0, 16.4167)]),
+    ('C', &[(23.4167, 16.4167), (22.8333, 15.8333), (22.8333, 15.25)]),
+    ('L', &[(22.8333, 10.0)]),
+    ('M', &[(19.9167, 14.6667)]),
+    ('C', &[(19.9167, 14.9887), (19.6553, 15.25), (19.3333, 15.25)]),
+    ('L', &[(14.6667, 15.25)]),
+    ('C', &[(14.3447, 15.25), (14.0833, 14.9887), (14.0833, 14.6667)]),
+    ('C', &[(14.0833, 14.3447), (14.3447, 14.0833), (14.6667, 14.0833)]),
+    ('L', &[(19.3333, 14.0833)]),
+    ('C', &[(19.6553, 14.0833), (19.9167, 14.3447), (19.9167, 14.6667)]),
+    ('M', &[(19.9167, 17.0)]),
+    ('C', &[(19.9167, 17.322), (19.6553, 17.5833), (19.3333, 17.5833)]),
+    ('L', &[(14.6667, 17.5833)]),
+    ('C', &[(14.3447, 17.5833), (14.0833, 17.322), (14.0833, 17.0)]),
+    ('C', &[(14.0833, 16.678), (14.3447, 16.4167), (14.6667, 16.4167)]),
+    ('L', &[(19.3333, 16.4167)]),
+    ('C', &[(19.6553, 16.4167), (19.9167, 16.678), (19.9167, 17.0)]),
+    ('M', &[(26.9167, 19.3333)]),
+    ('C', &[(26.9167, 19.6553), (26.6559, 19.9167), (26.3333, 19.9167)]),
+    ('L', &[(14.6667, 19.9167)]),
+    ('C', &[(14.3447, 19.9167), (14.0833, 19.6553), (14.0833, 19.3333)]),
+    ('C', &[(14.0833, 19.0113), (14.3447, 18.75), (14.6667, 18.75)]),
+    ('L', &[(26.3333, 18.75)]),
+    ('C', &[(26.6559, 18.75), (26.9167, 19.0113), (26.9167, 19.3333)]),
+    ('M', &[(26.9167, 21.6667)]),
+    ('C', &[(26.9167, 21.9893), (26.6559, 22.25), (26.3333, 22.25)]),
+    ('L', &[(14.6667, 22.25)]),
+    ('C', &[(14.3447, 22.25), (14.0833, 21.9893), (14.0833, 21.6667)]),
+    ('C', &[(14.0833, 21.3441), (14.3447, 21.0833), (14.6667, 21.0833)]),
+    ('L', &[(26.3333, 21.0833)]),
+    ('C', &[(26.6559, 21.0833), (26.9167, 21.3441), (26.9167, 21.6667)]),
+    ('M', &[(26.9167, 24.0)]),
+    ('C', &[(26.9167, 24.3226), (26.6559, 24.5833), (26.3333, 24.5833)]),
+    ('L', &[(14.6667, 24.5833)]),
+    ('C', &[(14.3447, 24.5833), (14.0833, 24.3226), (14.0833, 24.0)]),
+    ('C', &[(14.0833, 23.6774), (14.3447, 23.4167), (14.6667, 23.4167)]),
+    ('L', &[(26.3333, 23.4167)]),
+    ('C', &[(26.6559, 23.4167), (26.9167, 23.6774), (26.9167, 24.0)]),
+    ('M', &[(26.9167, 26.3333)]),
+    ('C', &[(26.9167, 26.6559), (26.6559, 26.9167), (26.3333, 26.9167)]),
+    ('L', &[(14.6667, 26.9167)]),
+    ('C', &[(14.3447, 26.9167), (14.0833, 26.6559), (14.0833, 26.3333)]),
+    ('C', &[(14.0833, 26.0108), (14.3447, 25.75), (14.6667, 25.75)]),
+    ('L', &[(26.3333, 25.75)]),
+    ('C', &[(26.6559, 25.75), (26.9167, 26.0108), (26.9167, 26.3333)]),
+];
+
+const FOLDER_BACK: &[(char, &[FilePt])] = &[
+    ('M', &[(10.0, 26.9167)]),
+    ('C', &[(10.0, 28.2053), (11.0448, 29.25), (12.3333, 29.25)]),
+    ('L', &[(26.3333, 29.25)]),
+    ('C', &[(27.6219, 29.25), (28.6667, 28.2053), (28.6667, 26.9167)]),
+    ('L', &[(28.6667, 17.0)]),
+    ('C', &[(28.6667, 15.7114), (27.6219, 14.6667), (26.3333, 14.6667)]),
+    ('L', &[(21.0833, 14.6667)]),
+    ('C', &[(19.0055, 14.6667), (19.3333, 11.75), (16.1612, 11.75)]),
+    ('L', &[(12.3333, 11.75)]),
+    ('C', &[(11.0448, 11.75), (10.0, 12.7948), (10.0, 14.0833)]),
+    ('L', &[(10.0, 26.9167)]),
+];
+
+const FOLDER_FRONT: &[(char, &[FilePt])] = &[
+    ('M', &[(28.8627, 17.0)]),
+    ('L', &[(25.0348, 17.0)]),
+    ('C', &[(21.8627, 17.0), (21.8948, 19.9167), (19.8169, 19.9167)]),
+    ('L', &[(14.5669, 19.9167)]),
+    ('C', &[(13.2783, 19.9167), (12.1274, 20.9614), (11.9967, 22.25)]),
+    ('L', &[(11.7092, 24.5098)]),
+    ('L', &[(11.4035, 26.9167)]),
+    ('L', &[(11.3918, 26.9155)]),
+    ('C', &[(11.3242, 27.2696), (10.9998, 27.4983), (10.6335, 27.4983)]),
+    ('C', &[(10.2584, 27.4983), (9.9883, 27.2025), (10.007, 26.8309)]),
+    ('C', &[(10.0058, 26.8601), (10.0, 26.8875), (10.0, 26.9167)]),
+    ('C', &[(10.0, 28.0857), (10.8622, 29.0447), (11.9833, 29.2144)]),
+    ('C', &[(12.0866, 29.2366), (12.1998, 29.25), (12.3333, 29.25)]),
+    ('L', &[(27.5, 29.25)]),
+    ('C', &[(28.7886, 29.25), (29.9395, 28.2053), (30.0702, 26.9167)]),
+    ('L', &[(30.9586, 19.3333)]),
+    ('C', &[(31.0898, 18.0448), (30.1513, 17.0), (28.8627, 17.0)]),
+];
+
+fn files_path_d(segments: &[(char, &[FilePt])], dx: f64, dy: f64) -> String {
+    let mut out = String::new();
+    for (cmd, points) in segments {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push(*cmd);
+        for (index, (x, y)) in points.iter().enumerate() {
+            if index > 0 {
+                out.push(' ');
+            }
+            if index == 0 {
+                out.push_str(&format!("{},{}", fmt4(x + dx), fmt4(y + dy)));
+            } else {
+                out.push_str(&format!("{},{}", fmt4(x + dx), fmt4(y + dy)));
+            }
+        }
+    }
+    out
+}
+
+fn draw_files(
+    source: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let mut roots: Vec<FilesEntry> = Vec::new();
+    for line in source.lines() {
+        if !line.starts_with('/') {
+            continue;
+        }
+        files_add_entry(&mut roots, &line[1..]);
+    }
+    if roots.is_empty() {
+        return None;
+    }
+    let mut flat: Vec<FilesFlatEntry> = Vec::new();
+    files_walk(&roots, 0, &mut flat);
+    let mut max_right = 0.0f64;
+    let mut path_index = 0usize;
+    for (index, item) in flat.iter_mut().enumerate() {
+        item.y_base = 10.0 + index as f64 * 24.75;
+        let text_y = item.y_base + 19.4482;
+        let text_x = 31.0 + item.level as f64 * 21.0;
+        let tw = text_width(metrics, &item.entry.name, "SansSerif", 14.0, false, false);
+        max_right = max_right.max(text_x + tw);
+        let dx = item.level as f64 * 21.0;
+        if item.entry.kind == FilesKind::File {
+            let dy = item.y_base - 10.0;
+            for (segments, fill) in [
+                (FILE_FOLD, "#E1E8ED"),
+                (FILE_BODY, "#CCD6DD"),
+                (FILE_DETAIL, "#99AAB5"),
+            ] {
+                path_index += 1;
+                polygon_fill_geometry(
+                    builder,
+                    format!("files-path:{path_index}"),
+                    files_path_d(segments, dx, dy),
+                    fill,
+                );
+            }
+        } else {
+            let dy = item.y_base - 10.0 + 1.75;
+            for (segments, fill) in [(FOLDER_BACK, "#226699"), (FOLDER_FRONT, "#55ACEE")] {
+                path_index += 1;
+                polygon_fill_geometry(
+                    builder,
+                    format!("files-path:{path_index}"),
+                    files_path_d(segments, dx, dy),
+                    fill,
+                );
+            }
+        }
+        let _ = builder.text_styled(
+            format!("files-label:{index}"),
+            text_x,
+            text_y,
+            std::slice::from_ref(&item.entry.name),
+            "start",
+            14.0,
+            "#000000",
+            Some("sans-serif"),
+            false,
+        );
+    }
+    let width = (max_right + 11.0).ceil().max(10.0);
+    let height = (flat.len() as f64 * 24.75 + 17.5).ceil().max(10.0);
+    Some((width, height))
+}
+
+fn draw_hcl(
+    source: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('\'')
+            || trimmed.starts_with('{')
+            || trimmed.starts_with('}')
+        {
+            continue;
+        }
+        if [
+            "resource ",
+            "variable ",
+            "output ",
+            "data ",
+            "module ",
+            "provider ",
+            "terraform ",
+            "locals ",
+        ]
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix))
+        {
+            continue;
+        }
+        let Some(eq) = trimmed.find('=') else {
+            continue;
+        };
+        let key = trimmed[..eq].trim().to_string();
+        let raw = trimmed[eq + 1..].trim();
+        let value = if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
+            raw[1..raw.len() - 1].to_string()
+        } else {
+            raw.to_string()
+        };
+        entries.push((key, value));
+    }
+    if entries.is_empty() {
+        return None;
+    }
+    let line_height = metrics
+        .inner()
+        .measure_with_family("", "SansSerif", 14.0, false, false)
+        .height;
+    let row_height = line_height + 4.0;
+    let padding = 5.0;
+    let margin = 10.0;
+    let max_key_w = entries
+        .iter()
+        .map(|(key, _)| text_width(metrics, key, "SansSerif", 14.0, true, false))
+        .fold(0.0f64, f64::max);
+    let max_val_w = entries
+        .iter()
+        .map(|(_, value)| text_width(metrics, value, "SansSerif", 14.0, false, false))
+        .fold(0.0f64, f64::max);
+    let sep_offset = padding + max_key_w + padding;
+    let box_w = sep_offset + padding + max_val_w + padding;
+    let box_h = entries.len() as f64 * row_height;
+    let box_x = margin;
+    let box_y = margin;
+    let separator_x = box_x + sep_offset;
+    let raw_w = margin + box_w + margin + 1.0;
+    let raw_h = margin + box_h + margin + 1.0;
+    let ascent = font_ascent(metrics, "SansSerif", 14.0, false, false) + 2.0;
+    rounded_rect(
+        builder,
+        "hcl-fill".to_string(),
+        box_x,
+        box_y,
+        box_w,
+        box_h,
+        5.0,
+        5.0,
+        "#F1F1F1",
+        "#F1F1F1",
+        1.5,
+    );
+    for (index, (key, value)) in entries.iter().enumerate() {
+        let y_top = box_y + index as f64 * row_height;
+        let text_y = y_top + ascent;
+        let _ = builder.text_styled(
+            format!("hcl-key:{index}"),
+            box_x + padding,
+            text_y,
+            std::slice::from_ref(key),
+            "start",
+            14.0,
+            "#000000",
+            Some("sans-serif"),
+            true,
+        );
+        let _ = builder.text_styled(
+            format!("hcl-value:{index}"),
+            separator_x + padding,
+            text_y,
+            std::slice::from_ref(value),
+            "start",
+            14.0,
+            "#000000",
+            Some("sans-serif"),
+            false,
+        );
+        line_geometry(
+            builder,
+            format!("hcl-vline:{index}"),
+            separator_x,
+            y_top,
+            separator_x,
+            y_top + row_height,
+            "#000000",
+            1.0,
+        );
+        if index + 1 < entries.len() {
+            let ly = y_top + row_height;
+            line_geometry(
+                builder,
+                format!("hcl-hline:{index}"),
+                box_x,
+                ly,
+                box_x + box_w,
+                ly,
+                "#000000",
+                1.0,
+            );
+        }
+    }
+    rounded_rect(
+        builder,
+        "hcl-border".to_string(),
+        box_x,
+        box_y,
+        box_w,
+        box_h,
+        5.0,
+        5.0,
+        "none",
+        "#000000",
+        1.5,
+    );
+    Some((canvas_dim(raw_w), canvas_dim(raw_h)))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WbsDirection {
+    Default,
+    Left,
+    Right,
+}
+
+struct WbsNode {
+    text: String,
+    alias: Option<String>,
+    direction: WbsDirection,
+    level: usize,
+    children: Vec<WbsNode>,
+}
+
+impl WbsNode {
+    fn new(text: String, alias: Option<String>, direction: WbsDirection, level: usize) -> Self {
+        Self {
+            text,
+            alias,
+            direction,
+            level,
+            children: Vec::new(),
+        }
+    }
+}
+
+struct WbsLink {
+    from: String,
+    to: String,
+}
+
+struct WbsParsed {
+    root: WbsNode,
+    links: Vec<WbsLink>,
+}
+
+fn wbs_hyperlink_label(inner: &str) -> String {
+    let trimmed = inner.trim_start();
+    if let Some(after_quote) = trimmed.strip_prefix('"') {
+        if let Some(close) = after_quote.find('"') {
+            let url = &after_quote[..close];
+            let rest = after_quote[close + 1..].trim_start();
+            if let Some(after_brace) = rest.strip_prefix('{') {
+                if let Some(end) = after_brace.find('}') {
+                    let label = after_brace[end + 1..].trim_start();
+                    return if label.is_empty() {
+                        url.to_string()
+                    } else {
+                        label.to_string()
+                    };
+                }
+            }
+            return if rest.is_empty() {
+                url.to_string()
+            } else {
+                rest.to_string()
+            };
+        }
+    }
+    if let Some(after_brace) = trimmed.strip_prefix('{') {
+        if let Some(end) = after_brace.find('}') {
+            let rest = after_brace[end + 1..].trim_start();
+            return if rest.is_empty() {
+                String::new()
+            } else {
+                rest.to_string()
+            };
+        }
+    }
+    if let Some(brace) = trimmed.find('{') {
+        let url = trimmed[..brace].trim();
+        let after = &trimmed[brace..];
+        if let Some(end) = after.find('}') {
+            let rest = after[end + 1..].trim_start();
+            return if rest.is_empty() {
+                url.to_string()
+            } else {
+                rest.to_string()
+            };
+        }
+    }
+    if let Some(space) = trimmed.find(char::is_whitespace) {
+        let url = &trimmed[..space];
+        let label = trimmed[space..].trim_start();
+        if label.is_empty() {
+            url.to_string()
+        } else {
+            label.to_string()
+        }
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn wbs_visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(close) = after.find("]]") else {
+            out.push_str("[[");
+            rest = after;
+            continue;
+        };
+        let inner = &after[..close];
+        out.push_str(&wbs_hyperlink_label(inner));
+        rest = &after[close + 2..];
+    }
+    out.push_str(rest);
+    out.replace("\\n", "\n")
+        .replace(['\u{2423}', '\u{21b5}'], "\n")
+}
+
+fn wbs_replace_newlines_outside_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        out.push_str(&rest[..start].replace("\\n", "\n"));
+        let after = &rest[start..];
+        if let Some(close) = after.find("]]") {
+            out.push_str(&after[..close + 2]);
+            rest = &after[close + 2..];
+        } else {
+            out.push_str(&after.replace("\\n", "\n"));
+            return out;
+        }
+    }
+    out.push_str(&rest.replace("\\n", "\n"));
+    out
+}
+
+fn parse_wbs(source: &str) -> Option<WbsParsed> {
+    let mut merged: Vec<String> = Vec::new();
+    let mut pending = String::new();
+    for line in source.lines() {
+        let trimmed_end = line.trim_end();
+        if let Some(stripped) = trimmed_end.strip_suffix('\\') {
+            pending.push_str(stripped);
+        } else if !pending.is_empty() {
+            pending.push_str(trimmed_end);
+            merged.push(std::mem::take(&mut pending));
+        } else {
+            merged.push(trimmed_end.to_string());
+        }
+    }
+    if !pending.is_empty() {
+        merged.push(pending);
+    }
+    let mut flat: Vec<(usize, WbsDirection, Option<String>, String)> = Vec::new();
+    let mut links: Vec<WbsLink> = Vec::new();
+    for line in &merged {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('\'') {
+            continue;
+        }
+        if trimmed.contains("->")
+            && !trimmed.starts_with('*')
+            && !trimmed.starts_with('+')
+            && !trimmed.starts_with('-')
+        {
+            let parts: Vec<&str> = trimmed.split("->").collect();
+            if parts.len() == 2 {
+                let from = parts[0].trim().to_string();
+                let to = parts[1].trim().to_string();
+                if !from.is_empty() && !to.is_empty() {
+                    links.push(WbsLink { from, to });
+                }
+            }
+            continue;
+        }
+        if !trimmed.starts_with('*') && !trimmed.starts_with('+') && !trimmed.starts_with('-') {
+            continue;
+        }
+        let level = trimmed
+            .chars()
+            .take_while(|&c| c == '*' || c == '+' || c == '-')
+            .count();
+        let after_stars = &trimmed[level..];
+        let (direction, rest) = if let Some(rest) = after_stars.strip_prefix('>') {
+            (WbsDirection::Right, rest)
+        } else if let Some(rest) = after_stars.strip_prefix('<') {
+            (WbsDirection::Left, rest)
+        } else {
+            (WbsDirection::Default, after_stars)
+        };
+        let input = rest.trim();
+        let (alias, text) = if input.starts_with('(') {
+            if let Some(close) = input.find(')') {
+                (
+                    Some(input[1..close].trim().to_string()),
+                    input[close + 1..].trim().to_string(),
+                )
+            } else {
+                (None, input.to_string())
+            }
+        } else if let Some(after_quote) = input.strip_prefix('"') {
+            if let Some(close) = after_quote.find('"') {
+                let quoted = after_quote[..close].to_string();
+                let after = after_quote[close + 1..].trim();
+                if let Some(rest) = after.strip_prefix("as ") {
+                    (Some(rest.trim().to_string()), quoted)
+                } else {
+                    (None, quoted)
+                }
+            } else {
+                (None, input.to_string())
+            }
+        } else {
+            (None, input.to_string())
+        };
+        let text = wbs_replace_newlines_outside_links(&text);
+        flat.push((level, direction, alias, text));
+    }
+    if flat.is_empty() {
+        return None;
+    }
+    let (root_level, root_dir, root_alias, root_text) = flat[0].clone();
+    let mut root = WbsNode::new(root_text, root_alias, root_dir, root_level);
+    wbs_build_children(&mut root, &flat[1..]);
+    Some(WbsParsed { root, links })
+}
+
+fn wbs_build_children(
+    parent: &mut WbsNode,
+    remaining: &[(usize, WbsDirection, Option<String>, String)],
+) {
+    let parent_level = parent.level;
+    let mut index = 0usize;
+    while index < remaining.len() {
+        let (level, ref dir, ref alias, ref text) = remaining[index];
+        if level <= parent_level {
+            break;
+        }
+        if level == parent_level + 1 {
+            let mut child = WbsNode::new(text.clone(), alias.clone(), *dir, level);
+            let child_start = index + 1;
+            let mut child_end = child_start;
+            while child_end < remaining.len() && remaining[child_end].0 > level {
+                child_end += 1;
+            }
+            if child_start < child_end {
+                wbs_build_children(&mut child, &remaining[child_start..child_end]);
+            }
+            parent.children.push(child);
+            index = child_end;
+        } else {
+            index += 1;
+        }
+    }
+}
+
+const WBS_FONT: f64 = 12.0;
+const WBS_LINE_HEIGHT: f64 = 13.96875;
+const WBS_ASCENT: f64 = 11.138672;
+const WBS_PAD: f64 = 10.0;
+
+fn wbs_node_size(metrics: &MemoizedMetrics<DialectTextMetrics>, text: &str) -> (f64, f64) {
+    let visible = wbs_visible(text);
+    let lines: Vec<&str> = visible.lines().collect();
+    let width = lines
+        .iter()
+        .map(|line| text_width(metrics, line, "SansSerif", WBS_FONT, false, false))
+        .fold(0.0f64, f64::max);
+    let count = lines.len().max(1) as f64;
+    (width + 20.0, count * WBS_LINE_HEIGHT + 20.0)
+}
+
+fn wbs_split_children(node: &WbsNode) -> (Vec<&WbsNode>, Vec<&WbsNode>) {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for child in &node.children {
+        if child.direction == WbsDirection::Left {
+            left.push(child);
+        } else {
+            right.push(child);
+        }
+    }
+    (left, right)
+}
+
+fn wbs_itf_dim(metrics: &MemoizedMetrics<DialectTextMetrics>, node: &WbsNode) -> (f64, f64) {
+    let (main_w, main_h) = wbs_node_size(metrics, &node.text);
+    if node.children.is_empty() {
+        return (main_w, main_h);
+    }
+    let (left, right) = wbs_split_children(node);
+    let left_w = left
+        .iter()
+        .map(|c| wbs_itf_dim(metrics, c).0)
+        .fold(0.0f64, f64::max);
+    let right_w = right
+        .iter()
+        .map(|c| wbs_itf_dim(metrics, c).0)
+        .fold(0.0f64, f64::max);
+    let left_h: f64 = left
+        .iter()
+        .map(|c| 15.0 + wbs_itf_dim(metrics, c).1)
+        .sum();
+    let right_h: f64 = right
+        .iter()
+        .map(|c| 15.0 + wbs_itf_dim(metrics, c).1)
+        .sum();
+    let w = (main_w / 2.0).max(10.0 + left_w) + (main_w / 2.0).max(10.0 + right_w);
+    let h = main_h + left_h.max(right_h);
+    (w, h)
+}
+
+fn wbs_itf_w1(metrics: &MemoizedMetrics<DialectTextMetrics>, node: &WbsNode) -> f64 {
+    let (main_w, _) = wbs_node_size(metrics, &node.text);
+    let (left, _) = wbs_split_children(node);
+    let left_w = left
+        .iter()
+        .map(|c| wbs_itf_dim(metrics, c).0)
+        .fold(0.0f64, f64::max);
+    (main_w / 2.0).max(10.0 + left_w)
+}
+
+struct WbsNodeLayout {
+    text: String,
+    alias: Option<String>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+struct WbsEdgeLayout {
+    from_x: f64,
+    from_y: f64,
+    to_x: f64,
+    to_y: f64,
+}
+
+fn wbs_layout_itf(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    node: &WbsNode,
+    origin_x: f64,
+    origin_y: f64,
+    nodes: &mut Vec<WbsNodeLayout>,
+    edges: &mut Vec<WbsEdgeLayout>,
+) {
+    let (main_w, main_h) = wbs_node_size(metrics, &node.text);
+    let w1 = wbs_itf_w1(metrics, node);
+    nodes.push(WbsNodeLayout {
+        text: node.text.clone(),
+        alias: node.alias.clone(),
+        x: origin_x + w1 - main_w / 2.0,
+        y: origin_y,
+        width: main_w,
+        height: main_h,
+    });
+    if node.children.is_empty() {
+        return;
+    }
+    let (left, right) = wbs_split_children(node);
+    let parent_cx = origin_x + w1;
+    let parent_by = origin_y + main_h;
+    let mut y = parent_by;
+    for child in left {
+        y += 15.0;
+        let dim = wbs_itf_dim(metrics, child);
+        let child_ox = parent_cx - dim.0 - 10.0;
+        let child_cx = child_ox + wbs_itf_w1(metrics, child);
+        edges.push(WbsEdgeLayout {
+            from_x: parent_cx,
+            from_y: parent_by,
+            to_x: child_cx,
+            to_y: y,
+        });
+        wbs_layout_itf(metrics, child, child_ox, y, nodes, edges);
+        y += dim.1;
+    }
+    let mut y = parent_by;
+    for child in right {
+        y += 15.0;
+        let dim = wbs_itf_dim(metrics, child);
+        let child_ox = parent_cx + 10.0;
+        let child_cx = child_ox + wbs_itf_w1(metrics, child);
+        edges.push(WbsEdgeLayout {
+            from_x: parent_cx,
+            from_y: parent_by,
+            to_x: child_cx,
+            to_y: y,
+        });
+        wbs_layout_itf(metrics, child, child_ox, y, nodes, edges);
+        y += dim.1;
+    }
+}
+
+fn wbs_layout_fork(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    node: &WbsNode,
+    origin_x: f64,
+    origin_y: f64,
+    nodes: &mut Vec<WbsNodeLayout>,
+    edges: &mut Vec<WbsEdgeLayout>,
+) {
+    let (main_w, main_h) = wbs_node_size(metrics, &node.text);
+    if node.children.is_empty() {
+        nodes.push(WbsNodeLayout {
+            text: node.text.clone(),
+            alias: node.alias.clone(),
+            x: origin_x,
+            y: origin_y,
+            width: main_w,
+            height: main_h,
+        });
+        let cx = origin_x + main_w / 2.0;
+        edges.push(WbsEdgeLayout {
+            from_x: cx,
+            from_y: origin_y + main_h,
+            to_x: cx,
+            to_y: origin_y + main_h + 20.0,
+        });
+        return;
+    }
+    let children: Vec<&WbsNode> = node.children.iter().collect();
+    let child_dims: Vec<(f64, f64)> = children
+        .iter()
+        .map(|c| wbs_itf_dim(metrics, c))
+        .collect();
+    let child_y = origin_y + main_h + 40.0;
+    let mut child_positions = Vec::new();
+    let mut child_x = origin_x;
+    for (index, child) in children.iter().enumerate() {
+        let child_cx = child_x + wbs_itf_w1(metrics, child);
+        child_positions.push((child_x, child_cx));
+        child_x += child_dims[index].0 + 20.0;
+    }
+    let first_cx = child_positions[0].1;
+    let last_cx = child_positions.last().unwrap().1;
+    let root_cx = if first_cx < last_cx {
+        let pos_main = first_cx + (last_cx - first_cx - main_w) / 2.0;
+        pos_main + main_w / 2.0
+    } else {
+        let total_fork_w: f64 = child_dims.iter().map(|d| d.0).sum::<f64>()
+            + (children.len().max(1) as f64 - 1.0) * 20.0;
+        origin_x + total_fork_w / 2.0
+    };
+    nodes.push(WbsNodeLayout {
+        text: node.text.clone(),
+        alias: node.alias.clone(),
+        x: root_cx - main_w / 2.0,
+        y: origin_y,
+        width: main_w,
+        height: main_h,
+    });
+    for &(_, child_cx) in &child_positions {
+        edges.push(WbsEdgeLayout {
+            from_x: root_cx,
+            from_y: origin_y + main_h,
+            to_x: child_cx,
+            to_y: child_y,
+        });
+    }
+    for (index, child) in children.iter().enumerate() {
+        wbs_layout_itf(
+            metrics,
+            child,
+            child_positions[index].0,
+            child_y,
+            nodes,
+            edges,
+        );
+    }
+}
+
+fn wbs_render_node(
+    builder: &mut DrawBuilder,
+    index: usize,
+    node: &WbsNodeLayout,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+) {
+    builder.shape_typed_styled(
+        format!("wbs-node:{index}"),
+        "rect",
+        node.x,
+        node.y,
+        node.width,
+        node.height,
+        "#F1F1F1",
+        "#181818",
+        1.5,
+        &[],
+    );
+    let visible = wbs_visible(&node.text);
+    for (line_index, line) in visible.lines().enumerate() {
+        let _ = metrics;
+        let _ = builder.text_styled(
+            format!("wbs-text:{index}:{line_index}"),
+            node.x + WBS_PAD,
+            node.y + WBS_PAD + WBS_ASCENT + line_index as f64 * WBS_LINE_HEIGHT,
+            &[line.to_string()],
+            "start",
+            WBS_FONT,
+            "#000000",
+            Some("sans-serif"),
+            false,
+        );
+    }
+}
+
+fn wbs_render_itf(
+    builder: &mut DrawBuilder,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    nodes: &[WbsNodeLayout],
+    parent_children: &BTreeMap<usize, Vec<(usize, usize)>>,
+    node_idx: usize,
+) {
+    wbs_render_node(builder, node_idx, &nodes[node_idx], metrics);
+    let Some(child_list) = parent_children.get(&node_idx) else {
+        return;
+    };
+    let parent_cx = nodes[node_idx].x + nodes[node_idx].width / 2.0;
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for &(_, ci) in child_list {
+        let child_cx = nodes[ci].x + nodes[ci].width / 2.0;
+        if child_cx < parent_cx {
+            left.push(ci);
+        } else {
+            right.push(ci);
+        }
+    }
+    let mut last_mid = 0.0f64;
+    for ci in left {
+        let child = &nodes[ci];
+        let mid_y = child.y + child.height / 2.0;
+        line_geometry(
+            builder,
+            format!("wbs-edge:{node_idx}:{ci}"),
+            child.x + child.width,
+            mid_y,
+            parent_cx,
+            mid_y,
+            "#181818",
+            1.5,
+        );
+        wbs_render_itf(builder, metrics, nodes, parent_children, ci);
+        last_mid = last_mid.max(mid_y);
+    }
+    for ci in right {
+        let child = &nodes[ci];
+        let mid_y = child.y + child.height / 2.0;
+        line_geometry(
+            builder,
+            format!("wbs-edge:{node_idx}:{ci}"),
+            parent_cx,
+            mid_y,
+            child.x,
+            mid_y,
+            "#181818",
+            1.5,
+        );
+        wbs_render_itf(builder, metrics, nodes, parent_children, ci);
+        last_mid = last_mid.max(mid_y);
+    }
+    line_geometry(
+        builder,
+        format!("wbs-vline:{node_idx}"),
+        parent_cx,
+        nodes[node_idx].y + nodes[node_idx].height,
+        parent_cx,
+        last_mid,
+        "#181818",
+        1.5,
+    );
+}
+
+fn draw_wbs(
+    source: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let parsed = parse_wbs(source)?;
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    wbs_layout_fork(metrics, &parsed.root, 10.0, 10.0, &mut nodes, &mut edges);
+    let mut alias_rect: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
+    for node in &nodes {
+        if let Some(alias) = &node.alias {
+            alias_rect.insert(alias.clone(), (node.x, node.y, node.width, node.height));
+        }
+    }
+    let mut extra_links: Vec<WbsEdgeLayout> = Vec::new();
+    for link in &parsed.links {
+        if let (Some(&(fx, fy, fw, fh)), Some(&(tx, _, tw, _))) =
+            (alias_rect.get(&link.from), alias_rect.get(&link.to))
+        {
+            let from_cx = fx + fw / 2.0;
+            let to_cx = tx + tw / 2.0;
+            let link_y = fy + fh / 2.0;
+            let (lx_from, lx_to) = if from_cx > to_cx {
+                (fx, tx + tw)
+            } else {
+                (fx + fw, tx)
+            };
+            extra_links.push(WbsEdgeLayout {
+                from_x: lx_from,
+                from_y: link_y,
+                to_x: lx_to,
+                to_y: link_y,
+            });
+        }
+    }
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = 0.0f64;
+    let mut max_y = 0.0f64;
+    for node in &nodes {
+        min_x = min_x.min(node.x);
+        min_y = min_y.min(node.y);
+        max_x = max_x.max(node.x + node.width - 1.0);
+        max_y = max_y.max(node.y + node.height - 1.0);
+    }
+    for edge in &edges {
+        max_x = max_x.max(edge.from_x).max(edge.to_x);
+        max_y = max_y.max(edge.from_y).max(edge.to_y);
+    }
+    let sx = if min_x < 10.0 { 10.0 - min_x } else { 0.0 };
+    let sy = if min_y < 10.0 { 10.0 - min_y } else { 0.0 };
+    if sx > 0.0 || sy > 0.0 {
+        for node in &mut nodes {
+            node.x += sx;
+            node.y += sy;
+        }
+        for edge in &mut edges {
+            edge.from_x += sx;
+            edge.to_x += sx;
+            edge.from_y += sy;
+            edge.to_y += sy;
+        }
+        for link in &mut extra_links {
+            link.from_x += sx;
+            link.to_x += sx;
+            link.from_y += sy;
+            link.to_y += sy;
+        }
+        max_x += sx;
+        max_y += sy;
+    }
+    let mut parent_children: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+    let mut child_nodes = vec![false; nodes.len()];
+    for (ei, edge) in edges.iter().enumerate() {
+        let parent_idx = nodes.iter().position(|n| {
+            let cx = n.x + n.width / 2.0;
+            let by = n.y + n.height;
+            (cx - edge.from_x).abs() < 0.01 && (by - edge.from_y).abs() < 0.01
+        });
+        let child_idx = nodes.iter().position(|n| {
+            let cx = n.x + n.width / 2.0;
+            (cx - edge.to_x).abs() < 0.01 && (n.y - edge.to_y).abs() < 0.01
+        });
+        if let (Some(pi), Some(ci)) = (parent_idx, child_idx) {
+            parent_children.entry(pi).or_default().push((ei, ci));
+            child_nodes[ci] = true;
+        }
+    }
+    let matched: Vec<bool> = {
+        let mut m = vec![false; edges.len()];
+        for list in parent_children.values() {
+            for &(ei, _) in list {
+                m[ei] = true;
+            }
+        }
+        m
+    };
+    let root_idx = nodes
+        .iter()
+        .enumerate()
+        .find(|(i, _)| !child_nodes[*i])
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    if let Some(child_list) = parent_children.get(&root_idx) {
+        let first_edge = &edges[child_list[0].0];
+        let connector_y = (first_edge.from_y + first_edge.to_y) / 2.0;
+        for &(ei, ci) in child_list {
+            let edge = &edges[ei];
+            line_geometry(
+                builder,
+                format!("wbs-root-down:{ci}"),
+                edge.to_x,
+                connector_y,
+                edge.to_x,
+                edge.to_y,
+                "#181818",
+                1.5,
+            );
+            wbs_render_itf(builder, metrics, &nodes, &parent_children, ci);
+        }
+        let root_node = &nodes[root_idx];
+        let root_cx = root_node.x + root_node.width / 2.0;
+        let min_cx = child_list
+            .iter()
+            .map(|&(ei, _)| edges[ei].to_x)
+            .fold(f64::INFINITY, f64::min);
+        let max_cx = child_list
+            .iter()
+            .map(|&(ei, _)| edges[ei].to_x)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let bar_left = min_cx.min(root_cx);
+        let bar_right = max_cx.max(root_cx);
+        if (bar_right - bar_left).abs() > 0.01 {
+            line_geometry(
+                builder,
+                "wbs-root-bar".to_string(),
+                bar_left,
+                connector_y,
+                bar_right,
+                connector_y,
+                "#181818",
+                1.5,
+            );
+        }
+        wbs_render_node(builder, root_idx, root_node, metrics);
+        line_geometry(
+            builder,
+            "wbs-root-stem".to_string(),
+            root_cx,
+            root_node.y + root_node.height,
+            root_cx,
+            connector_y,
+            "#181818",
+            1.5,
+        );
+    } else {
+        wbs_render_node(builder, root_idx, &nodes[root_idx], metrics);
+    }
+    for (ei, edge) in edges.iter().enumerate() {
+        if matched[ei] {
+            continue;
+        }
+        if (edge.from_x - edge.to_x).abs() < 0.01 && (edge.from_y - edge.to_y).abs() < 0.01 {
+            continue;
+        }
+        line_geometry(
+            builder,
+            format!("wbs-stub:{ei}"),
+            edge.from_x,
+            edge.from_y,
+            edge.to_x,
+            edge.to_y,
+            "#181818",
+            1.5,
+        );
+    }
+    for (index, link) in extra_links.iter().enumerate() {
+        line_geometry(
+            builder,
+            format!("wbs-link:{index}"),
+            link.from_x,
+            link.from_y,
+            link.to_x,
+            link.to_y,
+            "#181818",
+            1.0,
+        );
+        let dx = link.to_x - link.from_x;
+        let dy = link.to_y - link.from_y;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len > 0.0 {
+            let ux = dx / len;
+            let uy = dy / len;
+            let back = 9.0;
+            let spread = 4.0;
+            let base_x = link.to_x - ux * back;
+            let base_y = link.to_y - uy * back;
+            let left_x = base_x + uy * spread;
+            let left_y = base_y - ux * spread;
+            let mid_x = link.to_x - ux * 5.0;
+            let mid_y = link.to_y - uy * 5.0;
+            let right_x = base_x - uy * spread;
+            let right_y = base_y + ux * spread;
+            let points = [
+                (link.to_x, link.to_y),
+                (left_x, left_y),
+                (mid_x, mid_y),
+                (right_x, right_y),
+                (link.to_x, link.to_y),
+            ];
+            let mut geometry = BTreeMap::new();
+            geometry.insert("shape".to_string(), Attr::str("polygon"));
+            geometry.insert("points".to_string(), points_attr(&points));
+            builder.shape_geometry_styled(
+                format!("wbs-arrow:{index}"),
+                geometry,
+                "#181818",
+                "#181818",
+                1.0,
+                &[],
+            );
+        }
+    }
+    Some((
+        canvas_dim(max_x + 10.0 + 1.0),
+        canvas_dim(max_y + 10.0 + 1.0),
+    ))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum BpmDir {
+    North,
+    East,
+    South,
+    West,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum BpmType {
+    Start,
+    Merge,
+    DockedEvent,
+    #[allow(dead_code)]
+    End,
+}
+
+struct BpmElement {
+    kind: BpmType,
+    label: Option<String>,
+    id: Option<String>,
+}
+
+enum BpmEvent {
+    Add(BpmElement),
+    Goto(String),
+    Resume(String),
+}
+
+struct BpmBranch {
+    uid: usize,
+    counter: usize,
+}
+
+impl BpmBranch {
+    fn entry_id(&self) -> String {
+        format!("$branchA{}", self.uid)
+    }
+
+    fn exit_id(&self) -> String {
+        format!("$branchB{}", self.uid)
+    }
+}
+
+fn bpm_valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '@'))
+}
+
+fn bpm_parse_merge_id(line: &str) -> Option<String> {
+    let rest = line.strip_suffix("<+>")?;
+    let id = rest.strip_suffix(':').unwrap_or(rest).trim();
+    if bpm_valid_id(id) {
+        Some(id.to_string())
+    } else {
+        None
+    }
+}
+
+fn bpm_parse_keyword_id(line: &str, keyword: &str) -> Option<String> {
+    let mut parts = line.split_whitespace();
+    if parts.next()? != keyword {
+        return None;
+    }
+    let id = parts.next()?;
+    if parts.next().is_some() || !bpm_valid_id(id) {
+        return None;
+    }
+    Some(id.to_string())
+}
+
+fn parse_bpm_events(source: &str) -> Option<Vec<BpmEvent>> {
+    let mut events = Vec::new();
+    let mut branches: Vec<BpmBranch> = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('\'') {
+            continue;
+        }
+        if trimmed.starts_with(':') && trimmed.ends_with(';') && trimmed.len() >= 2 {
+            events.push(BpmEvent::Add(BpmElement {
+                kind: BpmType::DockedEvent,
+                label: Some(trimmed[1..trimmed.len() - 1].to_string()),
+                id: None,
+            }));
+            continue;
+        }
+        if let Some(id) = bpm_parse_merge_id(trimmed) {
+            events.push(BpmEvent::Add(BpmElement {
+                kind: BpmType::Merge,
+                label: None,
+                id: Some(id),
+            }));
+            continue;
+        }
+        if let Some(id) = bpm_parse_keyword_id(trimmed, "goto") {
+            events.push(BpmEvent::Goto(id));
+            continue;
+        }
+        if let Some(id) = bpm_parse_keyword_id(trimmed, "resume") {
+            events.push(BpmEvent::Resume(id));
+            continue;
+        }
+        if trimmed == "new branch" {
+            let uid = events.len();
+            let branch = BpmBranch { uid, counter: 1 };
+            events.push(BpmEvent::Add(BpmElement {
+                kind: BpmType::Merge,
+                label: None,
+                id: Some(branch.entry_id()),
+            }));
+            branches.push(branch);
+            continue;
+        }
+        if trimmed == "else" {
+            if let Some(branch) = branches.last_mut() {
+                branch.counter += 1;
+                if branch.counter == 2 {
+                    events.push(BpmEvent::Add(BpmElement {
+                        kind: BpmType::Merge,
+                        label: None,
+                        id: Some(branch.exit_id()),
+                    }));
+                    events.push(BpmEvent::Resume(branch.entry_id()));
+                } else {
+                    events.push(BpmEvent::Goto(branch.exit_id()));
+                    events.push(BpmEvent::Resume(branch.entry_id()));
+                }
+            }
+            continue;
+        }
+        if trimmed == "end branch" {
+            if let Some(branch) = branches.pop() {
+                events.push(BpmEvent::Goto(branch.exit_id()));
+            }
+            continue;
+        }
+    }
+    if events.is_empty() {
+        None
+    } else {
+        Some(events)
+    }
+}
+
+#[derive(Clone)]
+struct BpmGridElement {
+    kind: BpmType,
+    label: Option<String>,
+    id: Option<String>,
+    connectors: Vec<BpmDir>,
+    destinations: Vec<usize>,
+}
+
+#[derive(Clone)]
+enum BpmCell {
+    Element(BpmGridElement),
+    Connector(Vec<BpmDir>),
+}
+
+struct BpmGrid {
+    lines: Vec<usize>,
+    cols: Vec<usize>,
+    cells: BTreeMap<(usize, usize), BpmCell>,
+    next_line: usize,
+    next_col: usize,
+}
+
+impl BpmGrid {
+    fn new() -> Self {
+        Self {
+            lines: vec![0],
+            cols: vec![0],
+            cells: BTreeMap::new(),
+            next_line: 1,
+            next_col: 1,
+        }
+    }
+
+    fn root(&self) -> (usize, usize) {
+        (self.lines[0], self.cols[0])
+    }
+
+    fn insert_col_after(&mut self, after: usize) -> usize {
+        let id = self.next_col;
+        self.next_col += 1;
+        let pos = self.cols.iter().position(|c| *c == after).unwrap();
+        self.cols.insert(pos + 1, id);
+        id
+    }
+
+    fn insert_line_after(&mut self, after: usize) -> usize {
+        let id = self.next_line;
+        self.next_line += 1;
+        let pos = self.lines.iter().position(|l| *l == after).unwrap();
+        self.lines.insert(pos + 1, id);
+        id
+    }
+
+    fn line_index(&self, line: usize) -> usize {
+        self.lines.iter().position(|l| *l == line).unwrap()
+    }
+
+    fn col_index(&self, col: usize) -> usize {
+        self.cols.iter().position(|c| *c == col).unwrap()
+    }
+
+    fn find_by_id(&self, id: &str) -> Option<(usize, usize)> {
+        self.cells.iter().find_map(|(coord, cell)| match cell {
+            BpmCell::Element(e) if e.id.as_deref() == Some(id) => Some(*coord),
+            _ => None,
+        })
+    }
+
+    fn add_puzzle(&mut self, line: usize, col: usize, dirs: &[BpmDir]) {
+        let coord = (line, col);
+        match self.cells.get_mut(&coord) {
+            Some(BpmCell::Connector(existing)) => {
+                for dir in dirs {
+                    if !existing.contains(dir) {
+                        existing.push(*dir);
+                    }
+                }
+            }
+            None => {
+                self.cells
+                    .insert(coord, BpmCell::Connector(dirs.to_vec()));
+            }
+            Some(BpmCell::Element(e)) => {
+                for dir in dirs {
+                    if !e.connectors.contains(dir) {
+                        e.connectors.push(*dir);
+                    }
+                }
+            }
+        }
+    }
+
+    fn append_connector(&mut self, coord: (usize, usize), dir: BpmDir) {
+        if let Some(BpmCell::Element(e)) = self.cells.get_mut(&coord)
+            && !e.connectors.contains(&dir)
+        {
+            e.connectors.push(dir);
+        }
+    }
+
+    fn used_cols_of(&self, line: usize) -> bool {
+        self.cells.keys().any(|(l, _)| *l == line)
+    }
+
+    fn remove_line(&mut self, line: usize) {
+        self.cells.retain(|(l, _), _| *l != line);
+        self.lines.retain(|l| *l != line);
+    }
+
+    fn clean_empty_lines(&mut self) -> bool {
+        let lines = self.lines.clone();
+        let mut removed = false;
+        for line in lines {
+            if !self.used_cols_of(line) {
+                self.remove_line(line);
+                removed = true;
+            }
+        }
+        removed
+    }
+
+    fn cells_mergeable(&self, c1: Option<&BpmCell>, c2: Option<&BpmCell>) -> bool {
+        match (c1, c2) {
+            (None, _) | (_, None) => true,
+            (Some(BpmCell::Connector(_)), Some(BpmCell::Connector(_))) => true,
+            (Some(BpmCell::Connector(dirs)), Some(BpmCell::Element(_))) => {
+                (dirs.contains(&BpmDir::North) && dirs.contains(&BpmDir::South))
+                    || (dirs.contains(&BpmDir::South) && dirs.contains(&BpmDir::West))
+            }
+            (Some(BpmCell::Element(_)), Some(BpmCell::Connector(dirs))) => {
+                dirs.contains(&BpmDir::North) && dirs.contains(&BpmDir::South)
+            }
+            (Some(BpmCell::Element(_)), Some(BpmCell::Element(_))) => false,
+        }
+    }
+
+    fn lines_mergeable(&self, line1: usize, line2: usize) -> bool {
+        for col in &self.cols {
+            let c1 = self.cells.get(&(line1, *col));
+            let c2 = self.cells.get(&(line2, *col));
+            if !self.cells_mergeable(c1, c2) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn merge_lines(&mut self, line1: usize, line2: usize) {
+        let cols = self.cols.clone();
+        for col in cols {
+            let coord1 = (line1, col);
+            let coord2 = (line2, col);
+            let Some(data2) = self.cells.remove(&coord2) else {
+                continue;
+            };
+            let existing = self.cells.get(&coord1).cloned();
+            match (existing, data2) {
+                (None, data2) => {
+                    self.cells.insert(coord1, data2);
+                }
+                (Some(BpmCell::Element(_)), _) => {}
+                (Some(BpmCell::Connector(dirs1)), BpmCell::Element(mut e2)) => {
+                    if dirs1.contains(&BpmDir::South) && dirs1.contains(&BpmDir::West) {
+                        e2.connectors.retain(|d| *d != BpmDir::North);
+                        if !e2.connectors.contains(&BpmDir::West) {
+                            e2.connectors.push(BpmDir::West);
+                        }
+                    }
+                    self.cells.insert(coord1, BpmCell::Element(e2));
+                }
+                (Some(BpmCell::Connector(_)), BpmCell::Connector(dirs2)) => {
+                    self.cells.insert(coord1, BpmCell::Connector(dirs2));
+                }
+            }
+        }
+        self.remove_line(line2);
+    }
+
+    fn clean_interleaving_lines(&mut self) -> bool {
+        let lines = self.lines.clone();
+        for index in 0..lines.len().saturating_sub(1) {
+            if self.lines_mergeable(lines[index], lines[index + 1]) {
+                self.merge_lines(lines[index], lines[index + 1]);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn clean(&mut self) {
+        loop {
+            let a = self.clean_empty_lines();
+            let b = self.clean_interleaving_lines();
+            if !a && !b {
+                break;
+            }
+        }
+    }
+}
+
+fn bpm_element_size(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    kind: &BpmType,
+    label: Option<&str>,
+) -> (f64, f64) {
+    match kind {
+        BpmType::Start | BpmType::End => (20.0, 20.0),
+        BpmType::Merge => (24.0, 24.0),
+        BpmType::DockedEvent => {
+            let text = label.unwrap_or("");
+            let tw = text_width(metrics, text, "SansSerif", 12.0, false, false);
+            let line_h = metrics
+                .inner()
+                .measure_with_family("", "SansSerif", 12.0, false, false)
+                .height;
+            (tw + 20.0, line_h + 20.0)
+        }
+    }
+}
+
+fn bpm_add_destination(grid: &mut BpmGrid, src: (usize, usize), dest: (usize, usize)) {
+    if let Some(BpmCell::Element(e)) = grid.cells.get_mut(&src) {
+        e.destinations.push(dest.0 * 10000 + dest.1);
+    }
+}
+
+fn bpm_draw_start_horizontal(grid: &mut BpmGrid, src: (usize, usize), dest: (usize, usize)) {
+    if src == dest {
+        return;
+    }
+    let src_ci = grid.col_index(src.1);
+    let dest_ci = grid.col_index(dest.1);
+    let src_li = grid.line_index(src.0);
+    let dest_li = grid.line_index(dest.0);
+    let col_dir = if src_ci < dest_ci {
+        BpmDir::East
+    } else {
+        BpmDir::West
+    };
+    grid.append_connector(src, col_dir);
+    let (min_ci, max_ci) = if src_ci < dest_ci {
+        (src_ci, dest_ci)
+    } else {
+        (dest_ci, src_ci)
+    };
+    for ci in (min_ci + 1)..max_ci {
+        let col = grid.cols[ci];
+        grid.add_puzzle(src.0, col, &[BpmDir::East, BpmDir::West]);
+    }
+    let (min_li, max_li) = if src_li < dest_li {
+        (src_li, dest_li)
+    } else {
+        (dest_li, src_li)
+    };
+    for li in (min_li + 1)..max_li {
+        let line = grid.lines[li];
+        grid.add_puzzle(line, dest.1, &[BpmDir::North, BpmDir::South]);
+    }
+    if src.0 == dest.0 {
+        let dest_dir = if col_dir == BpmDir::East {
+            BpmDir::West
+        } else {
+            BpmDir::East
+        };
+        grid.append_connector(dest, dest_dir);
+    }
+    if src.0 != dest.0 && src.1 != dest.1 {
+        let h_dir = if dest_ci > src_ci {
+            BpmDir::West
+        } else {
+            BpmDir::East
+        };
+        let v_dir = if dest_li > src_li {
+            BpmDir::South
+        } else {
+            BpmDir::North
+        };
+        grid.add_puzzle(src.0, dest.1, &[h_dir, v_dir]);
+        let dest_dir = if src_li > dest_li {
+            BpmDir::South
+        } else {
+            BpmDir::North
+        };
+        grid.append_connector(dest, dest_dir);
+    }
+}
+
+fn bpm_draw_start_vertical(grid: &mut BpmGrid, src: (usize, usize), dest: (usize, usize)) {
+    if src == dest {
+        return;
+    }
+    let src_li = grid.line_index(src.0);
+    let dest_li = grid.line_index(dest.0);
+    let src_ci = grid.col_index(src.1);
+    let dest_ci = grid.col_index(dest.1);
+    let line_dir = if src_li < dest_li {
+        BpmDir::South
+    } else {
+        BpmDir::North
+    };
+    grid.append_connector(src, line_dir);
+    let (min_li, max_li) = if src_li < dest_li {
+        (src_li, dest_li)
+    } else {
+        (dest_li, src_li)
+    };
+    for li in (min_li + 1)..max_li {
+        let line = grid.lines[li];
+        grid.add_puzzle(line, src.1, &[BpmDir::North, BpmDir::South]);
+    }
+    let (min_ci, max_ci) = if src_ci < dest_ci {
+        (src_ci, dest_ci)
+    } else {
+        (dest_ci, src_ci)
+    };
+    for ci in (min_ci + 1)..max_ci {
+        let col = grid.cols[ci];
+        grid.add_puzzle(dest.0, col, &[BpmDir::East, BpmDir::West]);
+    }
+    if src.0 == dest.0 {
+        let dest_dir = if line_dir == BpmDir::South {
+            BpmDir::North
+        } else {
+            BpmDir::South
+        };
+        grid.append_connector(dest, dest_dir);
+    }
+    if src.0 != dest.0 && src.1 != dest.1 {
+        let v_dir = if dest_li > src_li {
+            BpmDir::North
+        } else {
+            BpmDir::South
+        };
+        let h_dir = if dest_ci > src_ci {
+            BpmDir::East
+        } else {
+            BpmDir::West
+        };
+        grid.add_puzzle(dest.0, src.1, &[v_dir, h_dir]);
+        let dest_dir = if src_ci > dest_ci {
+            BpmDir::East
+        } else {
+            BpmDir::West
+        };
+        grid.append_connector(dest, dest_dir);
+    }
+}
+
+fn bpm_add_connections(grid: &mut BpmGrid) {
+    let mut connections: Vec<((usize, usize), Vec<usize>)> = Vec::new();
+    for (coord, cell) in &grid.cells {
+        if let BpmCell::Element(e) = cell
+            && !e.destinations.is_empty()
+        {
+            connections.push((*coord, e.destinations.clone()));
+        }
+    }
+    for (src, dests) in connections {
+        for (index, packed) in dests.into_iter().enumerate() {
+            let dest = (packed / 10000, packed % 10000);
+            if index == 0 {
+                bpm_draw_start_horizontal(grid, src, dest);
+            } else {
+                bpm_draw_start_vertical(grid, src, dest);
+            }
+        }
+    }
+}
+
+struct BpmLayoutCell {
+    kind: BpmType,
+    label: Option<String>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    connectors: Vec<BpmDir>,
+}
+
+struct BpmLayoutConnector {
+    x: f64,
+    y: f64,
+    dirs: Vec<BpmDir>,
+}
+
+struct BpmLayoutLine {
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+}
+
+struct BpmLayout {
+    width: f64,
+    height: f64,
+    cells: Vec<(usize, usize, BpmLayoutCell)>,
+    connectors: Vec<(usize, usize, BpmLayoutConnector)>,
+    grid_lines: Vec<BpmLayoutLine>,
+}
+
+fn layout_bpm(
+    source: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+) -> Option<BpmLayout> {
+    let events = parse_bpm_events(source)?;
+    let mut grid = BpmGrid::new();
+    let root = grid.root();
+    let mut current = root;
+    let mut last = root;
+    grid.cells.insert(
+        root,
+        BpmCell::Element(BpmGridElement {
+            kind: BpmType::Start,
+            label: None,
+            id: None,
+            connectors: Vec::new(),
+            destinations: Vec::new(),
+        }),
+    );
+    for event in events {
+        match event {
+            BpmEvent::Add(element) => {
+                let new_col = grid.insert_col_after(current.1);
+                current = (current.0, new_col);
+                grid.cells.insert(
+                    current,
+                    BpmCell::Element(BpmGridElement {
+                        kind: element.kind,
+                        label: element.label,
+                        id: element.id,
+                        connectors: Vec::new(),
+                        destinations: Vec::new(),
+                    }),
+                );
+                bpm_add_destination(&mut grid, last, current);
+                last = current;
+            }
+            BpmEvent::Resume(id) => {
+                if let Some(dest) = grid.find_by_id(&id) {
+                    current = dest;
+                    last = dest;
+                    let new_line = grid.insert_line_after(current.0);
+                    current = (new_line, current.1);
+                }
+            }
+            BpmEvent::Goto(id) => {
+                if let Some(dest) = grid.find_by_id(&id) {
+                    let src = last;
+                    last = dest;
+                    let new_line = grid.insert_line_after(dest.0);
+                    current = (new_line, dest.1);
+                    bpm_add_destination(&mut grid, src, dest);
+                }
+            }
+        }
+    }
+    bpm_add_connections(&mut grid);
+    grid.clean();
+    let num_lines = grid.lines.len();
+    let num_cols = grid.cols.len();
+    let mut col_widths = vec![0.0f64; num_cols];
+    let mut row_heights = vec![0.0f64; num_lines];
+    for (coord, cell) in &grid.cells {
+        let li = grid.line_index(coord.0);
+        let ci = grid.col_index(coord.1);
+        let (w, h) = match cell {
+            BpmCell::Element(e) => bpm_element_size(metrics, &e.kind, e.label.as_deref()),
+            BpmCell::Connector(_) => (0.0, 0.0),
+        };
+        col_widths[ci] = col_widths[ci].max(w);
+        row_heights[li] = row_heights[li].max(h);
+    }
+    let margin = 30.0;
+    let total_width: f64 = col_widths.iter().map(|w| w + margin).sum();
+    let total_height: f64 = row_heights.iter().map(|h| h + margin).sum();
+    let mut col_starts = vec![0.0f64; num_cols];
+    let mut running = 0.0;
+    for ci in 0..num_cols {
+        col_starts[ci] = running;
+        running += col_widths[ci] + margin;
+    }
+    let mut row_starts = vec![0.0f64; num_lines];
+    running = 0.0;
+    for li in 0..num_lines {
+        row_starts[li] = running;
+        running += row_heights[li] + margin;
+    }
+    let mut cells = Vec::new();
+    let mut connectors = Vec::new();
+    for (coord, cell) in &grid.cells {
+        let li = grid.line_index(coord.0);
+        let ci = grid.col_index(coord.1);
+        let cell_x = col_starts[ci];
+        let cell_y = row_starts[li];
+        let cw = col_widths[ci];
+        let ch = row_heights[li];
+        match cell {
+            BpmCell::Element(e) => {
+                let (ew, eh) = bpm_element_size(metrics, &e.kind, e.label.as_deref());
+                cells.push((
+                    li,
+                    ci,
+                    BpmLayoutCell {
+                        kind: e.kind.clone(),
+                        label: e.label.clone(),
+                        x: cell_x + (cw + margin - ew) / 2.0,
+                        y: cell_y + (ch + margin - eh) / 2.0,
+                        width: ew,
+                        height: eh,
+                        connectors: e.connectors.clone(),
+                    },
+                ));
+            }
+            BpmCell::Connector(dirs) => {
+                let dim = 20.0;
+                connectors.push((
+                    li,
+                    ci,
+                    BpmLayoutConnector {
+                        x: cell_x + (cw + margin - dim) / 2.0,
+                        y: cell_y + (ch + margin - dim) / 2.0,
+                        dirs: dirs.clone(),
+                    },
+                ));
+            }
+        }
+    }
+    let mut grid_lines = Vec::new();
+    for &y in &row_starts {
+        grid_lines.push(BpmLayoutLine {
+            x1: 0.0,
+            y1: y,
+            x2: total_width,
+            y2: y,
+        });
+    }
+    for &x in &col_starts {
+        grid_lines.push(BpmLayoutLine {
+            x1: x,
+            y1: 0.0,
+            x2: x,
+            y2: total_height,
+        });
+    }
+    Some(BpmLayout {
+        width: total_width,
+        height: total_height,
+        cells,
+        connectors,
+        grid_lines,
+    })
+}
+
+fn bpm_line(builder: &mut DrawBuilder, id: String, x1: f64, y1: f64, x2: f64, y2: f64, color: &str) {
+    line_geometry(builder, id, x1, y1, x2, y2, color, 1.0);
+}
+
+fn draw_bpm(
+    source: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let layout = layout_bpm(source, metrics)?;
+    let margin = 10.0f64;
+    for (index, line) in layout.grid_lines.iter().enumerate() {
+        bpm_line(
+            builder,
+            format!("bpm-grid:{index}"),
+            line.x1 + margin,
+            line.y1 + margin,
+            line.x2 + margin,
+            line.y2 + margin,
+            "#000000",
+        );
+    }
+    let mut order: Vec<(usize, usize, bool, usize)> = Vec::new();
+    for (i, (row, col, _)) in layout.cells.iter().enumerate() {
+        order.push((*row, *col, true, i));
+    }
+    for (i, (row, col, _)) in layout.connectors.iter().enumerate() {
+        order.push((*row, *col, false, i));
+    }
+    order.sort_by_key(|&(row, col, is_element, _)| (row, col, !is_element));
+    let ascent = font_ascent(metrics, "SansSerif", 12.0, false, false);
+    for &(_, _, is_element, index) in &order {
+        if is_element {
+            let (_, _, cell) = &layout.cells[index];
+            let x = cell.x + margin;
+            let y = cell.y + margin;
+            let cx = x + cell.width / 2.0;
+            let cy = y + cell.height / 2.0;
+            match cell.kind {
+                BpmType::Start => {
+                    builder.shape_typed_styled(
+                        format!("bpm-start:{index}"),
+                        "ellipse",
+                        x,
+                        y,
+                        cell.width,
+                        cell.height,
+                        "#F1F1F1",
+                        "#181818",
+                        0.5,
+                        &[],
+                    );
+                }
+                BpmType::End => {
+                    builder.shape_typed_styled(
+                        format!("bpm-end:{index}"),
+                        "ellipse",
+                        x,
+                        y,
+                        cell.width,
+                        cell.height,
+                        "#F1F1F1",
+                        "#181818",
+                        1.5,
+                        &[],
+                    );
+                }
+                BpmType::Merge => {
+                    let points = [
+                        (cx, cy - 12.0),
+                        (cx + 12.0, cy),
+                        (cx, cy + 12.0),
+                        (cx - 12.0, cy),
+                        (cx, cy - 12.0),
+                    ];
+                    let mut geometry = BTreeMap::new();
+                    geometry.insert("shape".to_string(), Attr::str("polygon"));
+                    geometry.insert("points".to_string(), points_attr(&points));
+                    builder.shape_geometry_styled(
+                        format!("bpm-merge:{index}"),
+                        geometry,
+                        "#FEFECE",
+                        "#A80036",
+                        0.5,
+                        &[],
+                    );
+                }
+                BpmType::DockedEvent => {
+                    rounded_rect(
+                        builder,
+                        format!("bpm-task:{index}"),
+                        x,
+                        y,
+                        cell.width,
+                        cell.height,
+                        12.5,
+                        12.5,
+                        "#F1F1F1",
+                        "#181818",
+                        0.5,
+                    );
+                    if let Some(label) = &cell.label {
+                        let _ = builder.text_styled(
+                            format!("bpm-task-text:{index}"),
+                            x + 10.0,
+                            y + 10.0 + ascent,
+                            std::slice::from_ref(label),
+                            "start",
+                            12.0,
+                            "#000000",
+                            Some("sans-serif"),
+                            false,
+                        );
+                    }
+                }
+            }
+            for dir in [BpmDir::North, BpmDir::East, BpmDir::South, BpmDir::West] {
+                if !cell.connectors.contains(&dir) {
+                    continue;
+                }
+                let (x1, y1, x2, y2) = match dir {
+                    BpmDir::East => (
+                        cx + cell.width / 2.0,
+                        cy,
+                        cx + cell.width / 2.0 + 10.0,
+                        cy,
+                    ),
+                    BpmDir::West => (
+                        cx - cell.width / 2.0 - 10.0,
+                        cy,
+                        cx - cell.width / 2.0,
+                        cy,
+                    ),
+                    BpmDir::North => (
+                        cx,
+                        cy - cell.height / 2.0 - 10.0,
+                        cx,
+                        cy - cell.height / 2.0,
+                    ),
+                    BpmDir::South => (
+                        cx,
+                        cy + cell.height / 2.0,
+                        cx,
+                        cy + cell.height / 2.0 + 10.0,
+                    ),
+                };
+                bpm_line(
+                    builder,
+                    format!("bpm-conn:{index}:{}", dir as u8),
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    "#FF0000",
+                );
+            }
+        } else {
+            let (_, _, conn) = &layout.connectors[index];
+            let ox = conn.x + margin;
+            let oy = conn.y + margin;
+            for dir in [BpmDir::North, BpmDir::East, BpmDir::South, BpmDir::West] {
+                if !conn.dirs.contains(&dir) {
+                    continue;
+                }
+                let (x1, y1, x2, y2) = match dir {
+                    BpmDir::West => (ox, oy + 10.0, ox + 10.0, oy + 10.0),
+                    BpmDir::East => (ox + 10.0, oy + 10.0, ox + 20.0, oy + 10.0),
+                    BpmDir::North => (ox + 10.0, oy, ox + 10.0, oy + 10.0),
+                    BpmDir::South => (ox + 10.0, oy + 10.0, ox + 10.0, oy + 20.0),
+                };
+                bpm_line(
+                    builder,
+                    format!("bpm-puzzle:{index}:{}", dir as u8),
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    "#0000FF",
+                );
+            }
+        }
+    }
+    Some((
+        canvas_dim(layout.width + 20.0 + 1.0),
+        canvas_dim(layout.height + 20.0 + 1.0),
+    ))
+}
+
+fn op_str<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
+    match op.attrs.get(key) {
+        Some(Attr::Str(value)) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+fn op_dict<'a>(op: &'a Operation, key: &str) -> Option<&'a BTreeMap<String, Attr>> {
+    match op.attrs.get(key) {
+        Some(Attr::Dict(map)) => Some(map),
+        _ => None,
+    }
+}
+
+fn dict_str<'a>(map: &'a BTreeMap<String, Attr>, key: &str) -> Option<&'a str> {
+    match map.get(key) {
+        Some(Attr::Str(value)) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+fn state_description_lines(description: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    for part in description.split('\n') {
+        let bytes = part.as_bytes();
+        let mut start = 0usize;
+        let mut index = 0usize;
+        while index < bytes.len() {
+            if bytes[index] == b'\\' && index + 1 < bytes.len() && bytes[index + 1] == b'n' {
+                lines.push(part[start..index].to_string());
+                start = index + 2;
+                index += 2;
+            } else {
+                index += 1;
+            }
+        }
+        lines.push(part[start..].to_string());
+    }
+    lines
+}
+
+fn state_tab_width(metrics: &MemoizedMetrics<DialectTextMetrics>) -> f64 {
+    text_width(metrics, "        ", "SansSerif", 12.0, false, false)
+}
+
+fn state_visual_width(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    text: &str,
+    font_size: f64,
+    tab_width: f64,
+) -> f64 {
+    let mut x = 0.0f64;
+    let mut rest = text;
+    while let Some(pos) = rest.find("\\t") {
+        if pos > 0 {
+            x += text_width(metrics, &rest[..pos], "SansSerif", font_size, false, false);
+        }
+        let remainder = x % tab_width;
+        x += tab_width - remainder;
+        rest = &rest[pos + 2..];
+    }
+    if !rest.is_empty() {
+        x += text_width(metrics, rest, "SansSerif", font_size, false, false);
+    }
+    x
+}
+
+fn materialize_state_node(
+    op: &Operation,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let name = op_str(op, "label")?;
+    let body = op_dict(op, "body");
+    let description = body.and_then(|b| dict_str(b, "description")).unwrap_or("");
+    let lines = if description.is_empty() {
+        Vec::new()
+    } else {
+        state_description_lines(description)
+    };
+    let tab_width = state_tab_width(metrics);
+    let name_width = text_width(metrics, name, "SansSerif", 14.0, false, false);
+    let name_w = name_width + 20.0;
+    let desc_w = lines
+        .iter()
+        .map(|line| state_visual_width(metrics, line, 12.0, tab_width) + 20.0)
+        .fold(0.0f64, f64::max);
+    let width = name_w.max(desc_w).max(50.0);
+    let name_h = metrics
+        .inner()
+        .measure_with_family("", "SansSerif", 14.0, false, false)
+        .height;
+    let desc_h = metrics
+        .inner()
+        .measure_with_family("", "SansSerif", 12.0, false, false)
+        .height;
+    let height = (name_h + lines.len() as f64 * desc_h + 20.0).max(50.0);
+    let x = 7.0;
+    let y = 7.0;
+    rounded_rect(
+        builder,
+        "state-node".to_string(),
+        x,
+        y,
+        width,
+        height,
+        12.5,
+        12.5,
+        "#F1F1F1",
+        "#181818",
+        0.5,
+    );
+    let sep_y = y + 26.2969;
+    line_geometry(
+        builder,
+        "state-sep".to_string(),
+        x,
+        sep_y,
+        x + width,
+        sep_y,
+        "#181818",
+        0.5,
+    );
+    let name_x = x + (width - name_width) / 2.0;
+    let _ = builder.text_styled(
+        "state-name".to_string(),
+        name_x,
+        y + 17.9951,
+        &[name.to_string()],
+        "start",
+        14.0,
+        "#000000",
+        Some("sans-serif"),
+        false,
+    );
+    for (index, line) in lines.iter().enumerate() {
+        let tabs = line.len() - line.trim_start_matches("\\t").len();
+        let text = line.trim_start_matches("\\t");
+        let display = if text.is_empty() {
+            "\u{00a0}".to_string()
+        } else {
+            text.to_string()
+        };
+        let _ = builder.text_styled(
+            format!("state-desc:{index}"),
+            x + 5.0 + (tabs / 2) as f64 * tab_width,
+            sep_y + 16.1386 + index as f64 * desc_h,
+            &[display],
+            "start",
+            12.0,
+            "#000000",
+            Some("sans-serif"),
+            false,
+        );
+    }
+    let canvas_w = (x + width + 7.0).floor().max(10.0);
+    let canvas_h = (y + height + 6.0).floor().max(10.0);
+    Some((canvas_w, canvas_h))
+}
+
+fn materialize_component_node(
+    op: &Operation,
+    kind: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let label = op_str(op, "label").unwrap_or("");
+    let lines: Vec<&str> = label.split('\n').collect();
+    let (ml, mr, mt, mb) = if kind == "component" {
+        (15.0, 25.0, 20.0, 10.0)
+    } else {
+        (10.0, 10.0, 10.0, 10.0)
+    };
+    let text_widths: Vec<f64> = lines
+        .iter()
+        .map(|line| text_width(metrics, line, "SansSerif", 14.0, false, false))
+        .collect();
+    let max_text = text_widths.iter().copied().fold(0.0f64, f64::max);
+    let width = max_text + ml + mr;
+    let line_height = metrics
+        .inner()
+        .measure_with_family("", "SansSerif", 14.0, false, false)
+        .height;
+    let height = lines.len().max(1) as f64 * line_height + mt + mb;
+    let x = 7.0;
+    let y = 7.0;
+    rounded_rect(
+        builder,
+        "comp-node".to_string(),
+        x,
+        y,
+        width,
+        height,
+        2.5,
+        2.5,
+        "#F1F1F1",
+        "#181818",
+        0.5,
+    );
+    if kind == "component" {
+        builder.shape_typed_styled(
+            "comp-icon".to_string(),
+            "rect",
+            x + width - 20.0,
+            y + 5.0,
+            15.0,
+            10.0,
+            "#F1F1F1",
+            "#181818",
+            0.5,
+            &[],
+        );
+        builder.shape_typed_styled(
+            "comp-icon-1".to_string(),
+            "rect",
+            x + width - 22.0,
+            y + 7.0,
+            4.0,
+            2.0,
+            "#F1F1F1",
+            "#181818",
+            0.5,
+            &[],
+        );
+        builder.shape_typed_styled(
+            "comp-icon-2".to_string(),
+            "rect",
+            x + width - 22.0,
+            y + 11.0,
+            4.0,
+            2.0,
+            "#F1F1F1",
+            "#181818",
+            0.5,
+            &[],
+        );
+    }
+    let ascent = font_ascent(metrics, "SansSerif", 14.0, false, false);
+    for (index, line) in lines.iter().enumerate() {
+        let _ = builder.text_styled(
+            format!("comp-text:{index}"),
+            x + ml,
+            y + mt + ascent + index as f64 * line_height,
+            &[(*line).to_string()],
+            "start",
+            14.0,
+            "#000000",
+            Some("sans-serif"),
+            false,
+        );
+    }
+    let canvas_w = (width + 20.0).ceil().max(10.0);
+    let canvas_h = (height + 20.0).ceil().max(10.0);
+    Some((canvas_w, canvas_h))
+}
+
+enum ActivityBody {
+    Text(Vec<String>),
+    Table {
+        leading_blank: usize,
+        rows: Vec<Vec<String>>,
+        col_widths: Vec<f64>,
+        row_heights: Vec<f64>,
+        table_width: f64,
+        table_height: f64,
+    },
+}
+
+fn split_activity_cell_lines(cell: &str) -> Vec<String> {
+    let normalized = cell
+        .replace("%newline()", "\n")
+        .replace("%chr(10)", "\n")
+        .replace("%n()", "\n");
+    normalized
+        .split('\n')
+        .flat_map(|part| part.split("\\n"))
+        .map(str::to_string)
+        .collect()
+}
+
+fn parse_activity_table(lines: &[String]) -> Option<(usize, Vec<Vec<String>>)> {
+    let leading_blank = lines.iter().take_while(|l| l.trim().is_empty()).count();
+    let table_lines = &lines[leading_blank..];
+    if table_lines.is_empty() {
+        return None;
+    }
+    if leading_blank == 0 && lines.iter().any(|l| l.trim().is_empty()) {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for line in table_lines {
+        let trimmed = line.trim();
+        if trimmed.len() < 2 || !trimmed.starts_with('|') || !trimmed.ends_with('|') {
+            return None;
+        }
+        let inner = &trimmed[1..trimmed.len() - 1];
+        let cells: Vec<String> = inner.split('|').map(str::to_string).collect();
+        rows.push(cells);
+    }
+    Some((leading_blank, rows))
+}
+
+fn materialize_activity_actions(
+    nodes: &[&Operation],
+    edge_count: usize,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    if nodes.is_empty() {
+        return None;
+    }
+    let line_height = metrics
+        .inner()
+        .measure_with_family("", "SansSerif", 12.0, false, false)
+        .height;
+    let ascent = font_ascent(metrics, "SansSerif", 12.0, false, false);
+    let mut bodies: Vec<ActivityBody> = Vec::new();
+    for op in nodes {
+        let activity = op_dict(op, "activity")?;
+        if dict_str(activity, "kind") != Some("action") {
+            return None;
+        }
+        let label = op_str(op, "label").unwrap_or("");
+        let lines: Vec<String> = label.split('\n').map(str::to_string).collect();
+        if let Some((leading_blank, rows)) = parse_activity_table(&lines) {
+            let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+            if cols == 0 {
+                return None;
+            }
+            let mut col_widths = vec![0.0f64; cols];
+            let mut row_heights = Vec::with_capacity(rows.len());
+            for row in &rows {
+                let mut row_lines = 1usize;
+                for (ci, cell) in row.iter().enumerate() {
+                    let cell_lines = split_activity_cell_lines(cell);
+                    for line in &cell_lines {
+                        let raw_width =
+                            text_width(metrics, line, "SansSerif", 12.0, false, false);
+                        if raw_width > col_widths[ci] {
+                            col_widths[ci] = raw_width;
+                        }
+                    }
+                    if cell_lines.len() > row_lines {
+                        row_lines = cell_lines.len();
+                    }
+                }
+                row_heights.push(row_lines as f64 * line_height);
+            }
+            let table_width: f64 = col_widths.iter().sum();
+            let table_height: f64 = row_heights.iter().sum();
+            bodies.push(ActivityBody::Table {
+                leading_blank,
+                rows,
+                col_widths,
+                row_heights,
+                table_width,
+                table_height,
+            });
+        } else {
+            bodies.push(ActivityBody::Text(lines));
+        }
+    }
+    if edge_count != nodes.len().saturating_sub(1) {
+        return None;
+    }
+    let mut widths: Vec<f64> = Vec::new();
+    let mut heights: Vec<f64> = Vec::new();
+    for body in &bodies {
+        match body {
+            ActivityBody::Text(lines) => {
+                let width = lines
+                    .iter()
+                    .map(|line| text_width(metrics, line, "SansSerif", 12.0, false, false))
+                    .fold(0.0f64, f64::max)
+                    + 20.0;
+                widths.push(width);
+                heights.push(lines.len().max(1) as f64 * line_height + 20.0);
+            }
+            ActivityBody::Table {
+                leading_blank,
+                table_width,
+                table_height,
+                ..
+            } => {
+                widths.push(*table_width + 20.0);
+                heights.push(
+                    *leading_blank as f64 * line_height + *table_height + 24.0,
+                );
+            }
+        }
+    }
+    let max_width = widths.iter().copied().fold(0.0f64, f64::max);
+    let center_x = 11.0 + max_width / 2.0;
+    let mut placements: Vec<(f64, f64)> = Vec::new();
+    let mut y = 11.0f64;
+    for (index, (width, height)) in widths.iter().zip(heights.iter()).enumerate() {
+        let x = center_x - width / 2.0;
+        placements.push((x, y));
+        rounded_rect(
+            builder,
+            format!("activity-node:{index}"),
+            x,
+            y,
+            *width,
+            *height,
+            12.5,
+            12.5,
+            "#F1F1F1",
+            "#181818",
+            0.5,
+        );
+        match &bodies[index] {
+            ActivityBody::Text(lines) => {
+                for (line_index, line) in lines.iter().enumerate() {
+                    let content = line.trim();
+                    if content.is_empty() {
+                        continue;
+                    }
+                    let leading_len = line.len() - line.trim_start().len();
+                    let leading = &line[..leading_len];
+                    let x_offset = if leading.is_empty() {
+                        0.0
+                    } else {
+                        text_width(metrics, leading, "SansSerif", 12.0, false, false)
+                    };
+                    let _ = builder.text_styled(
+                        format!("activity-text:{index}:{line_index}"),
+                        x + 10.0 + x_offset,
+                        y + 10.0 + ascent + line_index as f64 * line_height,
+                        &[content.to_string()],
+                        "start",
+                        12.0,
+                        "#000000",
+                        Some("sans-serif"),
+                        false,
+                    );
+                }
+            }
+            ActivityBody::Table {
+                leading_blank,
+                rows,
+                col_widths,
+                row_heights,
+                table_width,
+                table_height,
+            } => {
+                let left = x + 10.0;
+                let top = y + 12.0 + *leading_blank as f64 * line_height;
+                for blank in 0..*leading_blank {
+                    let _ = builder.text_styled(
+                        format!("activity-table-blank:{index}:{blank}"),
+                        left,
+                        y + 10.0 + ascent + blank as f64 * line_height,
+                        &["\u{00a0}".to_string()],
+                        "start",
+                        12.0,
+                        "#000000",
+                        Some("sans-serif"),
+                        false,
+                    );
+                }
+                let mut row_top = top;
+                for (ri, row) in rows.iter().enumerate() {
+                    let mut col_left = left;
+                    for (ci, cell) in row.iter().enumerate() {
+                        let content_lines = split_activity_cell_lines(cell);
+                        for (li, line) in content_lines.iter().enumerate() {
+                            let consumed = line.len() - line.trim_start().len();
+                            let leading = &line[..consumed];
+                            let x_offset =
+                                text_width(metrics, leading, "SansSerif", 12.0, false, false);
+                            let trimmed = line.trim();
+                            if !trimmed.is_empty() {
+                                let _ = builder.text_styled(
+                                    format!("activity-table-text:{index}:{ri}:{ci}:{li}"),
+                                    col_left + x_offset,
+                                    row_top + ascent + li as f64 * line_height,
+                                    &[trimmed.to_string()],
+                                    "start",
+                                    12.0,
+                                    "#000000",
+                                    Some("sans-serif"),
+                                    false,
+                                );
+                            }
+                        }
+                        col_left += col_widths[ci];
+                    }
+                    row_top += row_heights[ri];
+                }
+                let mut line_top = top;
+                line_geometry(
+                    builder,
+                    format!("activity-table-line:{index}:h0"),
+                    left,
+                    line_top,
+                    left + table_width,
+                    line_top,
+                    "#000000",
+                    0.5,
+                );
+                for rh in row_heights {
+                    line_top += rh;
+                    line_geometry(
+                        builder,
+                        format!("activity-table-line:{index}:h{}", line_top),
+                        left,
+                        line_top,
+                        left + table_width,
+                        line_top,
+                        "#000000",
+                        0.5,
+                    );
+                }
+                let mut col_x = left;
+                line_geometry(
+                    builder,
+                    format!("activity-table-line:{index}:v0"),
+                    col_x,
+                    top,
+                    col_x,
+                    top + table_height,
+                    "#000000",
+                    0.5,
+                );
+                for cw in col_widths {
+                    col_x += cw;
+                    line_geometry(
+                        builder,
+                        format!("activity-table-line:{index}:v{}", col_x),
+                        col_x,
+                        top,
+                        col_x,
+                        top + table_height,
+                        "#000000",
+                        0.5,
+                    );
+                }
+            }
+        }
+        y += height + if index + 1 < nodes.len() { 20.0 } else { 0.0 };
+    }
+    for index in 0..nodes.len().saturating_sub(1) {
+        let (_, node_y) = placements[index];
+        let next_y = placements[index + 1].1;
+        let bottom = node_y + heights[index];
+        line_geometry(
+            builder,
+            format!("activity-arrow-line:{index}"),
+            center_x,
+            bottom,
+            center_x,
+            next_y,
+            "#181818",
+            1.0,
+        );
+        let points = [
+            (center_x - 4.0, next_y - 10.0),
+            (center_x, next_y),
+            (center_x + 4.0, next_y - 10.0),
+            (center_x, next_y - 6.0),
+        ];
+        let mut geometry = BTreeMap::new();
+        geometry.insert("shape".to_string(), Attr::str("polygon"));
+        geometry.insert("points".to_string(), points_attr(&points));
+        builder.shape_geometry_styled(
+            format!("activity-arrow:{index}"),
+            geometry,
+            "#181818",
+            "#181818",
+            1.0,
+            &[],
+        );
+    }
+    let canvas_w = (max_width + 21.0).ceil().max(10.0);
+    let canvas_h = (y + 10.0).ceil().max(10.0);
+    Some((canvas_w, canvas_h))
+}
+
+fn materialize_rounded_node(
+    builder: &mut DrawBuilder,
+    id: &str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    rx: f64,
+) {
+    rounded_rect(
+        builder,
+        id.to_string(),
+        x,
+        y,
+        width,
+        height,
+        rx,
+        rx,
+        "#F1F1F1",
+        "#181818",
+        0.5,
+    );
+}
+
+pub(crate) fn materialize_graph_profile(
+    nodes: &[&Operation],
+    edge_count: usize,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    if nodes.is_empty() {
+        return None;
+    }
+    let all_actions = nodes.iter().all(|op| {
+        op_dict(op, "activity").and_then(|a| dict_str(a, "kind")) == Some("action")
+    });
+    if all_actions {
+        return materialize_activity_actions(nodes, edge_count, metrics, builder);
+    }
+    if nodes.len() != 1 || edge_count != 0 {
+        return None;
+    }
+    let op = nodes[0];
+    let element_kind = op_str(op, "element_kind").unwrap_or("");
+    if element_kind == "state" {
+        return materialize_state_node(op, metrics, builder);
+    }
+    let body = op_dict(op, "body");
+    let uml_kind = body.and_then(|b| dict_str(b, "uml_kind")).unwrap_or("");
+    let shape = op_str(op, "shape").unwrap_or("");
+    if element_kind == "component" || uml_kind == "component" || shape == "component" {
+        return materialize_component_node(op, "component", metrics, builder);
+    }
+    if element_kind == "rectangle" || uml_kind == "rectangle" {
+        return materialize_component_node(op, "rectangle", metrics, builder);
+    }
+    let _ = materialize_rounded_node;
+    None
+}
