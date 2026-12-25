@@ -201,3 +201,33 @@ fn boundary_verification_is_thread_independent() {
     assert_eq!(got_valid, expected_valid);
     assert_eq!(got_invalid, expected_invalid);
 }
+
+#[test]
+fn repeated_op_names_reuse_cached_schema_without_skipping_validation() {
+    let valid_text = || {
+        Operation::new("draw.text")
+            .with_attr("id", Attr::str("ok"))
+            .with_attr("text_layout", Attr::dict([("lines", Attr::Array(vec![]))]))
+    };
+    let invalid = Module::new(vec![
+        valid_text().with_result(0, Type::new("draw.text")),
+        Operation::new("draw.text")
+            .with_attr("id", Attr::str("bad"))
+            .with_attr(
+                "text_layout",
+                Attr::dict([("lines", Attr::Array(vec![Attr::str("bad")]))]),
+            )
+            .with_result(1, Type::new("draw.text")),
+        valid_text().with_result(2, Type::new("draw.text")),
+    ]);
+    let mut scratch = VerifyScratch::default();
+    let cached = verify_with_scratch(&invalid, &mut scratch).expect_err("bad line must fail");
+    let boundary = verify_at_boundary(&invalid).expect_err("boundary must fail");
+    assert_eq!(cached, boundary);
+    assert!(
+        cached.iter().any(|error| error
+            .message
+            .contains("expects a dictionary with keys of text_line")),
+        "cached schema hit skipped validation: {cached:?}"
+    );
+}

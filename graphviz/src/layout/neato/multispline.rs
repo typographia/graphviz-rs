@@ -664,8 +664,8 @@ fn genroute(
         Ok(v) => v,
         Err(()) => {
             let (tn, hn) = (
-                g.node(g.edges[chain[0]].tail).name.clone(),
-                g.node(g.edges[chain[0]].head).name.clone(),
+                g.node_name(g.edges[chain[0]].tail).to_string(),
+                g.node_name(g.edges[chain[0]].head).to_string(),
             );
             warn(format!(
                 "Could not create control points for multiple spline for edge ({tn},{hn})\n"
@@ -675,8 +675,8 @@ fn genroute(
     };
     let warn_bad = |warn: &mut dyn FnMut(String)| {
         let (tn, hn) = (
-            g.node(g.edges[chain[0]].tail).name.clone(),
-            g.node(g.edges[chain[0]].head).name.clone(),
+            g.node_name(g.edges[chain[0]].tail).to_string(),
+            g.node_name(g.edges[chain[0]].head).to_string(),
         );
         warn(format!(
             "Could not create control points for multiple spline for edge ({tn},{hn})\n"

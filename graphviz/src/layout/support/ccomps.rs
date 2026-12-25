@@ -383,7 +383,7 @@ fn derive_clusters(
                 if let Some(prev) = owner[id] {
                     warn(format!(
                         "Error: node \"{}\" belongs to two non-nested clusters \"{}\" and \"{}\"\n",
-                        g.node(id).name,
+                        g.node_name(id),
                         cname,
                         dn_name[prev]
                     ));
@@ -404,11 +404,11 @@ pub fn cccomps(g: &Graph, warn: &mut impl FnMut(String)) -> Vec<CcComponent> {
     let mut dn_name: Vec<String> = Vec::new();
     let mut owner: Vec<Option<usize>> = vec![None; n];
     derive_clusters(g, &[], &mut dnodes, &mut dn_name, &mut owner, warn);
-    for (id, node) in g.iter_nodes() {
+    for (id, _node) in g.iter_nodes() {
         if owner[id].is_none() {
             let dn = dnodes.len();
             dnodes.push(DNode::Node(id));
-            dn_name.push(node.name.clone());
+            dn_name.push(g.node_name(id).to_string());
             owner[id] = Some(dn);
         }
     }

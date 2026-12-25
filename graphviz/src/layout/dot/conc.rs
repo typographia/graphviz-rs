@@ -154,7 +154,7 @@ fn infuse(st: &mut DotState, g: GraphIx, n: VNodeId) {
 }
 fn arena_node_name(g: &Graph, st: &DotState, v: VNodeId) -> String {
     if v < st.n_real_nodes {
-        g.node(v).name.clone()
+        g.node_name(v).to_string()
     } else {
         "(null)".to_string()
     }

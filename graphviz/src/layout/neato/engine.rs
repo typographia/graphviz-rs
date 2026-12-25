@@ -3415,8 +3415,8 @@ fn postprocess_state(
             st_has_labels |= rec.bits;
             let mut ep = crate::layout::neato::postproc::EdgePost {
                 spl: splines[i].as_ref().map(|s| s.list.clone()),
-                tail_name: g.node(e.tail).name.clone(),
-                head_name: g.node(e.head).name.clone(),
+                tail_name: g.node_name(e.tail).to_string(),
+                head_name: g.node_name(e.head).to_string(),
                 tail_node: e.tail,
                 head_node: e.head,
                 ..crate::layout::neato::postproc::EdgePost::default()

@@ -150,7 +150,7 @@ pub(crate) fn import_coord_clusters_from_dot(
             for (id, _) in g.iter_local_nodes(&[si]) {
                 let i = node_index[id].unwrap_or(0);
                 if clusters[i] != 0 {
-                    warn_multiple_cluster(&g.node(id).name);
+                    warn_multiple_cluster(&g.node_name(id));
                 } else {
                     clusters[i] = gid;
                 }

@@ -34,12 +34,12 @@ pub(crate) fn mk_clust_map(
     }
 }
 fn mapc(cmap: &crate::cdt::Dict<Vec<usize>>, g: &Graph, n: NodeId) -> Option<Vec<usize>> {
-    cmap.get(g.node(n).name.as_str()).cloned()
+    cmap.get(g.node_name(n)).cloned()
 }
 fn agcontains(g: &Graph, container: &[usize], obj: &Obj) -> bool {
     match obj {
         Obj::Cluster(p) => p.starts_with(container),
-        Obj::Node(n) => g.subgraph(container).nodes.contains_key(&g.node(*n).name),
+        Obj::Node(n) => g.subgraph(container).nodes.contains_key(&g.node_name(*n)),
     }
 }
 #[derive(Clone, Debug)]
@@ -161,7 +161,7 @@ fn check_compound(
         return 0;
     }
     if tg.is_some() && tg == hg {
-        let name = g.node(t).name.clone();
+        let name = g.node_name(t).to_string();
         ctx.diagnostics.record(
             DiagLevel::Warn,
             format!("cluster cycle {name} -- {name} not supported\n"),
@@ -200,7 +200,7 @@ fn check_compound(
             st.cl_edge_count += 1;
         } else {
             if agcontains(g, &hgp, &Obj::Node(t)) {
-                let tn = g.node(t).name.clone();
+                let tn = g.node_name(t).to_string();
                 let hn = g.subgraph(&hgp).name.clone();
                 ctx.diagnostics.record(
                     DiagLevel::Warn,
@@ -217,7 +217,7 @@ fn check_compound(
     } else {
         let tgp = tg.expect("tg is Some (hg is None)");
         if agcontains(g, &tgp, &Obj::Node(h)) {
-            let hn = g.node(h).name.clone();
+            let hn = g.node_name(h).to_string();
             let tn = g.subgraph(&tgp).name.clone();
             ctx.diagnostics.record(
                 DiagLevel::Warn,
@@ -237,7 +237,7 @@ fn map_n_emit(g: &mut Graph, n: NodeId) -> NodeId {
     if !g.layout.clust_node.get(n).copied().unwrap_or(false) {
         return n;
     }
-    let name = g.node(n).name.clone();
+    let name = g.node_name(n).to_string();
     let orig = name
         .split_once(':')
         .map(|(_, r)| r)
@@ -319,7 +319,7 @@ pub fn undo_cluster_edges_emit(g: &mut Graph) {
     let doomed: Vec<NodeId> = (0..g.iter_nodes().map(|(id, _)| id).max().unwrap_or(0) + 1)
         .filter_collect(|id| g.layout.clust_node.get(*id).copied().unwrap_or(false));
     for n in doomed {
-        let nm = g.node(n).name.as_str();
+        let nm = g.node_name(n);
         if nm.starts_with("__") && nm.contains(':') {
             g.delete_node_everywhere(n);
         }

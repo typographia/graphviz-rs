@@ -534,10 +534,20 @@ fn verify_block(
         }
         let op_name = view.symbol(record.name)?;
         let error_mark = errors.len();
+        let verifier = match scratch.last_chunk_verifier {
+            Some((name, verifier)) if name == op_name => Some(verifier),
+            _ => match schema_gen::chunk_op_schema(op_name) {
+                Some((info, verifier)) => {
+                    scratch.last_chunk_verifier = Some((info.name, verifier));
+                    Some(verifier)
+                }
+                None => None,
+            },
+        };
         let own_id = {
             let scope = scratch.scope_view();
-            match schema_gen::chunk_op_schema(op_name) {
-                Some((_, verifier)) => verifier(view, &record, op_name, &scope, errors)?,
+            match verifier {
+                Some(verifier) => verifier(view, &record, op_name, &scope, errors)?,
                 None => {
                     errors.push(VerifyError {
                         op: String::new(),

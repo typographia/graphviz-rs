@@ -510,8 +510,7 @@ impl<'a> Writer<'a> {
     }
     fn write_nodename(&mut self, n: NodeId) -> io::Result<()> {
         let root: &'a Graph = self.root;
-        let node = root.node(n);
-        let canon = self.canonstr(&node.name, node.html);
+        let canon = self.canonstr(root.node_name(n), root.node_html(n));
         self.put(&canon)
     }
     fn write_edge(&mut self, g: usize, i: usize) -> io::Result<()> {

@@ -1899,7 +1899,7 @@ fn setup_node(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
-                    subst: html::SubstCtx::node(&graph.name, &graph.node(id).name),
+                    subst: html::SubstCtx::node(&graph.name, &graph.node_name(id)),
                     graph,
                     diag: &diag,
                 };
@@ -1928,13 +1928,13 @@ fn setup_node(
                     label.text = "<TABLE>".to_string();
                 }
                 if diag.raised() {
-                    diag.prev(&format!("in label of node {}\n", graph.node(id).name));
+                    diag.prev(&format!("in label of node {}\n", graph.node_name(id)));
                 }
             }
             None => {
                 label.html = false;
                 label.text = raw_label.to_string();
-                diag.prev(&format!("in label of node {}\n", graph.node(id).name));
+                diag.prev(&format!("in label of node {}\n", graph.node_name(id)));
             }
         }
         if diag.error {
@@ -2245,18 +2245,18 @@ fn setup_node(
 fn edge_continuation(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
     format!(
         "in label of edge {} {} {}\n",
-        graph.node(e.tail).name,
+        graph.node_name(e.tail),
         if matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph) {
             "->"
         } else {
             "--"
         },
-        graph.node(e.head).name
+        graph.node_name(e.head)
     )
 }
 fn nop_layout_ok(graph: &Graph, layout: &LayoutView<'_>) -> bool {
-    graph.iter_nodes().all(|(id, node)| {
-        layout.pos_attr(id).is_some() || node.name.as_bytes().starts_with(b"cluster")
+    graph.iter_nodes().all(|(id, _node)| {
+        layout.pos_attr(id).is_some() || graph.node_name(id).as_bytes().starts_with(b"cluster")
     })
 }
 fn edge_has_splines(graph: &Graph, layout: &LayoutView<'_>, ei: usize) -> bool {
@@ -2314,8 +2314,8 @@ fn setup_edge(
                     color: font.color.clone(),
                     subst: html::SubstCtx::edge(
                         &graph.name,
-                        &graph.node(e.tail).name,
-                        &graph.node(e.head).name,
+                        &graph.node_name(e.tail),
+                        &graph.node_name(e.head),
                         matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
                     ),
                     graph,
@@ -2382,8 +2382,8 @@ fn setup_edge(
                         color: font.color.clone(),
                         subst: html::SubstCtx::edge(
                             &graph.name,
-                            &graph.node(e.tail).name,
-                            &graph.node(e.head).name,
+                            &graph.node_name(e.tail),
+                            &graph.node_name(e.head),
                             matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
                         ),
                         graph,
@@ -2525,9 +2525,9 @@ fn setup_edge(
             };
             crate::common::prev_stderr(&format!(
                 "in edge {}{}{}\n",
-                graph.node(e.tail).name,
+                graph.node_name(e.tail),
                 sep,
-                graph.node(e.head).name
+                graph.node_name(e.head)
             ));
         }
     }
@@ -2837,7 +2837,7 @@ fn adjust_nop_positions(
                 height_in: n.height,
                 shape,
                 is_cluster: false,
-                is_lnode: graph.node(id).name.starts_with("|edgelabel|"),
+                is_lnode: graph.node_name(id).starts_with("|edgelabel|"),
             }
         };
         if nodes.len() >= 64 {
@@ -3802,7 +3802,7 @@ pub(crate) fn from_graph_post_nop_with_layout_ctx(
         |name| {
             graph
                 .iter_nodes()
-                .find(|(_, n)| n.name == name)
+                .find(|(id, _)| graph.node_name(*id) == name)
                 .and_then(|(id, _)| nodes.get(id))
                 .map(|n| (n.coord.0, n.coord.1))
         },
@@ -4077,7 +4077,7 @@ pub(crate) fn from_graph_post_dot_with_layout_ctx(
         |name| {
             graph
                 .iter_nodes()
-                .find(|(_, n)| n.name == name)
+                .find(|(id, _)| graph.node_name(*id) == name)
                 .and_then(|(id, _)| nodes.get(id))
                 .map(|n| (n.coord.0, n.coord.1))
         },
@@ -9346,7 +9346,7 @@ fn emit_node(
     render: &RenderContext,
 ) {
     let n = &nodes[id];
-    out.push(Prim::Comment(graph.node(id).name.clone()));
+    out.push(Prim::Comment(graph.node_name(id).to_string()));
     if n.style.invisible {
         return;
     }
@@ -9383,7 +9383,7 @@ fn emit_node(
         subst: &subst,
         render,
     };
-    let mut children = emit_node_prims(n, &graph.node(id).name, &ctx, image_target);
+    let mut children = emit_node_prims(n, &graph.node_name(id), &ctx, image_target);
     if url.is_some() || tooltip_attr.is_some() {
         children = vec![Prim::Anchor {
             id: Some(obj_id.clone()),
@@ -9401,7 +9401,7 @@ fn emit_node(
     let group = Prim::Group {
         id: obj_id,
         class: group_class("node", attrs.get("class")),
-        title: Some(graph.node(id).name.clone()),
+        title: Some(graph.node_name(id).to_string()),
         xdot: XdotTarget::Node(id),
         children,
     };
@@ -9419,9 +9419,9 @@ fn edge_comment(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
     };
     format!(
         "{}{}{}",
-        graph.node(e.tail).name,
+        graph.node_name(e.tail),
         arrow,
-        graph.node(e.head).name
+        graph.node_name(e.head)
     )
 }
 fn emit_edge(

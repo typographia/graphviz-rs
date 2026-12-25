@@ -368,7 +368,7 @@ fn make_node_label(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
-                    subst: shape::html::SubstCtx::node(&g.name, &g.node(id).name),
+                    subst: shape::html::SubstCtx::node(&g.name, &g.node_name(id)),
                     graph: g,
                     diag: &*diag,
                 };
@@ -397,13 +397,13 @@ fn make_node_label(
                     label.text = "<TABLE>".to_string();
                 }
                 if diag.raised() {
-                    diag.prev(&format!("in label of node {}\n", g.node(id).name));
+                    diag.prev(&format!("in label of node {}\n", g.node_name(id)));
                 }
             }
             None => {
                 label.html = false;
                 label.text = raw.to_string();
-                diag.prev(&format!("in label of node {}\n", g.node(id).name));
+                diag.prev(&format!("in label of node {}\n", g.node_name(id)));
             }
         }
     } else if is_record {
@@ -995,8 +995,8 @@ fn build_post_state(g: &Graph, st: &Osage, state_gvsplines: bool) -> PostState {
                 dimen: l.dimen,
                 set: l.set,
             }),
-            tail_name: g.node(row.tail).name.clone(),
-            head_name: g.node(row.head).name.clone(),
+            tail_name: g.node_name(row.tail).to_string(),
+            head_name: g.node_name(row.head).to_string(),
             tail_node: row.tail,
             head_node: row.head,
             ignored: false,

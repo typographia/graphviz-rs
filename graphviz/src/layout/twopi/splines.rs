@@ -873,8 +873,8 @@ fn make_spline(
             DiagLevel::Err,
             format!(
                 "makeSpline: failed to make spline edge ({},{})\n",
-                g.node(ei.tail).name,
-                g.node(ei.head).name
+                g.node_name(ei.tail),
+                g.node_name(ei.head)
             ),
         ));
         return Ok(());

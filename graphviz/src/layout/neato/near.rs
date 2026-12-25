@@ -486,7 +486,7 @@ pub(crate) fn near_solve(
             Some(NearPos::parse(near_raw.trim()).ok_or_else(|| {
                 fail(format!(
                     "node {}: invalid near value \"{near_raw}\" (expected top-left, top-center, top-right, center-left, center-right, bottom-left, bottom-center or bottom-right)",
-                    g.node(global).name
+                    g.node_name(global)
                 ))
             })?)
         };
@@ -558,7 +558,7 @@ pub(crate) fn near_solve(
     let name_to_local: HashMap<String, usize> = nlist
         .iter()
         .enumerate()
-        .map(|(local, &global)| (g.node(global).name.clone(), local))
+        .map(|(local, &global)| (g.node_name(global).to_string(), local))
         .collect();
 
     // Gather near units declared on cluster subgraphs and on container hosts

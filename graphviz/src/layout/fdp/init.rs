@@ -30,7 +30,7 @@ fn initial_positions(g: &Graph, st: &mut Fdp) {
         } else {
             crate::common::warn_stderr(&format!(
                 "node {}, position {}, expected two floats\n",
-                g.node(n).name,
+                g.node_name(n),
                 p
             ));
         }

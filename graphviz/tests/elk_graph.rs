@@ -15,9 +15,9 @@ fn layout(source: &str, engine: Engine) -> Graph {
 
 fn named_positions(g: &Graph) -> HashMap<String, (f64, f64)> {
     let mut out = HashMap::new();
-    for (id, node) in g.iter_nodes() {
+    for (id, _node) in g.iter_nodes() {
         let p = g.layout.pos[id].expect("placed");
-        out.insert(node.name.clone(), p);
+        out.insert(g.node_name(id).to_string(), p);
     }
     out
 }

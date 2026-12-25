@@ -256,7 +256,7 @@ fn get_cluster(ctx: &mut LayoutCtx, cluster_name: Option<&str>, map: &ClustMap) 
     }
 }
 fn node_name(g: &Graph, v: VNodeId) -> &str {
-    &g.node(v).name
+    &g.node_name(v)
 }
 fn make_compound_edge(
     ctx: &mut LayoutCtx,

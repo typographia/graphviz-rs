@@ -351,7 +351,7 @@ pub(crate) fn solve(
     // context so the default path (None) allocates nothing.
     let mut trace = ctx.force_trace.take();
     let trace_names: Vec<&str> = if trace.is_some() {
-        nlist.iter().map(|&n| g.node(n).name.as_str()).collect()
+        nlist.iter().map(|&n| g.node_name(n)).collect()
     } else {
         Vec::new()
     };

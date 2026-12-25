@@ -309,6 +309,35 @@ fn assert_all_attrs_chunk_backed(graph: &graphviz::cgraph::model::Graph) {
 }
 
 #[test]
+fn node_names_and_html_live_in_chunk_rows_without_owned_copies() {
+    let graph = parse_dot(SRC).expect("parse");
+    assert_eq!(graph.node_name(0), "a");
+    assert_eq!(graph.node_name(1), "b");
+    let rebuilt =
+        graph_from_diagram_chunk(&Arc::new(graph_to_diagram_chunk(&graph).expect("encode")))
+            .expect("decode");
+    assert!(rebuilt.is_chunk_backed());
+    for (id, _) in graph.iter_nodes() {
+        assert_eq!(rebuilt.node_name(id), graph.node_name(id));
+        assert_eq!(rebuilt.node_html(id), graph.node_html(id));
+    }
+    let source = parse_dot("digraph G { x; y; }").expect("parse source");
+    let chunk = Arc::new(graph_to_diagram_chunk(&source).expect("encode source"));
+    let mut owned = {
+        use graphviz::cgraph::model::{Graph, GraphKind};
+        let mut g = Graph::new(GraphKind::Digraph, "G", false);
+        assert_eq!(g.add_node(&[], "x"), 0);
+        assert_eq!(g.add_node(&[], "y"), 1);
+        g
+    };
+    assert!(!owned.is_chunk_backed(), "fresh graph owns its node names");
+    attach_diagram_chunk(&mut owned, chunk).expect("attach converts node metadata");
+    assert!(owned.is_chunk_backed());
+    assert_eq!(owned.node_name(0), "x");
+    assert_eq!(owned.node_name(1), "y");
+}
+
+#[test]
 fn parsed_graph_records_are_written_directly_and_read_back_from_chunk() {
     let graph = parse_dot(SRC).expect("parse");
     assert_all_attrs_chunk_backed(&graph);

@@ -272,7 +272,7 @@ fn resolve_lane(g: &Graph, actor_ids: &[usize], id: usize, names: &[&str]) -> Op
         }
         if let Some(idx) = actor_ids
             .iter()
-            .position(|&aid| g.node(aid).name == raw.trim())
+            .position(|&aid| g.node_name(aid) == raw.trim())
         {
             return Some(idx);
         }
@@ -749,7 +749,7 @@ pub(crate) fn sequence_solve(
                     if let Some(idx) = to_usize(tok).filter(|&i| i < n) {
                         lanes.push(idx);
                     } else if let Some(idx) =
-                        actor_ids.iter().position(|&aid| g.node(aid).name == tok)
+                        actor_ids.iter().position(|&aid| g.node_name(aid) == tok)
                     {
                         lanes.push(idx);
                     }
@@ -1056,7 +1056,7 @@ pub(crate) fn sequence_solve(
     let mut lifeline_specs: Vec<(usize, (f64, f64), (f64, f64))> = Vec::new();
     for r in 0..n {
         let id = actor_ids[r];
-        let name = g.node(id).name.clone();
+        let name = g.node_name(id).to_string();
         let key = format!("__lifeline_{name}");
         if g.edges
             .iter()

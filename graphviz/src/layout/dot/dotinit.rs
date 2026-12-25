@@ -179,7 +179,7 @@ fn common_init_node(
                 format!(
                     "No or improper shapefile=\"{}\" for node \"{}\"\n",
                     sfile.unwrap_or("<nil>"),
-                    g.node(id).name
+                    g.node_name(id)
                 ),
             );
         }
@@ -197,7 +197,7 @@ fn common_init_node(
                     DiagLevel::Warn,
                     format!(
                         "No or improper image=\"{img}\" for node \"{}\"\n",
-                        g.node(id).name
+                        g.node_name(id)
                     ),
                 );
             }
@@ -282,7 +282,7 @@ fn make_node_label(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
-                    subst: shape::html::SubstCtx::node(&g.name, &g.node(id).name),
+                    subst: shape::html::SubstCtx::node(&g.name, &g.node_name(id)),
                     graph: g,
                     diag: &*diag,
                 };
@@ -311,13 +311,13 @@ fn make_node_label(
                     label.text = "<TABLE>".to_string();
                 }
                 if diag.raised() {
-                    diag.prev(&format!("in label of node {}\n", g.node(id).name));
+                    diag.prev(&format!("in label of node {}\n", g.node_name(id)));
                 }
             }
             None => {
                 label.html = false;
                 label.text = raw.to_string();
-                diag.prev(&format!("in label of node {}\n", g.node(id).name));
+                diag.prev(&format!("in label of node {}\n", g.node_name(id)));
             }
         }
     } else if is_record {
@@ -1336,7 +1336,7 @@ pub(crate) fn remove_fill(g: &mut Graph, st: &mut DotState) -> Result<(), Layout
     for n in members {
         state::delete_fast_node(st, DOT_ROOT, n);
         remove_from_rank(st, DOT_ROOT, n);
-        let name = g.node(n).name.clone();
+        let name = g.node_name(n).to_string();
         for p in g.all_graph_paths() {
             let sub = g.subgraph_mut(&p);
             sub.nodes.remove(&name);

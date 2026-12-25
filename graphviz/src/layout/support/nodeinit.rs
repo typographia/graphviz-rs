@@ -58,7 +58,7 @@ pub fn common_init_node(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
-                    subst: shape::html::SubstCtx::node(&g.name, &g.node(id).name),
+                    subst: shape::html::SubstCtx::node(&g.name, &g.node_name(id)),
                     graph: g,
                     diag: &html_diag,
                 };
@@ -87,13 +87,13 @@ pub fn common_init_node(
                     label.text = "<TABLE>".to_string();
                 }
                 if html_diag.raised() {
-                    html_diag.prev(&format!("in label of node {}\n", g.node(id).name));
+                    html_diag.prev(&format!("in label of node {}\n", g.node_name(id)));
                 }
             }
             None => {
                 label.html = false;
                 label.text.clone_from(&raw_label);
-                html_diag.prev(&format!("in label of node {}\n", g.node(id).name));
+                html_diag.prev(&format!("in label of node {}\n", g.node_name(id)));
             }
         }
         if html_diag.error {
@@ -163,7 +163,7 @@ pub fn common_init_node(
                     format!(
                         "No or improper shapefile=\"{}\" for node \"{}\"\n",
                         sfile.unwrap_or("<nil>"),
-                        g.node(id).name
+                        g.node_name(id)
                     ),
                 );
             }
@@ -177,7 +177,7 @@ pub fn common_init_node(
                     DiagLevel::Warn,
                     format!(
                         "No or improper image=\"{img}\" for node \"{}\"\n",
-                        g.node(id).name
+                        g.node_name(id)
                     ),
                 );
             }

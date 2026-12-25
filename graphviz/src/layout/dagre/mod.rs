@@ -328,7 +328,7 @@ pub(crate) fn dagre_solve(
         if gid >= n_all {
             continue;
         }
-        let name = g.node(gid).name.clone();
+        let name = g.node_name(gid).to_string();
         name_of[gid] = Some(name);
         let info = &tables.nodes[gid];
         let width = (info.dims.width * POINTS_PER_INCH).max(0.0);

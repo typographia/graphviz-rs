@@ -182,7 +182,7 @@ fn init_rank(ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, ns: &mut Network
         let mut n = st.graph(ns.g).nlist;
         while let Some(v) = n {
             if st.node[v].priority != 0 {
-                let name = g.node(v).name.clone();
+                let name = g.node_name(v).to_string();
                 let pri = st.node[v].priority;
                 ctx.diagnostics.record_prev(&format!("\t{name} {pri}\n"));
             }

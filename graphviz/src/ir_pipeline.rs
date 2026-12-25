@@ -1177,7 +1177,7 @@ fn build_layout_module(
         let label = node
             .attrs
             .get("label")
-            .unwrap_or(node.name.as_str())
+            .unwrap_or_else(|| graph.node_name(id))
             .to_string();
         metadata.insert("label".to_string(), Attr::str(label));
         if let Some(tooltip) = node.attrs.get("tooltip") {
@@ -1596,7 +1596,10 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
             primitives.push(op);
         }
 
-        let label = node.attrs.get("label").unwrap_or(node.name.as_str());
+        let label = node
+            .attrs
+            .get("label")
+            .unwrap_or_else(|| graph.node_name(id));
         if !label.is_empty() && !matches!(shape, "none" | "plain") {
             let mut lm = BTreeMap::new();
             lm.insert("semantic_role".to_string(), Attr::str("node-label"));

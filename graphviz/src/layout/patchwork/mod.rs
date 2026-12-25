@@ -286,8 +286,8 @@ fn build_post_state(
             let (tail, head) = (e.tail, e.head);
             EdgePost {
                 spl: None,
-                tail_name: g.node(tail).name.clone(),
-                head_name: g.node(head).name.clone(),
+                tail_name: g.node_name(tail).to_string(),
+                head_name: g.node_name(head).to_string(),
                 tail_node: tail,
                 head_node: head,
                 ..EdgePost::default()

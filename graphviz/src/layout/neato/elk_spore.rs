@@ -884,7 +884,7 @@ pub(crate) fn spore_solve(
             if let Some(wanted) = wanted {
                 nlist
                     .iter()
-                    .position(|&id| g.node(id).name == wanted)
+                    .position(|&id| g.node_name(id) == wanted)
                     .unwrap_or(0)
             } else {
                 0

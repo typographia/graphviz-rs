@@ -52,8 +52,10 @@ fn user_pos_parses_and_pins() {
     let g = graph(
         "digraph{ a[pos=\"1,2\"] b[pos=\"3,4!\"] c[pos=\"5,6,7\"] d[pos=\"junk\"] e[pin=true,pos=\"8,9\"] f }",
     );
-    let mut ids: Vec<(String, usize)> =
-        g.iter_nodes().map(|(id, n)| (n.name.clone(), id)).collect();
+    let mut ids: Vec<(String, usize)> = g
+        .iter_nodes()
+        .map(|(id, _)| (g.node_name(id).to_string(), id))
+        .collect();
     ids.sort_by(|a, b| a.0.cmp(&b.0));
     let id = |name: &str| ids.iter().find(|(n, _)| n == name).expect("node").1;
     let UserPos::Parsed { pos, z, pin } = user_pos_nop(&g, id("a"), 2) else {

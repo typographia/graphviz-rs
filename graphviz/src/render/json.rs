@@ -126,7 +126,14 @@ fn write_hdr(g: &Graph, top: bool, level: usize, w: &mut Json<'_>) -> io::Result
     }
     Ok(())
 }
-fn write_node(n: &Node, gid: usize, level: usize, w: &mut Json<'_>) -> io::Result<()> {
+fn write_node(
+    g: &Graph,
+    id: NodeId,
+    n: &Node,
+    gid: usize,
+    level: usize,
+    w: &mut Json<'_>,
+) -> io::Result<()> {
     w.indent(level)?;
     w.raw("{\n")?;
     w.indent(level + 1)?;
@@ -134,7 +141,7 @@ fn write_node(n: &Node, gid: usize, level: usize, w: &mut Json<'_>) -> io::Resul
     w.raw(",\n")?;
     w.indent(level + 1)?;
     w.raw("\"name\": ")?;
-    w.string(&n.name)?;
+    w.string(g.node_name(id))?;
     write_attrs(w, &n.attrs, level + 1)?;
     w.raw("\n")?;
     w.indent(level)?;
@@ -203,8 +210,8 @@ fn write_nodes(
         w.raw(sep)?;
         sep = if top { ",\n" } else { "," };
         if top {
-            let (_, n) = g.iter_nodes().find(|(i, _)| i == id).expect("member node");
-            write_node(n, gids.node[*id], inner, w)?;
+            let (node_id, n) = g.iter_nodes().find(|(i, _)| i == id).expect("member node");
+            write_node(g, node_id, n, gids.node[*id], inner, w)?;
         } else {
             write!(w.out, "{}", gids.node[*id])?;
         }

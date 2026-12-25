@@ -19,8 +19,11 @@ fn run(source: &str) -> Graph {
 
 fn centers(g: &Graph) -> BTreeMap<String, Pt> {
     let mut out = BTreeMap::new();
-    for (id, node) in g.iter_nodes() {
-        out.insert(node.name.clone(), g.layout.pos[id].expect("placed"));
+    for (id, _node) in g.iter_nodes() {
+        out.insert(
+            g.node_name(id).to_string(),
+            g.layout.pos[id].expect("placed"),
+        );
     }
     out
 }
@@ -28,7 +31,7 @@ fn centers(g: &Graph) -> BTreeMap<String, Pt> {
 fn node_center_points(g: &Graph, name: &str) -> Pt {
     let (id, _) = g
         .iter_nodes()
-        .find(|(_, n)| n.name == name)
+        .find(|(id, _)| g.node_name(*id) == name)
         .unwrap_or_else(|| panic!("node {name} missing"));
     let geom = g.layout.node_geom[id].expect("node geometry");
     (
@@ -83,7 +86,7 @@ fn node_bb(g: &Graph, name: &str) -> (Pt, Pt) {
 
 fn node_id(g: &Graph, name: &str) -> usize {
     g.iter_nodes()
-        .find(|(_, n)| n.name == name)
+        .find(|(id, _)| g.node_name(*id) == name)
         .unwrap_or_else(|| panic!("node {name} missing"))
         .0
 }
@@ -526,7 +529,7 @@ fn nested_container_continuity_retains_geometry_and_expands_for_added_leaf() {
         .flatten()
         .map(|geom| geom.bb)
         .zip(added.iter_nodes())
-        .find(|(_, (_, n))| n.name == "e")
+        .find(|(_, (id, _))| added.node_name(*id) == "e")
         .map(|(bb, _)| bb)
         .expect("e geometry");
     assert_box_contains(added_inner, e_box);

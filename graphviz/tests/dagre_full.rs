@@ -221,7 +221,7 @@ fn layout(src: &str) -> Graph {
 
 fn node_id(g: &Graph, name: &str) -> usize {
     g.iter_nodes()
-        .find(|(_, n)| n.name == name)
+        .find(|(id, _)| g.node_name(*id) == name)
         .map(|(id, _)| id)
         .unwrap_or_else(|| panic!("node {name} missing"))
 }
@@ -307,8 +307,8 @@ fn golden_reference_graphs_match_dagre_311() {
             let v = ee.at("v").str();
             let w = ee.at("w").str();
             let edge = &g.edges[ei];
-            assert_eq!(g.node(edge.tail).name, v, "{name}: edge {ei} tail");
-            assert_eq!(g.node(edge.head).name, w, "{name}: edge {ei} head");
+            assert_eq!(g.node_name(edge.tail), v, "{name}: edge {ei} tail");
+            assert_eq!(g.node_name(edge.head), w, "{name}: edge {ei} head");
             let got = polyline_vertices(&g, ei);
             let pts = ee.at("points").arr();
             assert_eq!(

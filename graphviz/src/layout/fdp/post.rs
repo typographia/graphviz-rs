@@ -105,8 +105,8 @@ pub(crate) fn gv_postprocess_phase(
                     row_set(&g.layout.tail_label_set),
                 )
             }),
-            tail_name: g.node(e.tail).name.clone(),
-            head_name: g.node(e.head).name.clone(),
+            tail_name: g.node_name(e.tail).to_string(),
+            head_name: g.node_name(e.head).to_string(),
             tail_node: e.tail,
             head_node: e.head,
             ..np::EdgePost::default()

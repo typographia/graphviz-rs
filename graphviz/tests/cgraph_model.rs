@@ -109,7 +109,7 @@ fn node_enumeration_order_is_dict_order() {
         names.to_vec(),
         "cdt order happens to equal creation order; pick a set that differs"
     );
-    let creation: Vec<&str> = g.iter_nodes().map(|(_, n)| n.name.as_str()).collect();
+    let creation: Vec<&str> = g.iter_nodes().map(|(id, _)| g.node_name(id)).collect();
     assert_eq!(creation, names.to_vec());
 }
 #[test]
@@ -121,7 +121,7 @@ fn node_lookup_uses_move_to_front_so_dict_order_follows_c() {
     let before: Vec<&str> = g.nodes.iter().map(|(k, _)| k).collect();
     assert_eq!(before, [y.as_str(), x.as_str()]);
     let id = g.lookup_node(&[], &x).expect("x exists");
-    assert_eq!(g.node(id).name, x);
+    assert_eq!(g.node_name(id), x);
     let after: Vec<&str> = g.nodes.iter().map(|(k, _)| k).collect();
     assert_eq!(after, [x.as_str(), y.as_str()]);
 }

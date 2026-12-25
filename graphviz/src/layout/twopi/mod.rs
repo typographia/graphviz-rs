@@ -249,7 +249,7 @@ pub(crate) fn twopi_layout_phase(g: &mut Graph, prep: &mut TwopiPrep) -> Result<
                 anchor: "twopiinit.c:151 + id.c:145",
             });
         };
-        let name = g.node(c).name.clone();
+        let name = g.node_name(c).to_string();
         g.set_attr(&[], AttrCat::Graph, "root", &name);
     }
     prep.splines = Some(splines);
@@ -524,8 +524,8 @@ pub(crate) fn build_post_state(
             xlabel: r.xlabel.as_ref().map(to_lp),
             head_label: r.head_label.as_ref().map(to_lp),
             tail_label: r.tail_label.as_ref().map(to_lp),
-            tail_name: g.node(e.tail).name.clone(),
-            head_name: g.node(e.head).name.clone(),
+            tail_name: g.node_name(e.tail).to_string(),
+            head_name: g.node_name(e.head).to_string(),
             tail_node: e.tail,
             head_node: e.head,
             ..EdgePost::default()

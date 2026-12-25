@@ -238,8 +238,8 @@ pub(crate) fn publish_state(
 ) -> LayoutState {
     let mut state = LayoutState::for_problem(problem);
     let mut node_lookup: BTreeMap<String, usize> = BTreeMap::new();
-    for (idx, (_, node)) in cgraph.iter_nodes().enumerate() {
-        node_lookup.insert(node.name.clone(), idx);
+    for (idx, (id, _)) in cgraph.iter_nodes().enumerate() {
+        node_lookup.insert(cgraph.node_name(id).to_string(), idx);
     }
     for (ni, node) in problem.nodes.iter().enumerate() {
         let Some(&node_id) = node_lookup.get(&node.id) else {

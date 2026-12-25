@@ -421,7 +421,7 @@ fn pos_parsing_follows_sscanf() {
         let mut g = parse_dot(src).expect("parse");
         layout(&mut g, Engine::Nop1).expect("layout");
         g.iter_nodes()
-            .map(|(_, n)| n.name.clone())
+            .map(|(id, _)| g.node_name(id).to_string())
             .next()
             .expect("node");
         g.layout.pos_attr[0]

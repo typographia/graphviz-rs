@@ -813,7 +813,7 @@ pub(crate) fn radial_layout(
     let explicit_root = g
         .attr(&[], crate::cgraph::model::AttrCat::Graph, "root")
         .filter(|s| !s.is_empty())
-        .and_then(|name| nlist.iter().position(|&id| g.node(id).name == name));
+        .and_then(|name| nlist.iter().position(|&id| g.node_name(id) == name));
     let root = if let Some(r) = explicit_root {
         r
     } else {

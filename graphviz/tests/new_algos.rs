@@ -97,12 +97,12 @@ fn assert_renders(g: &Graph, what: &str) {
 #[cfg(any(feature = "layout-tree-extra", feature = "layout-treemap-extra"))]
 fn node_boxes(g: &Graph) -> Vec<(usize, (f64, f64), (f64, f64))> {
     let mut out = Vec::new();
-    for (id, node) in g.iter_nodes() {
+    for (id, _node) in g.iter_nodes() {
         let geom = g.layout.node_geom[id].expect("node geometry");
         assert!(
             geom.bb.0.0 <= geom.bb.1.0 && geom.bb.0.1 <= geom.bb.1.1,
             "node {} has inverted geometry",
-            node.name
+            g.node_name(id)
         );
         out.push((id, geom.bb.0, geom.bb.1));
     }
@@ -453,7 +453,12 @@ fn radial_tree_registered_and_rings_do_not_overlap() {
     assert_renders(&g, "radial-tree");
     assert_no_box_overlap(&g, "radial-tree");
 
-    let id_of = |g: &Graph, name: &str| g.iter_nodes().find(|(_, n)| n.name == name).expect(name).0;
+    let id_of = |g: &Graph, name: &str| {
+        g.iter_nodes()
+            .find(|(id, _)| g.node_name(*id) == name)
+            .expect(name)
+            .0
+    };
     let center = |g: &Graph, id: usize| {
         let geom = g.layout.node_geom[id].expect("geom");
         (

@@ -169,7 +169,7 @@ pub fn user_pos(
     };
     let Some(values) = parsed.or_else(|| sscanf_doubles(raw, 2)) else {
         return UserPos::Error {
-            name: node.name.clone(),
+            name: g.node_name(id).to_string(),
             raw: raw.to_string(),
         };
     };

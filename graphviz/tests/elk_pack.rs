@@ -17,9 +17,9 @@ fn run(source: &str, engine: Engine) -> Graph {
 
 fn positions(g: &Graph) -> Vec<(String, f64, f64)> {
     g.iter_nodes()
-        .map(|(id, node)| {
+        .map(|(id, _node)| {
             let p = g.layout.pos[id].expect("placed node");
-            (node.name.clone(), p.0, p.1)
+            (g.node_name(id).to_string(), p.0, p.1)
         })
         .collect()
 }
@@ -39,20 +39,20 @@ fn node_size_pt(g: &Graph, id: usize) -> (f64, f64) {
 fn assert_finite(g: &Graph, engine: Engine) {
     let n = g.iter_nodes().count();
     assert_eq!(g.layout.pos.len(), n);
-    for (id, node) in g.iter_nodes() {
+    for (id, _node) in g.iter_nodes() {
         let (x, y) = g.layout.pos[id]
-            .unwrap_or_else(|| panic!("{}: node {} not placed", engine.name(), node.name));
+            .unwrap_or_else(|| panic!("{}: node {} not placed", engine.name(), g.node_name(id)));
         assert!(
             x.is_finite() && y.is_finite(),
             "{}: node {} non-finite ({x}, {y})",
             engine.name(),
-            node.name
+            g.node_name(id)
         );
         assert!(
             x.abs() < 1e6 && y.abs() < 1e6,
             "{}: node {} out of bounds ({x}, {y})",
             engine.name(),
-            node.name
+            g.node_name(id)
         );
     }
 }
@@ -76,8 +76,8 @@ fn assert_no_overlap(g: &Graph, engine: Engine) {
                 separated,
                 "{}: nodes {} and {} overlap: {pa:?} vs {pb:?}, need x>={sep_x} or y>={sep_y}",
                 engine.name(),
-                g.node(ia).name,
-                g.node(ib).name
+                g.node_name(ia),
+                g.node_name(ib)
             );
         }
     }

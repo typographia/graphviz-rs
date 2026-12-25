@@ -881,7 +881,7 @@ fn poly_init_inner(
         if warn_fixed && (width < label.dimen.0 || height < label.dimen.1) {
             crate::common::warn_stderr(&format!(
                 "node '{}', graph '{}' size too small for label\n",
-                graph.node(id).name,
+                graph.node_name(id),
                 graph.name
             ));
         }
@@ -2175,7 +2175,7 @@ impl PortWalk {
                 self.ids[other] = Some(port_ids_of(graph, other));
             }
             let compass = compass.unwrap_or("_");
-            let node_name = &graph.node(other).name;
+            let node_name = &graph.node_name(other);
             match self.ids[other]
                 .as_ref()
                 .expect("cached")

@@ -198,7 +198,7 @@ pub fn make_node_xlabel(
     let mark = diag.mark();
     let out = make_html_or_plain_label(graph, id, font, raw, html, l_str, diag);
     if diag.since(mark) {
-        diag.prev(&format!("in label of node {}\n", graph.node(id).name));
+        diag.prev(&format!("in label of node {}\n", graph.node_name(id)));
     }
     out
 }
@@ -228,7 +228,7 @@ pub fn make_html_or_plain_label(
         size: font.size,
         name: font.name.clone(),
         color: font.color.clone(),
-        subst: super::html::SubstCtx::node(&graph.name, &graph.node(id).name),
+        subst: super::html::SubstCtx::node(&graph.name, &graph.node_name(id)),
         graph,
         diag,
     };
@@ -383,7 +383,7 @@ pub fn subst_obj_node(
     l_str: Option<&str>,
     esc_backslash: bool,
 ) -> String {
-    let alias = clobber_alias([&graph.name, graph.node(id).name.as_str(), ""]);
+    let alias = clobber_alias([&graph.name, graph.node_name(id), ""]);
     fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
         match alias {
             Some(w) if v.starts_with('%') => w,
@@ -391,7 +391,7 @@ pub fn subst_obj_node(
         }
     }
     let g_str = pick(alias, &graph.name);
-    let n_str = pick(alias, &graph.node(id).name);
+    let n_str = pick(alias, &graph.node_name(id));
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -486,8 +486,8 @@ pub fn subst_obj_edge(
     let (_, _, hp) = crate::common::shape::chk_port(e.attrs.get("headport").unwrap_or(""));
     let alias = clobber_alias([
         graph.name.as_str(),
-        graph.node(e.tail).name.as_str(),
-        graph.node(e.head).name.as_str(),
+        graph.node_name(e.tail),
+        graph.node_name(e.head),
     ]);
     fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
         match alias {
@@ -496,8 +496,8 @@ pub fn subst_obj_edge(
         }
     }
     let g_str = pick(alias, &graph.name);
-    let t_str = pick(alias, &graph.node(e.tail).name);
-    let h_str = pick(alias, &graph.node(e.head).name);
+    let t_str = pick(alias, &graph.node_name(e.tail));
+    let h_str = pick(alias, &graph.node_name(e.head));
     let arrow = if matches!(graph.kind, GraphKind::Digraph) {
         "->"
     } else {
@@ -842,8 +842,8 @@ pub fn make_edge_label_named(
                     color: font.color.clone(),
                     subst: super::html::SubstCtx::edge(
                         &graph.name,
-                        &graph.node(e.tail).name,
-                        &graph.node(e.head).name,
+                        &graph.node_name(e.tail),
+                        &graph.node_name(e.head),
                         matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
                     ),
                     graph,
@@ -874,13 +874,13 @@ pub fn make_edge_label_named(
                 if diag.raised() {
                     diag.prev(&format!(
                         "in label of edge {} {} {}\n",
-                        graph.node(e.tail).name,
+                        graph.node_name(e.tail),
                         if matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph) {
                             "->"
                         } else {
                             "--"
                         },
-                        graph.node(e.head).name
+                        graph.node_name(e.head)
                     ));
                 }
             }
@@ -889,20 +889,20 @@ pub fn make_edge_label_named(
                 out.text = raw.to_string();
                 diag.prev(&format!(
                     "in label of edge {} {} {}\n",
-                    graph.node(e.tail).name,
+                    graph.node_name(e.tail),
                     if matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph) {
                         "->"
                     } else {
                         "--"
                     },
-                    graph.node(e.head).name
+                    graph.node_name(e.head)
                 ));
             }
         }
         return out;
     }
-    let tail_name = graph.node(e.tail).name.clone();
-    let head_name = graph.node(e.head).name.clone();
+    let tail_name = graph.node_name(e.tail).to_string();
+    let head_name = graph.node_name(e.head).to_string();
     let alias = clobber_alias([&graph.name, &tail_name, &head_name]);
     fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
         match alias {

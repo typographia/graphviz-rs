@@ -198,12 +198,20 @@ fn compare_graphs(a: &Graph, b: &Graph, where_: &str) {
     assert_eq!(an.len(), bn.len(), "node count at {where_}");
     for ((aid, anode), (bid, bnode)) in an.iter().zip(bn.iter()) {
         assert_eq!(aid, bid, "node id at {where_}");
-        assert_eq!(anode.name, bnode.name, "node name at {where_}");
-        assert_eq!(anode.html, bnode.html, "node html at {where_}");
+        assert_eq!(
+            a.node_name(*aid),
+            b.node_name(*bid),
+            "node name at {where_}"
+        );
+        assert_eq!(
+            a.node_html(*aid),
+            b.node_html(*bid),
+            "node html at {where_}"
+        );
         compare_attrlist(
             &anode.attrs,
             &bnode.attrs,
-            &format!("{where_}.node[{}]", anode.name),
+            &format!("{where_}.node[{}]", a.node_name(*aid)),
         );
     }
     assert_eq!(a.edges.len(), b.edges.len(), "edge count at {where_}");

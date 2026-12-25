@@ -760,9 +760,14 @@ fn layout_engine_tala_through_ir_path_renders_svg() {
     let module = parse_ok(src);
     let graph = layout_d2_module_with_engine(&module, graphviz::gvc::Engine::Tala)
         .expect("tala layout via D2 IR");
-    for (id, node) in graph.iter_nodes() {
-        let p = graph.layout.pos[id].unwrap_or_else(|| panic!("node {} unplaced", node.name));
-        assert!(p.0.is_finite() && p.1.is_finite(), "{}: {p:?}", node.name);
+    for (id, _node) in graph.iter_nodes() {
+        let p =
+            graph.layout.pos[id].unwrap_or_else(|| panic!("node {} unplaced", graph.node_name(id)));
+        assert!(
+            p.0.is_finite() && p.1.is_finite(),
+            "{}: {p:?}",
+            graph.node_name(id)
+        );
     }
     assert!(
         !graph.layout.cluster_paths.is_empty(),
@@ -787,9 +792,14 @@ fn layout_engine_sequence2_through_ir_path_renders_svg() {
     let module = parse_ok(src);
     let graph = layout_d2_module_with_engine(&module, graphviz::gvc::Engine::Sequence2)
         .expect("sequence2 layout via D2 IR");
-    for (id, node) in graph.iter_nodes() {
-        let p = graph.layout.pos[id].unwrap_or_else(|| panic!("actor {} unplaced", node.name));
-        assert!(p.0.is_finite() && p.1.is_finite(), "{}: {p:?}", node.name);
+    for (id, _node) in graph.iter_nodes() {
+        let p = graph.layout.pos[id]
+            .unwrap_or_else(|| panic!("actor {} unplaced", graph.node_name(id)));
+        assert!(
+            p.0.is_finite() && p.1.is_finite(),
+            "{}: {p:?}",
+            graph.node_name(id)
+        );
     }
     let svg = graphviz::frontends::d2::render_d2_module_with_engine(
         &module,
@@ -809,9 +819,14 @@ fn layout_engine_d2_ports_through_ir_path_renders_svg() {
     let module = parse_ok(src);
     let graph = layout_d2_module_with_engine(&module, graphviz::gvc::Engine::D2Ports)
         .expect("d2-ports layout via D2 IR");
-    for (id, node) in graph.iter_nodes() {
-        let p = graph.layout.pos[id].unwrap_or_else(|| panic!("node {} unplaced", node.name));
-        assert!(p.0.is_finite() && p.1.is_finite(), "{}: {p:?}", node.name);
+    for (id, _node) in graph.iter_nodes() {
+        let p =
+            graph.layout.pos[id].unwrap_or_else(|| panic!("node {} unplaced", graph.node_name(id)));
+        assert!(
+            p.0.is_finite() && p.1.is_finite(),
+            "{}: {p:?}",
+            graph.node_name(id)
+        );
     }
     let svg = graphviz::frontends::d2::render_d2_module_with_engine(
         &module,

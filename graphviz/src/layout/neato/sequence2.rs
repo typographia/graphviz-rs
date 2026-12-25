@@ -628,7 +628,7 @@ fn resolve_lane(g: &Graph, actor_ids: &[usize], id: usize, names: &[&str]) -> Op
     }
     let idx = actor_ids
         .iter()
-        .position(|&aid| g.node(aid).name == raw.trim())?;
+        .position(|&aid| g.node_name(aid) == raw.trim())?;
     Some(idx)
 }
 

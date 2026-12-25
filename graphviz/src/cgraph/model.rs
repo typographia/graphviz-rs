@@ -9,10 +9,34 @@ pub enum GraphKind {
 }
 pub type NodeId = usize;
 #[derive(Clone)]
+enum NodeMeta {
+    Owned { name: Box<str>, html: bool },
+    Row { row: u32 },
+}
+#[derive(Clone)]
 pub struct Node {
-    pub name: String,
-    pub html: bool,
+    meta: NodeMeta,
     pub attrs: AttrList,
+}
+impl Node {
+    fn owned(name: &str, html: bool, attrs: AttrList) -> Self {
+        Node {
+            meta: NodeMeta::Owned {
+                name: name.into(),
+                html,
+            },
+            attrs,
+        }
+    }
+    pub(crate) fn chunk_row(row: u32, attrs: AttrList) -> Self {
+        Node {
+            meta: NodeMeta::Row { row },
+            attrs,
+        }
+    }
+    fn is_chunk_row(&self) -> bool {
+        matches!(self.meta, NodeMeta::Row { .. })
+    }
 }
 #[derive(Clone)]
 pub struct Edge {
@@ -907,7 +931,10 @@ impl Graph {
             && self.attrs.node.is_chunk_backed()
             && self.attrs.edge.is_chunk_backed()
             && self.attrs.own.is_chunk_backed()
-            && self.node_table.iter().all(|n| n.attrs.is_chunk_backed())
+            && self
+                .node_table
+                .iter()
+                .all(|n| n.is_chunk_row() && n.attrs.is_chunk_backed())
             && self.edges.iter().all(|e| e.attrs.is_chunk_backed())
             && self.subgraphs.iter().all(Graph::is_chunk_backed)
     }
@@ -1311,14 +1338,44 @@ impl Graph {
     pub fn node_mut(&mut self, id: NodeId) -> &mut Node {
         &mut self.node_table[id]
     }
+    fn node_meta(&self, id: NodeId) -> (&str, bool) {
+        match &self.node_table[id].meta {
+            NodeMeta::Owned { name, html } => (name.as_ref(), *html),
+            NodeMeta::Row { row } => {
+                if let Some(builder) = self.parse_state.as_deref() {
+                    let name = builder.node_name(*row).expect("parsed node row");
+                    let html = builder.node_html(*row).expect("parsed node row");
+                    return (name, html);
+                }
+                if let Some(chunk) = self.attrs.graph.chunk() {
+                    let record = chunk.node(*row).expect("chunk node row");
+                    return (record.name, record.html);
+                }
+                panic!("node row {row} has no graph storage")
+            }
+        }
+    }
+    pub fn node_name(&self, id: NodeId) -> &str {
+        self.node_meta(id).0
+    }
+    pub fn node_html(&self, id: NodeId) -> bool {
+        self.node_meta(id).1
+    }
+    pub(crate) fn set_node_chunk_row(&mut self, id: NodeId, row: u32) {
+        self.node_table[id].meta = NodeMeta::Row { row };
+    }
+    pub(crate) fn push_chunk_node(&mut self, row: u32, attrs: AttrList) {
+        debug_assert_eq!(row as usize, self.node_table.len());
+        self.node_table.push(Node::chunk_row(row, attrs));
+    }
     pub fn iter_nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> {
         self.node_table.iter().enumerate()
     }
     pub fn iter_live_nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> {
-        self.node_table
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| self.nodes.contains_key(&id_key(&n.name, n.html)))
+        self.node_table.iter().enumerate().filter(|(id, _)| {
+            self.nodes
+                .contains_key(&id_key(self.node_name(*id), self.node_html(*id)))
+        })
     }
     pub fn node_live(&self) -> Vec<bool> {
         let mut live = vec![false; self.node_table.len()];
@@ -1335,7 +1392,7 @@ impl Graph {
         self.node_table.truncate(n);
     }
     pub fn delete_node_everywhere(&mut self, id: NodeId) {
-        let name = self.node_table[id].name.clone();
+        let name = self.node_name(id).to_string();
         self.del_node_rec(&mut Vec::new(), &name, id);
     }
     fn del_node_rec(&mut self, path: &mut Vec<usize>, name: &str, id: NodeId) {
@@ -1361,14 +1418,14 @@ impl Graph {
     }
     pub fn iter_local_nodes(&self, path: &[usize]) -> impl Iterator<Item = (NodeId, &Node)> + '_ {
         let scope = self.subgraph(path);
-        self.node_table
-            .iter()
-            .enumerate()
-            .filter(move |(_, n)| scope.nodes.contains_key(&id_key(&n.name, n.html)))
+        self.node_table.iter().enumerate().filter(move |(id, _)| {
+            scope
+                .nodes
+                .contains_key(&id_key(self.node_name(*id), self.node_html(*id)))
+        })
     }
     pub fn node_key(&self, id: NodeId) -> std::borrow::Cow<'_, str> {
-        let n = &self.node_table[id];
-        id_key(&n.name, n.html)
+        id_key(self.node_name(id), self.node_html(id))
     }
     pub fn install_node(&mut self, path: &[usize], id: NodeId) {
         let key = self.node_key(id).into_owned();
@@ -1402,7 +1459,7 @@ impl Graph {
         }
         let key = id_key(name, html);
         let id = self.node_table.len();
-        let attrs = if self.parse_state.is_some() {
+        let node = if self.parse_state.is_some() {
             let cell = self
                 .attrs
                 .graph
@@ -1416,18 +1473,13 @@ impl Graph {
                 .push_node_with_table(name, html, table)
                 .expect("push parsed node record");
             debug_assert_eq!(index as usize, id);
-            AttrList::from_parsed(table, cell)
+            Node::chunk_row(index, AttrList::from_parsed(table, cell))
         } else {
             let mut attrs = AttrList::default();
             for (n, v, html) in self.default_attrs_html(path, AttrCat::Node) {
                 attrs.set_with_html(n, v, html);
             }
-            attrs
-        };
-        let node = Node {
-            name: name.to_string(),
-            html,
-            attrs,
+            Node::owned(name, html, attrs)
         };
         self.node_table.push(node);
         for depth in (0..=path.len()).rev() {
@@ -2301,7 +2353,7 @@ impl Layout {
         use drawing_ir::{LayoutResult, PlacedCluster, PlacedEdge, PlacedNode, Point};
         let nodes = g
             .iter_nodes()
-            .map(|(id, node)| {
+            .map(|(id, _node)| {
                 let i = id;
                 let pos = self.pos.get(i).copied().flatten().unwrap_or((0.0, 0.0));
                 let geom = self.node_geom.get(i).copied().flatten();
@@ -2310,7 +2362,7 @@ impl Layout {
                     None => (0.0, 0.0),
                 };
                 PlacedNode {
-                    id: node.name.clone(),
+                    id: g.node_name(id).to_string(),
                     x: pos.0,
                     y: pos.1,
                     width,
@@ -2333,8 +2385,8 @@ impl Layout {
                 let id = if edge.key.is_empty() {
                     format!(
                         "{}->{}#{}",
-                        g.node(edge.tail).name,
-                        g.node(edge.head).name,
+                        g.node_name(edge.tail),
+                        g.node_name(edge.head),
                         i
                     )
                 } else {

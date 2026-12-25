@@ -489,8 +489,12 @@ fn run() -> Result<String, String> {
     let _ = writeln!(out, "  \"version\": \"{}\",", graphviz::VERSION);
     let _ = writeln!(out, "  \"engine\": {},", json_escape(engine.name()));
     out.push_str("  \"nodes\": {\n");
-    let node_list: Vec<_> = g.iter_nodes().collect();
-    for (idx, (id, node)) in node_list.iter().enumerate() {
+    let node_list: Vec<(usize, String)> = g
+        .iter_nodes()
+        .map(|(id, _)| (id, g.node_name(id).to_string()))
+        .collect();
+    for (idx, (id, name)) in node_list.iter().enumerate() {
+        let node = g.node(*id);
         let geom = g.layout.node_geom.get(*id).copied().flatten();
         let pos = g.layout.pos.get(*id).copied().flatten();
         let (cx, cy, w, h) = match (geom, pos) {
@@ -505,7 +509,7 @@ fn run() -> Result<String, String> {
                 )
             }
             (None, Some((x, y))) => (x, y, 0.0, 0.0),
-            (None, None) => return Err(format!("node {} has no geometry", node.name)),
+            (None, None) => return Err(format!("node {} has no geometry", name)),
         };
         let cx = finite("node x", cx)?;
         let cy = finite("node y", cy)?;
@@ -521,7 +525,7 @@ fn run() -> Result<String, String> {
         let _ = writeln!(
             out,
             "    {}: {{\"x\": {:?}, \"y\": {:?}, \"width\": {:?}, \"height\": {:?}, \"x0\": {:?}, \"y0\": {:?}, \"x1\": {:?}, \"y1\": {:?}, \"label_text\": {}}}{}",
-            json_escape(&node.name),
+            json_escape(name),
             x,
             y,
             w,
@@ -536,8 +540,8 @@ fn run() -> Result<String, String> {
     }
     out.push_str("  },\n  \"edges\": [\n");
     for (ei, edge) in g.edges.iter().enumerate() {
-        let tail_name = g.node(edge.tail).name.clone();
-        let head_name = g.node(edge.head).name.clone();
+        let tail_name = g.node_name(edge.tail).to_string();
+        let head_name = g.node_name(edge.head).to_string();
         let route = g
             .layout
             .splines

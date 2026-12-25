@@ -161,10 +161,10 @@ fn tree_engine_lays_out_tidy_and_rejects_non_trees() {
         let mut g = parse_dot(source).expect("parse");
         gvc::layout(&mut g, engine).expect("layout");
         let mut out: Vec<(String, f64, f64, f64, f64)> = Vec::new();
-        for (id, node) in g.iter_nodes() {
+        for (id, _node) in g.iter_nodes() {
             let p = g.layout.pos[id].expect("placed");
             out.push((
-                node.name.clone(),
+                g.node_name(id).to_string(),
                 p.0,
                 p.1,
                 g.node_attr(id, "width")
@@ -268,9 +268,9 @@ fn grid_positions(source: &str) -> Vec<(String, f64, f64)> {
     let mut g = parse_dot(source).expect("parse");
     gvc::layout(&mut g, Engine::Grid).expect("grid layout");
     let mut out = Vec::new();
-    for (id, node) in g.iter_nodes() {
+    for (id, _node) in g.iter_nodes() {
         let p = g.layout.pos[id].expect("placed");
-        out.push((node.name.clone(), p.0, p.1));
+        out.push((g.node_name(id).to_string(), p.0, p.1));
     }
     out
 }
@@ -394,7 +394,7 @@ fn sequence_engine_places_actors_and_stacks_messages() {
     gvc::layout(&mut g, Engine::Sequence).expect("layout");
     let at = |name: &str| {
         let id = (0..g.iter_nodes().count())
-            .find(|&id| g.node(id).name == name)
+            .find(|&id| g.node_name(id) == name)
             .expect("node");
         g.layout.pos[id].expect("placed")
     };
@@ -456,9 +456,9 @@ fn layered_engine_maps_direction_and_spacing() {
         let mut g = parse_dot(source).expect("parse");
         gvc::layout(&mut g, Engine::Layered).expect("layered layout");
         let mut out = Vec::new();
-        for (id, node) in g.iter_nodes() {
+        for (id, _node) in g.iter_nodes() {
             let p = g.layout.pos[id].expect("placed");
-            out.push((node.name.clone(), p.0, p.1));
+            out.push((g.node_name(id).to_string(), p.0, p.1));
         }
         out
     };
