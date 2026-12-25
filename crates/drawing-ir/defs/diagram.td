@@ -133,7 +133,7 @@ def DiagramTextOp : Op<DiagramDialect, "text", [Geometry], [IdentifiedOp]> {
   let hasVerifier = 1;
 }
 
-def ChartKindAttr : EnumAttr<"diagram.chart.chart_kind", ["pie", "xy", "quadrant", "gantt", "timeline", "sankey", "radar", "treemap", "journey", "git", "bar", "Chronology", "Chart", "Pie", "venn", "ishikawa", "wardley"]> {
+def ChartKindAttr : EnumAttr<"diagram.chart.chart_kind", ["pie", "xy", "quadrant", "gantt", "timeline", "sankey", "radar", "treemap", "journey", "git", "bar", "block", "kanban", "c4", "Chronology", "Chart", "Pie", "venn", "ishikawa", "wardley"]> {
   let summary = "chart kind (open)";
 }
 

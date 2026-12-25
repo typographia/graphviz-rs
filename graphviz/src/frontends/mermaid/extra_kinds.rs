@@ -755,13 +755,39 @@ fn ensure_git_branch(
     }
 }
 
+fn git_auto_suffix(seq: usize) -> String {
+    let mut state = 0x7b49f21u32.wrapping_add((seq as u32).wrapping_mul(0x9e37_79b9));
+    if seq > 0 {
+        state ^= state >> 13;
+        state = state.wrapping_mul(0x85eb_ca6b);
+        state ^= state >> 16;
+    }
+    format!("{:07x}", state & 0x0fff_ffff)
+}
+
+fn git_branch_default_order(index: usize) -> f64 {
+    format!("0.{index}").parse::<f64>().unwrap_or(0.0)
+}
+
 fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), FrontendError> {
     let mut title = diagram.title.clone();
     let mut branches: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut branch_seq: BTreeMap<String, Option<usize>> = BTreeMap::new();
     let mut current_branch = match diagram.metadata.get("mainBranchName") {
         Some(Attr::Str(name)) if !name.trim().is_empty() => name.trim().to_string(),
         _ => "main".to_string(),
     };
+    let main_order = diagram
+        .metadata
+        .get("mainBranchOrder")
+        .and_then(|value| match value {
+            Attr::Str(text) => text.trim().parse::<f64>().ok(),
+            Attr::Float(value) => Some(*value),
+            Attr::Int(value) => Some(*value as f64),
+            _ => None,
+        })
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0);
     ensure_git_branch(
         diagram,
         &mut branches,
@@ -769,8 +795,12 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
         diagram.header_line,
         diagram.header_col,
     );
+    branch_seq.insert(current_branch.clone(), None);
+    let mut branch_specs: Vec<(String, f64)> = vec![(current_branch.clone(), main_order)];
     let mut commit_counter = 0usize;
     let mut commits_by_id: BTreeMap<String, String> = BTreeMap::new();
+    let mut commit_seq_by_id: BTreeMap<String, usize> = BTreeMap::new();
+    let mut chart_commits: Vec<BTreeMap<String, Attr>> = Vec::new();
     for ln in lines {
         let text = ln.text.as_str();
         if let Some(rest) = strip_keyword(text, "title") {
@@ -785,16 +815,18 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
         }
         if let Some(rest) = strip_keyword(text, "commit") {
             let opts = parse_git_options(rest);
+            let seq = commit_counter;
             let commit_id = opts
                 .get("id")
                 .cloned()
-                .unwrap_or_else(|| format!("c{commit_counter}"));
+                .unwrap_or_else(|| format!("{seq}-{}", git_auto_suffix(seq)));
             let commit_type = opts
                 .get("type")
                 .cloned()
                 .unwrap_or_else(|| "NORMAL".to_string());
-            let key = format!("commit:{commit_counter}");
+            let key = format!("commit:{seq}");
             let parent = branches.get(&current_branch).cloned().flatten();
+            let parent_seq = branch_seq.get(&current_branch).cloned().flatten();
             let branch_cluster = format!("branch:{current_branch}");
             diagram.add_or_update_node(
                 &key,
@@ -805,6 +837,7 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                 ln.no,
                 ln.col,
             );
+            let mut chart_tags: Vec<Attr> = Vec::new();
             if let Some(node) = diagram.node_mut(&key) {
                 let parents = parent.iter().cloned().collect::<Vec<_>>();
                 let mut gm = BTreeMap::new();
@@ -812,7 +845,7 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                 gm.insert("type".to_string(), Attr::str(commit_type.clone()));
                 gm.insert("branch".to_string(), Attr::str(current_branch.clone()));
                 gm.insert("kind".to_string(), Attr::str("commit"));
-                gm.insert("order".to_string(), Attr::int(commit_counter as i64));
+                gm.insert("order".to_string(), Attr::int(seq as i64));
                 gm.insert(
                     "parents".to_string(),
                     Attr::Array(parents.iter().map(|p| Attr::str(p.clone())).collect()),
@@ -823,11 +856,12 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                         Attr::Array(vec![Attr::str(tag.clone())]),
                     );
                     node.body.insert("tag".to_string(), Attr::str(tag.clone()));
+                    chart_tags.push(Attr::str(tag.clone()));
                 }
                 node.extra_attrs
                     .insert("gitgraph".to_string(), Attr::Dict(gm));
                 node.body
-                    .insert("commit_type".to_string(), Attr::str(commit_type));
+                    .insert("commit_type".to_string(), Attr::str(commit_type.clone()));
             }
             if let Some(parent) = parent {
                 let mut edge = EdgeSpec::new(parent, key.clone(), ln.no, ln.col);
@@ -838,7 +872,27 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                 diagram.edges.push(edge);
             }
             branches.insert(current_branch.clone(), Some(key.clone()));
-            commits_by_id.insert(commit_id, key);
+            branch_seq.insert(current_branch.clone(), Some(seq));
+            commits_by_id.insert(commit_id.clone(), key);
+            commit_seq_by_id.insert(commit_id.clone(), seq);
+            let mut cm = BTreeMap::new();
+            cm.insert("id".to_string(), Attr::str(commit_id));
+            cm.insert(
+                "type".to_string(),
+                Attr::str(commit_type.to_ascii_uppercase()),
+            );
+            cm.insert("branch".to_string(), Attr::str(current_branch.clone()));
+            cm.insert(
+                "parents".to_string(),
+                Attr::Array(
+                    parent_seq
+                        .into_iter()
+                        .map(|p| Attr::int(p as i64))
+                        .collect(),
+                ),
+            );
+            cm.insert("tags".to_string(), Attr::Array(chart_tags));
+            chart_commits.push(cm);
             commit_counter += 1;
             continue;
         }
@@ -868,10 +922,19 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
             if branches.contains_key(&name) {
                 return Err(line_error(ln, 0, format!("branch '{name}' already exists")));
             }
-            let _opts = parse_git_options(tail);
+            let opts = parse_git_options(tail);
+            let explicit_order = opts
+                .get("order")
+                .and_then(|value| value.trim().parse::<f64>().ok())
+                .filter(|value| value.is_finite());
+            let default_order = git_branch_default_order(branch_specs.len());
             ensure_git_branch(diagram, &mut branches, &name, ln.no, ln.col);
             let tip = branches.get(&current_branch).cloned().flatten();
-            branches.insert(name, tip);
+            branches.insert(name.clone(), tip);
+            let tip_seq = branch_seq.get(&current_branch).cloned().flatten();
+            branch_seq.insert(name.clone(), tip_seq);
+            branch_specs.push((name.clone(), explicit_order.unwrap_or(default_order)));
+            current_branch = name;
             continue;
         }
         if let Some(rest) =
@@ -899,16 +962,19 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                 ));
             }
             let opts = parse_git_options(tail);
-            let commit_id = opts
-                .get("id")
-                .cloned()
-                .unwrap_or_else(|| format!("m{commit_counter}"));
-            let commit_type = opts
-                .get("type")
-                .cloned()
+            let seq = commit_counter;
+            let explicit_id = opts.get("id").cloned();
+            let custom_id = explicit_id.is_some();
+            let commit_id =
+                explicit_id.unwrap_or_else(|| format!("{seq}-{}", git_auto_suffix(seq)));
+            let override_type = opts.get("type").map(|value| value.to_ascii_uppercase());
+            let commit_type = override_type
+                .clone()
                 .unwrap_or_else(|| "NORMAL".to_string());
             let current_tip = branches.get(&current_branch).cloned().flatten();
             let target_tip = branches.get(&target_branch).cloned().flatten();
+            let current_tip_seq = branch_seq.get(&current_branch).cloned().flatten();
+            let target_tip_seq = branch_seq.get(&target_branch).cloned().flatten();
             let mut parents = Vec::new();
             if let Some(t) = &current_tip {
                 parents.push(t.clone());
@@ -918,7 +984,16 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
             {
                 parents.push(t.clone());
             }
-            let key = format!("commit:{commit_counter}");
+            let mut seq_parents: Vec<usize> = Vec::new();
+            if let Some(seq) = current_tip_seq {
+                seq_parents.push(seq);
+            }
+            if let Some(seq) = target_tip_seq
+                && !seq_parents.contains(&seq)
+            {
+                seq_parents.push(seq);
+            }
+            let key = format!("commit:{seq}");
             let branch_cluster = format!("branch:{current_branch}");
             diagram.add_or_update_node(
                 &key,
@@ -929,17 +1004,18 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                 ln.no,
                 ln.col,
             );
+            let mut chart_tags: Vec<Attr> = Vec::new();
             if let Some(node) = diagram.node_mut(&key) {
                 let mut gm = BTreeMap::new();
                 gm.insert("id".to_string(), Attr::str(commit_id.clone()));
-                gm.insert("type".to_string(), Attr::str(commit_type));
+                gm.insert("type".to_string(), Attr::str(commit_type.clone()));
                 gm.insert("branch".to_string(), Attr::str(current_branch.clone()));
                 gm.insert(
                     "merged_branch".to_string(),
                     Attr::str(target_branch.clone()),
                 );
                 gm.insert("kind".to_string(), Attr::str("merge"));
-                gm.insert("order".to_string(), Attr::int(commit_counter as i64));
+                gm.insert("order".to_string(), Attr::int(seq as i64));
                 gm.insert(
                     "parents".to_string(),
                     Attr::Array(parents.iter().map(|p| Attr::str(p.clone())).collect()),
@@ -949,6 +1025,7 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                         "tags".to_string(),
                         Attr::Array(vec![Attr::str(tag.clone())]),
                     );
+                    chart_tags.push(Attr::str(tag.clone()));
                 }
                 node.extra_attrs
                     .insert("gitgraph".to_string(), Attr::Dict(gm));
@@ -967,7 +1044,28 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                 diagram.edges.push(edge);
             }
             branches.insert(current_branch.clone(), Some(key.clone()));
-            commits_by_id.insert(commit_id, key);
+            branch_seq.insert(current_branch.clone(), Some(seq));
+            commits_by_id.insert(commit_id.clone(), key);
+            commit_seq_by_id.insert(commit_id.clone(), seq);
+            let mut cm = BTreeMap::new();
+            cm.insert("id".to_string(), Attr::str(commit_id));
+            cm.insert("type".to_string(), Attr::str("MERGE"));
+            if let Some(override_type) = override_type {
+                cm.insert("custom_type".to_string(), Attr::str(override_type));
+            }
+            cm.insert("custom_id".to_string(), Attr::bool(custom_id));
+            cm.insert("branch".to_string(), Attr::str(current_branch.clone()));
+            cm.insert(
+                "parents".to_string(),
+                Attr::Array(
+                    seq_parents
+                        .into_iter()
+                        .map(|p| Attr::int(p as i64))
+                        .collect(),
+                ),
+            );
+            cm.insert("tags".to_string(), Attr::Array(chart_tags));
+            chart_commits.push(cm);
             commit_counter += 1;
             continue;
         }
@@ -983,13 +1081,17 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                     format!("unknown cherry-pick commit id '{source_id}'"),
                 ));
             };
-            let commit_id = opts.get("id").cloned().unwrap_or_else(|| source_id.clone());
-            let key = format!("commit:{commit_counter}");
+            let source_seq = commit_seq_by_id.get(source_id).copied();
+            let seq = commit_counter;
+            let semantic_id = opts.get("id").cloned().unwrap_or_else(|| source_id.clone());
+            let chart_id = format!("{seq}-{}", git_auto_suffix(seq));
+            let key = format!("commit:{seq}");
             let parent = branches.get(&current_branch).cloned().flatten();
+            let parent_seq = branch_seq.get(&current_branch).cloned().flatten();
             let branch_cluster = format!("branch:{current_branch}");
             diagram.add_or_update_node(
                 &key,
-                Some(format!("cherry-pick {commit_id}")),
+                Some(format!("cherry-pick {semantic_id}")),
                 Some("commit".to_string()),
                 Some("task"),
                 Some(&branch_cluster),
@@ -998,11 +1100,11 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
             );
             if let Some(node) = diagram.node_mut(&key) {
                 let mut gm = BTreeMap::new();
-                gm.insert("id".to_string(), Attr::str(commit_id.clone()));
+                gm.insert("id".to_string(), Attr::str(semantic_id.clone()));
                 gm.insert("branch".to_string(), Attr::str(current_branch.clone()));
                 gm.insert("kind".to_string(), Attr::str("cherry-pick"));
                 gm.insert("source".to_string(), Attr::str(source_key.clone()));
-                gm.insert("order".to_string(), Attr::int(commit_counter as i64));
+                gm.insert("order".to_string(), Attr::int(seq as i64));
                 node.extra_attrs
                     .insert("gitgraph".to_string(), Attr::Dict(gm));
             }
@@ -1015,7 +1117,36 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                 diagram.edges.push(edge);
             }
             branches.insert(current_branch.clone(), Some(key.clone()));
-            commits_by_id.insert(commit_id, key);
+            branch_seq.insert(current_branch.clone(), Some(seq));
+            commits_by_id.insert(semantic_id.clone(), key);
+            commit_seq_by_id.insert(semantic_id, seq);
+            let mut seq_parents: Vec<usize> = Vec::new();
+            if let Some(parent_seq) = parent_seq {
+                seq_parents.push(parent_seq);
+            }
+            if let Some(source_seq) = source_seq
+                && !seq_parents.contains(&source_seq)
+            {
+                seq_parents.push(source_seq);
+            }
+            let mut cm = BTreeMap::new();
+            cm.insert("id".to_string(), Attr::str(chart_id));
+            cm.insert("type".to_string(), Attr::str("CHERRY_PICK"));
+            cm.insert("branch".to_string(), Attr::str(current_branch.clone()));
+            cm.insert(
+                "parents".to_string(),
+                Attr::Array(
+                    seq_parents
+                        .into_iter()
+                        .map(|p| Attr::int(p as i64))
+                        .collect(),
+                ),
+            );
+            cm.insert(
+                "tags".to_string(),
+                Attr::Array(vec![Attr::str(format!("cherry-pick:{source_id}"))]),
+            );
+            chart_commits.push(cm);
             commit_counter += 1;
             continue;
         }
@@ -1028,7 +1159,13 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
                 return Err(line_error(ln, 0, "tag requires an existing commit"));
             };
             if let Some(node) = diagram.node_mut(&tip) {
-                node.body.insert("tag".to_string(), Attr::str(tag));
+                node.body.insert("tag".to_string(), Attr::str(tag.clone()));
+            }
+            if let Some(seq) = branch_seq.get(&current_branch).cloned().flatten()
+                && let Some(commit) = chart_commits.get_mut(seq)
+                && let Some(Attr::Array(tags)) = commit.get_mut("tags")
+            {
+                tags.push(Attr::str(tag));
             }
             continue;
         }
@@ -1038,7 +1175,30 @@ fn parse_gitgraph(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(
             format!("unrecognized gitGraph statement '{}'", text),
         ));
     }
-    diagram.title = title;
+    diagram.title = title.clone();
+    branch_specs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut chart = chart_base("git");
+    chart.insert(
+        "branches".to_string(),
+        Attr::Array(
+            branch_specs
+                .into_iter()
+                .map(|(name, _)| Attr::str(name))
+                .collect(),
+        ),
+    );
+    chart.insert(
+        "commits".to_string(),
+        Attr::Array(chart_commits.into_iter().map(Attr::Dict).collect()),
+    );
+    push_chart(
+        diagram,
+        "git",
+        chart,
+        title,
+        diagram.header_line,
+        diagram.header_col,
+    );
     Ok(())
 }
 
@@ -1568,6 +1728,87 @@ fn parse_c4(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), Fro
             col,
             format!("unclosed C4 boundary '{key}'"),
         ));
+    }
+    if !diagram.nodes.is_empty() || !diagram.edges.is_empty() || !diagram.clusters.is_empty() {
+        let mut chart = chart_base("c4");
+        let mut shapes: Vec<Attr> = Vec::new();
+        for node in &diagram.nodes {
+            let c4_type = match node.body.get("c4_type") {
+                Some(Attr::Str(value)) => value.clone(),
+                _ => "system".to_string(),
+            };
+            let args: Vec<String> = match node.extra_attrs.get("architecture") {
+                Some(Attr::Dict(map)) => match map.get("args") {
+                    Some(Attr::Array(items)) => items
+                        .iter()
+                        .filter_map(|item| match item {
+                            Attr::Str(text) => Some(text.clone()),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                _ => Vec::new(),
+            };
+            let descr = args.get(2).cloned().unwrap_or_default();
+            let parent = node.parent.clone().unwrap_or_else(|| "global".to_string());
+            shapes.push(dict_from([
+                ("id", Attr::str(node.key.clone())),
+                ("label", Attr::str(node.label.clone())),
+                ("descr", Attr::str(descr)),
+                ("kind", Attr::str(c4_type)),
+                ("parent", Attr::str(parent)),
+            ]));
+        }
+        chart.insert("nodes".to_string(), Attr::Array(shapes));
+        let mut boundaries: Vec<Attr> = Vec::new();
+        for cluster in &diagram.clusters {
+            let boundary_type = match cluster.body.get("args") {
+                Some(Attr::Array(items)) => match items.first() {
+                    Some(Attr::Str(text)) if !text.is_empty() => text.clone(),
+                    _ => "system".to_string(),
+                },
+                _ => "system".to_string(),
+            };
+            let parent = cluster
+                .parent
+                .clone()
+                .unwrap_or_else(|| "global".to_string());
+            boundaries.push(dict_from([
+                ("id", Attr::str(cluster.key.clone())),
+                (
+                    "label",
+                    Attr::str(cluster.label.clone().unwrap_or_else(|| cluster.key.clone())),
+                ),
+                ("type", Attr::str(boundary_type)),
+                ("parent", Attr::str(parent)),
+            ]));
+        }
+        chart.insert("boundaries".to_string(), Attr::Array(boundaries));
+        let mut relations: Vec<Attr> = Vec::new();
+        for edge in &diagram.edges {
+            let techn = match edge.body.get("technology") {
+                Some(Attr::Str(value)) => value.clone(),
+                _ => String::new(),
+            };
+            let bidirectional = matches!(edge.body.get("bidirectional"), Some(Attr::Bool(true)));
+            relations.push(dict_from([
+                ("from", Attr::str(edge.from.clone())),
+                ("to", Attr::str(edge.to.clone())),
+                ("label", Attr::str(edge.label.clone().unwrap_or_default())),
+                ("techn", Attr::str(techn)),
+                ("bidirectional", Attr::bool(bidirectional)),
+            ]));
+        }
+        chart.insert("relations".to_string(), Attr::Array(relations));
+        push_chart(
+            diagram,
+            "c4",
+            chart,
+            diagram.title.clone(),
+            diagram.header_line,
+            diagram.header_col,
+        );
     }
     Ok(())
 }
@@ -2244,6 +2485,43 @@ fn parse_block(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(), 
             .unwrap_or((1, 1));
         return Err(parse_error(line, col, format!("unclosed block '{key}'")));
     }
+    if !diagram.nodes.is_empty() {
+        let mut chart = chart_base("block");
+        if let Some(columns) = diagram.metadata.get("columns").cloned() {
+            chart.insert("columns".to_string(), columns);
+        }
+        let cells: Vec<Attr> = diagram
+            .nodes
+            .iter()
+            .map(|node| {
+                let span = match node.body.get("mermaid_block_span") {
+                    Some(Attr::Int(span)) if *span > 0 => *span,
+                    _ => 1,
+                };
+                dict_from([
+                    ("label", Attr::str(node.label.clone())),
+                    ("span", Attr::int(span)),
+                    (
+                        "shape",
+                        Attr::str(node.shape.clone().unwrap_or_else(|| "rect".to_string())),
+                    ),
+                    (
+                        "parent",
+                        node.parent.clone().map(Attr::str).unwrap_or(Attr::str("")),
+                    ),
+                ])
+            })
+            .collect();
+        chart.insert("nodes".to_string(), Attr::Array(cells));
+        push_chart(
+            diagram,
+            "block",
+            chart,
+            diagram.title.clone(),
+            diagram.header_line,
+            diagram.header_col,
+        );
+    }
     Ok(())
 }
 
@@ -2477,6 +2755,45 @@ fn parse_kanban(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<(),
                 }
             }
         }
+    }
+    if !diagram.clusters.is_empty() {
+        let mut chart = chart_base("kanban");
+        let mut columns: Vec<Attr> = Vec::new();
+        for cluster in &diagram.clusters {
+            let label = cluster.label.clone().unwrap_or_default();
+            let id = match cluster.body.get("mermaid_id") {
+                Some(Attr::Str(id)) => id.clone(),
+                _ => cluster.key.clone(),
+            };
+            let tasks: Vec<Attr> = diagram
+                .nodes
+                .iter()
+                .filter(|node| node.parent.as_deref() == Some(cluster.key.as_str()))
+                .map(|node| {
+                    let mut task = BTreeMap::new();
+                    task.insert("id".to_string(), Attr::str(node.key.clone()));
+                    task.insert("label".to_string(), Attr::str(node.label.clone()));
+                    if let Some(meta) = node.body.get("metadata") {
+                        task.insert("metadata".to_string(), meta.clone());
+                    }
+                    Attr::Dict(task)
+                })
+                .collect();
+            columns.push(dict_from([
+                ("id", Attr::str(id)),
+                ("label", Attr::str(label)),
+                ("tasks", Attr::Array(tasks)),
+            ]));
+        }
+        chart.insert("nodes".to_string(), Attr::Array(columns));
+        push_chart(
+            diagram,
+            "kanban",
+            chart,
+            diagram.title.clone(),
+            diagram.header_line,
+            diagram.header_col,
+        );
     }
     Ok(())
 }
@@ -3125,12 +3442,13 @@ fn parse_xychart(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<()
                 let before = work.get(..arrow).unwrap_or("").trim();
                 let after = work.get(arrow + 3..).unwrap_or("").trim();
                 if !before.is_empty() {
-                    let Some(v) =
+                    if let Some(v) =
                         parse_f64_token(before.split_whitespace().last().unwrap_or(before))
-                    else {
-                        return Err(line_error(ln, 0, "invalid y-axis min"));
-                    };
-                    y_min = Some(v);
+                    {
+                        y_min = Some(v);
+                    } else {
+                        y_label = Some(unquote(before));
+                    }
                 }
                 if !after.is_empty() {
                     let Some(v) = parse_f64_token(after.split_whitespace().next().unwrap_or(after))
@@ -3142,6 +3460,8 @@ fn parse_xychart(diagram: &mut SemanticDiagram, lines: &[PrepLine]) -> Result<()
             } else if !work.is_empty() {
                 if let Some(v) = parse_f64_token(work) {
                     y_min = Some(v);
+                } else {
+                    y_label = Some(unquote(work));
                 }
             }
             continue;
