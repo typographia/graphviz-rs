@@ -1271,6 +1271,7 @@ struct NodeRec {
     label_kind: String,
     line: u32,
     col: u32,
+    encounter: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -1285,6 +1286,7 @@ struct ClusterRec {
     shape: Option<String>,
     line: u32,
     col: u32,
+    encounter: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -1372,6 +1374,7 @@ struct Lowerer<'a> {
     objects: BTreeMap<Vec<String>, ObjBinding>,
     pending_edges: Vec<PendingEdge>,
     pending_edge_groups: Vec<PendingEdgeGroup>,
+    encounters: Vec<(Vec<String>, Vec<String>)>,
     options: &'a FrontendOptions,
 }
 
@@ -1393,6 +1396,7 @@ impl<'a> Lowerer<'a> {
             objects: BTreeMap::new(),
             pending_edges: Vec::new(),
             pending_edge_groups: Vec::new(),
+            encounters: Vec::new(),
             options,
         };
         let _ = lowerer.options;
@@ -1592,6 +1596,7 @@ impl<'a> Lowerer<'a> {
             shape,
             line,
             col,
+            encounter: usize::MAX,
         });
         let idx = self.clusters.len() - 1;
         self.objects.insert(path, ObjBinding::Cluster(idx));
@@ -1676,6 +1681,7 @@ impl<'a> Lowerer<'a> {
             label_kind,
             line,
             col,
+            encounter: usize::MAX,
         });
         let idx = self.nodes.len() - 1;
         self.objects.insert(path, ObjBinding::Node(idx));
@@ -1824,6 +1830,7 @@ impl<'a> Lowerer<'a> {
             return false;
         };
         let prefix = &segs[..prop_idx];
+        self.encounters.push((scope.to_vec(), prefix.to_vec()));
         let mut found: Option<ObjBinding> = None;
         for prefix_len in (0..=scope.len()).rev() {
             let mut candidate = scope[..prefix_len].to_vec();
@@ -1916,6 +1923,7 @@ impl<'a> Lowerer<'a> {
         parent_cluster: Option<String>,
         seq_group: Option<usize>,
     ) -> Result<(), FrontendError> {
+        self.record_ref(scope, &entry.key);
         let segments: Vec<String> = entry
             .key
             .segments
@@ -2178,6 +2186,10 @@ impl<'a> Lowerer<'a> {
     }
 
     fn handle_edge(&mut self, edge: &AstEdge, scope: &[String], seq_group: Option<usize>) {
+        for segment in &edge.segments {
+            self.record_ref(scope, &segment.from);
+            self.record_ref(scope, &segment.to);
+        }
         let props = edge
             .block
             .as_ref()
@@ -2202,6 +2214,65 @@ impl<'a> Lowerer<'a> {
                 line: edge.line,
                 col: edge.col,
             });
+        }
+    }
+
+    fn record_ref(&mut self, scope: &[String], key: &PathKey) {
+        let segs: Vec<String> = key.segments.iter().map(|s| self.substitute(s)).collect();
+        if !segs.is_empty() {
+            self.encounters.push((scope.to_vec(), segs));
+        }
+    }
+
+    fn lookup_binding(&self, scope: &[String], segs: &[String]) -> Option<ObjBinding> {
+        for prefix_len in (0..=scope.len()).rev() {
+            let mut candidate = scope[..prefix_len].to_vec();
+            candidate.extend(segs.iter().cloned());
+            if let Some(binding) = self.objects.get(&candidate) {
+                return Some(binding.clone());
+            }
+        }
+        None
+    }
+
+    fn assign_encounter_order(&mut self) {
+        let encounters = std::mem::take(&mut self.encounters);
+        let mut next = 0usize;
+        for (scope, segs) in encounters {
+            if segs.len() > 1 {
+                for k in 1..segs.len() {
+                    let prefix = &segs[..k];
+                    if let Some(ObjBinding::Cluster(idx)) = self.lookup_binding(&scope, prefix) {
+                        if self.clusters[idx].encounter == usize::MAX {
+                            self.clusters[idx].encounter = next;
+                            next += 1;
+                        }
+                    }
+                }
+            }
+            match self.lookup_binding(&scope, &segs) {
+                Some(ObjBinding::Node(idx)) if self.nodes[idx].encounter == usize::MAX => {
+                    self.nodes[idx].encounter = next;
+                    next += 1;
+                }
+                Some(ObjBinding::Cluster(idx)) if self.clusters[idx].encounter == usize::MAX => {
+                    self.clusters[idx].encounter = next;
+                    next += 1;
+                }
+                _ => {}
+            }
+        }
+        for node in &mut self.nodes {
+            if node.encounter == usize::MAX {
+                node.encounter = next;
+                next += 1;
+            }
+        }
+        for cluster in &mut self.clusters {
+            if cluster.encounter == usize::MAX {
+                cluster.encounter = next;
+                next += 1;
+            }
         }
     }
 
@@ -2378,6 +2449,7 @@ impl<'a> Lowerer<'a> {
         self.walk_block(ast, &[], None, root_seq)?;
         self.resolve_pending_edges();
         self.apply_edge_groups();
+        self.assign_encounter_order();
         Ok(())
     }
 }
@@ -2595,7 +2667,13 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
 
     let mut cluster_ssa: BTreeMap<String, ValueId> = BTreeMap::new();
     let mut cluster_order: Vec<usize> = (0..lower.clusters.len()).collect();
-    cluster_order.sort_by_key(|&i| (lower.clusters[i].line, lower.clusters[i].col));
+    cluster_order.sort_by_key(|&i| {
+        (
+            lower.clusters[i].encounter,
+            lower.clusters[i].line,
+            lower.clusters[i].col,
+        )
+    });
     for ci in cluster_order {
         let cluster = &lower.clusters[ci];
         let mut d2 = BTreeMap::new();
@@ -2627,7 +2705,9 @@ fn build_module(lower: &Lowerer<'_>) -> Module {
 
     let mut node_ssa: Vec<ValueId> = vec![0; lower.nodes.len()];
     let mut node_order: Vec<usize> = (0..lower.nodes.len()).collect();
-    node_order.sort_by_key(|&i| (lower.nodes[i].line, lower.nodes[i].col));
+    node_order.sort_by_key(|&i| {
+        (lower.nodes[i].encounter, lower.nodes[i].line, lower.nodes[i].col)
+    });
     for ni in node_order {
         let node = &lower.nodes[ni];
         let mut d2 = BTreeMap::new();

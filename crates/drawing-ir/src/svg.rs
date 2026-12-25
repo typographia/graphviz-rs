@@ -113,6 +113,32 @@ const DEFAULT_HEIGHT: f64 = 480.0;
 const D2_DOTS_PATTERN_ID: &str = "d2-dots-pattern";
 const D2_DOTS_PATTERN: &str = r##"<pattern id="d2-dots-pattern" x="0" y="0" width="15" height="15" patternUnits="userSpaceOnUse"><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="2" y="2" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="12" y="2" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="12" y="12" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="2" y="12" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="2" y="7" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="12" y="7" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="7" y="2" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="7" y="12" width="1" height="1" fill="#0A0F25"/></g><g style="mix-blend-mode:multiply" opacity="0.1"><rect x="7" y="7" width="1" height="1" fill="#0A0F25"/></g></pattern>"##;
 
+#[cfg(not(feature = "d2-patterns"))]
+fn d2_pattern_definition(kind: &str) -> Option<(&'static str, String)> {
+    if kind.trim().eq_ignore_ascii_case("dots") {
+        Some((D2_DOTS_PATTERN_ID, D2_DOTS_PATTERN.to_string()))
+    } else {
+        None
+    }
+}
+
+#[cfg(feature = "d2-patterns")]
+fn d2_pattern_definition(kind: &str) -> Option<(&'static str, String)> {
+    let lower = kind.trim().to_ascii_lowercase();
+    let suffix = "d2pat";
+    let (id, template): (&'static str, &'static str) = match lower.as_str() {
+        "dots" => return Some((D2_DOTS_PATTERN_ID, D2_DOTS_PATTERN.to_string())),
+        "lines" => ("lines-d2pat", include_str!("d2_patterns/lines.txt")),
+        "grain" => ("grain-d2pat", include_str!("d2_patterns/grain.txt")),
+        "paper" => ("paper-d2pat", include_str!("d2_patterns/paper.txt")),
+        _ => return None,
+    };
+    let rendered = template
+        .replace("%[1]s", suffix)
+        .replace("%s", suffix);
+    Some((id, rendered))
+}
+
 fn is_draw_canvas(name: &str) -> bool {
     matches!(op_kind(name), Some(OpKind::DrawScene | OpKind::DrawPage))
 }
@@ -912,6 +938,60 @@ fn mask_definition(
                 format_finite_unchecked(ry),
                 format_finite_unchecked(rw),
                 format_finite_unchecked(rh),
+            ));
+        }
+    }
+    if let Some(paths) = mask.get("paths") {
+        let Attr::Array(items) = paths else {
+            return Err(err_attr(op, id, "mask.paths", "expected list"));
+        };
+        for item in items {
+            let Attr::Dict(map) = item else {
+                return Err(err_attr(
+                    op,
+                    id,
+                    "mask.paths",
+                    "path must be {d, stroke_width, dash}",
+                ));
+            };
+            let Attr::Str(d) = map
+                .get("d")
+                .ok_or_else(|| err_attr(op, id, "mask.paths.d", "missing d"))?
+            else {
+                return Err(err_attr(op, id, "mask.paths.d", "expected string"));
+            };
+            let width = map
+                .get("stroke_width")
+                .and_then(attr_number)
+                .unwrap_or(1.0);
+            if !width.is_finite() || width < 0.0 {
+                return Err(err_attr(
+                    op,
+                    id,
+                    "mask.paths.stroke_width",
+                    "expected non-negative finite number",
+                ));
+            }
+            let dash = match map.get("dash") {
+                Some(Attr::Str(dash)) if !dash.trim().is_empty() => {
+                    format!("stroke-dasharray:{};", escape_attr(dash))
+                }
+                Some(Attr::Str(_)) | None => String::new(),
+                Some(_) => return Err(err_attr(op, id, "mask.paths.dash", "expected string")),
+            };
+            let linejoin = match map.get("linejoin") {
+                Some(Attr::Str(join)) if !join.trim().is_empty() => {
+                    format!("stroke-linejoin:{};", escape_attr(join))
+                }
+                Some(Attr::Str(_)) | None => String::new(),
+                Some(_) => return Err(err_attr(op, id, "mask.paths.linejoin", "expected string")),
+            };
+            out.push_str(&format!(
+                "<path d=\"{}\" style=\"stroke-width:{};{}{}stroke:#000;fill:none;opacity:1;\"/>",
+                escape_attr(d),
+                format_finite_unchecked(width),
+                dash,
+                linejoin,
             ));
         }
     }
@@ -1869,8 +1949,18 @@ impl Renderer {
                     "<radialGradient id=\"{grad_id}\" cx=\"50%\" cy=\"50%\" r=\"50%\">"
                 ));
             } else {
+                let coord = |key: &str, default: &'static str| -> String {
+                    match map.get(key) {
+                        Some(Attr::Str(value)) if !value.is_empty() => value.clone(),
+                        _ => default.to_string(),
+                    }
+                };
                 def.push_str(&format!(
-                    "<linearGradient id=\"{grad_id}\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"0%\">"
+                    "<linearGradient id=\"{grad_id}\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\">",
+                    escape_attr(&coord("x1", "0%")),
+                    escape_attr(&coord("y1", "0%")),
+                    escape_attr(&coord("x2", "100%")),
+                    escape_attr(&coord("y2", "0%")),
                 ));
             }
             for stop in &parsed_stops {
@@ -1909,7 +1999,7 @@ impl Renderer {
     }
 
     fn stroke_attrs(
-        &self,
+        &mut self,
         op: &Operation,
         raw_id: &str,
         value: Option<&Attr>,
@@ -1952,7 +2042,82 @@ impl Renderer {
             }
             None => 1.0,
         };
-        push_attr(&mut attrs, "stroke", color);
+        let kind_token = match map.get("kind") {
+            Some(Attr::Str(kind)) => normalize_token(kind),
+            Some(_) => return Err(err_attr(op, raw_id, "stroke.kind", "expected string")),
+            None => String::new(),
+        };
+        let is_radial = kind_token.contains("radial");
+        let is_gradient = is_radial
+            || kind_token.contains("gradient")
+            || kind_token.contains("linear")
+            || map.get("stops").is_some();
+        let paint = if is_gradient {
+            let stops: &[Attr] = match map.get("stops") {
+                Some(Attr::Array(items)) if !items.is_empty() => items,
+                Some(Attr::Array(_)) | None => &[],
+                Some(_) => return Err(err_attr(op, raw_id, "stroke.stops", "expected list")),
+            };
+            if stops.is_empty() {
+                color
+            } else {
+                let mut parsed_stops: Vec<StopSpec> = Vec::new();
+                for (i, stop) in stops.iter().enumerate() {
+                    let parsed = parse_stop(stop, i, stops.len()).map_err(|e| match e {
+                        SvgRenderError::InvalidAttribute {
+                            attribute, detail, ..
+                        } => err_attr(op, raw_id, &attribute, detail),
+                        other => other,
+                    })?;
+                    parsed_stops.push(parsed);
+                }
+                let grad_id = self.ids.fresh(&format!("{raw_id}-stroke"));
+                let mut def = String::new();
+                if is_radial {
+                    def.push_str(&format!(
+                        "<radialGradient id=\"{grad_id}\" cx=\"50%\" cy=\"50%\" r=\"50%\">"
+                    ));
+                } else {
+                    let coord = |key: &str, default: &'static str| -> String {
+                        match map.get(key) {
+                            Some(Attr::Str(value)) if !value.is_empty() => value.clone(),
+                            _ => default.to_string(),
+                        }
+                    };
+                    def.push_str(&format!(
+                        "<linearGradient id=\"{grad_id}\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\">",
+                        escape_attr(&coord("x1", "0%")),
+                        escape_attr(&coord("y1", "0%")),
+                        escape_attr(&coord("x2", "100%")),
+                        escape_attr(&coord("y2", "0%")),
+                    ));
+                }
+                for stop in &parsed_stops {
+                    def.push_str(&format!(
+                        "<stop offset=\"{}\" stop-color=\"{}\"",
+                        format_finite_unchecked(stop.offset),
+                        escape_attr(&stop.color)
+                    ));
+                    if let Some(o) = stop.opacity {
+                        def.push_str(&format!(
+                            " stop-opacity=\"{}\"",
+                            format_finite_unchecked(o)
+                        ));
+                    }
+                    def.push_str("/>");
+                }
+                def.push_str(if is_radial {
+                    "</radialGradient>"
+                } else {
+                    "</linearGradient>"
+                });
+                self.defs.push(def);
+                format!("url(#{grad_id})")
+            }
+        } else {
+            color
+        };
+        push_attr(&mut attrs, "stroke", paint);
         push_attr(&mut attrs, "stroke-width", format_finite_unchecked(width));
         if let Some(v) = map.get("opacity").or_else(|| map.get("alpha")) {
             let n = style_number_attr(v, op, raw_id, "stroke.opacity")?;
@@ -2095,6 +2260,34 @@ impl Renderer {
         Ok(())
     }
 
+    fn push_effect_attrs(
+        &mut self,
+        op: &Operation,
+        _raw_id: &str,
+        attrs: &mut Vec<(String, String)>,
+    ) {
+        if let Some(Attr::Dict(eff)) = op.attrs.get("effect")
+            && let Some(Attr::Str(shadow)) = eff.get("shadow")
+            && matches!(
+                shadow.trim().to_ascii_lowercase().as_str(),
+                "true" | "1" | "yes" | "on"
+            )
+        {
+            if !self.defs.iter().any(|d| d.contains("id=\"shadow-filter\"")) {
+                self.defs.push(concat!(
+                    "<filter id=\"shadow-filter\" width=\"200%\" height=\"200%\" x=\"-50%\" y=\"-50%\">",
+                    "<feGaussianBlur stdDeviation=\"1.7 \" in=\"SourceGraphic\"></feGaussianBlur>",
+                    "<feFlood flood-color=\"#3d4574\" flood-opacity=\"0.4\" result=\"ShadowFeFlood\" in=\"SourceGraphic\"></feFlood>",
+                    "<feComposite in=\"ShadowFeFlood\" in2=\"SourceAlpha\" operator=\"in\" result=\"ShadowFeComposite\"></feComposite>",
+                    "<feOffset dx=\"3\" dy=\"5\" result=\"ShadowFeOffset\" in=\"ShadowFeComposite\"></feOffset>",
+                    "<feBlend in=\"SourceGraphic\" in2=\"ShadowFeOffset\" mode=\"normal\" result=\"ShadowFeBlend\"></feBlend>",
+                    "</filter>"
+                ).to_string());
+            }
+            push_attr(attrs, "filter", "url(#shadow-filter)");
+        }
+    }
+
     fn render_group(
         &mut self,
         op: &Operation,
@@ -2114,6 +2307,11 @@ impl Renderer {
         if let Some(clip) = self.clip_attr(op, &raw_id, &elem_id, None)? {
             push_attr(&mut attrs, "clip-path", clip);
         }
+        if let Some(value) = op.attrs.get("opacity") {
+            let number = style_number_attr(value, op, &raw_id, "opacity")?;
+            push_attr(&mut attrs, "opacity", format_finite_unchecked(number));
+        }
+        self.push_effect_attrs(op, &raw_id, &mut attrs);
         let children = op.regions.first().map(|r| r.ops.as_slice()).unwrap_or(&[]);
         let mut child_buf = String::new();
         self.render_ops(children, indent + 1, &mut child_buf)?;
@@ -2485,42 +2683,33 @@ impl Renderer {
         }
         let stroke = self.stroke_attrs(op, &raw_id, op.attrs.get("stroke"), false)?;
         attrs.extend(stroke);
-        if let Some(Attr::Dict(eff)) = op.attrs.get("effect")
-            && let Some(Attr::Str(shadow)) = eff.get("shadow")
-            && matches!(
-                shadow.trim().to_ascii_lowercase().as_str(),
-                "true" | "1" | "yes" | "on"
-            )
-        {
-            if !self.defs.iter().any(|d| d.contains("id=\"shadow-filter\"")) {
-                self.defs.push(concat!(
-                    "<filter id=\"shadow-filter\" width=\"200%\" height=\"200%\" x=\"-50%\" y=\"-50%\">",
-                    "<feGaussianBlur stdDeviation=\"1.7 \" in=\"SourceGraphic\"></feGaussianBlur>",
-                    "<feFlood flood-color=\"#3d4574\" flood-opacity=\"0.4\" result=\"ShadowFeFlood\" in=\"SourceGraphic\"></feFlood>",
-                    "<feComposite in=\"ShadowFeFlood\" in2=\"SourceAlpha\" operator=\"in\" result=\"ShadowFeComposite\"></feComposite>",
-                    "<feOffset dx=\"3\" dy=\"5\" result=\"ShadowFeOffset\" in=\"ShadowFeComposite\"></feOffset>",
-                    "<feBlend in=\"SourceGraphic\" in2=\"ShadowFeOffset\" mode=\"normal\" result=\"ShadowFeBlend\"></feBlend>",
-                    "</filter>"
-                ).to_string());
-            }
-            push_attr(&mut attrs, "filter", "url(#shadow-filter)");
-        }
+        self.push_effect_attrs(op, &raw_id, &mut attrs);
         if let Some(t) = transform_string(op, &raw_id)? {
             push_attr(&mut attrs, "transform", t);
         }
         if let Some(clip) = self.clip_attr(op, &raw_id, &elem_id, owner_bbox)? {
             push_attr(&mut attrs, "clip-path", clip);
         }
+        if let Some(mask_attr) = op.attrs.get("mask") {
+            let Attr::Dict(mask) = mask_attr else {
+                return Err(err_attr(op, &raw_id, "mask", "expected dictionary"));
+            };
+            let mask_id = self.ids.fresh(&format!("{elem_id}-mask"));
+            let def = mask_definition(op, &raw_id, &mask_id, mask)?;
+            self.defs.push(def);
+            push_attr(&mut attrs, "mask", format!("url(#{mask_id})"));
+        }
         push_layer_attrs(op, &raw_id, &mut attrs)?;
         let pattern_overlay = match op.attrs.get("pattern") {
             Some(Attr::Dict(map)) => match map.get("kind") {
-                Some(Attr::Str(kind)) if kind.trim().eq_ignore_ascii_case("dots") => {
+                Some(Attr::Str(kind)) => match d2_pattern_definition(kind) {
+                    Some((pattern_id, def)) => {
                     if !self
                         .defs
                         .iter()
-                        .any(|def| def.contains(&format!("id=\"{D2_DOTS_PATTERN_ID}\"")))
+                        .any(|existing| existing.contains(&format!("id=\"{pattern_id}\"")))
                     {
-                        self.defs.push(D2_DOTS_PATTERN.to_string());
+                        self.defs.push(def);
                     }
                     let mut overlay: Vec<(String, String)> = attrs
                         .iter()
@@ -2548,11 +2737,13 @@ impl Renderer {
                         .cloned()
                         .collect();
                     overlay.push(("class".into(), "pattern-overlay".into()));
-                    overlay.push(("fill".into(), format!("url(#{D2_DOTS_PATTERN_ID})")));
+                    overlay.push(("fill".into(), format!("url(#{pattern_id})")));
                     overlay.push(("stroke".into(), "none".into()));
                     overlay.push(("style".into(), "mix-blend-mode:multiply".into()));
                     Some(overlay)
-                }
+                    }
+                    None => None,
+                },
                 _ => None,
             },
             _ => None,

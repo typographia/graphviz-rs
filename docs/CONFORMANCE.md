@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 5/274 PlantUML, 0/78 Mermaid, 83/306 D2
+### 2. Pixel-level identical — 5/274 PlantUML, 0/78 Mermaid, 103/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -69,7 +69,15 @@ reference-coordinate viewport origin with the outer/inner viewport wrapper,
 source-order node/cluster emission, non-rectangular shape border tracing for
 edge endpoints, outside-label and connection-icon route clipping, marker
 round cap/join, border-radius clipping of class/table separators, and dot
-fill-pattern overlays in the shared SVG renderer.  Mermaid (0/78) and
+fill-pattern overlays in the shared SVG renderer.  A second pass raised D2
+to 103/306: shared IR now carries gradient fill/stroke stops, path masks,
+group opacity and the common shadow filter, and the shared SVG renderer emits
+lines/grain/paper D2 pattern definitions behind an opt-in feature; the D2
+profile gained the Go theme palette catalog (default/terminal/origami/dark
+with overrides), Go post-layout cross-rank spacing adjustment, icon/label
+position and size rules, node-extent flip height, parser encounter-order
+node/cluster emission, dagre compound-order interleaving, pattern-overlay
+target filtering and double-border inner-radius clamping.  Mermaid (0/78) and
 PlantUML (5/274) were re-measured after the shared changes with no
 regression; their remaining gaps are still layout/theme/CSS geometry rather
 than the D2 coordinate-frame/emission fixes, so those shared fixes do not
@@ -80,7 +88,7 @@ Next milestones (must stay general, shared-pipeline based):
 
 1. **D2 render parity**: port complete D2 layout/theme/shape/font/sketch/
    SVG emission semantics into the shared IR/profile pipeline; verify
-   against the 306 reference SVGs pixel-exactly (currently 83/306).
+   against the 306 reference SVGs pixel-exactly (currently 103/306).
 2. **Mermaid render parity**: port dagre/layout geometry, theme, label
    metrics and SVG emission for the 78 official reference pairs and the
    full fixture render-validity suite.

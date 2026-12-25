@@ -35,6 +35,7 @@ struct Options {
     ranksep: f64,
     marginx: f64,
     marginy: f64,
+    d2_cluster_order: bool,
 }
 
 fn fail(msg: String) -> LayoutFailure {
@@ -129,6 +130,9 @@ fn parse_options(g: &Graph) -> Result<Options, LayoutFailure> {
     let ranksep = parse_num_graph(g, "ranksep", 50.0, true)?;
     let marginx = parse_num_graph(g, "marginx", 0.0, true)?;
     let marginy = parse_num_graph(g, "marginy", 0.0, true)?;
+    let d2_cluster_order = g
+        .attr(&[], AttrCat::Graph, "d2_cluster_order")
+        .is_some_and(crate::common::map_bool);
     Ok(Options {
         rankdir,
         align,
@@ -141,6 +145,7 @@ fn parse_options(g: &Graph) -> Result<Options, LayoutFailure> {
         ranksep,
         marginx,
         marginy,
+        d2_cluster_order,
     })
 }
 
@@ -317,13 +322,14 @@ pub(crate) fn dagre_solve(
 
     let n_all = g.iter_nodes().count();
     let mut name_of: Vec<Option<String>> = vec![None; n_all];
-    // User nodes in nlist order.
+    let clusters = discover_clusters(g, nlist)?;
+    let mut node_labels: HashMap<usize, NodeLabel> = HashMap::new();
     for &gid in nlist {
         if gid >= n_all {
             continue;
         }
         let name = g.node(gid).name.clone();
-        name_of[gid] = Some(name.clone());
+        name_of[gid] = Some(name);
         let info = &tables.nodes[gid];
         let width = (info.dims.width * POINTS_PER_INCH).max(0.0);
         let height = (info.dims.height * POINTS_PER_INCH).max(0.0);
@@ -340,22 +346,73 @@ pub(crate) fn dagre_solve(
                 }
             }
         }
-        if !graph.has_node(&name) {
-            graph.set_node(&name, label);
-        }
+        node_labels.insert(gid, label);
     }
-    // Cluster synthetic nodes (appended after user nodes).
-    let clusters = discover_clusters(g, nlist)?;
     let mut cluster_names: Vec<String> = Vec::with_capacity(clusters.len());
     for ci in 0..clusters.len() {
         let mut cname = format!("__dagre_cluster_{ci}");
         let mut suffix = 0usize;
-        while graph.has_node(&cname) || name_of.iter().flatten().any(|n| n == &cname) {
+        while name_of.iter().flatten().any(|n| n == &cname) || cluster_names.iter().any(|n| n == &cname) {
             suffix += 1;
             cname = format!("__dagre_cluster_{ci}_{suffix}");
         }
-        cluster_names.push(cname.clone());
-        graph.set_node(&cname, NodeLabel::default());
+        cluster_names.push(cname);
+    }
+    if options.d2_cluster_order {
+        let mut pos_of_gid: HashMap<usize, usize> = HashMap::new();
+        for (pos, &gid) in nlist.iter().enumerate() {
+            pos_of_gid.insert(gid, pos);
+        }
+        let cluster_depth = |ci: usize| -> usize {
+            let mut depth = 0usize;
+            let mut parent = clusters[ci].parent;
+            while let Some(p) = parent {
+                depth += 1;
+                parent = clusters[p].parent;
+            }
+            depth
+        };
+        let mut entries: Vec<(usize, usize, usize, bool, usize)> = Vec::new();
+        for (pos, &gid) in nlist.iter().enumerate() {
+            if gid < n_all && name_of[gid].is_some() {
+                entries.push((pos, 1, 0, false, gid));
+            }
+        }
+        for ci in 0..clusters.len() {
+            let min_pos = clusters[ci]
+                .all_nodes
+                .iter()
+                .filter_map(|gid| pos_of_gid.get(gid).copied())
+                .min()
+                .unwrap_or(usize::MAX);
+            entries.push((min_pos, 0, cluster_depth(ci), true, ci));
+        }
+        entries.sort_by_key(|entry| (entry.0, entry.1, entry.2));
+        for (_, _, _, is_cluster, idx) in entries {
+            if is_cluster {
+                graph.set_node(&cluster_names[idx], NodeLabel::default());
+            } else if let Some(name) = &name_of[idx]
+                && !graph.has_node(name)
+            {
+                let label = node_labels.get(&idx).cloned().unwrap_or_default();
+                graph.set_node(name, label);
+            }
+        }
+    } else {
+        for &gid in nlist {
+            if gid >= n_all {
+                continue;
+            }
+            if let Some(name) = &name_of[gid]
+                && !graph.has_node(name)
+            {
+                let label = node_labels.get(&gid).cloned().unwrap_or_default();
+                graph.set_node(name, label);
+            }
+        }
+        for ci in 0..clusters.len() {
+            graph.set_node(&cluster_names[ci], NodeLabel::default());
+        }
     }
     // Parent relationships: user nodes first (nlist order), then clusters.
     for &gid in nlist {
@@ -376,6 +433,28 @@ pub(crate) fn dagre_solve(
         if let Some(parent) = clusters[ci].parent {
             graph.set_parent(&cluster_names[ci], Some(&cluster_names[parent]));
         }
+    }
+    if options.d2_cluster_order {
+        let mut pos_of_gid: HashMap<usize, usize> = HashMap::new();
+        for (pos, &gid) in nlist.iter().enumerate() {
+            pos_of_gid.insert(gid, pos);
+        }
+        let mut keys: HashMap<String, usize> = HashMap::new();
+        for (pos, &gid) in nlist.iter().enumerate() {
+            if let Some(name) = &name_of[gid] {
+                keys.insert(name.clone(), pos);
+            }
+        }
+        for (ci, cluster) in clusters.iter().enumerate() {
+            let min_pos = cluster
+                .all_nodes
+                .iter()
+                .filter_map(|gid| pos_of_gid.get(gid).copied())
+                .min()
+                .unwrap_or(usize::MAX);
+            keys.insert(cluster_names[ci].clone(), min_pos);
+        }
+        graph.reorder_compound_children(&keys);
     }
     // Edges.
     for (ei, edge) in g.edges.iter().enumerate() {

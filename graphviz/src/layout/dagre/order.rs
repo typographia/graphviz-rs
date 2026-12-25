@@ -52,8 +52,8 @@ pub(crate) fn order(graph: &mut DagGraph, state: &mut RunState) {
     let mut best: Vec<Vec<String>> = layering.clone();
     let mut last_best: i64 = 0;
     let mut i: i64 = 0;
-    let mut cg = DagGraph::new(true, false, false);
     while last_best < 4 {
+        let mut cg = DagGraph::new(true, false, false);
         let switch_bias = i % 4 >= 2;
         if i % 2 == 1 {
             sweep_layer_graphs(
