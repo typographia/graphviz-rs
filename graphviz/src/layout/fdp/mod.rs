@@ -7,7 +7,6 @@ pub(crate) mod grid;
 pub(crate) mod init;
 pub(crate) mod layout;
 pub(crate) mod post;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod schedule;
 pub(crate) mod tlayout;
 pub(crate) mod xlayout;
@@ -298,7 +297,7 @@ pub(crate) fn fdp_publish_phase(
         }
     }
 }
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn fdp_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut prep = fdp_prepare(g, ctx)?;
     let result = (|| {
@@ -314,14 +313,7 @@ pub(crate) fn fdp_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<()
     result
 }
 pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return schedule::fdp_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        fdp_layout_direct(g, ctx)
-    }
+    schedule::fdp_layout_via_schedule(g, ctx)
 }
 pub(crate) fn drain(sink: Vec<(DiagLevel, String)>, ctx: &mut LayoutCtx) {
     for (level, text) in sink {

@@ -8,14 +8,12 @@ pub(crate) mod dagre;
 pub mod dot;
 #[cfg(feature = "layout-fdp")]
 pub(crate) mod fdp;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod schedule;
 // neato + sfdp shared machinery is used by nop/render (adjust/poly/state),
 // so it stays in the core base for Phase 1; the neato/sfdp *plugins* are
 // still gated by their features in gvc.rs.
 pub mod neato;
 pub mod nop;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod nop_schedule;
 #[cfg(feature = "layout-osage")]
 pub(crate) mod osage;

@@ -1,5 +1,4 @@
 //! The patchwork layout engine (M2 W2) — `lib/patchwork` behind the P25
-#[cfg(not(target_arch = "wasm32"))]
 pub mod schedule;
 mod tree;
 mod tree_map;
@@ -222,7 +221,7 @@ pub(crate) fn patchwork_publish_phase(
     }
     Ok(())
 }
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn patchwork_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -234,14 +233,7 @@ pub(crate) fn patchwork_layout_direct(
     Ok(())
 }
 pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return schedule::patchwork_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        patchwork_layout_direct(g, ctx)
-    }
+    schedule::patchwork_layout_via_schedule(g, ctx)
 }
 fn build_post_state(
     g: &Graph,

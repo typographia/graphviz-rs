@@ -373,6 +373,312 @@ pub fn neato_layout_via_schedule(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
     run_schedule_with(g, ctx, &schedule, "neato", None, None, false)
 }
 
+#[derive(Clone, Copy)]
+#[allow(dead_code, reason = "variants selected by optional engine features")]
+enum OverlapDefault {
+    Fixed(Option<&'static str>),
+    Attr,
+    PreventOverlap,
+}
+
+#[derive(Clone, Copy)]
+struct ScaffoldSpec {
+    schedule: &'static str,
+    prefix: &'static str,
+    mode: Option<i32>,
+    overlap: OverlapDefault,
+    notranslate: bool,
+}
+
+fn scaffold_spec(engine: crate::gvc::Engine) -> Option<ScaffoldSpec> {
+    let spec = match engine {
+        #[cfg(feature = "layout-neato")]
+        crate::gvc::Engine::Neato => ScaffoldSpec {
+            schedule: "neato",
+            prefix: "neato",
+            mode: None,
+            overlap: OverlapDefault::Fixed(None),
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-force")]
+        crate::gvc::Engine::ForceAtlas2 => ScaffoldSpec {
+            schedule: "forceatlas2",
+            prefix: "forceatlas2",
+            mode: Some(state::MODE_FORCEATLAS2),
+            overlap: OverlapDefault::PreventOverlap,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-force")]
+        crate::gvc::Engine::LinLog => ScaffoldSpec {
+            schedule: "linlog",
+            prefix: "linlog",
+            mode: Some(state::MODE_LINLOG),
+            overlap: OverlapDefault::PreventOverlap,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-tree")]
+        crate::gvc::Engine::Tree => ScaffoldSpec {
+            schedule: "tree",
+            prefix: "tree",
+            mode: Some(state::MODE_TREE),
+            overlap: OverlapDefault::Attr,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-structured")]
+        crate::gvc::Engine::Grid => ScaffoldSpec {
+            schedule: "grid",
+            prefix: "grid",
+            mode: Some(state::MODE_GRID),
+            overlap: OverlapDefault::Attr,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-structured")]
+        crate::gvc::Engine::Sequence => ScaffoldSpec {
+            schedule: "sequence",
+            prefix: "sequence",
+            mode: Some(state::MODE_SEQUENCE),
+            overlap: OverlapDefault::Attr,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-sequence2")]
+        crate::gvc::Engine::Sequence2 => ScaffoldSpec {
+            schedule: "sequence2",
+            prefix: "sequence2",
+            mode: Some(state::MODE_SEQUENCE2),
+            overlap: OverlapDefault::Attr,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-elk-layered")]
+        crate::gvc::Engine::ElkLayered => ScaffoldSpec {
+            schedule: "elk.layered",
+            prefix: "elk_layered",
+            mode: Some(state::MODE_ELK_LAYERED),
+            overlap: OverlapDefault::Fixed(Some("true")),
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-dagre")]
+        crate::gvc::Engine::Dagre => ScaffoldSpec {
+            schedule: "dagre",
+            prefix: "dagre",
+            mode: Some(state::MODE_DAGRE),
+            overlap: OverlapDefault::Fixed(Some("true")),
+            notranslate: true,
+        },
+        #[cfg(feature = "layout-elk-pack")]
+        crate::gvc::Engine::ElkBox => ScaffoldSpec {
+            schedule: "elk.box",
+            prefix: "elk_box",
+            mode: Some(state::MODE_ELK_BOX),
+            overlap: OverlapDefault::Attr,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-elk-pack")]
+        crate::gvc::Engine::ElkFixed => ScaffoldSpec {
+            schedule: "elk.fixed",
+            prefix: "elk_fixed",
+            mode: Some(state::MODE_ELK_FIXED),
+            overlap: OverlapDefault::Attr,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-elk-pack")]
+        crate::gvc::Engine::ElkRandom => ScaffoldSpec {
+            schedule: "elk.random",
+            prefix: "elk_random",
+            mode: Some(state::MODE_ELK_RANDOM),
+            overlap: OverlapDefault::Attr,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-elk-pack")]
+        crate::gvc::Engine::ElkSporeOverlap => ScaffoldSpec {
+            schedule: "elk.spore-overlap",
+            prefix: "elk_spore_overlap",
+            mode: Some(state::MODE_ELK_SPORE_OVERLAP),
+            overlap: OverlapDefault::Attr,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-elk-pack")]
+        crate::gvc::Engine::ElkSporeCompaction => ScaffoldSpec {
+            schedule: "elk.spore-compaction",
+            prefix: "elk_spore_compaction",
+            mode: Some(state::MODE_ELK_SPORE_COMPACTION),
+            overlap: OverlapDefault::Attr,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-elk-pack")]
+        crate::gvc::Engine::ElkRectanglePacking => ScaffoldSpec {
+            schedule: "elk.rectangle-packing",
+            prefix: "elk_rectangle_packing",
+            mode: Some(state::MODE_ELK_RECTANGLE_PACKING),
+            overlap: OverlapDefault::Attr,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-elk-graph")]
+        crate::gvc::Engine::ElkForce => ScaffoldSpec {
+            schedule: "elk.force",
+            prefix: "elk_force",
+            mode: Some(state::MODE_ELK_FORCE),
+            overlap: OverlapDefault::Fixed(Some("true")),
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-elk-graph")]
+        crate::gvc::Engine::ElkStress => ScaffoldSpec {
+            schedule: "elk.stress",
+            prefix: "elk_stress",
+            mode: Some(state::MODE_ELK_STRESS),
+            overlap: OverlapDefault::Fixed(Some("true")),
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-elk-graph")]
+        crate::gvc::Engine::ElkRadial => ScaffoldSpec {
+            schedule: "elk.radial",
+            prefix: "elk_radial",
+            mode: Some(state::MODE_ELK_RADIAL),
+            overlap: OverlapDefault::Fixed(Some("true")),
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-elk-graph")]
+        crate::gvc::Engine::ElkMrTree => ScaffoldSpec {
+            schedule: "elk.mrtree",
+            prefix: "elk_mrtree",
+            mode: Some(state::MODE_ELK_MRTREE),
+            overlap: OverlapDefault::Fixed(Some("true")),
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-tala")]
+        crate::gvc::Engine::Tala => ScaffoldSpec {
+            schedule: "tala",
+            prefix: "tala",
+            mode: Some(state::MODE_TALA),
+            overlap: OverlapDefault::Fixed(Some("true")),
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-d2-ports")]
+        crate::gvc::Engine::D2Ports => ScaffoldSpec {
+            schedule: "d2.ports",
+            prefix: "d2_ports",
+            mode: Some(state::MODE_D2_PORTS),
+            overlap: OverlapDefault::Fixed(Some("true")),
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-near")]
+        crate::gvc::Engine::Near => ScaffoldSpec {
+            schedule: "near",
+            prefix: "near",
+            mode: Some(state::MODE_NEAR),
+            overlap: OverlapDefault::Fixed(Some("true")),
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-stress-extra")]
+        crate::gvc::Engine::PivotMds => ScaffoldSpec {
+            schedule: "pivot-mds",
+            prefix: "pivot_mds",
+            mode: Some(state::MODE_PIVOT_MDS),
+            overlap: OverlapDefault::PreventOverlap,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-stress-extra")]
+        crate::gvc::Engine::MaxentStress => ScaffoldSpec {
+            schedule: "maxent-stress",
+            prefix: "maxent_stress",
+            mode: Some(state::MODE_MAXENT_STRESS),
+            overlap: OverlapDefault::PreventOverlap,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-tree-extra")]
+        crate::gvc::Engine::RadialTree => ScaffoldSpec {
+            schedule: "radial-tree",
+            prefix: "radial_tree",
+            mode: Some(state::MODE_RADIAL_TREE),
+            overlap: OverlapDefault::Attr,
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-treemap-extra")]
+        crate::gvc::Engine::StripTreemap => ScaffoldSpec {
+            schedule: "strip-treemap",
+            prefix: "strip_treemap",
+            mode: Some(state::MODE_STRIP_TREEMAP),
+            overlap: OverlapDefault::Fixed(Some("true")),
+            notranslate: false,
+        },
+        #[cfg(feature = "layout-fm3")]
+        crate::gvc::Engine::Fm3 => ScaffoldSpec {
+            schedule: "fm3",
+            prefix: "fm3",
+            mode: Some(state::MODE_FM3),
+            overlap: OverlapDefault::PreventOverlap,
+            notranslate: false,
+        },
+        _ => return None,
+    };
+    Some(spec)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared scaffold state driver mirrors the schedule phase arguments"
+)]
+fn run_scaffold_layout_state(
+    engine: crate::gvc::Engine,
+    spec: ScaffoldSpec,
+    problem: &LayoutProblem,
+    options: &LayoutEngineOptions,
+    previous: Option<&LayoutState>,
+) -> Result<LayoutState, LayoutFailure> {
+    let (mut graph, edge_slots) =
+        crate::layout::adapter::prepare_cgraph(engine, problem, options, previous);
+    graph.layout.charset = crate::common::shape::html::find_charset(&graph);
+    let mut ctx = LayoutCtx::default();
+    ctx.concentrate = crate::common::map_bool(
+        graph
+            .attr(&[], AttrCat::Graph, "concentrate")
+            .unwrap_or_default(),
+    );
+    if crate::layout::profile::effective_engine(&graph, engine)? != engine {
+        crate::gvc::layout(&mut graph, engine)?;
+        return Ok(crate::layout::adapter::publish_state(
+            &graph,
+            problem,
+            &edge_slots,
+        ));
+    }
+    let overlap = match spec.overlap {
+        OverlapDefault::Fixed(value) => value,
+        OverlapDefault::Attr => overlap_default_from_attr(&graph),
+        OverlapDefault::PreventOverlap => Some(
+            crate::layout::neato::engine::prevent_overlap_default(&graph),
+        ),
+    };
+    let mut state = LayoutState::for_problem(problem);
+    let schedule = drawing_ir::pass::algorithm_layout_schedule(spec.schedule)
+        .unwrap_or_else(|| panic!("{} layout schedule is declared in algorithms.td", spec.schedule));
+    run_schedule_with_state(
+        &mut graph,
+        &mut ctx,
+        &schedule,
+        spec.prefix,
+        spec.mode,
+        overlap,
+        spec.notranslate,
+        Some(problem),
+        Some(&mut state),
+        &edge_slots,
+    )?;
+    Ok(state)
+}
+
+/// Direct `LayoutState` publication for the neato scaffold engines (T-053).
+pub(crate) fn scaffold_layout_state_via_schedule(
+    engine: crate::gvc::Engine,
+    problem: &LayoutProblem,
+    options: &LayoutEngineOptions,
+    previous: Option<&LayoutState>,
+) -> Option<Result<LayoutState, LayoutFailure>> {
+    let spec = scaffold_spec(engine)?;
+    Some(run_scaffold_layout_state(
+        engine, spec, problem, options, previous,
+    ))
+}
+
 #[cfg(feature = "layout-neato")]
 #[allow(
     dead_code,
@@ -383,44 +689,20 @@ pub(crate) fn neato_layout_state_via_schedule(
     options: &LayoutEngineOptions,
     previous: Option<&LayoutState>,
 ) -> Result<LayoutState, LayoutFailure> {
-    let (mut graph, edge_slots) = crate::layout::adapter::prepare_cgraph(
+    let spec = ScaffoldSpec {
+        schedule: "neato",
+        prefix: "neato",
+        mode: None,
+        overlap: OverlapDefault::Fixed(None),
+        notranslate: false,
+    };
+    run_scaffold_layout_state(
         crate::gvc::Engine::Neato,
+        spec,
         problem,
         options,
         previous,
-    );
-    graph.layout.charset = crate::common::shape::html::find_charset(&graph);
-    let mut ctx = LayoutCtx::default();
-    ctx.concentrate = crate::common::map_bool(
-        graph
-            .attr(&[], AttrCat::Graph, "concentrate")
-            .unwrap_or_default(),
-    );
-    if crate::layout::profile::effective_engine(&graph, crate::gvc::Engine::Neato)?
-        != crate::gvc::Engine::Neato
-    {
-        crate::gvc::layout(&mut graph, crate::gvc::Engine::Neato)?;
-        return Ok(crate::layout::adapter::publish_state(
-            &graph,
-            problem,
-            &edge_slots,
-        ));
-    }
-    let mut state = LayoutState::for_problem(problem);
-    let schedule = neato_layout_schedule();
-    run_schedule_with_state(
-        &mut graph,
-        &mut ctx,
-        &schedule,
-        "neato",
-        None,
-        None,
-        false,
-        Some(problem),
-        Some(&mut state),
-        &edge_slots,
-    )?;
-    Ok(state)
+    )
 }
 
 #[allow(dead_code, reason = "used by opt-in scaffold engine schedules")]
@@ -1129,6 +1411,78 @@ mod tests {
         crate::layout::neato::engine::near_layout_direct,
         near_layout_via_schedule
     );
+    #[test]
+    fn scaffold_engine_state_via_schedule_matches_cgraph_state() {
+        use crate::gvc::Engine;
+        use crate::layout_algorithm::GraphvizAlgorithm;
+        use drawing_ir::layout_engine::LayoutAlgorithm;
+        use drawing_ir::layout_problem::{
+            LayoutEndpoint, LayoutLabel, LayoutProblem, ProblemEdge, ProblemNode,
+        };
+        let node = |id: &str| ProblemNode {
+            id: id.into(),
+            width: 72.0,
+            height: 36.0,
+            label: Some(LayoutLabel {
+                text: id.into(),
+                width: 20.0,
+                height: 12.0,
+            }),
+            ..ProblemNode::default()
+        };
+        let edge = |id: &str, source: u32, target: u32| ProblemEdge {
+            id: id.into(),
+            source: LayoutEndpoint::Node(source),
+            target: LayoutEndpoint::Node(target),
+            ..ProblemEdge::default()
+        };
+        let problem = LayoutProblem {
+            nodes: vec![node("a"), node("b"), node("c")],
+            edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
+            ..LayoutProblem::default()
+        };
+        let mut engines = Vec::new();
+        #[cfg(feature = "layout-dagre")]
+        engines.push(Engine::Dagre);
+        #[cfg(feature = "layout-tala")]
+        engines.push(Engine::Tala);
+        #[cfg(feature = "layout-structured")]
+        engines.push(Engine::Grid);
+        #[cfg(feature = "layout-force")]
+        engines.push(Engine::ForceAtlas2);
+        #[cfg(feature = "layout-near")]
+        engines.push(Engine::Near);
+        #[cfg(feature = "layout-elk-layered")]
+        engines.push(Engine::ElkLayered);
+        #[cfg(feature = "layout-elk-pack")]
+        engines.push(Engine::ElkBox);
+        #[cfg(feature = "layout-elk-graph")]
+        engines.push(Engine::ElkForce);
+        #[cfg(feature = "layout-d2-ports")]
+        engines.push(Engine::D2Ports);
+        for engine in engines {
+            #[allow(unused_mut)]
+            let mut options = LayoutEngineOptions::default();
+            #[cfg(feature = "layout-structured")]
+            if engine == Engine::Grid {
+                options.engine_specific.insert(
+                    "grid-rows".into(),
+                    drawing_ir::layout_bridge::EngineValue::Int(2),
+                );
+            }
+            let expected = crate::layout::adapter::legacy_state_from_cgraph(
+                engine, &problem, &options, None,
+            )
+            .unwrap_or_else(|e| panic!("{engine:?}: cgraph state failed: {e:?}"));
+            let algorithm = GraphvizAlgorithm::new(engine);
+            let mut public = LayoutState::for_problem(&problem);
+            algorithm
+                .layout(&problem, &options, &mut public, None)
+                .unwrap_or_else(|e| panic!("{engine:?}: algorithm failed: {e:?}"));
+            assert_eq!(expected, public, "{engine:?}: LayoutState mismatch");
+        }
+    }
+
     #[cfg(feature = "layout-neato")]
     #[test]
     fn direct_state_publish_matches_graphviz_algorithm_state() {

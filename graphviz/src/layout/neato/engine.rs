@@ -57,6 +57,7 @@ type Pt = (f64, f64);
 const CC_PFX: &str = "_neato_cc";
 const CL_OFFSET: i32 = 8;
 pub(crate) use crate::common::rng::ProcessStreams;
+#[cfg(test)]
 #[allow(
     clippy::too_many_arguments,
     reason = "direct scaffold entry mirrors the scheduled phase arguments"
@@ -80,29 +81,16 @@ fn scaffold_direct(
     streams.store_to(&mut ctx.process_streams);
     r
 }
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn neato_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     scaffold_direct(g, ctx, None, None, false)
 }
 pub(crate) fn neato_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::neato_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        neato_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::neato_layout_via_schedule(g, ctx)
 }
 /// ForceAtlas2 engine: the neato scaffold with the ForceAtlas2 force model.
 #[cfg(feature = "layout-force")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn forceatlas2_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -111,21 +99,11 @@ pub(crate) fn forceatlas2_layout_direct(
 }
 #[cfg(feature = "layout-force")]
 pub(crate) fn forceatlas2_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::forceatlas2_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        forceatlas2_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::forceatlas2_layout_via_schedule(g, ctx)
 }
 /// LinLog engine: the neato scaffold with the LinLog force model.
 #[cfg(feature = "layout-force")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn linlog_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -134,21 +112,11 @@ pub(crate) fn linlog_layout_direct(
 }
 #[cfg(feature = "layout-force")]
 pub(crate) fn linlog_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::linlog_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        linlog_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::linlog_layout_via_schedule(g, ctx)
 }
 /// Grid engine: children are placed in a grid (d2 `d2grid` semantics).
 #[cfg(feature = "layout-structured")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn grid_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     // Grid cells are separated by the configured gaps already.
     let overlap_default = match g.attr(&[], AttrCat::Graph, "overlap") {
@@ -159,19 +127,12 @@ pub(crate) fn grid_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
 }
 #[cfg(feature = "layout-structured")]
 pub(crate) fn grid_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::grid_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        grid_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::grid_layout_via_schedule(g, ctx)
 }
 /// ELK packing engines (box, fixed, random, SPOrE overlap/compaction,
 /// rectangle packing): deterministic placement in the neato scaffold without
 /// component splitting.
-#[cfg(feature = "layout-elk-pack")]
+#[cfg(all(feature = "layout-elk-pack", test))]
 fn elk_pack_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), LayoutFailure> {
     let overlap_default = match g.attr(&[], AttrCat::Graph, "overlap") {
         Some(_) => None,
@@ -180,10 +141,7 @@ fn elk_pack_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), 
     scaffold_direct(g, ctx, Some(mode), overlap_default, false)
 }
 #[cfg(feature = "layout-elk-pack")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn elk_box_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -192,20 +150,10 @@ pub(crate) fn elk_box_layout_direct(
 }
 #[cfg(feature = "layout-elk-pack")]
 pub(crate) fn elk_box_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::elk_box_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        elk_box_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::elk_box_layout_via_schedule(g, ctx)
 }
 #[cfg(feature = "layout-elk-pack")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn elk_fixed_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -214,20 +162,10 @@ pub(crate) fn elk_fixed_layout_direct(
 }
 #[cfg(feature = "layout-elk-pack")]
 pub(crate) fn elk_fixed_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::elk_fixed_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        elk_fixed_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::elk_fixed_layout_via_schedule(g, ctx)
 }
 #[cfg(feature = "layout-elk-pack")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn elk_random_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -236,20 +174,10 @@ pub(crate) fn elk_random_layout_direct(
 }
 #[cfg(feature = "layout-elk-pack")]
 pub(crate) fn elk_random_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::elk_random_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        elk_random_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::elk_random_layout_via_schedule(g, ctx)
 }
 #[cfg(feature = "layout-elk-pack")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn elk_spore_overlap_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -261,20 +189,10 @@ pub(crate) fn elk_spore_overlap_layout(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::elk_spore_overlap_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        elk_spore_overlap_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::elk_spore_overlap_layout_via_schedule(g, ctx)
 }
 #[cfg(feature = "layout-elk-pack")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn elk_spore_compaction_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -286,20 +204,10 @@ pub(crate) fn elk_spore_compaction_layout(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::elk_spore_compaction_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        elk_spore_compaction_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::elk_spore_compaction_layout_via_schedule(g, ctx)
 }
 #[cfg(feature = "layout-elk-pack")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn elk_rectangle_packing_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -311,35 +219,18 @@ pub(crate) fn elk_rectangle_packing_layout(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::elk_rectangle_packing_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        elk_rectangle_packing_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::elk_rectangle_packing_layout_via_schedule(g, ctx)
 }
 /// Layered engine (ELK-style): milestone 1 maps direction and spacing onto
 /// the dot layered pipeline; implemented in the dot module.
 #[cfg(feature = "layout-layered")]
 pub(crate) fn layered_engine(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::dot::schedule::layered_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        crate::layout::dot::dotinit::layered_layout(g, ctx)
-    }
+    crate::layout::dot::schedule::layered_layout_via_schedule(g, ctx)
 }
 /// Sequence engine: actors left to right, messages stacked downward
 /// (d2 `d2sequence` subset); routes are supplied to the geometry stage.
 #[cfg(feature = "layout-structured")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn sequence_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -353,23 +244,13 @@ pub(crate) fn sequence_layout_direct(
 }
 #[cfg(feature = "layout-structured")]
 pub(crate) fn sequence_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::sequence_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        sequence_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::sequence_layout_via_schedule(g, ctx)
 }
 /// Extended sequence engine (d2 `d2sequence2` feature subset): concurrent
 /// in-flight messages, interval brackets, inward lanes, lifetimes, overtaking,
 /// captions, slanted edges, shared rows and width fitting.
 #[cfg(feature = "layout-sequence2")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn sequence2_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -382,21 +263,11 @@ pub(crate) fn sequence2_layout_direct(
 }
 #[cfg(feature = "layout-sequence2")]
 pub(crate) fn sequence2_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::sequence2_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        sequence2_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::sequence2_layout_via_schedule(g, ctx)
 }
 /// Deterministic Fruchterman-Reingold force layout (elk.force).
 #[cfg(feature = "layout-elk-graph")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn elk_force_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -405,21 +276,11 @@ pub(crate) fn elk_force_layout_direct(
 }
 #[cfg(feature = "layout-elk-graph")]
 pub(crate) fn elk_force_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::elk_force_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        elk_force_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::elk_force_layout_via_schedule(g, ctx)
 }
 /// Stress majorization layout (elk.stress) on the neato MODE_MAJOR path.
 #[cfg(feature = "layout-elk-graph")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn elk_stress_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -428,21 +289,11 @@ pub(crate) fn elk_stress_layout_direct(
 }
 #[cfg(feature = "layout-elk-graph")]
 pub(crate) fn elk_stress_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::elk_stress_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        elk_stress_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::elk_stress_layout_via_schedule(g, ctx)
 }
 /// Radial BFS-ring layout around a root (elk.radial).
 #[cfg(feature = "layout-elk-graph")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn elk_radial_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -451,21 +302,11 @@ pub(crate) fn elk_radial_layout_direct(
 }
 #[cfg(feature = "layout-elk-graph")]
 pub(crate) fn elk_radial_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::elk_radial_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        elk_radial_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::elk_radial_layout_via_schedule(g, ctx)
 }
 /// Multi-rooted forest tidy layout (elk.mrtree).
 #[cfg(feature = "layout-elk-graph")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn elk_mrtree_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -474,16 +315,9 @@ pub(crate) fn elk_mrtree_layout_direct(
 }
 #[cfg(feature = "layout-elk-graph")]
 pub(crate) fn elk_mrtree_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::elk_mrtree_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        elk_mrtree_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::elk_mrtree_layout_via_schedule(g, ctx)
 }
-#[cfg(feature = "layout-elk-graph")]
+#[cfg(all(feature = "layout-elk-graph", test))]
 fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), LayoutFailure> {
     // The placement engines (force/radial/mrtree) compute complete finite
     // geometry themselves, so graphviz's overlap=true freezes those positions
@@ -495,31 +329,18 @@ fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(),
 /// Near engine: constant-near placement around the main graph's bounds
 /// (d2 `d2near`).  Positions are complete; overlap adjustment is skipped.
 #[cfg(feature = "layout-near")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn near_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     scaffold_direct(g, ctx, Some(MODE_NEAR), Some("true"), false)
 }
 #[cfg(feature = "layout-near")]
 pub(crate) fn near_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::near_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        near_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::near_layout_via_schedule(g, ctx)
 }
 /// TALA engine (terrastruct/TALA plain-graph core): deterministic
 /// per-seed placement, orthogonal routing and seed scoring.
 #[cfg(feature = "layout-tala")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn tala_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     // TALA computes complete finite geometry and supplies its own splines;
     // graphviz overlap=true freezes the computed positions (no adjustment).
@@ -527,22 +348,12 @@ pub(crate) fn tala_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
 }
 #[cfg(feature = "layout-tala")]
 pub(crate) fn tala_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::tala_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        tala_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::tala_layout_via_schedule(g, ctx)
 }
 /// ELK Layered engine (elkjs 0.12.0 semantics): independent five-phase
 /// layered pipeline with ELK options and port constraints.
 #[cfg(feature = "layout-elk-layered")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn elk_layered_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -551,36 +362,19 @@ pub(crate) fn elk_layered_layout_direct(
 }
 #[cfg(feature = "layout-elk-layered")]
 pub(crate) fn elk_layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::elk_layered_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        elk_layered_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::elk_layered_layout_via_schedule(g, ctx)
 }
 /// Dagre 3.1.1 engine: complete geometry computed by the dagre pipeline;
 /// routes and labels are supplied and graphviz's overlap adjustment is
 /// disabled (overlap=true).
 #[cfg(feature = "layout-dagre")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn dagre_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     scaffold_direct(g, ctx, Some(MODE_DAGRE), Some("true"), true)
 }
 #[cfg(feature = "layout-dagre")]
 pub(crate) fn dagre_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::dagre_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        dagre_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::dagre_layout_via_schedule(g, ctx)
 }
 
 #[cfg(feature = "layout-dagre")]
@@ -618,10 +412,7 @@ pub(crate) fn dagre_post_fixups(g: &mut Graph, ctx: &mut LayoutCtx) {
 /// d2 port-aware layout/routing engine (d2ports + talapaint helpers):
 /// computes complete geometry and supplies splines/labels itself.
 #[cfg(feature = "layout-d2-ports")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn d2_ports_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -630,21 +421,11 @@ pub(crate) fn d2_ports_layout_direct(
 }
 #[cfg(feature = "layout-d2-ports")]
 pub(crate) fn d2_ports_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::d2_ports_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        d2_ports_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::d2_ports_layout_via_schedule(g, ctx)
 }
 /// Tidy tree engine (Buchheim-Juenger-Leipert): requires a tree input.
 #[cfg(feature = "layout-tree")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn tree_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     // The tidy placement already separates subtrees by their contours;
     // graphviz's `overlap=true` means no adjustment, so that is the default.
@@ -656,16 +437,9 @@ pub(crate) fn tree_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
 }
 #[cfg(feature = "layout-tree")]
 pub(crate) fn tree_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::tree_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        tree_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::tree_layout_via_schedule(g, ctx)
 }
-#[cfg(feature = "layout-force")]
+#[cfg(all(feature = "layout-force", test))]
 fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), LayoutFailure> {
     // `prevent_overlap` is the registry option; overlap=false turns off the
     // engine's post-layout overlap removal, matching the neato `overlap`
@@ -679,11 +453,6 @@ fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), Lay
 /// option `prevent_overlap` defaults to true, which corresponds to running
 /// the overlap adjustment (graphviz `overlap=false`); an explicit graph
 /// `overlap` attribute still wins.
-#[cfg(any(
-    feature = "layout-force",
-    feature = "layout-stress-extra",
-    feature = "layout-fm3"
-))]
 pub(crate) fn prevent_overlap_default(g: &Graph) -> &'static str {
     let prevent_overlap = match g.attr(&[], AttrCat::Graph, "prevent_overlap") {
         Some(v) => crate::common::map_bool(v),
@@ -693,10 +462,7 @@ pub(crate) fn prevent_overlap_default(g: &Graph) -> &'static str {
 }
 /// PivotMDS stress-MDS engine (landmark distance embedding).
 #[cfg(feature = "layout-stress-extra")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn pivot_mds_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -706,21 +472,11 @@ pub(crate) fn pivot_mds_layout_direct(
 }
 #[cfg(feature = "layout-stress-extra")]
 pub(crate) fn pivot_mds_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::pivot_mds_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        pivot_mds_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::pivot_mds_layout_via_schedule(g, ctx)
 }
 /// Maxent-stress engine (stress majorization + entropy repulsion).
 #[cfg(feature = "layout-stress-extra")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn maxent_stress_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -733,21 +489,11 @@ pub(crate) fn maxent_stress_layout(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::maxent_stress_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        maxent_stress_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::maxent_stress_layout_via_schedule(g, ctx)
 }
 /// Polar tidy radial tree engine; requires a tree per component.
 #[cfg(feature = "layout-tree-extra")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn radial_tree_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -760,23 +506,13 @@ pub(crate) fn radial_tree_layout_direct(
 }
 #[cfg(feature = "layout-tree-extra")]
 pub(crate) fn radial_tree_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::radial_tree_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        radial_tree_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::radial_tree_layout_via_schedule(g, ctx)
 }
 /// Strip treemap engine: precomputes cell boxes, publishes them as node
 /// width/height (fixed size) before the scaffold measures nodes, and places
 /// node centres in the neato pass.
 #[cfg(feature = "layout-treemap-extra")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn strip_treemap_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -788,35 +524,18 @@ pub(crate) fn strip_treemap_layout(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::strip_treemap_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        strip_treemap_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::strip_treemap_layout_via_schedule(g, ctx)
 }
 /// FM3 multilevel force-directed engine.
 #[cfg(feature = "layout-fm3")]
-#[allow(
-    dead_code,
-    reason = "direct phase entry used by the wasm path and schedule equivalence gates"
-)]
+#[cfg(test)]
 pub(crate) fn fm3_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let overlap = prevent_overlap_default(g);
     scaffold_direct(g, ctx, Some(MODE_FM3), Some(overlap), false)
 }
 #[cfg(feature = "layout-fm3")]
 pub(crate) fn fm3_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return crate::layout::neato::schedule::fm3_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        fm3_layout_direct(g, ctx)
-    }
+    crate::layout::neato::schedule::fm3_layout_via_schedule(g, ctx)
 }
 #[derive(Default)]
 pub(crate) struct PortEndHooks {
@@ -1214,12 +933,15 @@ pub(crate) fn cleanup_scaffold_failure(
     data: &mut NeatoLayoutData,
 ) {
     restore_scaffold_hooks(g, ctx, data);
+    #[cfg(not(feature = "layout-dagre"))]
+    let _ = forced_mode;
     #[cfg(feature = "layout-dagre")]
     if forced_mode == Some(MODE_DAGRE) {
         let _ = ctx.take_pending_edge_labels();
     }
 }
 
+#[cfg(test)]
 fn neato_layout_inner(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -2609,51 +2331,6 @@ fn neato_pack_component_geometry(
     )
 }
 
-#[allow(
-    dead_code,
-    clippy::too_many_arguments,
-    reason = "wasm atomic pack fallback mirrors the two scheduled component passes"
-)]
-fn layout_neato_pack_component(
-    g: &mut Graph,
-    ctx: &mut LayoutCtx,
-    streams: &mut ProcessStreams,
-    comp: &crate::layout::support::ccomps::Component,
-    layout_mode: i32,
-    model: i32,
-    am: &AdjustData,
-    no_translate: bool,
-    ndim: usize,
-    st0: &mut NodeInit,
-    router_tables: &mut crate::layout::neato::router::RouterTables,
-    coords: &mut [Pt],
-    edge_type: u16,
-) -> Result<GeometryOutcome, LayoutFailure> {
-    neato_pack_component_layout(
-        g,
-        ctx,
-        streams,
-        comp,
-        layout_mode,
-        model,
-        am,
-        ndim,
-        st0,
-        router_tables,
-    )?;
-    neato_pack_component_geometry(
-        g,
-        ctx,
-        comp,
-        no_translate,
-        edge_type,
-        st0,
-        router_tables,
-        coords,
-    )
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 struct NeatoPackScope<'a> {
     graph: &'a mut Graph,
     ctx: &'a mut LayoutCtx,
@@ -2673,7 +2350,6 @@ struct NeatoPackScope<'a> {
     failure: Option<LayoutFailure>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl drawing_ir::pass::ExecutionScope for NeatoPackScope<'_> {
     fn content_hash(&self) -> u64 {
         let mut hash = 0xcbf29ce484222325u64;
@@ -2728,10 +2404,8 @@ impl drawing_ir::pass::ExecutionScope for NeatoPackScope<'_> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct NeatoPackComponentLayoutPass;
 
-#[cfg(not(target_arch = "wasm32"))]
 impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentLayoutPass {
     fn name(&self) -> &str {
         "neato.pack.component.layout"
@@ -2789,10 +2463,8 @@ impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentLayo
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct NeatoPackComponentGeometryPass;
 
-#[cfg(not(target_arch = "wasm32"))]
 impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentGeometryPass {
     fn name(&self) -> &str {
         "neato.pack.component.geometry"
@@ -2849,7 +2521,6 @@ impl drawing_ir::pass::LayoutPass<NeatoPackScope<'_>> for NeatoPackComponentGeom
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
 fn run_neato_pack_component_schedule(
     g: &mut Graph,
@@ -2925,7 +2596,6 @@ fn pack_path(
         crate::layout::support::ccomps::pccomps(g, &[], Some(CC_PFX), &mut marks, is_pinned);
     let n_cc = components.len();
     if n_cc > 1 {
-        #[cfg(not(target_arch = "wasm32"))]
         run_neato_pack_component_schedule(
             g,
             ctx,
@@ -2942,25 +2612,6 @@ fn pack_path(
             edge_type,
             outcomes,
         )?;
-        #[cfg(target_arch = "wasm32")]
-        for comp in &components {
-            let outcome = layout_neato_pack_component(
-                g,
-                ctx,
-                streams,
-                comp,
-                layout_mode,
-                model,
-                am,
-                no_translate,
-                ndim,
-                &mut st0,
-                &mut *router_tables,
-                coords,
-                edge_type,
-            )?;
-            outcomes.push(outcome);
-        }
         if pin {
             pinfo.fixed = Some({
                 let mut v = vec![false; n_cc];
@@ -2983,42 +2634,33 @@ fn pack_path(
         for (ci, comp) in components.iter().enumerate() {
             let scope_c = scope_from_path(g, &comp.path);
             let c_nodes = scope_c.nodes(g);
-            let mut nodes = Vec::with_capacity(c_nodes.len());
-            let mut out_edges = Vec::with_capacity(c_nodes.len());
-            for &n in &c_nodes {
-                let info = &router_tables.nodes[n];
-                nodes.push((coords[n], info.lw + info.rw, info.ht));
-                let mut oe = Vec::new();
-                for ei in scope_c.out_edges(g, n) {
-                    let head = g.edges[ei].head;
-                    oe.push((merged[ei].clone(), coords[head]));
-                }
-                out_edges.push(oe);
-            }
-            let bb: (Pt, Pt) = if nodes.is_empty() {
-                ((0.0, 0.0), (0.0, 0.0))
-            } else {
-                let mut bb = compute_bb_at(&c_nodes, router_tables, &coords);
-                for spl in outcomes[ci].splines.iter().flatten() {
-                    for bez in &spl.list {
-                        for p in &bez.list {
-                            bb.0.0 = bb.0.0.min(p.0);
-                            bb.0.1 = bb.0.1.min(p.1);
-                            bb.1.0 = bb.1.0.max(p.0);
-                            bb.1.1 = bb.1.1.max(p.1);
-                        }
-                    }
-                }
+            let mut graph = crate::layout::support::pack::node_pack_graph(
+                &c_nodes,
+                |n| {
+                    let info = &router_tables.nodes[n];
+                    (coords[n], info.lw + info.rw, info.ht)
+                },
+                |n| {
+                    scope_c
+                        .out_edges(g, n)
+                        .into_iter()
+                        .map(|ei| {
+                            let head = g.edges[ei].head;
+                            (merged[ei].clone(), coords[head])
+                        })
+                        .collect()
+                },
+            );
+            if !c_nodes.is_empty() {
+                crate::layout::support::pack::expand_bb_by_splines(
+                    &mut graph.bb,
+                    &outcomes[ci].splines,
+                );
                 for ei in 0..outcomes[ci].label_pos.len() {
-                    grow_bb_by_set_edge_labels(router_tables, &outcomes[ci], ei, &mut bb);
+                    grow_bb_by_set_edge_labels(router_tables, &outcomes[ci], ei, &mut graph.bb);
                 }
-                bb
-            };
-            packs.push(crate::layout::support::pack::NodePackGraph {
-                bb,
-                nodes,
-                out_edges,
-            });
+            }
+            packs.push(graph);
         }
         if let Some(places) = crate::layout::support::pack::poly_graphs_nodes(&mut packs, pinfo) {
             for (ci, (comp, place)) in components.iter().zip(places.iter()).enumerate() {

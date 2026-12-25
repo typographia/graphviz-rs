@@ -2,7 +2,6 @@
 pub(crate) mod circle;
 pub(crate) mod init;
 mod pack;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod schedule;
 pub(crate) mod splines;
 use crate::cgraph::model::{AttrCat, Boxf, Graph, NodeId, Spline};
@@ -298,7 +297,7 @@ pub(crate) fn twopi_publish_phase(
         .expect("twopi layout ran before publish");
     attach_rows(g, post, &prep.rows, &splines);
 }
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn twopi_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut prep = twopi_prepare(g, ctx)?;
     twopi_layout_phase(g, &mut prep)?;
@@ -307,14 +306,7 @@ pub(crate) fn twopi_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<
     Ok(())
 }
 pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        return schedule::twopi_layout_via_schedule(g, ctx);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        twopi_layout_direct(g, ctx)
-    }
+    schedule::twopi_layout_via_schedule(g, ctx)
 }
 pub(crate) fn per_tail_edge_walk(g: &Graph) -> Vec<usize> {
     let mut by_tail: Vec<Vec<usize>> = vec![Vec::new(); g.iter_nodes().count()];

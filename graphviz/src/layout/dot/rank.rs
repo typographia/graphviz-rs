@@ -1162,7 +1162,6 @@ fn dot2_rank(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState) -> Result<()
 }
 use crate::common::iter::IteratorExt as _;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod nano {
     use super::*;
     use drawing_ir::pass::{
@@ -1387,7 +1386,6 @@ mod nano {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use nano::dot_rank_via_schedule;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use nano::rank_nano_schedule;

@@ -1008,34 +1008,21 @@ fn put_graphs(
     let coord = |n: usize| (72.0 * dg.dn[n].pos[0], 72.0 * dg.dn[n].pos[1]);
     let member: crate::common::fxhash::FxHashSet<usize> =
         cc.iter().flat_map(|c| c.members.iter().copied()).collect();
-    let mut graphs: Vec<NodePackGraph> = cc.iter().map_collect(|c| {
-        let bb = compute_bb_component(dg, c);
-        let nodes: Vec<((f64, f64), f64, f64)> = c
-            .members
-            .iter()
-            .map(|&n| (coord(n), dg.dn[n].lw + dg.dn[n].rw, dg.dn[n].ht))
-            .collect_vec();
-        let mut out: Vec<Vec<(Option<crate::cgraph::model::Spline>, Pt)>> =
-            Vec::with_capacity(c.members.len());
-        for &n in c.members.iter() {
-            let v: Vec<(Option<crate::cgraph::model::Spline>, Pt)> = dg
-                .out_edges(n)
-                .into_iter()
-                .filter(|&e| member.contains(&dg.g.edges[e].head))
-                .map(|e| (None, coord(dg.g.edges[e].head)))
-                .collect_vec();
-            out.push(v);
-        }
-        let n_out = nodes.len();
-        NodePackGraph {
-            bb,
-            nodes,
-            out_edges: {
-                let _ = n_out;
-                out
-            },
-        }
-    });
+    let mut graphs: Vec<NodePackGraph> = cc
+        .iter()
+        .map_collect(|c| {
+            crate::layout::support::pack::node_pack_graph(
+                &c.members,
+                |n| (coord(n), dg.dn[n].lw + dg.dn[n].rw, dg.dn[n].ht),
+                |n| {
+                    dg.out_edges(n)
+                        .into_iter()
+                        .filter(|&e| member.contains(&dg.g.edges[e].head))
+                        .map(|e| (None, coord(dg.g.edges[e].head)))
+                        .collect()
+                },
+            )
+        });
     let mut pinfo = PackInfo {
         aspect: pinfo.aspect,
         sz: pinfo.sz,

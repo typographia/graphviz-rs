@@ -13,31 +13,27 @@ pub(crate) fn pack_subgraphs_circo(
     let _mode = pack::get_pack_info_graph(g, &[], PackMode::Node, CL_OFFSET, &mut pinfo);
     let mut packs: Vec<NodePackGraph> = Vec::with_capacity(views.len());
     for view in views {
-        let mut bb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-        let mut nodes: Vec<((f64, f64), f64, f64)> = Vec::with_capacity(view.members.len());
-        let mut out_edges: Vec<Vec<(Option<crate::cgraph::model::Spline>, (f64, f64))>> =
-            Vec::with_capacity(view.members.len());
-        for &dn in &view.members {
-            let node = &dg.nodes[dn as usize];
-            let coord = (node.pos.0 * 72.0, node.pos.1 * 72.0);
-            let s2 = ((node.lw + node.rw) / 2.0, node.ht / 2.0);
-            bb.0.0 = bb.0.0.min(coord.0 - s2.0);
-            bb.0.1 = bb.0.1.min(coord.1 - s2.1);
-            bb.1.0 = bb.1.0.max(coord.0 + s2.0);
-            bb.1.1 = bb.1.1.max(coord.1 + s2.1);
-            nodes.push((coord, node.lw + node.rw, node.ht));
-            let mut oe = Vec::new();
-            for &(_, head) in view.out_of(dn) {
-                let h = &dg.nodes[head as usize];
-                oe.push((None, (h.pos.0 * 72.0, h.pos.1 * 72.0)));
-            }
-            out_edges.push(oe);
-        }
-        packs.push(NodePackGraph {
-            bb,
-            nodes,
-            out_edges,
-        });
+        let members: Vec<usize> = view.members.iter().map(|&dn| dn as usize).collect();
+        packs.push(pack::node_pack_graph(
+            &members,
+            |dn| {
+                let node = &dg.nodes[dn];
+                (
+                    (node.pos.0 * 72.0, node.pos.1 * 72.0),
+                    node.lw + node.rw,
+                    node.ht,
+                )
+            },
+            |dn| {
+                view.out_of(dn as u32)
+                    .iter()
+                    .map(|&(_, head)| {
+                        let h = &dg.nodes[head as usize];
+                        (None, (h.pos.0 * 72.0, h.pos.1 * 72.0))
+                    })
+                    .collect()
+            },
+        ));
     }
     if let Some(places) = pack::poly_graphs_nodes(&mut packs, &mut pinfo) {
         for (view, place) in views.iter().zip(places.iter()) {

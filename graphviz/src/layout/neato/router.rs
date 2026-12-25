@@ -11,9 +11,9 @@ const ALL_SIDES: u8 = shape::SIDE_BOTTOM | shape::SIDE_RIGHT | shape::SIDE_TOP |
 use crate::layout::support::attrs::late_double_graph;
 use crate::layout::support::router::{
     ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode, chain_of,
-    clip_install_routed, edge_key, install_ortho_routes, install_self_arc_loop,
+    clip_install_routed, clipped_spline, edge_key, install_ortho_routes, install_self_arc_loop,
     make_obstacle as shared_obstacle, make_port_labels as shared_make_port_labels, path_between,
-    route_edge_chain, self_arc, self_arc_chain,
+    route_edge_chain, routed_clipped_spline, self_arc, self_arc_chain,
 };
 #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
 use crate::layout::support::router::{route_self_arc_single, route_single_edge};
@@ -559,29 +559,26 @@ pub(crate) fn make_spline(
     tail_label_set: &std::cell::RefCell<Vec<bool>>,
     scratch: &mut RouteScratch,
 ) {
-    match crate::layout::support::router::route_plan(path, obs.iter(), scratch) {
-        Ok(spline_pts) => {
-            let e = &g.edges[ei];
-            let (tp, hp) = &tables.ports[ei];
-            let style = RouteStyle::from_edge(g, ei, directed);
-            let tail_shape = tables.nodes[e.tail].end_shape(0);
-            let head_shape = tables.nodes[e.head].end_shape(0);
-            let bez = clip_install_routed(
-                &spline_pts,
-                &tail_shape,
-                &head_shape,
-                coords[e.tail],
-                coords[e.head],
-                tp,
-                hp,
-                style,
-                bb,
-                false,
-            );
-            let routed = Spline {
-                list: vec![bez],
-                bb: ((0.0, 0.0), (0.0, 0.0)),
-            };
+    let e = &g.edges[ei];
+    let (tp, hp) = &tables.ports[ei];
+    let style = RouteStyle::from_edge(g, ei, directed);
+    let tail_shape = tables.nodes[e.tail].end_shape(0);
+    let head_shape = tables.nodes[e.head].end_shape(0);
+    match routed_clipped_spline(
+        path,
+        obs.iter(),
+        scratch,
+        &tail_shape,
+        &head_shape,
+        coords[e.tail],
+        coords[e.head],
+        tp,
+        hp,
+        style,
+        bb,
+        false,
+    ) {
+        Ok(routed) => {
             let (hp2, hs2, tp2, ts2) = make_port_labels(g, ei, &routed, bb);
             head_label_pos.borrow_mut()[ei] = hp2;
             tail_label_pos.borrow_mut()[ei] = tp2;
@@ -621,7 +618,7 @@ fn make_poly_line(
     let style = RouteStyle::from_edge(g, ei, directed);
     let tail_shape = tables.nodes[e.tail].end_shape(0);
     let head_shape = tables.nodes[e.head].end_shape(0);
-    let bez = clip_install_routed(
+    let routed = clipped_spline(
         &spl,
         &tail_shape,
         &head_shape,
@@ -633,10 +630,6 @@ fn make_poly_line(
         bb,
         false,
     );
-    let routed = Spline {
-        list: vec![bez],
-        bb: ((0.0, 0.0), (0.0, 0.0)),
-    };
     let (hp2, hs2, tp2, ts2) = make_port_labels(g, ei, &routed, bb);
     head_label_pos.borrow_mut()[ei] = hp2;
     tail_label_pos.borrow_mut()[ei] = tp2;
@@ -659,7 +652,7 @@ fn install_ortho_spline(
     let style = RouteStyle::from_edge(g, ei, directed);
     let tail_shape = tables.nodes[e.tail].end_shape(0);
     let head_shape = tables.nodes[e.head].end_shape(0);
-    let bez = clip_install_routed(
+    splines.borrow_mut()[ei] = Some(clipped_spline(
         ps,
         &tail_shape,
         &head_shape,
@@ -670,11 +663,7 @@ fn install_ortho_spline(
         style,
         bb,
         true,
-    );
-    splines.borrow_mut()[ei] = Some(Spline {
-        list: vec![bez],
-        bb: ((0.0, 0.0), (0.0, 0.0)),
-    });
+    ));
 }
 #[cfg(all(feature = "datapar", not(target_family = "wasm")))]
 struct SimpleEdgeTask<'a> {
