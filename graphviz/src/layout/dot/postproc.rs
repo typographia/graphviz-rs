@@ -422,17 +422,16 @@ pub fn place_portlabel(
     if st.edge[e].edge_type == IGNORED {
         return false;
     }
-    if !crate::layout::support::router::port_label_enabled(g, e) {
-        return false;
-    }
     if !getsplinepoints(st, e) {
         return false;
     }
     let spl = st.edge[e].spl.as_ref().expect("checked");
-    let Some(bez) = crate::layout::support::router::port_label_bezier(&spl.list, head_p) else {
-        return false;
-    };
-    let Some(pos) = crate::layout::support::router::port_label_position(g, e, bez, head_p) else {
+    let placements = crate::layout::support::router::port_label_placements(g, e, &spl.list);
+    let Some(pos) = (if head_p {
+        placements.head
+    } else {
+        placements.tail
+    }) else {
         return false;
     };
     let l = if head_p {

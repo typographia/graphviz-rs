@@ -313,6 +313,17 @@ fn subg_induce(
         }
     }
 }
+/// Build the induced subgraph view for each connected component in
+/// declaration order (the shared pack pre-pass).
+pub fn build_component_views(g: &mut Graph, comps: &[CcComponent]) -> Vec<ComponentView> {
+    let mut views: Vec<ComponentView> = Vec::with_capacity(comps.len());
+    for (i, comp) in comps.iter().enumerate() {
+        let created: Vec<usize> = views.iter().map_collect(|v| v.path[0]);
+        views.push(build_component(g, i, &comp.members, &created));
+    }
+    views
+}
+
 pub fn build_component(
     g: &mut Graph,
     index: usize,

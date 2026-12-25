@@ -225,10 +225,10 @@ pub(crate) fn fdp_prepare(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<FdpPrep,
     let mut streams = ProcessStreams::take();
     let events = g.parse_events();
     cshadow::replay(&events);
-    let (root_label, root_label_pos, has_labels, sink) = root_graph_label(g);
-    st.root_label = root_label;
-    st.root_label_pos = root_label_pos;
-    st.has_labels = has_labels | g.layout.has_labels;
+    let (root_label, sink) = crate::layout::neato::postproc::root_graph_label(g);
+    st.root_label = root_label.label;
+    st.root_label_pos = root_label.label_pos;
+    st.has_labels = root_label.has_labels_bit | g.layout.has_labels;
     drain(sink, ctx);
     let _psi = crate::layout::neato::state::get_inputscale(g, ctx.psinputscale);
     if let Err(err) = layout::fdp_init_graph(g, ctx, &mut st, &mut streams) {
@@ -319,17 +319,6 @@ pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailur
     {
         fdp_layout_direct(g, ctx)
     }
-}
-pub(crate) fn root_graph_label(
-    g: &Graph,
-) -> (
-    Option<crate::layout::neato::postproc::LabelPost>,
-    u8,
-    u8,
-    Vec<(DiagLevel, String)>,
-) {
-    let (root, sink) = crate::layout::neato::postproc::root_graph_label(g);
-    (root.label, root.label_pos, root.has_labels_bit, sink)
 }
 pub(crate) fn drain(sink: Vec<(DiagLevel, String)>, ctx: &mut LayoutCtx) {
     for (level, text) in sink {

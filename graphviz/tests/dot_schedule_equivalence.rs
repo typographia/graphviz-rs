@@ -7,6 +7,7 @@ use graphviz::cgraph::model::{AttrCat, Graph};
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::common::map_bool;
 use graphviz::common::shape::html::find_charset;
+use graphviz::gvc::{self, Engine};
 use graphviz::layout::LayoutCtx;
 use graphviz::layout::dot::dotinit::dot_layout_entry;
 use graphviz::layout::dot::schedule::dot_layout_entry_via_schedule;
@@ -194,6 +195,24 @@ fn schedule_matches_atomic_layout_and_svg() {
                 "{name}: SVG bytes differ (inline={inline})"
             );
         }
+    }
+}
+
+#[test]
+fn production_dot_entry_matches_atomic_layout_and_svg() {
+    for (name, source) in fixtures() {
+        let atomic = atomic(source);
+        let mut production = prepare(source);
+        gvc::layout(&mut production, Engine::Dot).expect("production dot layout");
+        assert_eq!(
+            atomic.layout, production.layout,
+            "{name}: production dot layout differs from atomic"
+        );
+        assert_eq!(
+            svg(&atomic, false),
+            svg(&production, false),
+            "{name}: production dot SVG differs from atomic"
+        );
     }
 }
 

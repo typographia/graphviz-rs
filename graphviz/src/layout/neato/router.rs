@@ -11,8 +11,9 @@ const ALL_SIDES: u8 = shape::SIDE_BOTTOM | shape::SIDE_RIGHT | shape::SIDE_TOP |
 use crate::layout::support::attrs::late_double_graph;
 use crate::layout::support::router::{
     ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode, chain_of,
-    clip_install_routed, edge_key, make_obstacle as shared_obstacle, path_between,
-    port_label_bezier, route_edge_chain, self_arc, self_arc_chain,
+    clip_install_routed, edge_key, install_ortho_routes, install_self_arc_loop,
+    make_obstacle as shared_obstacle, path_between, port_label_placements_any, route_edge_chain,
+    self_arc, self_arc_chain,
 };
 #[derive(Clone)]
 pub struct NodeShapeInfo {
@@ -853,12 +854,9 @@ fn spline_edges_obstacle(
             }
         });
         if let Some(routes) = routes {
-            for (rte, poly) in routes.poly.iter().enumerate() {
-                if let Some(ps) = poly {
-                    let ei = routes.edge_of[rte];
-                    install_ortho_spline(g, tables, coords, bb, ei, ps, directed, splines);
-                }
-            }
+            install_ortho_routes(&routes, |ei, ps| {
+                install_ortho_spline(g, tables, coords, bb, ei, ps, directed, splines);
+            });
             use_edges = true;
         }
     }
@@ -1158,10 +1156,7 @@ fn make_port_labels(
         .0
         .map(|l| l.text);
     let mut quiet = crate::common::shape::html::HtmlDiag::new(false);
-    let place = |head_p: bool| -> Option<Pt> {
-        let bez = port_label_bezier(&spl.list, head_p)?;
-        crate::layout::support::router::port_label_position(g, ei, bez, head_p)
-    };
+    let placements = port_label_placements_any(g, ei, &spl.list);
     let mut head_pos = None;
     let mut head_set = false;
     if let Some(raw) = ge.attrs.get("headlabel").filter(|v| !v.is_empty()) {
@@ -1174,7 +1169,7 @@ fn make_port_labels(
             "headlabel",
             &mut quiet,
         );
-        if let Some(pos) = place(true) {
+        if let Some(pos) = placements.head {
             label.pos = pos;
             label.set = true;
             *bb = crate::common::postproc::add_label_bb(*bb, pos, label.dimen, false);
@@ -1196,7 +1191,7 @@ fn make_port_labels(
             "taillabel",
             &mut quiet,
         );
-        if let Some(pos) = place(false) {
+        if let Some(pos) = placements.tail {
             label.pos = pos;
             label.set = true;
             *bb = crate::common::postproc::add_label_bb(*bb, pos, label.dimen, false);
@@ -1219,7 +1214,7 @@ pub(crate) struct SelfArcLabels<'a> {
 pub(crate) fn self_arcs(
     g: &Graph,
     tables: &RouterTables,
-    coords: &mut [Pt],
+    coords: &[Pt],
     bb: &mut (Pt, Pt),
     ei: usize,
     directed: bool,
@@ -1232,64 +1227,94 @@ pub(crate) fn self_arcs(
     let tail = g.edges[ei].tail;
     let info = &tables.nodes[tail];
     let np = coords[tail];
-    let arcs: Vec<spline::SelfArc> = members.iter().map_collect(|&m| {
+    let mut arcs: Vec<spline::SelfArc> = members.iter().map_collect(|&m| {
         let (tp, hp) = &tables.ports[m];
         let label_dimen = crate::layout::support::nodeinit::common_init_edge_labels(g, m)
             .0
             .map(|l| l.dimen);
         self_arc(np, tp, hp, info.lw, info.rw, info.ht, label_dimen)
     });
-    let mut arcs = arcs;
     let stepx = tables.nodesep;
-    let mut clip = |i: usize, pts: [Pt; 7]| {
-        let m = members[i];
-        let e = &g.edges[m];
-        let (tp, hp) = &tables.ports[m];
-        let style = RouteStyle::from_edge(g, m, directed);
-        let tail_shape = tables.nodes[e.tail].end_shape(0);
-        let head_shape = tables.nodes[e.head].end_shape(0);
-        let bez = clip_install_routed(
-            &pts,
-            &tail_shape,
-            &head_shape,
-            coords[e.tail],
-            coords[e.head],
-            tp,
-            hp,
-            style,
-            bb,
-            false,
-        );
-        splines.borrow_mut()[m] = Some(Spline {
-            list: vec![bez],
-            bb: ((0.0, 0.0), (0.0, 0.0)),
-        });
+    let mut state = NeatoArcState {
+        g,
+        tables,
+        coords,
+        bb,
+        splines,
+        members: &members,
+        directed,
+        labels,
     };
-    spline::make_self_edge(&mut arcs, stepx, stepx, &mut clip);
-    for (k, &m) in members.iter().enumerate() {
-        if let Some(pos) = arcs[k].label_pos {
-            if let Some(l) = crate::layout::support::nodeinit::common_init_edge_labels(g, m).0 {
-                *bb = crate::common::postproc::add_label_bb(*bb, pos, l.dimen, false);
-                if let Some(labels) = labels {
-                    labels.label_pos.borrow_mut()[m] = Some(pos);
-                    labels.label_set.borrow_mut()[m] = true;
+    let _ = install_self_arc_loop(
+        &mut state,
+        &mut arcs,
+        stepx,
+        |state, i, pts| {
+            let m = state.members[i];
+            let e = &state.g.edges[m];
+            let (tp, hp) = &state.tables.ports[m];
+            let style = RouteStyle::from_edge(state.g, m, state.directed);
+            let tail_shape = state.tables.nodes[e.tail].end_shape(0);
+            let head_shape = state.tables.nodes[e.head].end_shape(0);
+            let bez = clip_install_routed(
+                &pts,
+                &tail_shape,
+                &head_shape,
+                state.coords[e.tail],
+                state.coords[e.head],
+                tp,
+                hp,
+                style,
+                state.bb,
+                false,
+            );
+            state.splines.borrow_mut()[m] = Some(Spline {
+                list: vec![bez],
+                bb: ((0.0, 0.0), (0.0, 0.0)),
+            });
+            Ok(())
+        },
+        |state, k, pos| {
+            let m = state.members[k];
+            if let Some(pos) = pos {
+                if let Some(l) =
+                    crate::layout::support::nodeinit::common_init_edge_labels(state.g, m).0
+                {
+                    *state.bb =
+                        crate::common::postproc::add_label_bb(*state.bb, pos, l.dimen, false);
+                    if let Some(labels) = state.labels {
+                        labels.label_pos.borrow_mut()[m] = Some(pos);
+                        labels.label_set.borrow_mut()[m] = true;
+                    }
                 }
             }
-        }
-        if let Some(labels) = labels {
-            if let Some(spl) = splines.borrow().get(m).and_then(|s| s.as_ref()) {
-                let routed = Spline {
-                    list: spl.list.clone(),
-                    bb: ((0.0, 0.0), (0.0, 0.0)),
-                };
-                let (hp, hs, tp2, ts) = make_port_labels(g, m, &routed, bb);
-                labels.head_label_pos.borrow_mut()[m] = hp;
-                labels.tail_label_pos.borrow_mut()[m] = tp2;
-                labels.head_label_set.borrow_mut()[m] = hs;
-                labels.tail_label_set.borrow_mut()[m] = ts;
+            if let Some(labels) = state.labels {
+                if let Some(spl) = state.splines.borrow().get(m).and_then(|s| s.as_ref()) {
+                    let routed = Spline {
+                        list: spl.list.clone(),
+                        bb: ((0.0, 0.0), (0.0, 0.0)),
+                    };
+                    let (hp, hs, tp2, ts) = make_port_labels(state.g, m, &routed, state.bb);
+                    labels.head_label_pos.borrow_mut()[m] = hp;
+                    labels.tail_label_pos.borrow_mut()[m] = tp2;
+                    labels.head_label_set.borrow_mut()[m] = hs;
+                    labels.tail_label_set.borrow_mut()[m] = ts;
+                }
             }
-        }
-    }
+            Ok(())
+        },
+    );
+}
+
+struct NeatoArcState<'a, 'b> {
+    g: &'a Graph,
+    tables: &'a RouterTables,
+    coords: &'a [Pt],
+    bb: &'a mut (Pt, Pt),
+    splines: &'a std::cell::RefCell<Vec<Option<Spline>>>,
+    members: &'a [usize],
+    directed: bool,
+    labels: Option<&'a SelfArcLabels<'b>>,
 }
 fn clip_member(
     g: &Graph,

@@ -12,7 +12,8 @@ use crate::layout::support::cycles::{bend, cycle_centroid_from};
 use crate::layout::support::pathplan::{self, PPoly};
 use crate::layout::support::router::{
     ObstacleShape, OrthoEdgeSpec, PathEndpoints, RouteStyle, RouterDriver, RouterMode,
-    clip_install_routed, edge_key, make_obstacle as shared_obstacle, self_arc,
+    clip_install_routed, edge_key, install_ortho_routes, install_self_arc_loop,
+    make_obstacle as shared_obstacle, port_label_placements, self_arc, self_arc_chain_by,
 };
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 pub(crate) fn spline_edges0(
@@ -166,11 +167,16 @@ fn spline_edges_(
         }
     }
     if let Some(routes) = ortho {
-        for (rte_ix, poly) in routes.poly.into_iter().enumerate() {
-            if let Some(ps) = poly {
-                let e = routes.edge_of[rte_ix];
-                install_ortho_spline(g, st, e, &ps, ctx)?;
+        let mut failure: Option<LayoutFailure> = None;
+        install_ortho_routes(&routes, |e, ps| {
+            if failure.is_none()
+                && let Err(err) = install_ortho_spline(g, st, e, ps, ctx)
+            {
+                failure = Some(err);
             }
+        });
+        if let Some(err) = failure {
+            return Err(err);
         }
     }
     for tail_list in out_edge_walk(st).iter() {
@@ -392,19 +398,13 @@ fn make_self_arcs(
     i: usize,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    let cnt = if st.concentrate { 1 } else { st.edge[i].count };
-    debug_assert!(cnt >= 0, "splines.c:204 assert(ED_count(e) >= 0)");
-    let mut chain = vec![i];
-    let mut e0 = i;
-    for _ in 1..cnt.max(0) as usize {
-        match st.edge[e0].to_virt {
-            Some(next) => {
-                chain.push(next);
-                e0 = next;
-            }
-            None => break,
-        }
-    }
+    debug_assert!(
+        st.edge[i].count >= 0,
+        "splines.c:204 assert(ED_count(e) >= 0)"
+    );
+    let chain = self_arc_chain_by(i, Some(st.edge[i].count), st.concentrate, |e| {
+        st.edge[e].to_virt
+    });
     let mut arcs: Vec<spline::SelfArc> = chain.iter().map_collect(|&k| {
         let n = st.edge[k].tail;
         let row = &st.node[n];
@@ -419,37 +419,31 @@ fn make_self_arcs(
         )
     });
     let nodesep = st.nodesep;
-    let mut failure: Option<LayoutFailure> = None;
-    {
-        let mut clip = |k: usize, points: [Pt; 7]| {
-            if failure.is_none() {
-                let e_i = chain[k];
-                match install_spline(g, st, e_i, &points, ctx) {
-                    Ok(()) => {}
-                    Err(err) => failure = Some(err),
-                }
+    let mut state = (g, st, ctx);
+    install_self_arc_loop(
+        &mut state,
+        &mut arcs,
+        nodesep,
+        |(g, st, ctx), k, points| {
+            let e_i = chain[k];
+            install_spline(g, st, e_i, &points, ctx)
+        },
+        |(g, st, _ctx), k, pos| {
+            let e_i = chain[k];
+            if let Some(pos) = pos
+                && let Some(l) = st.edge[e_i].label.as_mut()
+            {
+                l.pos = pos;
+                l.set = true;
             }
-        };
-        spline::make_self_edge(&mut arcs, nodesep, nodesep, &mut clip);
-    }
-    if let Some(err) = failure {
-        return Err(err);
-    }
-    for (k, &e_i) in chain.iter().enumerate() {
-        if let Some(pos) = arcs[k].label_pos
-            && let Some(l) = st.edge[e_i].label.as_mut()
-        {
-            l.pos = pos;
-            l.set = true;
-        }
-        if let Some(l) = st.edge[e_i].label.as_ref()
-            && l.set
-        {
-            update_bb(st, l.pos, l.dimen);
-        }
-        make_port_labels(g, st, e_i)?;
-    }
-    Ok(())
+            if let Some(l) = st.edge[e_i].label.as_ref()
+                && l.set
+            {
+                update_bb(st, l.pos, l.dimen);
+            }
+            make_port_labels(g, st, e_i)
+        },
+    )
 }
 fn add_edge_labels(
     g: &mut Graph,
@@ -465,45 +459,44 @@ fn make_port_labels(g: &mut Graph, st: &mut Osage, i: usize) -> Result<(), Layou
     if !angle_declared && !dist_declared {
         return Ok(());
     }
-    if st.edge[i].head_label.is_some() && !st.edge[i].head_label.as_ref().is_some_and(|l| l.set) {
-        if place_portlabel(g, st, i, true) {
-            let l = st.edge[i].head_label.as_ref().expect("placed");
-            update_bb(st, l.pos, l.dimen);
+    let Some(spl) = st.edge[i].spl.as_ref() else {
+        if crate::layout::support::router::port_label_enabled(g, i)
+            && (st.edge[i].head_label.is_some() || st.edge[i].tail_label.is_some())
+        {
+            panic!(
+                "splines.c:1389 getsplinepoints: no spline points available for edge ({},{})",
+                g.node(st.edge[i].tail).name,
+                g.node(st.edge[i].head).name
+            );
         }
-    }
-    if st.edge[i].tail_label.is_some() && !st.edge[i].tail_label.as_ref().is_some_and(|l| l.set) {
-        if place_portlabel(g, st, i, false) {
-            let l = st.edge[i].tail_label.as_ref().expect("placed");
-            update_bb(st, l.pos, l.dimen);
+        return Ok(());
+    };
+    let placements = port_label_placements(g, i, &spl.list);
+    for (head_p, pos) in [(true, placements.head), (false, placements.tail)] {
+        let Some(pos) = pos else { continue };
+        let wants = if head_p {
+            st.edge[i].head_label.is_some()
+                && !st.edge[i].head_label.as_ref().is_some_and(|l| l.set)
+        } else {
+            st.edge[i].tail_label.is_some()
+                && !st.edge[i].tail_label.as_ref().is_some_and(|l| l.set)
+        };
+        if !wants {
+            continue;
         }
+        let dimen = {
+            let l = if head_p {
+                st.edge[i].head_label.as_mut().expect("ED_head_label")
+            } else {
+                st.edge[i].tail_label.as_mut().expect("ED_tail_label")
+            };
+            l.pos = pos;
+            l.set = true;
+            l.dimen
+        };
+        update_bb(st, pos, dimen);
     }
     Ok(())
-}
-fn place_portlabel(g: &Graph, st: &mut Osage, i: usize, head_p: bool) -> bool {
-    if !crate::layout::support::router::port_label_enabled(g, i) {
-        return false;
-    }
-    let Some(spl) = st.edge[i].spl.as_ref() else {
-        panic!(
-            "splines.c:1389 getsplinepoints: no spline points available for edge ({},{})",
-            g.node(st.edge[i].tail).name,
-            g.node(st.edge[i].head).name
-        );
-    };
-    let Some(bez) = crate::layout::support::router::port_label_bezier(&spl.list, head_p) else {
-        return false;
-    };
-    let Some(pos) = crate::layout::support::router::port_label_position(g, i, bez, head_p) else {
-        return false;
-    };
-    let l = if head_p {
-        st.edge[i].head_label.as_mut().expect("ED_head_label")
-    } else {
-        st.edge[i].tail_label.as_mut().expect("ED_tail_label")
-    };
-    l.pos = pos;
-    l.set = true;
-    true
 }
 fn update_bb(st: &mut Osage, pos: Pt, dimen: Pt) {
     let bb = &mut st.graphs[0].bb;

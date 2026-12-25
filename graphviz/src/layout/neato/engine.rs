@@ -70,14 +70,34 @@ impl ProcessStreams {
     }
 }
 #[allow(
+    clippy::too_many_arguments,
+    reason = "direct scaffold entry mirrors the scheduled phase arguments"
+)]
+fn scaffold_direct(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    forced_mode: Option<i32>,
+    overlap_default: Option<&'static str>,
+    force_notranslate: bool,
+) -> Result<(), LayoutFailure> {
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        forced_mode,
+        overlap_default,
+        force_notranslate,
+    );
+    streams.store();
+    r
+}
+#[allow(
     dead_code,
     reason = "direct phase entry used by the wasm path and schedule equivalence gates"
 )]
 pub(crate) fn neato_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, None, None, false);
-    streams.store();
-    r
+    scaffold_direct(g, ctx, None, None, false)
 }
 pub(crate) fn neato_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -147,17 +167,7 @@ pub(crate) fn grid_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(MODE_GRID),
-        overlap_default,
-        false,
-    );
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(MODE_GRID), overlap_default, false)
 }
 #[cfg(feature = "layout-structured")]
 pub(crate) fn grid_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -179,10 +189,7 @@ fn elk_pack_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), 
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode), overlap_default, false);
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(mode), overlap_default, false)
 }
 #[cfg(feature = "layout-elk-pack")]
 #[allow(
@@ -329,7 +336,14 @@ pub(crate) fn elk_rectangle_packing_layout(
 /// the dot layered pipeline; implemented in the dot module.
 #[cfg(feature = "layout-layered")]
 pub(crate) fn layered_engine(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    crate::layout::dot::dotinit::layered_layout(g, ctx)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        return crate::layout::dot::schedule::layered_layout_via_schedule(g, ctx);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::layout::dot::dotinit::layered_layout(g, ctx)
+    }
 }
 /// Sequence engine: actors left to right, messages stacked downward
 /// (d2 `d2sequence` subset); routes are supplied to the geometry stage.
@@ -347,17 +361,7 @@ pub(crate) fn sequence_layout_direct(
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(MODE_SEQUENCE),
-        overlap_default,
-        false,
-    );
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(MODE_SEQUENCE), overlap_default, false)
 }
 #[cfg(feature = "layout-structured")]
 pub(crate) fn sequence_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -386,17 +390,7 @@ pub(crate) fn sequence2_layout_direct(
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(MODE_SEQUENCE2),
-        overlap_default,
-        false,
-    );
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(MODE_SEQUENCE2), overlap_default, false)
 }
 #[cfg(feature = "layout-sequence2")]
 pub(crate) fn sequence2_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -508,18 +502,7 @@ fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(),
     // (no overlap adjust).  ELK stress runs stress majorization, which does
     // not guarantee separation, so its default is overlap=false (run the
     // overlap adjust); an explicit graph `overlap` attribute still wins.
-    let overlap_default = "true";
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(mode),
-        Some(overlap_default),
-        false,
-    );
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(mode), Some("true"), false)
 }
 /// Near engine: constant-near placement around the main graph's bounds
 /// (d2 `d2near`).  Positions are complete; overlap adjustment is skipped.
@@ -529,10 +512,7 @@ fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(),
     reason = "direct phase entry used by the wasm path and schedule equivalence gates"
 )]
 pub(crate) fn near_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_NEAR), Some("true"), false);
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(MODE_NEAR), Some("true"), false)
 }
 #[cfg(feature = "layout-near")]
 pub(crate) fn near_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -555,29 +535,7 @@ pub(crate) fn near_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layo
 pub(crate) fn tala_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     // TALA computes complete finite geometry and supplies its own splines;
     // graphviz overlap=true freezes the computed positions (no adjustment).
-    tala::prepare_tala_shapes(g);
-    let tween = tala::tween_request(g)?;
-    let prev = match tween {
-        Some(_) => Some(tala::capture_previous_geometry(g)?),
-        None => None,
-    };
-    let no_translate = tala::continuity_notranslate(g);
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(MODE_TALA),
-        Some("true"),
-        no_translate,
-    );
-    streams.store();
-    r?;
-    if let (Some(req), Some(prev)) = (tween, prev.as_ref()) {
-        tala::apply_saved_tween(g, prev, req)?;
-    }
-    tala::publish_tala_geometry(g);
-    Ok(())
+    scaffold_direct(g, ctx, Some(MODE_TALA), Some("true"), false)
 }
 #[cfg(feature = "layout-tala")]
 pub(crate) fn tala_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -601,38 +559,7 @@ pub(crate) fn elk_layered_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    let ends: Vec<(String, String)> = g
-        .edges
-        .iter()
-        .enumerate()
-        .map(|(ei, _)| {
-            (
-                g.edge_attr(&[], ei, "tailport").unwrap_or("").to_string(),
-                g.edge_attr(&[], ei, "headport").unwrap_or("").to_string(),
-            )
-        })
-        .collect();
-    for ei in 0..g.edges.len() {
-        g.set_edge_attr(&[], ei, "tailport", "");
-        g.set_edge_attr(&[], ei, "headport", "");
-    }
-    let saved_port_ends = ctx.port_ends.replace(ends.clone());
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(MODE_ELK_LAYERED),
-        Some("true"),
-        false,
-    );
-    ctx.port_ends = saved_port_ends;
-    streams.store();
-    for (ei, (t, h)) in ends.into_iter().enumerate() {
-        g.set_edge_attr(&[], ei, "tailport", &t);
-        g.set_edge_attr(&[], ei, "headport", &h);
-    }
-    r
+    scaffold_direct(g, ctx, Some(MODE_ELK_LAYERED), Some("true"), false)
 }
 #[cfg(feature = "layout-elk-layered")]
 pub(crate) fn elk_layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -654,15 +581,7 @@ pub(crate) fn elk_layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
     reason = "direct phase entry used by the wasm path and schedule equivalence gates"
 )]
 pub(crate) fn dagre_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_DAGRE), Some("true"), true);
-    streams.store();
-    if let Err(err) = r {
-        let _ = ctx.take_pending_edge_labels();
-        return Err(err);
-    }
-    dagre_post_fixups(g, ctx);
-    Ok(())
+    scaffold_direct(g, ctx, Some(MODE_DAGRE), Some("true"), true)
 }
 #[cfg(feature = "layout-dagre")]
 pub(crate) fn dagre_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -719,40 +638,7 @@ pub(crate) fn d2_ports_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    // Snapshot tailport/headport for the port engine and strip them during the
-    // neato scaffold so its record-port warning path does not fire.
-    let ends: Vec<(String, String)> = g
-        .edges
-        .iter()
-        .map(|e| {
-            (
-                e.attrs.get("tailport").unwrap_or("").to_string(),
-                e.attrs.get("headport").unwrap_or("").to_string(),
-            )
-        })
-        .collect();
-    let has_any = ends.iter().any(|(t, h)| !t.is_empty() || !h.is_empty());
-    let saved_port_ends = if has_any {
-        for ei in 0..g.edges.len() {
-            g.set_edge_attr(&[], ei, "tailport", "");
-            g.set_edge_attr(&[], ei, "headport", "");
-        }
-        ctx.port_ends.replace(ends)
-    } else {
-        ctx.port_ends.take()
-    };
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(MODE_D2_PORTS),
-        Some("true"),
-        false,
-    );
-    ctx.port_ends = saved_port_ends;
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(MODE_D2_PORTS), Some("true"), false)
 }
 #[cfg(feature = "layout-d2-ports")]
 pub(crate) fn d2_ports_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -778,17 +664,7 @@ pub(crate) fn tree_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(MODE_TREE),
-        overlap_default,
-        false,
-    );
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(MODE_TREE), overlap_default, false)
 }
 #[cfg(feature = "layout-tree")]
 pub(crate) fn tree_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -809,17 +685,7 @@ fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), Lay
     // `prevent_overlap` defaults to true, which is graphviz's `overlap=false`
     // (run overlap removal); an explicit `overlap` graph attribute wins.
     let overlap_default = prevent_overlap_default(g);
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(mode),
-        Some(overlap_default),
-        false,
-    );
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(mode), Some(overlap_default), false)
 }
 /// Shared overlap default for the extra force/stress engines: the registry
 /// option `prevent_overlap` defaults to true, which corresponds to running
@@ -848,17 +714,7 @@ pub(crate) fn pivot_mds_layout_direct(
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let overlap = prevent_overlap_default(g);
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(MODE_PIVOT_MDS),
-        Some(overlap),
-        false,
-    );
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(MODE_PIVOT_MDS), Some(overlap), false)
 }
 #[cfg(feature = "layout-stress-extra")]
 pub(crate) fn pivot_mds_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -882,17 +738,7 @@ pub(crate) fn maxent_stress_layout_direct(
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let overlap = prevent_overlap_default(g);
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(MODE_MAXENT_STRESS),
-        Some(overlap),
-        false,
-    );
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(MODE_MAXENT_STRESS), Some(overlap), false)
 }
 #[cfg(feature = "layout-stress-extra")]
 pub(crate) fn maxent_stress_layout(
@@ -922,17 +768,7 @@ pub(crate) fn radial_tree_layout_direct(
         Some(_) => None,
         None => Some("true"),
     };
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(MODE_RADIAL_TREE),
-        overlap_default,
-        false,
-    );
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(MODE_RADIAL_TREE), overlap_default, false)
 }
 #[cfg(feature = "layout-tree-extra")]
 pub(crate) fn radial_tree_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -957,29 +793,7 @@ pub(crate) fn strip_treemap_layout_direct(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    let nlist: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
-    let (cells, _w, _h) = strip_treemap::compute_cells(g, &nlist)?;
-    for name in ["width", "height", "fixedsize"] {
-        g.declare_attr(&[], AttrCat::Node, name);
-    }
-    for (&id, cell) in nlist.iter().zip(cells.iter()) {
-        let w = cell.x1 - cell.x0;
-        let h = cell.y1 - cell.y0;
-        g.set_node_attr(id, "width", &format!("{w:.9}"));
-        g.set_node_attr(id, "height", &format!("{h:.9}"));
-        g.set_node_attr(id, "fixedsize", "true");
-    }
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(
-        g,
-        ctx,
-        &mut streams,
-        Some(MODE_STRIP_TREEMAP),
-        Some("true"),
-        false,
-    );
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(MODE_STRIP_TREEMAP), Some("true"), false)
 }
 #[cfg(feature = "layout-treemap-extra")]
 pub(crate) fn strip_treemap_layout(
@@ -1003,10 +817,7 @@ pub(crate) fn strip_treemap_layout(
 )]
 pub(crate) fn fm3_layout_direct(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let overlap = prevent_overlap_default(g);
-    let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_FM3), Some(overlap), false);
-    streams.store();
-    r
+    scaffold_direct(g, ctx, Some(MODE_FM3), Some(overlap), false)
 }
 #[cfg(feature = "layout-fm3")]
 pub(crate) fn fm3_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -1019,6 +830,137 @@ pub(crate) fn fm3_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layou
         fm3_layout_direct(g, ctx)
     }
 }
+#[derive(Default)]
+pub(crate) struct PortEndHooks {
+    old_ctx: Option<Option<Vec<(String, String)>>>,
+    restore_attrs: Option<Vec<(String, String)>>,
+}
+impl PortEndHooks {
+    #[cfg(feature = "layout-elk-layered")]
+    fn strip_elk_layered(&mut self, g: &mut Graph, ctx: &mut LayoutCtx) {
+        let ends: Vec<(String, String)> = g
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(ei, _)| {
+                (
+                    g.edge_attr(&[], ei, "tailport").unwrap_or("").to_string(),
+                    g.edge_attr(&[], ei, "headport").unwrap_or("").to_string(),
+                )
+            })
+            .collect();
+        for ei in 0..g.edges.len() {
+            g.set_edge_attr(&[], ei, "tailport", "");
+            g.set_edge_attr(&[], ei, "headport", "");
+        }
+        self.old_ctx = Some(ctx.port_ends.replace(ends.clone()));
+        self.restore_attrs = Some(ends);
+    }
+    #[cfg(feature = "layout-d2-ports")]
+    fn strip_d2_ports(&mut self, g: &mut Graph, ctx: &mut LayoutCtx) {
+        let ends: Vec<(String, String)> = g
+            .edges
+            .iter()
+            .map(|e| {
+                (
+                    e.attrs.get("tailport").unwrap_or("").to_string(),
+                    e.attrs.get("headport").unwrap_or("").to_string(),
+                )
+            })
+            .collect();
+        let has_any = ends.iter().any(|(t, h)| !t.is_empty() || !h.is_empty());
+        if has_any {
+            for ei in 0..g.edges.len() {
+                g.set_edge_attr(&[], ei, "tailport", "");
+                g.set_edge_attr(&[], ei, "headport", "");
+            }
+            self.old_ctx = Some(ctx.port_ends.replace(ends.clone()));
+            self.restore_attrs = Some(ends);
+        } else {
+            self.old_ctx = Some(ctx.port_ends.take());
+        }
+    }
+    pub(crate) fn restore(&mut self, g: &mut Graph, ctx: &mut LayoutCtx) {
+        if let Some(old) = self.old_ctx.take() {
+            ctx.port_ends = old;
+        }
+        if let Some(ends) = self.restore_attrs.take() {
+            for (ei, (t, h)) in ends.into_iter().enumerate() {
+                g.set_edge_attr(&[], ei, "tailport", &t);
+                g.set_edge_attr(&[], ei, "headport", &h);
+            }
+        }
+    }
+    fn is_active(&self) -> bool {
+        self.old_ctx.is_some() || self.restore_attrs.is_some()
+    }
+}
+
+pub(crate) struct ScaffoldPreHooks {
+    pub port_ends: PortEndHooks,
+    auto_notranslate: bool,
+    #[cfg(feature = "layout-tala")]
+    tala_tween: Option<(tala::TweenRequest, Option<tala::PrevGeometry>)>,
+}
+
+impl ScaffoldPreHooks {
+    fn empty() -> Self {
+        ScaffoldPreHooks {
+            port_ends: PortEndHooks::default(),
+            auto_notranslate: false,
+            #[cfg(feature = "layout-tala")]
+            tala_tween: None,
+        }
+    }
+}
+
+#[allow(
+    unused_mut,
+    unused_variables,
+    reason = "the pre-hook body is gated by optional engine features"
+)]
+pub(crate) fn scaffold_pre_hooks(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    forced_mode: Option<i32>,
+) -> Result<ScaffoldPreHooks, LayoutFailure> {
+    let mut hooks = ScaffoldPreHooks::empty();
+    #[cfg(feature = "layout-tala")]
+    if forced_mode == Some(MODE_TALA) {
+        tala::prepare_tala_shapes(g);
+        let tween = tala::tween_request(g)?;
+        let prev = match tween {
+            Some(_) => Some(tala::capture_previous_geometry(g)?),
+            None => None,
+        };
+        hooks.auto_notranslate = tala::continuity_notranslate(g);
+        hooks.tala_tween = tween.map(|req| (req, prev));
+    }
+    #[cfg(feature = "layout-treemap-extra")]
+    if forced_mode == Some(MODE_STRIP_TREEMAP) {
+        strip_treemap::prepare_cells(g)?;
+    }
+    #[cfg(feature = "layout-elk-layered")]
+    if forced_mode == Some(MODE_ELK_LAYERED) {
+        hooks.port_ends.strip_elk_layered(g, ctx);
+    }
+    #[cfg(feature = "layout-d2-ports")]
+    if forced_mode == Some(MODE_D2_PORTS) {
+        hooks.port_ends.strip_d2_ports(g, ctx);
+    }
+    Ok(hooks)
+}
+
+pub(crate) fn restore_scaffold_hooks(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    data: &mut NeatoLayoutData,
+) {
+    if data.pre_hooks.port_ends.is_active() {
+        data.pre_hooks.port_ends.restore(g, ctx);
+    }
+}
+
 pub(crate) struct NeatoLayoutData {
     pub no_translate: bool,
     pub ndim: usize,
@@ -1034,6 +976,7 @@ pub(crate) struct NeatoLayoutData {
     pub outcomes: Vec<GeometryOutcome>,
     pub pos_inches: Vec<Vec<f64>>,
     pub cluster_paths: Vec<Vec<usize>>,
+    pub(crate) pre_hooks: ScaffoldPreHooks,
 }
 
 pub(crate) fn neato_prepare(
@@ -1044,8 +987,39 @@ pub(crate) fn neato_prepare(
     overlap_default: Option<&'static str>,
     force_notranslate: bool,
 ) -> Result<NeatoLayoutData, LayoutFailure> {
+    let mut hooks = scaffold_pre_hooks(g, ctx, forced_mode)?;
+    match neato_prepare_body(
+        g,
+        ctx,
+        streams,
+        forced_mode,
+        overlap_default,
+        force_notranslate,
+        &hooks,
+    ) {
+        Ok(mut data) => {
+            data.pre_hooks = hooks;
+            Ok(data)
+        }
+        Err(err) => {
+            hooks.port_ends.restore(g, ctx);
+            Err(err)
+        }
+    }
+}
+
+fn neato_prepare_body(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    streams: &mut ProcessStreams,
+    forced_mode: Option<i32>,
+    overlap_default: Option<&'static str>,
+    force_notranslate: bool,
+    pre_hooks: &ScaffoldPreHooks,
+) -> Result<NeatoLayoutData, LayoutFailure> {
     crate::common::shape::text::note_graph_label_metrics(g);
     let no_translate = force_notranslate
+        || pre_hooks.auto_notranslate
         || match g.attr(&[], AttrCat::Graph, "notranslate") {
             Some(v) => crate::common::map_bool(v),
             None => false,
@@ -1131,6 +1105,7 @@ pub(crate) fn neato_prepare(
         outcomes: Vec::new(),
         pos_inches: Vec::new(),
         cluster_paths: Vec::new(),
+        pre_hooks: ScaffoldPreHooks::empty(),
     })
 }
 
@@ -1218,10 +1193,43 @@ pub(crate) fn neato_postprocess_phase(
     )
 }
 
-pub(crate) fn neato_publish(g: &mut Graph, data: &NeatoLayoutData, post: &NeatoPostState) {
+pub(crate) fn neato_publish(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    data: &mut NeatoLayoutData,
+    post: &NeatoPostState,
+) -> Result<(), LayoutFailure> {
     publish_post_state(g, &data.router_tables, post);
     #[cfg(feature = "layout-d2-ports")]
     crate::layout::neato::ports::clear_paint_hidden_layout(g);
+    data.pre_hooks.port_ends.restore(g, ctx);
+    #[cfg(feature = "layout-dagre")]
+    if data.layout_mode == MODE_DAGRE {
+        dagre_post_fixups(g, ctx);
+    }
+    #[cfg(feature = "layout-tala")]
+    if data.layout_mode == MODE_TALA {
+        if let Some((req, prev)) = data.pre_hooks.tala_tween.take()
+            && let Some(prev) = prev.as_ref()
+        {
+            tala::apply_saved_tween(g, prev, req)?;
+        }
+        tala::publish_tala_geometry(g);
+    }
+    Ok(())
+}
+
+pub(crate) fn cleanup_scaffold_failure(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    forced_mode: Option<i32>,
+    data: &mut NeatoLayoutData,
+) {
+    restore_scaffold_hooks(g, ctx, data);
+    #[cfg(feature = "layout-dagre")]
+    if forced_mode == Some(MODE_DAGRE) {
+        let _ = ctx.take_pending_edge_labels();
+    }
 }
 
 fn neato_layout_inner(
@@ -1240,9 +1248,21 @@ fn neato_layout_inner(
         overlap_default,
         force_notranslate,
     )?;
-    neato_layout_core(g, ctx, streams, &mut data)?;
-    let post = neato_postprocess_phase(g, ctx, &data)?;
-    neato_publish(g, &data, &post);
+    if let Err(err) = neato_layout_core(g, ctx, streams, &mut data) {
+        cleanup_scaffold_failure(g, ctx, forced_mode, &mut data);
+        return Err(err);
+    }
+    let post = match neato_postprocess_phase(g, ctx, &data) {
+        Ok(post) => post,
+        Err(err) => {
+            cleanup_scaffold_failure(g, ctx, forced_mode, &mut data);
+            return Err(err);
+        }
+    };
+    if let Err(err) = neato_publish(g, ctx, &mut data, &post) {
+        cleanup_scaffold_failure(g, ctx, forced_mode, &mut data);
+        return Err(err);
+    }
     let _ = &data.outcomes;
     Ok(())
 }
@@ -3482,6 +3502,7 @@ pub(crate) fn publish_post_state(
     tables: &crate::layout::neato::router::RouterTables,
     post: &NeatoPostState,
 ) {
+    use crate::layout::neato::postproc as np;
     let NeatoPostState {
         st,
         effective_cluster_paths,
@@ -3489,38 +3510,19 @@ pub(crate) fn publish_post_state(
     } = post;
     let n_nodes = st.nodes.len();
     let n_edges = st.edges.len();
-    g.layout
-        .pos
-        .assign_vec((0..n_nodes).map_collect(|id| Some(st.nodes[id].coord)));
-    g.layout
-        .node_xlabel_pos
-        .assign_vec((0..n_nodes).map_collect(|id| {
-            st.nodes[id]
-                .xlabel
-                .as_ref()
-                .filter(|l| l.set)
-                .map(|l| l.pos)
-        }));
-    g.layout
-        .node_geom
-        .assign_vec((0..n_nodes).map_collect(|id| {
-            let info = &tables.nodes[id];
-            Some(crate::cgraph::model::NodeGeom {
-                bb: (
-                    (
-                        st.nodes[id].coord.0 - info.lw,
-                        st.nodes[id].coord.1 - info.ht / 2.0,
-                    ),
-                    (
-                        st.nodes[id].coord.0 + info.rw,
-                        st.nodes[id].coord.1 + info.ht / 2.0,
-                    ),
-                ),
-                ht: info.ht,
-                lw: info.lw,
-                rw: info.rw,
-            })
-        }));
+    np::publish_post_rows(
+        g,
+        st,
+        &np::PostRowPublish {
+            reset_splines: true,
+            root_label_requires_text: true,
+            root_label_requires_set: true,
+            node_dims: &|id| {
+                let info = &tables.nodes[id];
+                (info.lw, info.rw, info.ht)
+            },
+        },
+    );
     #[cfg(feature = "layout-d2-ports")]
     crate::layout::neato::ports::apply_host_geometry(g);
     g.layout.splines.assign_vec((0..n_edges).map_collect(|i| {
@@ -3532,46 +3534,12 @@ pub(crate) fn publish_post_state(
                 bb: ((0.0, 0.0), (0.0, 0.0)),
             })
     }));
-    g.layout
-        .edge_label_pos
-        .assign_vec((0..n_edges).map_collect(|i| st.edges[i].label.as_ref().map(|l| l.pos)));
-    g.layout.edge_label_set.assign_vec(
-        (0..n_edges).map_collect(|i| st.edges[i].label.as_ref().is_some_and(|l| l.set)),
-    );
-    g.layout.edge_xlabel_pos.assign_vec(
-        (0..n_edges).map_collect(|i| st.edges[i].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos)),
-    );
-    g.layout
-        .head_label_pos
-        .assign_vec((0..n_edges).map_collect(|i| st.edges[i].head_label.as_ref().map(|l| l.pos)));
-    g.layout.head_label_set.assign_vec(
-        (0..n_edges).map_collect(|i| st.edges[i].head_label.as_ref().is_some_and(|l| l.set)),
-    );
-    g.layout
-        .tail_label_pos
-        .assign_vec((0..n_edges).map_collect(|i| st.edges[i].tail_label.as_ref().map(|l| l.pos)));
-    g.layout.tail_label_set.assign_vec(
-        (0..n_edges).map_collect(|i| st.edges[i].tail_label.as_ref().is_some_and(|l| l.set)),
-    );
     let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
-    g.layout.record_rects.assign_filled(n_nodes, None);
-    g.layout.polygon.assign_filled(n_nodes, None);
     for id in 0..n_nodes {
         let info = &tables.nodes[id];
         if let Some(root) = &info.record {
-            let mut leaves: Vec<crate::cgraph::model::Boxf> = Vec::new();
-            fn collect(f: &crate::common::shape::Field, out: &mut Vec<crate::cgraph::model::Boxf>) {
-                if f.n_flds == 0 {
-                    out.push(f.b);
-                }
-                for i in 0..f.n_flds {
-                    collect(&f.fld[i], out);
-                }
-            }
-            collect(root, &mut leaves);
-            g.layout.record_rects[id] = Some(leaves);
+            g.layout.record_rects[id] = Some(np::record_rects(root));
         } else if vertices_declared && info.poly.is_some() {
-            let pi = info.poly.as_ref().unwrap();
             let width = crate::common::shape::text::late_double_node(
                 g,
                 id,
@@ -3586,45 +3554,16 @@ pub(crate) fn publish_post_state(
                 crate::common::shape::DEFAULT_NODE_HEIGHT,
                 crate::common::shape::MIN_NODE_HEIGHT,
             );
-            g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
-                vertices: pi.vertices.clone(),
-                sides: pi.sides,
+            g.layout.polygon[id] = Some(np::poly_emit(
+                info.poly.as_ref().expect("checked"),
                 width,
                 height,
-            });
+            ));
         }
     }
-    g.layout.bb = st.graphs[0].bb;
-    if let Some(l) = st.graphs[0]
-        .label
-        .as_ref()
-        .filter(|l| !l.text.is_empty() && l.set)
-    {
-        g.layout.root_label_pos = Some(l.pos);
-        g.layout.root_label_dimen = Some(l.dimen);
-    }
-    g.layout
-        .cluster_paths
-        .assign_vec(effective_cluster_paths.clone());
-    g.layout
-        .clusters
-        .assign_vec(
-            effective_cluster_paths
-                .iter()
-                .enumerate()
-                .map_collect(|(i, _)| {
-                    let slot = cluster_slots[i].0;
-                    let placed = st.graphs[slot].label.as_ref().filter(|l| l.set);
-                    crate::cgraph::model::ClusterGeom {
-                        bb: st.graphs[slot].bb,
-                        label_pos: placed.map(|l| l.pos),
-                        label_dimen: placed.map(|l| l.dimen),
-                    }
-                }),
-        );
-    g.layout.has_labels = st.has_labels;
+    let slots: Vec<usize> = cluster_slots.iter().map(|(slot, _)| *slot).collect();
+    np::publish_post_clusters_slots(g, st, effective_cluster_paths, &slots, false, true);
 }
-
 #[derive(Clone)]
 pub(crate) struct GeometryOutcome {
     pub bb: (Pt, Pt),

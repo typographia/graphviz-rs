@@ -317,6 +317,7 @@ fn attach_rows(
         &neato_post::PostRowPublish {
             reset_splines: true,
             root_label_requires_text: false,
+            root_label_requires_set: false,
             node_dims: &|id| (geo[id].lw, geo[id].rw, geo[id].ht),
         },
     );

@@ -1011,7 +1011,7 @@ fn build_post_state(g: &Graph, st: &Osage, state_gvsplines: bool) -> PostState {
     }
 }
 fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), LayoutFailure> {
-    use crate::cgraph::model::{PolyEmit, Spline};
+    use crate::cgraph::model::Spline;
     let n_nodes = st.node.len();
     let n_edges = st.edge.len();
     neato_post::publish_post_rows(
@@ -1020,6 +1020,7 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
         &neato_post::PostRowPublish {
             reset_splines: true,
             root_label_requires_text: true,
+            root_label_requires_set: false,
             node_dims: &|id| (st.node[id].lw, st.node[id].rw, st.node[id].ht),
         },
     );
@@ -1028,100 +1029,18 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
     let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
     for id in 0..n_nodes {
         if let Some(root) = &st.node[id].shape_field {
-            let mut leaves: Vec<Boxf> = Vec::new();
-            fn collect(f: &shape::Field, out: &mut Vec<Boxf>) {
-                if f.n_flds == 0 {
-                    out.push(f.b);
-                }
-                for i in 0..f.n_flds {
-                    collect(&f.fld[i], out);
-                }
-            }
-            collect(root, &mut leaves);
-            g.layout.record_rects[id] = Some(leaves);
+            g.layout.record_rects[id] = Some(neato_post::record_rects(root));
         }
         if vertices_declared && st.node[id].shape_field.is_none() {
-            match shape::bind_shape(&st.node[id].shape_name) {
-                Some(shape::ShapeBind::Matched(_b, template)) => {
-                    let label = st.node[id].label.clone().unwrap_or_default();
-                    let width = text::late_double_node(
-                        g,
-                        id,
-                        "width",
-                        shape::DEFAULT_NODE_WIDTH,
-                        shape::MIN_NODE_WIDTH,
-                    );
-                    let height = text::late_double_node(
-                        g,
-                        id,
-                        "height",
-                        shape::DEFAULT_NODE_HEIGHT,
-                        shape::MIN_NODE_HEIGHT,
-                    );
-                    let (info, _space) = shape::poly_init(g, id, &template, &label, width, height);
-                    g.layout.polygon[id] = Some(PolyEmit {
-                        vertices: info.vertices.clone(),
-                        sides: info.sides,
-                        width: st.node[id].width_in,
-                        height: st.node[id].height_in,
-                    });
-                }
-                Some(shape::ShapeBind::GeometryOnly("star", template, desc))
-                | Some(shape::ShapeBind::GeometryOnly("cylinder", template, desc)) => {
-                    let label = st.node[id].label.clone().unwrap_or_default();
-                    let width = text::late_double_node(
-                        g,
-                        id,
-                        "width",
-                        shape::DEFAULT_NODE_WIDTH,
-                        shape::MIN_NODE_WIDTH,
-                    );
-                    let height = text::late_double_node(
-                        g,
-                        id,
-                        "height",
-                        shape::DEFAULT_NODE_HEIGHT,
-                        shape::MIN_NODE_HEIGHT,
-                    );
-                    let (info, _space) =
-                        shape::poly_init_desc(g, id, &template, desc, &label, width, height);
-                    g.layout.polygon[id] = Some(PolyEmit {
-                        vertices: info.vertices.clone(),
-                        sides: info.sides,
-                        width: st.node[id].width_in,
-                        height: st.node[id].height_in,
-                    });
-                }
-                Some(shape::ShapeBind::GeometryOnly("point", _, _)) => {}
-                Some(shape::ShapeBind::Unknown) => {
-                    let label = st.node[id].label.clone().unwrap_or_default();
-                    let width = text::late_double_node(
-                        g,
-                        id,
-                        "width",
-                        shape::DEFAULT_NODE_WIDTH,
-                        shape::MIN_NODE_WIDTH,
-                    );
-                    let height = text::late_double_node(
-                        g,
-                        id,
-                        "height",
-                        shape::DEFAULT_NODE_HEIGHT,
-                        shape::MIN_NODE_HEIGHT,
-                    );
-                    let template = shape::bind_box_template();
-                    let (info, _space) = shape::poly_init(g, id, &template, &label, width, height);
-                    g.layout.polygon[id] = Some(PolyEmit {
-                        vertices: info.vertices.clone(),
-                        sides: info.sides,
-                        width: st.node[id].width_in,
-                        height: st.node[id].height_in,
-                    });
-                }
-                Some(shape::ShapeBind::Epsf) => {}
-                Some(shape::ShapeBind::GeometryOnly(_, _, _)) => {}
-                None => {}
-            }
+            let label = st.node[id].label.clone().unwrap_or_default();
+            g.layout.polygon[id] = neato_post::shape_polygon_emit(
+                g,
+                id,
+                &st.node[id].shape_name,
+                &label,
+                st.node[id].width_in,
+                st.node[id].height_in,
+            );
         }
     }
     for e in 0..n_edges {

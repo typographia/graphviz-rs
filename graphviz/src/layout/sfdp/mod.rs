@@ -888,6 +888,7 @@ fn publish_sfdp_state(g: &mut Graph, tables: &RouterTables, st: &PostState) {
         &neato_post::PostRowPublish {
             reset_splines: true,
             root_label_requires_text: false,
+            root_label_requires_set: false,
             node_dims: &|id| {
                 let info = &tables.nodes[id];
                 (info.lw, info.rw, info.ht)
@@ -906,17 +907,7 @@ fn publish_sfdp_state(g: &mut Graph, tables: &RouterTables, st: &PostState) {
     for id in 0..n_nodes {
         let info = &tables.nodes[id];
         if let Some(root) = &info.record {
-            let mut leaves: Vec<crate::cgraph::model::Boxf> = Vec::new();
-            fn collect(f: &crate::common::shape::Field, out: &mut Vec<crate::cgraph::model::Boxf>) {
-                if f.n_flds == 0 {
-                    out.push(f.b);
-                }
-                for i in 0..f.n_flds {
-                    collect(&f.fld[i], out);
-                }
-            }
-            collect(root, &mut leaves);
-            g.layout.record_rects[id] = Some(leaves);
+            g.layout.record_rects[id] = Some(neato_post::record_rects(root));
         } else if g.attr_def(&[], AttrCat::Node, "vertices").is_some() {
             if let Some(pi) = &info.poly {
                 let width = crate::common::shape::text::late_double_node(
@@ -933,12 +924,7 @@ fn publish_sfdp_state(g: &mut Graph, tables: &RouterTables, st: &PostState) {
                     crate::common::shape::DEFAULT_NODE_HEIGHT,
                     crate::common::shape::MIN_NODE_HEIGHT,
                 );
-                g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
-                    vertices: pi.vertices.clone(),
-                    sides: pi.sides,
-                    width,
-                    height,
-                });
+                g.layout.polygon[id] = Some(neato_post::poly_emit(pi, width, height));
             }
         }
     }

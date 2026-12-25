@@ -561,6 +561,7 @@ pub(crate) fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &Sp
         &neato_post::PostRowPublish {
             reset_splines: true,
             root_label_requires_text: false,
+            root_label_requires_set: false,
             node_dims: &|id| {
                 let r = &rows.nodes[id];
                 (r.lw, r.rw, r.ht)

@@ -188,6 +188,22 @@ impl LayoutAlgorithm for GraphvizAlgorithm {
                         previous_state.as_ref(),
                     ),
                 ),
+                #[cfg(feature = "layout-layered")]
+                Engine::Layered => Some(
+                    crate::layout::dot::schedule::layered_layout_state_via_schedule(
+                        problem,
+                        options,
+                        previous_state.as_ref(),
+                    ),
+                ),
+                Engine::Nop1 | Engine::Nop2 => {
+                    Some(crate::layout::nop_schedule::nop_layout_state_via_schedule(
+                        self.engine,
+                        problem,
+                        options,
+                        previous_state.as_ref(),
+                    ))
+                }
                 _ => None,
             };
             if let Some(result) = direct {

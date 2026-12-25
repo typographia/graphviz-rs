@@ -163,6 +163,7 @@ pub fn publish_post_edge_labels(g: &mut Graph, post: &PostState) {
 pub struct PostRowPublish<'a> {
     pub reset_splines: bool,
     pub root_label_requires_text: bool,
+    pub root_label_requires_set: bool,
     pub node_dims: &'a dyn Fn(usize) -> (f64, f64, f64),
 }
 
@@ -181,6 +182,7 @@ pub fn publish_post_rows(g: &mut Graph, post: &PostState, opts: &PostRowPublish<
     g.layout.has_labels = post.has_labels;
     if let Some(l) = &post.graphs[0].label
         && (!opts.root_label_requires_text || !l.text.is_empty())
+        && (!opts.root_label_requires_set || l.set)
     {
         g.layout.root_label_pos = Some(l.pos);
         g.layout.root_label_dimen = Some(l.dimen);
@@ -214,20 +216,124 @@ pub fn publish_post_clusters(
     cluster_paths: &[Vec<usize>],
     label_pos_requires_text: bool,
 ) {
+    let slots: Vec<usize> = (1..post.graphs.len()).collect();
+    publish_post_clusters_slots(
+        g,
+        post,
+        cluster_paths,
+        &slots,
+        label_pos_requires_text,
+        false,
+    );
+}
+
+/// Publish selected cluster rows.  Engines whose cluster rows are mapped
+/// through a slot table (neato) select the slots and set-filter here.
+pub fn publish_post_clusters_slots(
+    g: &mut Graph,
+    post: &PostState,
+    cluster_paths: &[Vec<usize>],
+    slots: &[usize],
+    label_pos_requires_text: bool,
+    label_pos_requires_set: bool,
+) {
     g.layout.cluster_paths.assign_vec(cluster_paths.to_vec());
     g.layout
         .clusters
-        .assign_vec(post.graphs.iter().skip(1).map_collect(|gr| {
+        .assign_vec(slots.iter().map_collect(|&slot| {
+            let gr = &post.graphs[slot];
             crate::cgraph::model::ClusterGeom {
                 bb: gr.bb,
                 label_pos: gr
                     .label
                     .as_ref()
-                    .filter(|l| !label_pos_requires_text || !l.text.is_empty())
+                    .filter(|l| {
+                        (!label_pos_requires_text || !l.text.is_empty())
+                            && (!label_pos_requires_set || l.set)
+                    })
                     .map(|l| l.pos),
                 label_dimen: gr.label.as_ref().map(|l| l.dimen),
             }
         }));
+}
+
+/// Flatten a record-shape field tree into its leaf rectangles.
+pub fn record_rects(field: &crate::common::shape::Field) -> Vec<crate::cgraph::model::Boxf> {
+    fn collect(field: &crate::common::shape::Field, out: &mut Vec<crate::cgraph::model::Boxf>) {
+        if field.n_flds == 0 {
+            out.push(field.b);
+        }
+        for i in 0..field.n_flds {
+            collect(&field.fld[i], out);
+        }
+    }
+    let mut out = Vec::new();
+    collect(field, &mut out);
+    out
+}
+
+/// Build the published polygon row from a resolved `PolyInfo`.
+pub fn poly_emit(
+    poly: &crate::common::shape::PolyInfo,
+    width: f64,
+    height: f64,
+) -> crate::cgraph::model::PolyEmit {
+    crate::cgraph::model::PolyEmit {
+        vertices: poly.vertices.clone(),
+        sides: poly.sides,
+        width,
+        height,
+    }
+}
+
+/// Resolve a node's shape template into its published polygon row (the
+/// shared `vertices` attribute pass used by dot and osage).
+pub fn shape_polygon_emit(
+    g: &Graph,
+    id: usize,
+    shape_name: &str,
+    label: &crate::common::shape::text::TextLabel,
+    width_in: f64,
+    height_in: f64,
+) -> Option<crate::cgraph::model::PolyEmit> {
+    use crate::common::shape::text::late_double_node;
+    use crate::common::shape::{self, ShapeBind};
+    let width = || {
+        late_double_node(
+            g,
+            id,
+            "width",
+            shape::DEFAULT_NODE_WIDTH,
+            shape::MIN_NODE_WIDTH,
+        )
+    };
+    let height = || {
+        late_double_node(
+            g,
+            id,
+            "height",
+            shape::DEFAULT_NODE_HEIGHT,
+            shape::MIN_NODE_HEIGHT,
+        )
+    };
+    match shape::bind_shape(shape_name) {
+        Some(ShapeBind::Matched(_b, template)) => {
+            let (info, _space) = shape::poly_init(g, id, &template, label, width(), height());
+            Some(poly_emit(&info, width_in, height_in))
+        }
+        Some(ShapeBind::GeometryOnly("star", template, desc))
+        | Some(ShapeBind::GeometryOnly("cylinder", template, desc)) => {
+            let (info, _space) =
+                shape::poly_init_desc(g, id, &template, desc, label, width(), height());
+            Some(poly_emit(&info, width_in, height_in))
+        }
+        Some(ShapeBind::Unknown) => {
+            let template = shape::bind_box_template();
+            let (info, _space) = shape::poly_init(g, id, &template, label, width(), height());
+            Some(poly_emit(&info, width_in, height_in))
+        }
+        Some(ShapeBind::GeometryOnly(_, _, _)) | Some(ShapeBind::Epsf) | None => None,
+    }
 }
 
 pub fn gv_postprocess(diag: &mut DiagSink, st: &mut PostState, allow_translation: bool) {
@@ -674,6 +780,7 @@ mod tests {
             &PostRowPublish {
                 reset_splines: false,
                 root_label_requires_text: true,
+                root_label_requires_set: true,
                 node_dims: &dims,
             },
         );
@@ -695,5 +802,46 @@ mod tests {
         assert_eq!(g.layout.clusters[0].bb, ((0.0, 0.0), (30.0, 20.0)));
         assert_eq!(g.layout.clusters[0].label_pos, None);
         assert_eq!(g.layout.clusters[0].label_dimen, Some((8.0, 3.0)));
+
+        publish_post_clusters_slots(&mut g, &post, &[vec![0]], &[1], true, true);
+        assert_eq!(g.layout.clusters[0].label_pos, None);
+    }
+
+    #[test]
+    fn shared_geometry_publishers_emit_records_and_polygons() {
+        let g = crate::cgraph::parser::parse_dot(
+            "digraph G { vertices=1; a [shape=box, width=1.0, height=0.5]; b [shape=point]; }",
+        )
+        .expect("parse dot");
+        let mut leaf = crate::common::shape::Field::default();
+        leaf.b = ((1.0, 2.0), (3.0, 4.0));
+        let mut root = crate::common::shape::Field::default();
+        root.n_flds = 1;
+        root.fld = vec![leaf];
+        assert_eq!(record_rects(&root), vec![((1.0, 2.0), (3.0, 4.0))]);
+
+        let poly = crate::common::shape::PolyInfo {
+            regular: true,
+            peripheries: 1,
+            sides: 3,
+            orientation: 0.0,
+            skew: 0.0,
+            distortion: 0.0,
+            vertices: vec![(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+            fixedshape: false,
+            final_width: 1.0,
+            final_height: 0.5,
+            outline: (1.0, 0.5),
+        };
+        let emit = poly_emit(&poly, 72.0, 36.0);
+        assert_eq!(emit.sides, 3);
+        assert_eq!((emit.width, emit.height), (72.0, 36.0));
+        assert_eq!(emit.vertices, poly.vertices);
+
+        let label = crate::common::shape::text::TextLabel::default();
+        let box_emit =
+            shape_polygon_emit(&g, 0, "box", &label, 72.0, 36.0).expect("box polygon emitted");
+        assert_eq!((box_emit.width, box_emit.height), (72.0, 36.0));
+        assert!(shape_polygon_emit(&g, 1, "point", &label, 1.0, 1.0).is_none());
     }
 }

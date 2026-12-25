@@ -1188,7 +1188,14 @@ static CIRCO_PLUGIN: CircoEngine = CircoEngine;
 #[cfg(feature = "layout-dot")]
 impl LayoutPlugin for DotEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-        crate::layout::dot::dotinit::dot_layout_entry(g, ctx)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::layout::dot::schedule::dot_layout_entry_via_schedule(g, ctx)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::layout::dot::dotinit::dot_layout_entry(g, ctx)
+        }
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
@@ -1251,7 +1258,15 @@ impl LayoutPlugin for Fm3Engine {
 impl LayoutPlugin for NopEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         g.layout.nop_level = self.0;
-        crate::layout::nop::nop(g, &mut ctx.diagnostics)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let name = if self.0 >= 2 { "nop2" } else { "nop1" };
+            crate::layout::nop_schedule::nop_layout_via_schedule(g, ctx, name)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::layout::nop::nop(g, &mut ctx.diagnostics)
+        }
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
