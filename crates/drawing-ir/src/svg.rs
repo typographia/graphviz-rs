@@ -369,7 +369,7 @@ fn format_number(v: f64, op: &Operation, id: &str, attr: &str) -> Result<String,
 }
 
 fn format_finite_unchecked(v: f64) -> String {
-    crate::emit::format_double(v)
+    crate::emit::format_number(v, crate::emit::DRAWIR_NUMBER)
 }
 
 fn number_from_str(
@@ -2259,6 +2259,20 @@ impl Renderer {
         attrs: &mut Vec<(String, String)>,
     ) {
         if let Some(Attr::Dict(eff)) = op.attrs.get("effect")
+            && let Some(brightness) = eff.get("brightness").and_then(attr_number)
+            && brightness.is_finite()
+            && brightness >= 0.0
+        {
+            push_attr(
+                attrs,
+                "style",
+                format!(
+                    "filter: brightness({})",
+                    format_finite_unchecked(brightness)
+                ),
+            );
+        }
+        if let Some(Attr::Dict(eff)) = op.attrs.get("effect")
             && let Some(Attr::Str(shadow)) = eff.get("shadow")
             && matches!(
                 shadow.trim().to_ascii_lowercase().as_str(),
@@ -2780,6 +2794,9 @@ impl Renderer {
         }
         let stroke = self.stroke_attrs(op, &raw_id, op.attrs.get("stroke"), false)?;
         attrs.extend(stroke);
+        if let Some(Attr::Str(mode)) = op.attrs.get("blend_mode") {
+            push_attr(&mut attrs, "style", format!("mix-blend-mode: {}", mode));
+        }
         if let Some(markers_attr) = op.attrs.get("markers") {
             let Attr::Dict(markers) = markers_attr else {
                 return Err(err_attr(op, &raw_id, "markers", "expected dictionary"));
