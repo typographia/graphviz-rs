@@ -1854,6 +1854,52 @@ pub(crate) fn mermaid_browser_text_width(text: &str, size: f64) -> f64 {
     ceil64.max(total + extra)
 }
 
+/// Mermaid's `calculateTextDimensions` resolves the configured font family,
+/// falling back to the browser default serif face when the family is missing.
+/// It rounds the measured width to whole pixels and applies kerning, so the
+/// sequence geometry uses this advance table instead of the sans-serif one.
+pub(crate) fn mermaid_calculate_text_width(text: &str, size: f64) -> f64 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let scale = size / TIMES_SERIF_UPEM as f64;
+    let mut units = 0.0f64;
+    let mut prev: Option<u8> = None;
+    for ch in text.chars() {
+        let cp = ch as u32;
+        let glyph_cp = (LATIN_BASE..LATIN_BASE + LATIN_LEN as u32)
+            .contains(&cp)
+            .then_some(cp as u8);
+        if let Some(cp) = glyph_cp {
+            units += TIMES_SERIF[(cp as u32 - LATIN_BASE) as usize] as f64;
+            if let Some(prev) = prev {
+                units += serif_kern(prev, cp);
+            }
+        } else if ch == '\t' {
+            units += TIMES_SERIF[0] as f64 * 4.0;
+        } else if cp >= 0x20 {
+            units += TIMES_SERIF_UPEM as f64 * 0.6;
+        }
+        prev = glyph_cp;
+    }
+    (units * scale).round().max(0.0)
+}
+
+fn serif_kern(left: u8, right: u8) -> f64 {
+    let mut low = 0usize;
+    let mut high = TIMES_SERIF_KERN.len();
+    while low < high {
+        let mid = (low + high) / 2;
+        let (l, r, value) = TIMES_SERIF_KERN[mid];
+        match (l, r).cmp(&(left, right)) {
+            std::cmp::Ordering::Less => low = mid + 1,
+            std::cmp::Ordering::Greater => high = mid,
+            std::cmp::Ordering::Equal => return value as f64,
+        }
+    }
+    0.0
+}
+
 impl TextMetrics for DialectTextMetrics {
     fn measure(&self, text: &str, font: &FontSpec) -> TextMeasurement {
         if self.profile == DialectProfile::Graphviz {
