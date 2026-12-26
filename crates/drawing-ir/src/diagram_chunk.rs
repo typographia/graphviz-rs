@@ -1485,12 +1485,13 @@ impl DiagramChunkBuilder {
     /// Clone a table's linked rows, sharing value spans in the blob.
     pub fn table_clone(&mut self, src: u32) -> Result<u32, DiagramChunkError> {
         self.table_exists(src)?;
-        let source = self.attr_table_rows[src as usize].clone();
-        let mut rows = Vec::with_capacity(source.len());
+        let source_len = self.attr_table_rows[src as usize].len();
+        let mut rows = Vec::with_capacity(source_len);
         let start_id = self.attrs.rows();
-        for (offset, &src_row) in source.iter().enumerate() {
+        for offset in 0..source_len {
+            let src_row = self.attr_table_rows[src as usize][offset];
             let mut row = self.read_attr_row(src_row)?;
-            row.next = if offset + 1 < source.len() {
+            row.next = if offset + 1 < source_len {
                 start_id + offset as u32 + 1
             } else {
                 NONE_ROW
@@ -1516,8 +1517,9 @@ impl DiagramChunkBuilder {
         let mut merged: Vec<RowWire> = Vec::new();
         for &src in chain {
             self.table_exists(src)?;
-            let rows = self.attr_table_rows[src as usize].clone();
-            for row_id in rows {
+            let row_count = self.attr_table_rows[src as usize].len();
+            for index in 0..row_count {
+                let row_id = self.attr_table_rows[src as usize][index];
                 let row = self.read_attr_row(row_id)?;
                 if let Some(slot) = merged.iter_mut().find(|slot| slot.symbol == row.symbol) {
                     slot.value_start = row.value_start;
@@ -2732,6 +2734,43 @@ mod tests {
         assert_eq!(record.seq, 7);
         assert_eq!(record.anon_seq, 9);
         assert_eq!(record.graph_seq, 4);
+    }
+
+    #[test]
+    fn table_inherit_merges_chain_and_clone_keeps_order_and_flags() {
+        let mut b = DiagramChunkBuilder::new();
+        let root = b.create_attr_table();
+        b.table_set(root, "label", "root", false).unwrap();
+        b.table_set(root, "shape", "box", false).unwrap();
+        let mid = b.create_attr_table();
+        b.table_set(mid, "label", "mid", true).unwrap();
+        let dst = b.create_attr_table();
+        b.table_inherit(dst, &[root, mid]).unwrap();
+        assert_eq!(b.table_len(dst), 2);
+        let label = b.table_get(dst, "label").unwrap();
+        assert_eq!(label.value, "mid");
+        assert!(label.html, "later chain entry wins the value and html flag");
+        assert!(!label.print, "inherited rows always start unprinted");
+        let shape = b.table_get(dst, "shape").unwrap();
+        assert_eq!(shape.value, "box");
+        assert!(!shape.print);
+
+        let cloned = b.table_clone(dst).unwrap();
+        assert_eq!(b.table_len(cloned), 2);
+        let order: Vec<&str> = (0..2).map(|i| b.table_at(cloned, i).unwrap().key).collect();
+        assert_eq!(order, vec!["label", "shape"]);
+        for key in ["label", "shape"] {
+            let src = b.table_get(dst, key).unwrap();
+            let copy = b.table_get(cloned, key).unwrap();
+            assert_eq!(copy.value, src.value);
+            assert_eq!(copy.print, src.print);
+            assert_eq!(copy.html, src.html);
+        }
+
+        let chunk = b.finish().unwrap();
+        let (start, len) = chunk.attr_table_range(cloned).unwrap();
+        assert_eq!(len, 2);
+        assert!(start > 0);
     }
 
     #[test]
