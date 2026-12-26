@@ -658,7 +658,7 @@ fn cluster_layout_attrs(op: &Operation) -> BTreeMap<String, String> {
         let grid = key.starts_with("grid-")
             || matches!(
                 key.as_str(),
-                "gap" | "horizontal-gap" | "vertical-gap" | "cell-label-pos"
+                "gap" | "horizontal-gap" | "vertical-gap" | "cell-label-pos" | "width" | "height"
             );
         if !grid {
             continue;
@@ -705,6 +705,7 @@ impl LayoutProblem {
         let mut value_ids: BTreeMap<ValueId, String> = BTreeMap::new();
         let mut nodes = Vec::new();
         let mut clusters = Vec::new();
+        let mut cluster_ops: Vec<&Operation> = Vec::new();
         let mut ports = Vec::new();
         let mut raw_node_parents: Vec<Option<String>> = Vec::new();
         let mut raw_cluster_parents: Vec<Option<String>> = Vec::new();
@@ -750,6 +751,7 @@ impl LayoutProblem {
                         parent: None,
                         label: optional_str(op, "label")?.map(LayoutLabel::text),
                     });
+                    cluster_ops.push(op);
                     raw_cluster_parents.push(parent);
                 }
                 _ => {}
@@ -789,6 +791,42 @@ impl LayoutProblem {
                     parent,
                 });
             }
+        }
+        // D2 container labels use a nesting-level font size; the grid engine
+        // measures container labels from the cluster graph font, so publish
+        // the effective size on D2 clusters.
+        for (i, op) in cluster_ops.iter().enumerate() {
+            if !op.attrs.contains_key("d2_cluster") {
+                continue;
+            }
+            let mut depth = 1u32;
+            let mut current = clusters[i].parent;
+            while let Some(parent) = current {
+                depth += 1;
+                current = clusters[parent as usize].parent;
+            }
+            let size = op
+                .attrs
+                .get("style")
+                .and_then(|style| match style {
+                    Attr::Dict(map) => map.get("font-size"),
+                    _ => None,
+                })
+                .and_then(|value| match value {
+                    Attr::Float(v) if v.is_finite() && *v > 0.0 => Some(*v),
+                    Attr::Int(v) if *v > 0 => Some(*v as f64),
+                    Attr::Str(text) => text.trim().parse::<f64>().ok().filter(|v| *v > 0.0),
+                    _ => None,
+                })
+                .unwrap_or(match depth {
+                    1 => 28.0,
+                    2 => 24.0,
+                    3 => 20.0,
+                    _ => 16.0,
+                });
+            clusters[i]
+                .attrs
+                .insert("fontsize".to_string(), size.to_string());
         }
         let node_ref_index: BTreeMap<&str, u32> =
             node_index.iter().map(|(k, v)| (k.as_str(), *v)).collect();

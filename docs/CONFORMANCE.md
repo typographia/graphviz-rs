@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 54/274 PlantUML, 33/78 Mermaid, 163/306 D2
+### 2. Pixel-level identical — 54/274 PlantUML, 33/78 Mermaid, 164/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -124,11 +124,14 @@ attributes, nested panel node sizes propagate back to the root grid outcome
 (so every object fills its track like d2), grid-panel boxes are trusted
 instead of re-fitted to content, and an inside-container name that repeats the
 container's own name now creates the child object instead of capturing the
-container.  The remaining 143 reference mismatches are 142 size_diff plus one
-pixel_diff (dagger_grid); the size gaps are concentrated in nested grids whose
-parent is a dagre board with multiple grid children, grid container
-explicit-size/label-band handling, sequence (lifeline/note draw ops are not in
-the shared materializer yet), near, legend, sketch, and markdown/code label
+container.  A seventh pass raised D2 to **164/306**: grid containers publish
+their nesting-level font size through the shared layout problem, grid panels
+with an explicit `width`/`height` center their tracks inside the requested box
+below an inside-top label band, and D2 `shape: sequence_diagram` roots select
+the shared sequence engine.  The remaining 142 reference mismatches are 141
+size_diff plus one pixel_diff (dagger_grid); the size gaps are concentrated in
+nested grids whose parent is a dagre board with multiple grid children,
+sequence lifeline/note geometry, near, legend, sketch, and markdown/code label
 metrics.  D2 parse remains 363/363.
 Mermaid advanced from 29/78 to **33/78**: a shared Mermaid sequence
 materializer now emits actor boxes, mirrored foot boxes, lifelines, message
@@ -160,7 +163,7 @@ Next milestones (must stay general, shared-pipeline based):
 
 1. **D2 render parity**: port complete D2 layout/theme/shape/font/sketch/
    SVG emission semantics into the shared IR/profile pipeline; verify
-   against the 306 reference SVGs pixel-exactly (currently 163/306).
+   against the 306 reference SVGs pixel-exactly (currently 164/306).
 2. **Mermaid render parity**: port dagre/layout geometry, theme, label
    metrics and SVG emission for the 78 official reference pairs and the
    full fixture render-validity suite.

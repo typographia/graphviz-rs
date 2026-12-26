@@ -1082,6 +1082,33 @@ fn d2_root_grid_props(module: &Module) -> std::collections::BTreeMap<String, Str
     out
 }
 
+/// True when the D2 document root declares `shape: sequence_diagram`.
+///
+/// D2 runs its sequence layout engine for a root board with that shape
+/// (`d2layouts/d2sequence`) instead of the node/edge dagre engine.
+fn d2_root_is_sequence(module: &Module) -> bool {
+    let mut ops = Vec::new();
+    collect_ops(&module.ops, &mut ops);
+    for &op in &ops {
+        if op.name != "d2.metadata" {
+            continue;
+        }
+        let Some(meta) = attr_dict(op, "metadata") else {
+            continue;
+        };
+        let shape = attr_str_opt_from(meta, "shape").or_else(|| {
+            attr_dict_from(meta, "root_props").and_then(|root| attr_str_opt_from(root, "shape"))
+        });
+        if let Some(shape) = shape {
+            let normalized = shape.trim().replace('-', "_").to_ascii_lowercase();
+            if normalized == "sequence_diagram" || normalized == "sequence" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// True when the root board has exactly one top-level container that declares
 /// grid tracks and no top-level nodes of its own.
 fn d2_single_grid_panel_root(ops: &[&Operation]) -> bool {
@@ -1227,11 +1254,17 @@ pub fn layout_engine_for(profile: DialectProfile) -> Option<Engine> {
 /// grid engine (the shared port of `d2layouts/d2grid`); everything else keeps
 /// the profile preference.
 pub fn layout_engine_for_module(module: &Module, profile: DialectProfile) -> Option<Engine> {
-    if profile == DialectProfile::D2
-        && !d2_root_grid_props(module).is_empty()
-        && let Some(engine) = Engine::parse("grid")
-    {
-        return Some(engine);
+    if profile == DialectProfile::D2 {
+        if d2_root_is_sequence(module)
+            && let Some(engine) = Engine::parse("sequence")
+        {
+            return Some(engine);
+        }
+        if !d2_root_grid_props(module).is_empty()
+            && let Some(engine) = Engine::parse("grid")
+        {
+            return Some(engine);
+        }
     }
     layout_engine_for(profile)
 }
@@ -12456,8 +12489,12 @@ fn d2_node_label_info(
     let pos = if let Some(pos) = near {
         pos
     } else if is_container {
+        let grid_container = d2_object_prop(op, "grid-rows").is_some()
+            || d2_object_prop(op, "grid-columns").is_some();
         if has_icon {
             "OUTSIDE_TOP_RIGHT"
+        } else if grid_container {
+            "INSIDE_TOP_CENTER"
         } else {
             "OUTSIDE_TOP_CENTER"
         }
@@ -13702,11 +13739,19 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
                 let has_icon = op.is_some_and(|op| {
                     attr_str_opt(op, "icon").is_some() || d2_object_prop(op, "icon").is_some()
                 });
+                let grid_container = op.is_some_and(|op| {
+                    d2_object_prop(op, "grid-rows").is_some()
+                        || d2_object_prop(op, "grid-columns").is_some()
+                });
                 let pos = op
                     .and_then(|op| d2_object_prop(op, "label.near"))
                     .and_then(d2_near_to_position)
                     .unwrap_or(if has_icon {
                         "OUTSIDE_TOP_RIGHT"
+                    } else if grid_container {
+                        // D2 lays a grid container out as its own sub-board
+                        // first, which leaves its label inside the top edge.
+                        "INSIDE_TOP_CENTER"
                     } else {
                         "OUTSIDE_TOP_CENTER"
                     });
