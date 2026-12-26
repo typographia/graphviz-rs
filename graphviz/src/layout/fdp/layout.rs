@@ -476,7 +476,7 @@ fn derive_graph(
             }
             st.border.insert(sg.clone(), slots);
         }
-        let name = g.subgraph(&sg).name.clone();
+        let name = g.subgraph(&sg).name();
         let dn = dg.mk_derive_node(&name, &mut st.cshadow);
         dg.dn[dn].clust = Some(sg.clone());
         dg.dn[dn].id = id;
@@ -502,7 +502,7 @@ fn derive_graph(
                 if Some(p) != gref.gparent().as_ref() {
                     let pname = match p {
                         GraphRef::Root => graph_name(g, &[]),
-                        GraphRef::Cluster(cp) => g.subgraph(cp).name.clone(),
+                        GraphRef::Cluster(cp) => g.subgraph(cp).name().to_string(),
                     };
                     ctx.diagnostics.record(DiagLevel::Err, format!("node \"{}\" is contained in two non-comparable clusters \"{}\" and \"{}\"\n", g.node_name(n), graph_name(g, path), pname));
                     return None;
@@ -601,7 +601,7 @@ fn graph_name(g: &Graph, path: &[usize]) -> String {
     if path.is_empty() {
         crate::layout::neato::state::graph_name(g)
     } else {
-        g.subgraph(path).name.clone()
+        g.subgraph(path).name().to_string()
     }
 }
 fn map_local_edge(g: &Graph, path: &[usize], li: usize) -> usize {
@@ -666,7 +666,7 @@ fn chk_pos(
     } else {
         crate::common::warn_stderr(&format!(
             "graph {}, coord {}, expected four doubles\n",
-            g.subgraph(sg).name,
+            g.subgraph(sg).name(),
             p
         ));
     }

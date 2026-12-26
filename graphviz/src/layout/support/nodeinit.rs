@@ -58,7 +58,7 @@ pub fn common_init_node(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
-                    subst: shape::html::SubstCtx::node(&g.name, &g.node_name(id)),
+                    subst: shape::html::SubstCtx::node(&g.name(), &g.node_name(id)),
                     graph: g,
                     diag: &html_diag,
                 };

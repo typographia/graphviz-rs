@@ -87,13 +87,13 @@ fn encode_graph_node(
 
     let index = builder.push_graph(&GraphRecord {
         parent,
-        kind: kind_u8(graph.kind),
-        name: &graph.name,
-        name_html: graph.name_html,
-        strict: graph.strict,
-        seq: graph.seq,
-        anon_seq: graph.anon_seq,
-        graph_seq: graph.graph_seq,
+        kind: kind_u8(graph.kind()),
+        name: &graph.name(),
+        name_html: graph.name_html(),
+        strict: graph.strict(),
+        seq: graph.seq(),
+        anon_seq: graph.anon_seq(),
+        graph_seq: graph.graph_seq(),
         graph_attrs,
         node_attrs,
         edge_attrs,
@@ -174,6 +174,7 @@ fn attach_graph(
     let index = *next;
     *next += 1;
     let record = chunk.graph(index)?;
+    graph.set_header_row(index);
     if record.edge_count as usize != graph.edges.len() {
         return Err(DiagramChunkError::CountMismatch {
             what: "graph edges",
@@ -211,13 +212,13 @@ fn check_graph_match(
             actual: record.parent.unwrap_or(u32::MAX),
         });
     }
-    if record.name != graph.name
-        || record.name_html != graph.name_html
-        || record.kind != kind_u8(graph.kind)
-        || record.strict != graph.strict
-        || record.seq != graph.seq
-        || record.anon_seq != graph.anon_seq
-        || record.graph_seq != graph.graph_seq
+    if record.name != graph.name()
+        || record.name_html != graph.name_html()
+        || record.kind != kind_u8(graph.kind())
+        || record.strict != graph.strict()
+        || record.seq != graph.seq()
+        || record.anon_seq != graph.anon_seq()
+        || record.graph_seq != graph.graph_seq()
     {
         return Err(DiagramChunkError::CountMismatch {
             what: "graph header",
@@ -425,17 +426,9 @@ pub fn graph_from_diagram_chunk(chunk: &Arc<DiagramChunk>) -> Result<Graph, Diag
     let root_parts = decode_graph_parts(chunk, 0, &root_record)?;
     {
         let root = facade.graph_mut();
-        root.kind = root_kind;
-        root.name = root_record.name.to_string();
-        root.name_html = root_record.name_html;
-        root.strict = root_record.strict;
-        root.seq = root_record.seq;
-        root.anon_seq = root_record.anon_seq;
-        root.graph_seq = root_record.graph_seq;
         root.attrs = root_parts.attrs;
         root.nodes = root_parts.nodes;
         root.edges = root_parts.edges;
-        root.set_parse_graph_index(0);
     }
     let mut paths: Vec<Vec<usize>> = vec![Vec::new()];
     for index in 1..graph_count {
@@ -448,20 +441,14 @@ pub fn graph_from_diagram_chunk(chunk: &Arc<DiagramChunk>) -> Result<Graph, Diag
         let path = facade.append_cluster_at(&paths[parent as usize], record.name, record.name_html);
         {
             let graph = facade.graph_mut().subgraph_mut(&path);
-            graph.kind = kind_from_u8(record.kind)?;
-            graph.name = record.name.to_string();
-            graph.name_html = record.name_html;
-            graph.strict = record.strict;
-            graph.seq = record.seq;
-            graph.anon_seq = record.anon_seq;
-            graph.graph_seq = record.graph_seq;
+            graph.set_header_row(index);
             graph.attrs = parts.attrs;
             graph.nodes = parts.nodes;
             graph.edges = parts.edges;
-            graph.set_parse_graph_index(index);
         }
         paths.push(path);
     }
+    facade.graph_mut().set_header_row(0);
     Ok(facade.finish())
 }
 

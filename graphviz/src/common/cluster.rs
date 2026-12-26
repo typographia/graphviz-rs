@@ -2,7 +2,7 @@
 use crate::cgraph::model::Graph;
 pub type Cluster = (Vec<usize>, ((f64, f64), (f64, f64)));
 fn is_a_cluster(sub: &Graph) -> bool {
-    sub.name
+    sub.name()
         .get(..7)
         .is_some_and(|p| p.eq_ignore_ascii_case("cluster"))
         || crate::common::map_bool(sub.attrs.own.get("cluster").unwrap_or_default())

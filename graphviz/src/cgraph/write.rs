@@ -141,7 +141,7 @@ fn graph_name(g: &Graph) -> Option<(&str, bool)> {
     if g.is_anonymous() {
         None
     } else {
-        Some((&g.name, g.name_html))
+        Some((&g.name(), g.name_html()))
     }
 }
 fn is_id_char(c: char) -> bool {
@@ -298,12 +298,12 @@ impl<'a> Writer<'a> {
             "sub"
         } else {
             is_root = true;
-            if root.strict {
+            if root.strict() {
                 strict = "strict ";
             }
             self.tailport = root.attrs.edge.def(TAILPORT_ID).is_some();
             self.headport = root.attrs.edge.def(HEADPORT_ID).is_some();
-            if root.kind == GraphKind::Digraph {
+            if root.kind() == GraphKind::Digraph {
                 "di"
             } else {
                 ""
@@ -516,7 +516,7 @@ impl<'a> Writer<'a> {
     fn write_edge(&mut self, g: usize, i: usize) -> io::Result<()> {
         let root: &'a Graph = self.root;
         let (t, h) = (root.edges[i].tail, root.edges[i].head);
-        let arrow = if root.kind == GraphKind::Digraph {
+        let arrow = if root.kind() == GraphKind::Digraph {
             " -> "
         } else {
             " -- "

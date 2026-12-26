@@ -649,7 +649,7 @@ fn adjust_originals(
         first_out_edge,
         has_edge: Some(&|a: usize, b: usize| {
             g.find_edge(&[], a, b, None).is_some()
-                || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph)
+                || (matches!(g.kind(), crate::cgraph::model::GraphKind::Graph)
                     && g.find_edge(&[], b, a, None).is_some())
         }),
         prism: Some(adjust::PrismInput {

@@ -230,7 +230,7 @@ fn is_a_cluster(st: &DotState, g: &Graph, gi: GraphIx) -> bool {
     if gi == DOT_ROOT {
         return true;
     }
-    let name = g.subgraph(&st.graph(gi).path).name.as_bytes();
+    let name = g.subgraph(&st.graph(gi).path).name().as_bytes();
     if name.len() >= 7 && name[..7].eq_ignore_ascii_case(b"cluster") {
         return true;
     }
@@ -2366,7 +2366,7 @@ pub fn allocate_ranks(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx) 
     }
 }
 fn agnameof_graph<'a>(g: &'a Graph, st: &DotState, gi: GraphIx) -> &'a str {
-    g.subgraph(&st.graph(gi).path).name.as_str()
+    g.subgraph(&st.graph(gi).path).name()
 }
 fn agnameof_node(g: &Graph, n: VNodeId) -> String {
     if n < g.n_nodes() {

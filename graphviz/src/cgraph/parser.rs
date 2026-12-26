@@ -822,7 +822,7 @@ impl<'a> Parser<'a> {
         h: NodeId,
         key: Option<&str>,
     ) -> Option<String> {
-        let undirected = matches!(self.g().kind, GraphKind::Graph);
+        let undirected = matches!(self.g().kind(), GraphKind::Graph);
         if let Some(lit) = key {
             if !lit.starts_with(LOCAL_NAME_PREFIX) {
                 return Some(lit.to_string());
@@ -834,14 +834,14 @@ impl<'a> Parser<'a> {
             {
                 return Some(id.clone());
             }
-        } else if self.g().strict {
+        } else if self.g().strict() {
             for (p, a, b) in probe_order(path, t, h, undirected) {
                 if let Some(i) = self.g().find_edge(&p, a, b, None) {
                     return Some(self.g().subgraph(&p).edges[i].key.clone());
                 }
             }
         }
-        if self.g().strict && self.g().find_edge(path, t, h, None).is_some() {
+        if self.g().strict() && self.g().find_edge(path, t, h, None).is_some() {
             return None;
         }
         let id = self.fresh_identity();

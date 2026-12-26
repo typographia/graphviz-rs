@@ -282,7 +282,7 @@ fn make_node_label(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
-                    subst: shape::html::SubstCtx::node(&g.name, &g.node_name(id)),
+                    subst: shape::html::SubstCtx::node(&g.name(), &g.node_name(id)),
                     graph: g,
                     diag: &*diag,
                 };
@@ -1306,7 +1306,7 @@ pub(crate) fn remove_fill(g: &mut Graph, st: &mut DotState) -> Result<(), Layout
     let sg = g
         .subgraphs
         .iter()
-        .position(|s| s.name == "_new_rank")
+        .position(|s| s.name() == "_new_rank")
         .map(|i| vec![i]);
     let Some(path) = sg else {
         return Ok(());

@@ -2012,7 +2012,7 @@ pub(crate) fn run_adjust(
         has_edge: Some(&|a: usize, b: usize| {
             let (na, nb) = (nlist[a], nlist[b]);
             g.find_edge(&[], na, nb, None).is_some()
-                || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph)
+                || (matches!(g.kind(), crate::cgraph::model::GraphKind::Graph)
                     && g.find_edge(&[], nb, na, None).is_some())
         }),
         prism: Some(crate::layout::neato::adjust::PrismInput {
@@ -2050,7 +2050,7 @@ fn sync_z(st0: &mut NodeInit) {
     }
 }
 fn is_a_cluster(g: &Graph, path: &[usize]) -> bool {
-    let name = g.subgraph(path).name.clone();
+    let name = g.subgraph(path).name();
     if name.len() >= 7 && name.as_bytes()[..7].eq_ignore_ascii_case(b"cluster") {
         return true;
     }
@@ -3420,7 +3420,7 @@ pub(crate) fn geometry_stage(
         coords,
         &mut bb,
         edge_type,
-        matches!(g.kind, crate::cgraph::model::GraphKind::Digraph),
+        matches!(g.kind(), crate::cgraph::model::GraphKind::Digraph),
         concentrate,
         &mut ctx.diagnostics,
     );

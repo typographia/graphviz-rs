@@ -109,12 +109,12 @@ fn write_attrs(w: &mut Json<'_>, attrs: &AttrList, level: usize) -> io::Result<(
 fn write_hdr(g: &Graph, top: bool, level: usize, w: &mut Json<'_>) -> io::Result<()> {
     w.indent(level)?;
     w.raw("\"name\": ")?;
-    w.string(&g.name)?;
+    w.string(&g.name())?;
     if top {
         w.raw(",\n")?;
         w.indent(level)?;
         w.raw("\"directed\": ")?;
-        w.raw(if matches!(g.kind, GraphKind::Digraph) {
+        w.raw(if matches!(g.kind(), GraphKind::Digraph) {
             "true"
         } else {
             "false"
@@ -122,7 +122,7 @@ fn write_hdr(g: &Graph, top: bool, level: usize, w: &mut Json<'_>) -> io::Result
         w.raw(",\n")?;
         w.indent(level)?;
         w.raw("\"strict\": ")?;
-        w.raw(if g.strict { "true" } else { "false" })?;
+        w.raw(if g.strict() { "true" } else { "false" })?;
     }
     Ok(())
 }

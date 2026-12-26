@@ -201,7 +201,7 @@ fn rebuild_vlists(
             }
         }
     }
-    let gname = g.subgraph(&st.graph(gi).path).name.clone();
+    let gname = g.subgraph(&st.graph(gi).path).name();
     for r in minrank..=maxrank {
         let ri = r.max(0) as usize;
         let lead = match st.graph(gi).rankleader.get(ri).copied().flatten() {

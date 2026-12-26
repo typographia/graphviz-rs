@@ -48,7 +48,7 @@ pub fn render_fig(graph: &Graph, rich: &RichResult, w: &mut dyn io::Write) -> io
     f.out.extend_from_slice(b" (");
     f.out.extend_from_slice(crate::BUILD_DATE.as_bytes());
     f.out.extend_from_slice(b")\n# Title: ");
-    devfmt::push_latin1(&mut f.out, &graph.name);
+    devfmt::push_latin1(&mut f.out, &graph.name());
     f.out.extend_from_slice(
         b"\n# Pages: 1\nPortrait\nCenter\nInches\nLetter\n100.00\nSingle\n-2\n1200 2\n",
     );

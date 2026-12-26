@@ -459,16 +459,16 @@ pub fn graph_to_module(graph: &Graph) -> Module {
             Some(cluster_id(&path[..path.len() - 1]))
         };
         let mut dot = vec![
-            ("kind", Attr::str(kind_str(g.kind))),
+            ("kind", Attr::str(kind_str(g.kind()))),
             (
                 "path",
                 Attr::Array(path.iter().map(|p| Attr::int(*p as i64)).collect()),
             ),
-            ("strict", Attr::bool(g.strict)),
-            ("name", Attr::str(g.name.clone())),
-            ("name_html", Attr::bool(g.name_html)),
+            ("strict", Attr::bool(g.strict())),
+            ("name", Attr::str(g.name())),
+            ("name_html", Attr::bool(g.name_html())),
             ("anonymous", Attr::bool(g.is_anonymous())),
-            ("seq", Attr::int(g.seq as i64)),
+            ("seq", Attr::int(g.seq() as i64)),
             (
                 "nodes",
                 Attr::Array(
@@ -569,7 +569,7 @@ pub fn graph_to_module(graph: &Graph) -> Module {
     // Edges per owning graph, in graph preorder then owning-edge order.
     for (path, g) in &graphs {
         let scope = cluster_id(path);
-        let edge_kind = match g.kind {
+        let edge_kind = match g.kind() {
             GraphKind::Digraph => "directed",
             GraphKind::Graph => "undirected",
         };
@@ -616,7 +616,7 @@ pub fn graph_to_module(graph: &Graph) -> Module {
     let doc_result = builder.next;
     let document = Operation::new("diagram.document")
         .with_attr("kind", Attr::str("dot"))
-        .with_attr("name", Attr::str(graph.name.clone()))
+        .with_attr("name", Attr::str(graph.name()))
         .with_attr("source_frontend", Attr::str(FRONTEND_ID))
         .with_region(builder.ops)
         .with_result(doc_result, Type::new("diagram.document"));
@@ -839,9 +839,9 @@ fn apply_graph_body(graph: &mut Graph, body: &BTreeMap<String, Attr>) -> Result<
     let kind = parse_graph_kind(get_str(body, "kind")?)?;
     let strict = get_bool(body, "strict")?;
     let seq = get_int(body, "seq")?.max(0) as u64;
-    graph.kind = kind;
-    graph.strict = strict;
-    graph.seq = seq;
+    graph.set_header_kind(kind);
+    graph.set_header_strict(strict);
+    graph.set_header_seq(seq);
     graph.attrs = attrs_lists_body(body)?;
     graph.set_parse_events(parse_events_from_attr(
         body.get("parse_events"),
@@ -934,8 +934,7 @@ pub fn module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
         let name_html = get_bool(body, "name_html")?;
         let actual_path = facade.open_cluster_at(&element.id, parent_actual, name, name_html);
         let sub = facade.graph_mut().subgraph_mut(&actual_path);
-        sub.name = name.to_string();
-        sub.name_html = name_html;
+        sub.set_header_name(name, name_html);
         apply_graph_body(sub, body)?;
         expected_to_actual.insert(expected_path.clone(), actual_path);
     }

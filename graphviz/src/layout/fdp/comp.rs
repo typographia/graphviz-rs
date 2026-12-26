@@ -49,7 +49,7 @@ pub(crate) fn find_ccomp(dg: &mut DerivedGraph, counter: &mut usize) -> (Vec<Com
     let mut comps: Vec<Component> = Vec::new();
     let mut first: Option<usize> = None;
     if dg.ports_allocated || !dg.ports.is_empty() {
-        let _ = format!("cc{}_{}", dg.g.name, c_cnt + *counter);
+        let _ = format!("cc{}_{}", dg.g.name(), c_cnt + *counter);
         c_cnt += 1;
         first = Some(comps.len());
         comps.push(Component::default());

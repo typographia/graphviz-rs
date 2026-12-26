@@ -184,11 +184,11 @@ fn diagram_chunk_roundtrips_anonymous_subgraphs_events_and_headers() {
         assert_eq!(canonical(&graph), canonical(&decoded));
         assert_eq!(graph.parse_events(), decoded.parse_events());
         assert_eq!(graph.cmd_graph_attrs(), decoded.cmd_graph_attrs());
-        assert_eq!(graph.seq, decoded.seq);
-        assert_eq!(graph.strict, decoded.strict);
-        assert_eq!(graph.kind, decoded.kind);
-        assert_eq!(graph.name, decoded.name);
-        assert_eq!(graph.name_html, decoded.name_html);
+        assert_eq!(graph.seq(), decoded.seq());
+        assert_eq!(graph.strict(), decoded.strict());
+        assert_eq!(graph.kind(), decoded.kind());
+        assert_eq!(graph.name(), decoded.name());
+        assert_eq!(graph.name_html(), decoded.name_html());
         assert_eq!(graph.n_nodes(), decoded.n_nodes());
         assert_eq!(graph.edges.len(), decoded.edges.len());
         assert_eq!(graph.subgraphs.len(), decoded.subgraphs.len());
@@ -348,7 +348,7 @@ fn parsed_graph_records_are_written_directly_and_read_back_from_chunk() {
     let chunk = graph.diagram_chunk().expect("diagram chunk");
     let root = chunk.graph(0).expect("root graph");
     assert_eq!(root.name, "G");
-    assert_eq!(root.seq, graph.seq);
+    assert_eq!(root.seq, graph.seq());
     assert_eq!(root.edge_count as usize, graph.edges.len());
     assert_eq!(chunk.node_count().expect("nodes") as usize, graph.n_nodes());
     let root_edges = chunk.graph_edges(0).expect("root edges");
@@ -529,4 +529,64 @@ fn parsed_dict_rows_record_membership_per_scope_without_freeze_walk() {
     let exported = Arc::new(graph_to_diagram_chunk(&graph).expect("explicit export"));
     let rebuilt = graph_from_diagram_chunk(&exported).expect("decode exported chunk");
     assert_eq!(canonical(&rebuilt), canonical(&graph));
+}
+
+#[test]
+fn graph_headers_read_from_chunk_rows_without_owned_copies() {
+    use graphviz::cgraph::model::GraphKind;
+    let graph = parse_dot(SRC).expect("parse");
+    assert!(graph.is_chunk_backed());
+    graphviz::ir_path::reset();
+    assert_eq!(graph.name(), "G");
+    assert_eq!(graph.kind(), GraphKind::Digraph);
+    assert!(!graph.strict());
+    assert!(!graph.name_html());
+    assert_eq!(graph.subgraph(&[0]).name(), "cluster_c");
+    assert_eq!(graph.subgraph(&[0]).kind(), GraphKind::Digraph);
+    let snap = graphviz::ir_path::snapshot();
+    assert!(
+        snap.graph_header_reads > 0,
+        "header fields did not read the chunk row: {snap:?}"
+    );
+}
+
+#[test]
+fn graph_header_overlay_writes_republish_to_chunk() {
+    let mut graph = parse_dot("digraph G { a -> b; }").expect("parse");
+    assert!(graph.is_chunk_backed());
+    let before = graph.graph_seq();
+    let added = graph.open_subgraph(&[], Some("added"));
+    assert_eq!(added, 0);
+    assert_eq!(
+        graph.graph_seq(),
+        before + 1,
+        "post-freeze mutation must update the header overlay"
+    );
+    let chunk = graph_to_diagram_chunk(&graph).expect("republish");
+    let root = chunk.graph(0).expect("root header");
+    assert_eq!(root.graph_seq, before + 1);
+    assert_eq!(root.name, "G");
+    let rebuilt = graph_from_diagram_chunk(&Arc::new(chunk)).expect("decode");
+    assert_eq!(rebuilt.graph_seq(), before + 1);
+    assert_eq!(rebuilt.name(), "G");
+}
+
+#[test]
+fn attach_converts_owned_header_to_chunk_rows() {
+    use graphviz::cgraph::model::{Graph, GraphKind};
+    let source = parse_dot("digraph G { x; y; }").expect("parse source");
+    let chunk = Arc::new(graph_to_diagram_chunk(&source).expect("encode source"));
+    let mut owned = Graph::new(GraphKind::Digraph, "G", false);
+    assert_eq!(owned.add_node(&[], "x"), 0);
+    assert_eq!(owned.add_node(&[], "y"), 1);
+    assert!(!owned.is_chunk_backed());
+    attach_diagram_chunk(&mut owned, chunk).expect("attach");
+    assert!(owned.is_chunk_backed());
+    graphviz::ir_path::reset();
+    assert_eq!(owned.name(), "G");
+    assert_eq!(owned.kind(), GraphKind::Digraph);
+    assert!(
+        graphviz::ir_path::snapshot().graph_header_reads > 0,
+        "attached header still read owned fields"
+    );
 }

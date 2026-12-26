@@ -243,10 +243,10 @@ fn named_subgraphs_merge_and_anonymous_ones_do_not() {
     assert_eq!(g.subgraphs.len(), 3);
     let mut strict_g = digraph("", true);
     let s = strict_g.open_subgraph(&[], Some("s"));
-    assert!(strict_g.subgraph(&[s]).strict);
-    assert!(matches!(strict_g.subgraph(&[s]).kind, GraphKind::Digraph));
+    assert!(strict_g.subgraph(&[s]).strict());
+    assert!(matches!(strict_g.subgraph(&[s]).kind(), GraphKind::Digraph));
     let inner = strict_g.open_subgraph(&[s], Some("inner"));
-    assert_eq!(strict_g.subgraph(&[s, inner]).name, "inner");
+    assert_eq!(strict_g.subgraph(&[s, inner]).name(), "inner");
 }
 #[test]
 fn edge_created_in_subgraph_is_installed_up_to_root() {

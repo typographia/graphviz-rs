@@ -6,7 +6,7 @@ pub(crate) fn is_a_cluster(g: &Graph, path: &[usize]) -> bool {
     if path.is_empty() {
         return true;
     }
-    let name = g.subgraph(path).name.clone();
+    let name = g.subgraph(path).name();
     if name.len() >= 7 && name.as_bytes()[..7].eq_ignore_ascii_case(b"cluster") {
         return true;
     }
@@ -21,7 +21,7 @@ pub(crate) fn mk_clust_map(
     ctx: &mut LayoutCtx,
 ) {
     for cl in st.clust_list.get(path).into_iter().flatten() {
-        let s = g.subgraph(cl).name.as_str();
+        let s = g.subgraph(cl).name();
         if map.contains_key(s) {
             ctx.diagnostics.record(
                 DiagLevel::Warn,
@@ -59,7 +59,7 @@ fn clust_node(
     // C utils.c:682 uses `*idx++`, which post-increments the local pointer
     // copy rather than the counter; the generated name is always "__0:<cg>",
     // so repeated cluster endpoints collide on the existing synthetic node.
-    let name = format!("__0:{}", g.subgraph(cg).name);
+    let name = format!("__0:{}", g.subgraph(cg).name());
     let cn = g.add_node(&[], &name);
     g.install_node(cg, cn);
     g.install_node(clg, n);
@@ -175,8 +175,8 @@ fn check_compound(
     if let Some(hgp) = hg {
         if let Some(tgp) = tg {
             if agcontains(g, &hgp, &Obj::Cluster(tgp.clone())) {
-                let tn = g.subgraph(&tgp).name.clone();
-                let hn = g.subgraph(&hgp).name.clone();
+                let tn = g.subgraph(&tgp).name();
+                let hn = g.subgraph(&hgp).name();
                 ctx.diagnostics.record(
                     DiagLevel::Warn,
                     format!("tail cluster {tn} inside head cluster {hn}\n"),
@@ -184,8 +184,8 @@ fn check_compound(
                 return 0;
             }
             if agcontains(g, &tgp, &Obj::Cluster(hgp.clone())) {
-                let hn = g.subgraph(&hgp).name.clone();
-                let tn = g.subgraph(&tgp).name.clone();
+                let hn = g.subgraph(&hgp).name();
+                let tn = g.subgraph(&tgp).name();
                 ctx.diagnostics.record(
                     DiagLevel::Warn,
                     format!("head cluster {hn} inside tail cluster {tn}\n"),
@@ -201,7 +201,7 @@ fn check_compound(
         } else {
             if agcontains(g, &hgp, &Obj::Node(t)) {
                 let tn = g.node_name(t).to_string();
-                let hn = g.subgraph(&hgp).name.clone();
+                let hn = g.subgraph(&hgp).name();
                 ctx.diagnostics.record(
                     DiagLevel::Warn,
                     format!("tail node {tn} inside head cluster {hn}\n"),
@@ -218,7 +218,7 @@ fn check_compound(
         let tgp = tg.expect("tg is Some (hg is None)");
         if agcontains(g, &tgp, &Obj::Node(h)) {
             let hn = g.node_name(h).to_string();
-            let tn = g.subgraph(&tgp).name.clone();
+            let tn = g.subgraph(&tgp).name();
             ctx.diagnostics.record(
                 DiagLevel::Warn,
                 format!("head node {hn} inside tail cluster {tn}\n"),

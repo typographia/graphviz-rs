@@ -173,11 +173,11 @@ fn membership(g: &Graph) -> Vec<(String, usize)> {
 }
 
 fn compare_graphs(a: &Graph, b: &Graph, where_: &str) {
-    assert_eq!(a.kind, b.kind, "kind at {where_}");
-    assert_eq!(a.name, b.name, "name at {where_}");
-    assert_eq!(a.name_html, b.name_html, "name_html at {where_}");
-    assert_eq!(a.strict, b.strict, "strict at {where_}");
-    assert_eq!(a.seq, b.seq, "seq at {where_}");
+    assert_eq!(a.kind(), b.kind(), "kind at {where_}");
+    assert_eq!(a.name(), b.name(), "name at {where_}");
+    assert_eq!(a.name_html(), b.name_html(), "name_html at {where_}");
+    assert_eq!(a.strict(), b.strict(), "strict at {where_}");
+    assert_eq!(a.seq(), b.seq(), "seq at {where_}");
     assert_eq!(
         a.parse_events(),
         b.parse_events(),
@@ -470,8 +470,8 @@ fn clusters_and_nested_subgraphs_preserve_tree_and_membership() {
     assert_eq!(body_str(edge, "dot_scope"), "graph:root");
     assert_eq!(restored.subgraphs.len(), 1);
     assert_eq!(restored.subgraphs[0].subgraphs.len(), 1);
-    assert_eq!(restored.subgraphs[0].name, "cluster_0");
-    assert_eq!(restored.subgraphs[0].subgraphs[0].name, "cluster_1");
+    assert_eq!(restored.subgraphs[0].name(), "cluster_0");
+    assert_eq!(restored.subgraphs[0].subgraphs[0].name(), "cluster_1");
     assert_eq!(
         restored.subgraph(&[0, 0]).attrs.own.get("label"),
         Some("inner")
@@ -508,7 +508,7 @@ fn rank_constraints_minlen_weight_and_edge_labels() {
 fn directed_undirected_multigraph_and_named_edges_roundtrip() {
     let (original, module, _) =
         roundtrip(r#"graph G { a -- b [key="edge1"]; a -- b [key="edge2"]; a -- b }"#);
-    assert_eq!(original.kind, GraphKind::Graph);
+    assert_eq!(original.kind(), GraphKind::Graph);
     let edges = ops_named(&module, "diagram.edge");
     assert_eq!(edges.len(), 3);
     for edge in &edges {
@@ -584,8 +584,8 @@ fn graph_module_graph_semantic_roundtrip_is_lossless_for_mapped_fields() {
         .cloned()
         .unwrap();
     assert!(matches!(node_defaults, Attr::Array(ref items) if !items.is_empty()));
-    assert_eq!(original.strict, restored.strict);
-    assert!(original.strict);
+    assert_eq!(original.strict(), restored.strict());
+    assert!(original.strict());
 }
 
 #[test]

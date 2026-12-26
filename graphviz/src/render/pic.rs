@@ -87,7 +87,7 @@ impl Pic<'_> {
         self.out.extend_from_slice(b" (");
         self.out.extend_from_slice(crate::BUILD_DATE.as_bytes());
         self.out.extend_from_slice(b")\n.\\\"  Title: ");
-        devfmt::push_latin1(&mut self.out, &graph.name);
+        devfmt::push_latin1(&mut self.out, &graph.name());
         self.out.extend_from_slice(
             b"\n.\\\"  save point size and font\n.nr .S \\n(.s\n.nr DF \\n(.f\n",
         );

@@ -678,20 +678,42 @@ pub struct ExtractedGraph {
     pub node_map: Vec<NodeId>,
     pub edge_map: Vec<usize>,
 }
+#[derive(Clone)]
+struct HeaderFields {
+    kind: GraphKind,
+    name: Box<str>,
+    name_html: bool,
+    strict: bool,
+    seq: u64,
+    anon_seq: u64,
+    graph_seq: u64,
+}
+
+/// Graph header storage: owned for freshly built graphs, or a row reference
+/// into the diagram chunk (with an overlay for post-freeze mutations).  A
+/// chunked header reads its fields from the graph header row selected by
+/// [`Graph::parse_graph`]; the owned `String` is never retained for parsed or
+/// reconstructed graphs.
+#[derive(Clone)]
+enum HeaderBacking {
+    Owned(Box<HeaderFields>),
+    Chunked { overlay: Option<Box<HeaderFields>> },
+}
+
+impl HeaderBacking {
+    fn is_chunked(&self) -> bool {
+        matches!(self, HeaderBacking::Chunked { .. })
+    }
+}
+
 pub struct Graph {
-    pub kind: GraphKind,
-    pub name: String,
-    pub name_html: bool,
-    pub strict: bool,
+    header: HeaderBacking,
     pub nodes: Dict<NodeId>,
     pub edges: Vec<Edge>,
     pub subgraphs: Vec<Graph>,
-    pub seq: u64,
     pub attrs: AttrLists,
     edge_probe: Mutex<EdgeProbe>,
     node_table: Vec<Node>,
-    pub(crate) anon_seq: u64,
-    pub(crate) graph_seq: u64,
     pub layout: Layout,
     parse_events_owned: Vec<ParseEvent>,
     parse_events_replaced: bool,
@@ -883,6 +905,19 @@ pub mod has_labels {
     pub const NODE_XLABEL: u8 = 1 << 4;
     pub const EDGE_XLABEL: u8 = 1 << 5;
 }
+fn kind_from_header(code: u8) -> GraphKind {
+    match code {
+        0 => GraphKind::Digraph,
+        1 => GraphKind::Graph,
+        _ => panic!("invalid graph header kind {code}"),
+    }
+}
+fn kind_code(kind: GraphKind) -> u8 {
+    match kind {
+        GraphKind::Digraph => 0,
+        GraphKind::Graph => 1,
+    }
+}
 fn id_key(name: &str, html: bool) -> std::borrow::Cow<'_, str> {
     if html {
         std::borrow::Cow::Owned(format!("\u{E000}{name}"))
@@ -894,19 +929,13 @@ impl Clone for Graph {
     fn clone(&self) -> Self {
         crate::ir_path::note_graph_constructed();
         Graph {
-            kind: self.kind,
-            name: self.name.clone(),
-            name_html: self.name_html,
-            strict: self.strict,
+            header: self.header.clone(),
             nodes: self.nodes.clone(),
             edges: self.edges.clone(),
             subgraphs: self.subgraphs.clone(),
-            seq: self.seq,
             attrs: self.attrs.clone(),
             edge_probe: Mutex::new(EdgeProbe::default()),
             node_table: self.node_table.clone(),
-            anon_seq: self.anon_seq,
-            graph_seq: self.graph_seq,
             layout: self.layout.clone(),
             parse_events_owned: self.parse_events_owned.clone(),
             parse_events_replaced: self.parse_events_replaced,
@@ -930,7 +959,8 @@ impl Graph {
     /// True when every attribute table (graph defaults, node/edge tables,
     /// nodes, edges and nested subgraphs) reads through a diagram chunk.
     pub fn is_chunk_backed(&self) -> bool {
-        self.attrs.graph.is_chunk_backed()
+        self.header.is_chunked()
+            && self.attrs.graph.is_chunk_backed()
             && self.attrs.node.is_chunk_backed()
             && self.attrs.edge.is_chunk_backed()
             && self.attrs.own.is_chunk_backed()
@@ -946,27 +976,36 @@ impl Graph {
     }
     pub fn new_with_html(kind: GraphKind, name: &str, name_html: bool, strict: bool) -> Self {
         crate::ir_path::note_graph_constructed();
+        Graph::blank(
+            HeaderBacking::Owned(Box::new(HeaderFields {
+                kind,
+                name: name.into(),
+                name_html,
+                strict,
+                seq: 0,
+                anon_seq: 0,
+                graph_seq: 0,
+            })),
+            None,
+        )
+    }
+
+    fn blank(header: HeaderBacking, parse_graph: Option<u32>) -> Self {
         Graph {
-            kind,
-            name: name.to_string(),
-            name_html,
-            strict,
+            header,
             nodes: Dict::new(),
             edges: Vec::new(),
             subgraphs: Vec::new(),
-            seq: 0,
             attrs: AttrLists::default(),
             edge_probe: Mutex::new(EdgeProbe::default()),
             node_table: Vec::new(),
-            anon_seq: 0,
-            graph_seq: 0,
             layout: Layout::default(),
             parse_events_owned: Vec::new(),
             parse_events_replaced: false,
             cmd_graph_attrs_owned: Vec::new(),
             cmd_graph_attrs_overlay: Vec::new(),
             cmd_graph_attrs_replaced: false,
-            parse_graph: None,
+            parse_graph,
             epsf: crate::common::epsf::Registry::default(),
             parse_state: None,
         }
@@ -977,7 +1016,7 @@ impl Graph {
         name_html: bool,
         strict: bool,
     ) -> Self {
-        let mut graph = Graph::new_with_html(kind, name, name_html, strict);
+        let mut graph = Graph::blank(HeaderBacking::Chunked { overlay: None }, Some(0));
         let mut builder = Box::new(drawing_ir::diagram_chunk::DiagramChunkBuilder::new());
         let graph_attrs = builder.create_attr_table();
         let node_attrs = builder.create_attr_table();
@@ -1030,8 +1069,299 @@ impl Graph {
     ) -> Option<&mut drawing_ir::diagram_chunk::DiagramChunkBuilder> {
         self.parse_state.as_deref_mut()
     }
+    fn header_owned(&self) -> Option<&HeaderFields> {
+        match &self.header {
+            HeaderBacking::Owned(fields) => Some(fields),
+            HeaderBacking::Chunked {
+                overlay: Some(fields),
+            } => Some(fields),
+            HeaderBacking::Chunked { overlay: None } => None,
+        }
+    }
+    /// Materialize a header overlay for a chunked graph, seeded from the row.
+    fn header_overlay_mut(&mut self) -> &mut HeaderFields {
+        let seed = self
+            .header_owned()
+            .cloned()
+            .unwrap_or_else(|| HeaderFields {
+                kind: self.read_header_kind(),
+                name: self.read_header_name().into(),
+                name_html: self.read_header_name_html(),
+                strict: self.read_header_strict(),
+                seq: self.read_header_seq(),
+                anon_seq: self.read_header_anon_seq(),
+                graph_seq: self.read_header_graph_seq(),
+            });
+        match &mut self.header {
+            HeaderBacking::Owned(fields) => fields,
+            HeaderBacking::Chunked { overlay } => overlay.get_or_insert_with(|| Box::new(seed)),
+        }
+    }
+    fn header_row_index(&self) -> u32 {
+        self.parse_graph.expect("chunked graph header row")
+    }
+    fn read_header_kind(&self) -> GraphKind {
+        crate::ir_path::note_graph_header_read();
+        let index = self.header_row_index();
+        if let Some(builder) = self.parse_state.as_deref() {
+            return kind_from_header(builder.graph_kind(index).expect("parsed graph header"));
+        }
+        let chunk = self
+            .attrs
+            .graph
+            .chunk()
+            .expect("chunked graph header storage");
+        kind_from_header(chunk.graph(index).expect("chunk graph header").kind)
+    }
+    fn read_header_name(&self) -> &str {
+        crate::ir_path::note_graph_header_read();
+        let index = self.header_row_index();
+        if let Some(builder) = self.parse_state.as_deref() {
+            return builder.graph_name(index).expect("parsed graph header");
+        }
+        let chunk = self
+            .attrs
+            .graph
+            .chunk()
+            .expect("chunked graph header storage");
+        chunk.graph(index).expect("chunk graph header").name
+    }
+    fn read_header_name_html(&self) -> bool {
+        crate::ir_path::note_graph_header_read();
+        let index = self.header_row_index();
+        if let Some(builder) = self.parse_state.as_deref() {
+            return builder.graph_name_html(index).expect("parsed graph header");
+        }
+        let chunk = self
+            .attrs
+            .graph
+            .chunk()
+            .expect("chunked graph header storage");
+        chunk.graph(index).expect("chunk graph header").name_html
+    }
+    fn read_header_strict(&self) -> bool {
+        crate::ir_path::note_graph_header_read();
+        let index = self.header_row_index();
+        if let Some(builder) = self.parse_state.as_deref() {
+            return builder.graph_strict(index).expect("parsed graph header");
+        }
+        let chunk = self
+            .attrs
+            .graph
+            .chunk()
+            .expect("chunked graph header storage");
+        chunk.graph(index).expect("chunk graph header").strict
+    }
+    fn read_header_seq(&self) -> u64 {
+        crate::ir_path::note_graph_header_read();
+        let index = self.header_row_index();
+        if let Some(builder) = self.parse_state.as_deref() {
+            return builder.graph_seq(index).expect("parsed graph header");
+        }
+        let chunk = self
+            .attrs
+            .graph
+            .chunk()
+            .expect("chunked graph header storage");
+        chunk.graph(index).expect("chunk graph header").seq
+    }
+    fn read_header_anon_seq(&self) -> u64 {
+        crate::ir_path::note_graph_header_read();
+        let index = self.header_row_index();
+        if let Some(builder) = self.parse_state.as_deref() {
+            return builder.graph_anon_seq(index).expect("parsed graph header");
+        }
+        let chunk = self
+            .attrs
+            .graph
+            .chunk()
+            .expect("chunked graph header storage");
+        chunk.graph(index).expect("chunk graph header").anon_seq
+    }
+    fn read_header_graph_seq(&self) -> u64 {
+        crate::ir_path::note_graph_header_read();
+        let index = self.header_row_index();
+        if let Some(builder) = self.parse_state.as_deref() {
+            return builder.graph_graph_seq(index).expect("parsed graph header");
+        }
+        let chunk = self
+            .attrs
+            .graph
+            .chunk()
+            .expect("chunked graph header storage");
+        chunk.graph(index).expect("chunk graph header").graph_seq
+    }
+
+    pub fn kind(&self) -> GraphKind {
+        match self.header_owned() {
+            Some(fields) => fields.kind,
+            None => self.read_header_kind(),
+        }
+    }
+    pub fn name(&self) -> &str {
+        match self.header_owned() {
+            Some(fields) => &fields.name,
+            None => self.read_header_name(),
+        }
+    }
+    pub fn name_html(&self) -> bool {
+        match self.header_owned() {
+            Some(fields) => fields.name_html,
+            None => self.read_header_name_html(),
+        }
+    }
+    pub fn strict(&self) -> bool {
+        match self.header_owned() {
+            Some(fields) => fields.strict,
+            None => self.read_header_strict(),
+        }
+    }
+    pub fn seq(&self) -> u64 {
+        match self.header_owned() {
+            Some(fields) => fields.seq,
+            None => self.read_header_seq(),
+        }
+    }
+    pub fn anon_seq(&self) -> u64 {
+        match self.header_owned() {
+            Some(fields) => fields.anon_seq,
+            None => self.read_header_anon_seq(),
+        }
+    }
+    pub fn graph_seq(&self) -> u64 {
+        match self.header_owned() {
+            Some(fields) => fields.graph_seq,
+            None => self.read_header_graph_seq(),
+        }
+    }
+    pub(crate) fn set_header_kind(&mut self, kind: GraphKind) {
+        self.header_overlay_mut().kind = kind;
+    }
+    pub(crate) fn set_header_strict(&mut self, strict: bool) {
+        self.header_overlay_mut().strict = strict;
+    }
+    pub(crate) fn set_header_seq(&mut self, seq: u64) {
+        self.header_overlay_mut().seq = seq;
+    }
+    pub(crate) fn set_header_name(&mut self, name: &str, name_html: bool) {
+        let fields = self.header_overlay_mut();
+        fields.name = name.into();
+        fields.name_html = name_html;
+    }
+    pub(crate) fn set_header_row(&mut self, index: u32) {
+        self.header = HeaderBacking::Chunked { overlay: None };
+        self.parse_graph = Some(index);
+    }
+    pub(crate) fn bump_anon_seq(&mut self) -> u64 {
+        if let HeaderBacking::Owned(fields) = &mut self.header {
+            fields.anon_seq += 1;
+            return fields.anon_seq;
+        }
+        let next = self.anon_seq() + 1;
+        if self.parse_state.is_some() {
+            let index = self.header_row_index();
+            self.parser_builder_mut()
+                .expect("parse builder")
+                .set_graph_anon_seq(index, next)
+                .expect("patch parsed graph anon_seq");
+        } else {
+            self.header_overlay_mut().anon_seq = next;
+        }
+        next
+    }
+    pub(crate) fn bump_graph_seq(&mut self) -> u64 {
+        if let HeaderBacking::Owned(fields) = &mut self.header {
+            fields.graph_seq += 1;
+            return fields.graph_seq;
+        }
+        let next = self.graph_seq() + 1;
+        if self.parse_state.is_some() {
+            let index = self.header_row_index();
+            self.parser_builder_mut()
+                .expect("parse builder")
+                .set_graph_graph_seq(index, next)
+                .expect("patch parsed graph graph_seq");
+        } else {
+            self.header_overlay_mut().graph_seq = next;
+        }
+        next
+    }
+    pub(crate) fn set_graph_graph_seq_value(&mut self, value: u64) {
+        if let HeaderBacking::Owned(fields) = &mut self.header {
+            fields.graph_seq = value;
+            return;
+        }
+        if self.parse_state.is_some() {
+            let index = self.header_row_index();
+            self.parser_builder_mut()
+                .expect("parse builder")
+                .set_graph_graph_seq(index, value)
+                .expect("patch parsed graph graph_seq");
+        } else {
+            self.header_overlay_mut().graph_seq = value;
+        }
+    }
+    /// Read a subgraph's inherited kind/strict from the root's builder or
+    /// chunk.  Needed during parsing, when child graphs do not own the mutable
+    /// builder that holds their header row.
+    fn header_kind_strict_at(&self, path: &[usize]) -> (GraphKind, bool) {
+        let graph = self.subgraph(path);
+        if let Some(fields) = graph.header_owned() {
+            return (fields.kind, fields.strict);
+        }
+        crate::ir_path::note_graph_header_read();
+        let index = graph.parse_graph.expect("chunked graph header row");
+        if let Some(builder) = self.parse_state.as_deref() {
+            let kind = kind_from_header(builder.graph_kind(index).expect("parsed graph header"));
+            let strict = builder.graph_strict(index).expect("parsed graph header");
+            return (kind, strict);
+        }
+        let chunk = self
+            .attrs
+            .graph
+            .chunk()
+            .expect("chunked graph header storage");
+        let record = chunk.graph(index).expect("chunk graph header");
+        (kind_from_header(record.kind), record.strict)
+    }
+    fn graph_name_at(&self, path: &[usize]) -> &str {
+        let graph = self.subgraph(path);
+        if let Some(fields) = graph.header_owned() {
+            return &fields.name;
+        }
+        crate::ir_path::note_graph_header_read();
+        let index = graph.parse_graph.expect("chunked graph header row");
+        if let Some(builder) = self.parse_state.as_deref() {
+            return builder.graph_name(index).expect("parsed graph header");
+        }
+        self.attrs
+            .graph
+            .chunk()
+            .expect("chunked graph header storage")
+            .graph(index)
+            .expect("chunk graph header")
+            .name
+    }
+    fn graph_name_html_at(&self, path: &[usize]) -> bool {
+        let graph = self.subgraph(path);
+        if let Some(fields) = graph.header_owned() {
+            return fields.name_html;
+        }
+        crate::ir_path::note_graph_header_read();
+        let index = graph.parse_graph.expect("chunked graph header row");
+        if let Some(builder) = self.parse_state.as_deref() {
+            return builder.graph_name_html(index).expect("parsed graph header");
+        }
+        self.attrs
+            .graph
+            .chunk()
+            .expect("chunked graph header storage")
+            .graph(index)
+            .expect("chunk graph header")
+            .name_html
+    }
     pub fn is_anonymous(&self) -> bool {
-        self.name.starts_with(LOCAL_NAME_PREFIX)
+        self.name().starts_with(LOCAL_NAME_PREFIX)
     }
     pub fn proto_graph_attr(&self, name: &str) -> Option<&str> {
         if let Some(chunk) = self.attrs.graph.chunk()
@@ -1196,14 +1526,15 @@ impl Graph {
         name: Option<&str>,
         name_html: bool,
     ) -> usize {
-        if let Some(nm) = name
-            && let Some(i) = self
-                .subgraph(parent)
-                .subgraphs
-                .iter()
-                .position(|s| s.name == nm && s.name_html == name_html)
-        {
-            return i;
+        if let Some(nm) = name {
+            let count = self.subgraph(parent).subgraphs.len();
+            for i in 0..count {
+                let mut path = parent.to_vec();
+                path.push(i);
+                if self.graph_name_at(&path) == nm && self.graph_name_html_at(&path) == name_html {
+                    return i;
+                }
+            }
         }
         self.create_subgraph(parent, name, name_html)
     }
@@ -1244,8 +1575,7 @@ impl Graph {
             None => self.fresh_anon_name(),
         };
         let parsing = self.parse_state.is_some();
-        self.graph_seq += 1;
-        let seq = self.graph_seq;
+        let seq = self.bump_graph_seq();
         let parse_cell = if parsing {
             self.attrs.graph.parse_cell()
         } else {
@@ -1253,26 +1583,18 @@ impl Graph {
         };
         let (attrs, graph_index) = if let Some(cell) = parse_cell {
             let chain = self.parsed_table_chain(parent, AttrCat::Graph);
-            let inherited = self.subgraph(parent);
-            let kind = inherited.kind;
-            let strict = inherited.strict;
-            let parent_index = inherited.parse_graph.expect("parent parse graph index");
-            let seq = self.graph_seq;
-            let root_index = self.parse_graph.unwrap_or(0);
+            let (kind, strict) = self.header_kind_strict_at(parent);
+            let parent_index = self.subgraph(parent).parse_graph.expect("parent graph row");
             let builder = self.parser_builder_mut().expect("parse builder");
             let graph_attrs = builder.create_attr_table();
             let node_attrs = builder.create_attr_table();
             let edge_attrs = builder.create_attr_table();
             let own_attrs = builder.create_attr_table();
             let _ = builder.table_inherit(own_attrs, &chain);
-            let kind_code = match kind {
-                GraphKind::Digraph => 0u8,
-                GraphKind::Graph => 1u8,
-            };
             let index = builder
                 .push_graph_header(
                     Some(parent_index),
-                    kind_code,
+                    kind_code(kind),
                     &name,
                     name_html,
                     strict,
@@ -1285,9 +1607,6 @@ impl Graph {
                     own_attrs,
                 )
                 .expect("push parsed subgraph header");
-            builder
-                .set_graph_graph_seq(root_index, seq)
-                .expect("patch root graph_seq");
             (
                 AttrLists {
                     graph: AttrList::from_parsed(graph_attrs, cell.clone()),
@@ -1305,26 +1624,32 @@ impl Graph {
             }
             (attrs, None)
         };
-        let inherited = self.subgraph(parent);
-        let kind = inherited.kind;
-        let strict = inherited.strict;
-        let parent_graph = self.subgraph_mut(parent);
-        parent_graph.subgraphs.push(Graph {
-            kind,
-            name,
-            name_html,
-            strict,
+        let (kind, strict) = self.header_kind_strict_at(parent);
+        let header = match graph_index {
+            Some(index) => {
+                let _ = index;
+                HeaderBacking::Chunked { overlay: None }
+            }
+            None => HeaderBacking::Owned(Box::new(HeaderFields {
+                kind,
+                name: name.into(),
+                name_html,
+                strict,
+                seq,
+                anon_seq: 0,
+                graph_seq: 0,
+            })),
+        };
+        let child = Graph {
+            header,
             nodes: Dict::new(),
             edges: Vec::new(),
             parse_events_owned: Vec::new(),
             parse_events_replaced: false,
             subgraphs: Vec::new(),
-            seq,
             attrs,
             edge_probe: Mutex::new(EdgeProbe::default()),
             node_table: Vec::new(),
-            anon_seq: 0,
-            graph_seq: 0,
             layout: Layout::default(),
             cmd_graph_attrs_owned: Vec::new(),
             cmd_graph_attrs_overlay: Vec::new(),
@@ -1332,7 +1657,9 @@ impl Graph {
             parse_graph: graph_index,
             epsf: crate::common::epsf::Registry::default(),
             parse_state: None,
-        });
+        };
+        let parent_graph = self.subgraph_mut(parent);
+        parent_graph.subgraphs.push(child);
         parent_graph.subgraphs.len() - 1
     }
     pub fn node(&self, id: NodeId) -> &Node {
@@ -1595,8 +1922,8 @@ impl Graph {
         head: NodeId,
         key: Option<&str>,
     ) -> EdgeSlot {
-        let strict = self.strict;
-        let undirected = matches!(self.kind, GraphKind::Graph);
+        let strict = self.strict();
+        let undirected = matches!(self.kind(), GraphKind::Graph);
         if key.is_some() || strict {
             if let Some(i) = self.find_edge(path, tail, head, key) {
                 return EdgeSlot::Existing(i);
@@ -2239,14 +2566,8 @@ impl Graph {
         }
     }
     fn fresh_anon_name(&mut self) -> String {
-        self.anon_seq += 1;
-        if self.parse_state.is_some() {
-            let index = self.parse_graph.unwrap_or(0);
-            if let Some(builder) = self.parse_state.as_deref_mut() {
-                let _ = builder.set_graph_anon_seq(index, self.anon_seq);
-            }
-        }
-        format!("{LOCAL_NAME_PREFIX}{}", self.anon_seq)
+        let next = self.bump_anon_seq();
+        format!("{LOCAL_NAME_PREFIX}{next}")
     }
     pub fn set_local_graph_attr(&mut self, path: &[usize], name: &str, val: &str, html: bool) {
         if self.parse_state.is_some() {
@@ -2275,9 +2596,9 @@ impl Graph {
         for (li, &oid) in members.iter().enumerate() {
             orig_to_local[oid] = Some(li);
         }
-        let mut out = Graph::new_with_html(self.kind, &src.name, src.name_html, self.strict);
+        let mut out = Graph::new_with_html(self.kind(), src.name(), src.name_html(), self.strict());
         out.attrs = src.attrs.clone();
-        out.seq = src.seq;
+        out.set_header_seq(src.seq());
         out.cmd_graph_attrs_owned = src.cmd_graph_attrs();
         out.node_table = members
             .iter()
@@ -2307,13 +2628,13 @@ impl Graph {
         ) {
             for src_sub in &src_parent.subgraphs {
                 let mut dst = Graph::new_with_html(
-                    src_sub.kind,
-                    &src_sub.name,
-                    src_sub.name_html,
-                    src_sub.strict,
+                    src_sub.kind(),
+                    src_sub.name(),
+                    src_sub.name_html(),
+                    src_sub.strict(),
                 );
                 dst.attrs = src_sub.attrs.clone();
-                dst.seq = src_sub.seq;
+                dst.set_header_seq(src_sub.seq());
                 dst.cmd_graph_attrs_owned = src_sub.cmd_graph_attrs();
                 for (key, &oid) in src_sub.nodes.iter() {
                     if let Some(Some(local)) = orig_to_local.get(oid) {

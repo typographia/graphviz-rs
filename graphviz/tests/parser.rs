@@ -79,13 +79,13 @@ fn empty_graph_seeds_the_node_label_default() {
 #[test]
 fn named_and_strict_headers_keep_their_kind_and_name() {
     let g = parse("strict digraph G {}");
-    assert!(g.strict);
-    assert_eq!(g.kind, GraphKind::Digraph);
-    assert_eq!(g.name, "G");
+    assert!(g.strict());
+    assert_eq!(g.kind(), GraphKind::Digraph);
+    assert_eq!(g.name(), "G");
     let g = parse("graph {}");
-    assert_eq!(g.kind, GraphKind::Graph);
+    assert_eq!(g.kind(), GraphKind::Graph);
     assert!(g.is_anonymous());
-    assert_eq!(g.name, "%1");
+    assert_eq!(g.name(), "%1");
 }
 #[test]
 fn header_keywords_are_case_insensitive() {
@@ -96,7 +96,7 @@ fn header_keywords_are_case_insensitive() {
         ("Digraph { a -> b }", GraphKind::Digraph),
     ] {
         let g = parse(src);
-        assert_eq!(g.kind, kind, "{src}");
+        assert_eq!(g.kind(), kind, "{src}");
         assert_eq!(g.iter_nodes().count(), 2, "{src}");
     }
 }
@@ -220,7 +220,7 @@ fn attrstmt_scope_is_the_current_subgraph() {
 fn subgraph_cluster_nesting_and_reopening_merge() {
     let g = parse("digraph {subgraph cluster_x {a} subgraph cluster_x {b}}");
     assert_eq!(g.subgraphs.len(), 1);
-    assert_eq!(g.subgraphs[0].name, "cluster_x");
+    assert_eq!(g.subgraphs[0].name(), "cluster_x");
     assert_eq!(names(&g), ["a", "b"]);
     let inner: Vec<_> = g
         .iter_local_nodes(&[0])
@@ -233,7 +233,7 @@ fn anonymous_subgraphs_are_kept_as_objects() {
     let g = parse("digraph {{a}}");
     assert_eq!(g.subgraphs.len(), 1);
     assert!(g.subgraphs[0].is_anonymous());
-    assert_eq!(g.subgraphs[0].name, "%3");
+    assert_eq!(g.subgraphs[0].name(), "%3");
 }
 #[test]
 fn ports_become_tailport_and_headport_edge_attributes() {
@@ -322,7 +322,7 @@ fn anonymous_edges_get_unique_percent_identities() {
     assert_eq!(edge_keys(&g), ["%3", "%5"]);
     assert!(!g.edges[0].is_named());
     let g = parse("digraph {{a} c->d}");
-    assert_eq!(g.subgraphs[0].name, "%3");
+    assert_eq!(g.subgraphs[0].name(), "%3");
     assert_eq!(g.edges[0].key, "%5");
 }
 #[test]

@@ -259,7 +259,7 @@ fn project_g(
     in_cluster: bool,
     map: &mut Vec<(Vec<usize>, Vec<usize>)>,
 ) -> Option<Vec<usize>> {
-    let name = g.subgraph(subg).name.clone();
+    let name = g.subgraph(subg).name().to_string();
     let mut proj: Option<Vec<usize>> = None;
     let members: Vec<NodeId> = g
         .iter_local_nodes(subg)
@@ -358,7 +358,7 @@ enum DNode {
 }
 fn is_cluster(g: &Graph, path: &[usize]) -> bool {
     let sub = g.subgraph(path);
-    sub.name
+    sub.name()
         .get(..7)
         .is_some_and(|p| p.eq_ignore_ascii_case("cluster"))
         || crate::common::map_bool(sub.attrs.own.get("cluster").unwrap_or_default())
@@ -376,7 +376,7 @@ fn derive_clusters(
         child.push(i);
         if is_cluster(g, &child) {
             let dn = dnodes.len();
-            let cname = g.subgraph(&child).name.clone();
+            let cname = g.subgraph(&child).name().to_string();
             dnodes.push(DNode::Cluster(child.clone()));
             dn_name.push(cname.clone());
             for (id, _) in g.iter_local_nodes(&child) {

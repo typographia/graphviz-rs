@@ -46,6 +46,8 @@ pub struct IrPathSnapshot {
     pub chunk_attr_reads: u64,
     /// Explicit diagram chunk record rows read by a tool.
     pub diagram_chunk_reads: u64,
+    /// Graph header fields served from a diagram chunk/builder row.
+    pub graph_header_reads: u64,
     /// Layout chunks published by the default SVG path.
     pub layout_chunk_publishes: u64,
     /// Layout chunk views constructed for rendering.
@@ -69,6 +71,7 @@ struct ThreadState {
     module_to_graph_calls: u64,
     chunk_attr_reads: u64,
     diagram_chunk_reads: u64,
+    graph_header_reads: u64,
     layout_chunk_publishes: u64,
     layout_chunk_reads: u64,
     layout_state_full_copies: u64,
@@ -114,6 +117,7 @@ pub fn snapshot() -> IrPathSnapshot {
         snap.module_to_graph_calls = state.module_to_graph_calls;
         snap.chunk_attr_reads = state.chunk_attr_reads;
         snap.diagram_chunk_reads = state.diagram_chunk_reads;
+        snap.graph_header_reads = state.graph_header_reads;
         snap.layout_chunk_publishes = state.layout_chunk_publishes;
         snap.layout_chunk_reads = state.layout_chunk_reads;
         snap.layout_state_full_copies = state.layout_state_full_copies;
@@ -137,6 +141,11 @@ pub fn note_format_ir_projection(format: &str) {
 pub fn note_chunk_attr_read() {
     with_thread(|state| state.chunk_attr_reads += 1);
     trace_first_chunk_read();
+}
+
+/// Record a graph header field read served by a chunk/builder row.
+pub fn note_graph_header_read() {
+    with_thread(|state| state.graph_header_reads += 1);
 }
 
 /// Record an explicit diagram-chunk record read by a tool.

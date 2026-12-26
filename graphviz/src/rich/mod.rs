@@ -1899,7 +1899,7 @@ fn setup_node(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
-                    subst: html::SubstCtx::node(&graph.name, &graph.node_name(id)),
+                    subst: html::SubstCtx::node(&graph.name(), &graph.node_name(id)),
                     graph,
                     diag: &diag,
                 };
@@ -2246,7 +2246,7 @@ fn edge_continuation(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
     format!(
         "in label of edge {} {} {}\n",
         graph.node_name(e.tail),
-        if matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph) {
+        if matches!(graph.kind(), crate::cgraph::model::GraphKind::Digraph) {
             "->"
         } else {
             "--"
@@ -2313,10 +2313,10 @@ fn setup_edge(
                     name: font.name.clone(),
                     color: font.color.clone(),
                     subst: html::SubstCtx::edge(
-                        &graph.name,
+                        &graph.name(),
                         &graph.node_name(e.tail),
                         &graph.node_name(e.head),
-                        matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
+                        matches!(graph.kind(), crate::cgraph::model::GraphKind::Digraph),
                     ),
                     graph,
                     diag: &diag,
@@ -2381,10 +2381,10 @@ fn setup_edge(
                         name: font.name.clone(),
                         color: font.color.clone(),
                         subst: html::SubstCtx::edge(
-                            &graph.name,
+                            &graph.name(),
                             &graph.node_name(e.tail),
                             &graph.node_name(e.head),
-                            matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
+                            matches!(graph.kind(), crate::cgraph::model::GraphKind::Digraph),
                         ),
                         graph,
                         diag: &quiet,
@@ -2502,7 +2502,7 @@ fn setup_edge(
         .unwrap_or(PENWIDTH_NORMAL);
     let penwidth_set = attr("penwidth").is_some();
     let (sflag, eflag) = spline::arrow_flags(
-        matches!(graph.kind, GraphKind::Digraph),
+        matches!(graph.kind(), GraphKind::Digraph),
         attr("dir"),
         attr("arrowhead"),
         attr("arrowtail"),
@@ -2518,7 +2518,7 @@ fn setup_edge(
         multi_segs = segs;
         multicolor_fallback = rv == 1 || rv == 2;
         if rv > 1 {
-            let sep = if matches!(graph.kind, GraphKind::Digraph) {
+            let sep = if matches!(graph.kind(), GraphKind::Digraph) {
                 " -> "
             } else {
                 " -- "
@@ -2574,7 +2574,7 @@ fn setup_edge(
         tapered,
         taper_rad: crate::common::taper::taperfun(
             attr("dir").unwrap_or(""),
-            matches!(graph.kind, GraphKind::Digraph),
+            matches!(graph.kind(), GraphKind::Digraph),
         ),
         style,
         style_warn,
@@ -2915,7 +2915,7 @@ fn adjust_nop_positions(
         first_out_edge,
         has_edge: Some(&|a: usize, b: usize| {
             graph.find_edge(&[], a, b, None).is_some()
-                || (matches!(graph.kind, GraphKind::Graph)
+                || (matches!(graph.kind(), GraphKind::Graph)
                     && graph.find_edge(&[], b, a, None).is_some())
         }),
         prism: Some(adjust::PrismInput {
@@ -3887,7 +3887,7 @@ pub(crate) fn from_graph_post_nop_with_layout_ctx(
         .unwrap_or_default();
     let graph_map = {
         let subst =
-            |v: &str| text::subst_obj_graph(&graph.name, root_label_text.as_deref(), v, true);
+            |v: &str| text::subst_obj_graph(&graph.name(), root_label_text.as_deref(), v, true);
         let gattrs = |k: &str| {
             graph
                 .attr(&[], AttrCat::Graph, k)
@@ -3916,9 +3916,9 @@ pub(crate) fn from_graph_post_nop_with_layout_ctx(
             .filter(|s| !s.is_empty())
             .map(str::to_string),
         title: {
-            let name = &graph.name;
+            let name = graph.name();
             if !name.is_empty() && !name.starts_with('%') {
-                Some(name.clone())
+                Some(name.to_string())
             } else {
                 None
             }
@@ -4106,7 +4106,7 @@ pub(crate) fn from_graph_post_dot_with_layout_ctx(
     );
     let graph_map = {
         let subst =
-            |v: &str| text::subst_obj_graph(&graph.name, root_label_text.as_deref(), v, true);
+            |v: &str| text::subst_obj_graph(&graph.name(), root_label_text.as_deref(), v, true);
         let gattrs = |k: &str| {
             graph
                 .attr(&[], AttrCat::Graph, k)
@@ -4160,9 +4160,9 @@ pub(crate) fn from_graph_post_dot_with_layout_ctx(
             .filter(|s| !s.is_empty())
             .map(str::to_string),
         title: {
-            let name = &graph.name;
+            let name = graph.name();
             if !name.is_empty() && !name.starts_with('%') {
-                Some(name.clone())
+                Some(name.to_string())
             } else {
                 None
             }
@@ -4306,7 +4306,7 @@ fn cluster_draw(graph: &Graph, path: &[usize], render: &RenderContext) -> (Clust
         (Vec::new(), 0)
     };
     if rv > 1 {
-        crate::common::prev_stderr(&format!("in cluster {}\n", sg.name));
+        crate::common::prev_stderr(&format!("in cluster {}\n", sg.name()));
         render.note_max_error(rv == 2);
     }
     let label = match sg.attrs.own.get("label").filter(|l| !l.is_empty()) {
@@ -4420,7 +4420,7 @@ fn emit_clusters_prims(
         {
             continue;
         }
-        let my_seq = graph.subgraph(path).seq;
+        let my_seq = graph.subgraph(path).seq();
         let geom = &geoms[i];
         let sg = graph.subgraph(path);
         let d = &draws[i];
@@ -4529,7 +4529,7 @@ fn emit_clusters_prims(
             None
         };
         let ltext = clabel.as_ref().map(|l| l.text.clone());
-        let subst = |v: &str| text::subst_obj_graph(&sg.name, ltext.as_deref(), v, true);
+        let subst = |v: &str| text::subst_obj_graph(&sg.name(), ltext.as_deref(), v, true);
         let curl = attr("href").or_else(|| attr("URL")).map(|v| subst(v));
         let ctarget = attr("target").map(|v| subst(v));
         let ctooltip_attr = attr("tooltip");
@@ -4580,7 +4580,7 @@ fn emit_clusters_prims(
         out.push(Prim::Group {
             id: cluster_id,
             class: group_class("cluster", attr("class")),
-            title: Some(sg.name.clone()),
+            title: Some(sg.name().to_string()),
             xdot: XdotTarget::Cluster(i),
             children,
         });
@@ -4898,7 +4898,7 @@ fn run_splines(
             for &j in &members {
                 let e = &graph.edges[j];
                 let (_, w) = spline::arrow_flags_warned(
-                    matches!(graph.kind, GraphKind::Digraph),
+                    matches!(graph.kind(), GraphKind::Digraph),
                     e.attrs.get("dir").filter(|v| !v.is_empty()),
                     e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
                     e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
@@ -8818,7 +8818,7 @@ fn drawing_id(graph: &Graph) -> Option<String> {
         None
     };
     Some(text::subst_obj_graph(
-        &graph.name,
+        &graph.name(),
         ltext.as_deref(),
         raw,
         true,
@@ -8842,7 +8842,7 @@ fn root_obj_id(graph: &Graph, label_text: Option<&str>) -> String {
     graph
         .attr(&[], AttrCat::Graph, "id")
         .filter(|v| !v.is_empty())
-        .map(|v| text::subst_obj_graph(&graph.name, label_text, v, true))
+        .map(|v| text::subst_obj_graph(&graph.name(), label_text, v, true))
         .unwrap_or_else(|| "graph0".to_string())
 }
 fn group_class(kind: &str, cls: Option<&str>) -> String {
@@ -8885,7 +8885,7 @@ fn graph_label_prims(
     label.dimen = dimen;
     label.set = true;
     let scheme = colorscheme_of(graph, render.colors);
-    let subst = |v: &str| text::subst_obj_graph(&graph.name, Some(&label.text), v, true);
+    let subst = |v: &str| text::subst_obj_graph(&graph.name(), Some(&label.text), v, true);
     let gurl = graph
         .attr(&[], AttrCat::Graph, "href")
         .filter(|v| !v.is_empty())
@@ -9412,7 +9412,7 @@ fn edge_title(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
     text::subst_obj_edge(graph, e, "\\E", None, true)
 }
 fn edge_comment(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
-    let arrow = if matches!(graph.kind, GraphKind::Digraph) {
+    let arrow = if matches!(graph.kind(), GraphKind::Digraph) {
         "->"
     } else {
         "--"

@@ -432,17 +432,17 @@ fn item_map_keys(ctx: &GridCtx<'_>, item: ItemKind) -> Vec<String> {
         ItemKind::Node(global) => keys.push(ctx.g.node_name(global).to_string()),
         ItemKind::Cluster(ci) => {
             let path = &ctx.clusters[ci].path;
-            let name = ctx.g.subgraph(path).name.clone();
+            let name = ctx.g.subgraph(path).name().to_string();
             keys.push(name);
             let slash = path
                 .iter()
-                .map(|seg| ctx.g.subgraph(&path[..=*seg]).name.clone())
+                .map(|seg| ctx.g.subgraph(&path[..=*seg]).name())
                 .collect::<Vec<_>>()
                 .join("/");
             keys.push(slash);
             let dotted = path
                 .iter()
-                .map(|seg| ctx.g.subgraph(&path[..=*seg]).name.clone())
+                .map(|seg| ctx.g.subgraph(&path[..=*seg]).name())
                 .collect::<Vec<_>>()
                 .join(".");
             keys.push(dotted);
@@ -1264,7 +1264,7 @@ fn edge_stroke(g: &Graph, ei: usize) -> f64 {
 fn edge_arrowheads(g: &Graph, ei: usize) -> (bool, bool) {
     let e = &g.edges[ei];
     let dir = e.attrs.get("dir").unwrap_or("forward").to_ascii_lowercase();
-    let directed = matches!(g.kind, crate::cgraph::model::GraphKind::Digraph);
+    let directed = matches!(g.kind(), crate::cgraph::model::GraphKind::Digraph);
     let has_head_attr = e.attrs.get("arrowhead").is_some();
     let has_tail_attr = e.attrs.get("arrowtail").is_some();
     let head_on = e
@@ -1510,7 +1510,7 @@ struct Sides {
 }
 
 fn is_cluster_path(g: &Graph, path: &[usize]) -> bool {
-    let name = g.subgraph(path).name.as_bytes();
+    let name = g.subgraph(path).name().as_bytes();
     (name.len() >= 7 && name[..7].eq_ignore_ascii_case(b"cluster"))
         || g.attr(path, AttrCat::Graph, "cluster")
             .is_some_and(crate::layout::mapbool)
@@ -3090,14 +3090,14 @@ fn cluster_attr_name(e: &crate::cgraph::model::Edge, tail: bool) -> Option<Strin
 
 fn resolve_cluster_name(ctx: &GridCtx<'_>, name: &str) -> Option<usize> {
     for (ci, c) in ctx.clusters.iter().enumerate() {
-        let short = ctx.g.subgraph(&c.path).name.clone();
+        let short = ctx.g.subgraph(&c.path).name();
         if short == name {
             return Some(ci);
         }
         let joined_slash = c
             .path
             .iter()
-            .map(|seg| ctx.g.subgraph(&c.path[..=*seg]).name.clone())
+            .map(|seg| ctx.g.subgraph(&c.path[..=*seg]).name())
             .collect::<Vec<_>>()
             .join("/");
         if joined_slash == name {
@@ -3106,7 +3106,7 @@ fn resolve_cluster_name(ctx: &GridCtx<'_>, name: &str) -> Option<usize> {
         let joined_dot = c
             .path
             .iter()
-            .map(|seg| ctx.g.subgraph(&c.path[..=*seg]).name.clone())
+            .map(|seg| ctx.g.subgraph(&c.path[..=*seg]).name())
             .collect::<Vec<_>>()
             .join(".");
         if joined_dot == name {

@@ -374,7 +374,7 @@ fn copy_subgraph_attrs(dst: &mut Graph, path: &[usize], src: &Graph) {
 
 fn is_cluster(g: &Graph, path: &[usize]) -> bool {
     let sub = g.subgraph(path);
-    if sub.name.to_ascii_lowercase().starts_with("cluster") {
+    if sub.name().to_ascii_lowercase().starts_with("cluster") {
         return true;
     }
     sub.attrs
@@ -426,7 +426,7 @@ fn project_subgraphs(
         if !has_members && !in_cluster {
             continue;
         }
-        let name = src.subgraph(&src_path).name.clone();
+        let name = src.subgraph(&src_path).name();
         let sub_idx = dst.open_subgraph(dst_parent, Some(&name));
         let mut dst_path = dst_parent.to_vec();
         dst_path.push(sub_idx);
@@ -617,14 +617,14 @@ fn cluster_components(g: &Graph) -> Vec<Component> {
 }
 
 fn make_component_graph(src: &Graph, name: &str, comp: &Component, opts: &Opts) -> Graph {
-    let mut out = Graph::new(src.kind, name, src.strict);
+    let mut out = Graph::new(src.kind(), name, src.strict());
     copy_graph_attrs(&mut out, src);
     populate_component(&mut out, &[], src, comp, opts);
     out
 }
 
 fn build_internal_graph(src: &Graph, graph_name: &str, comps: &[Component], opts: &Opts) -> Graph {
-    let mut out = Graph::new(src.kind, &src.name, src.strict);
+    let mut out = Graph::new(src.kind(), &src.name(), src.strict());
     copy_graph_attrs(&mut out, src);
     for (i, comp) in comps.iter().enumerate() {
         let name = component_name(graph_name, i);
@@ -666,14 +666,14 @@ fn process_graph(
     total_nodes: &mut usize,
     total_edges: &mut usize,
 ) -> Result<i32, ()> {
-    let graph_name = if g.name.starts_with('%') {
-        format!("_{}", g.name)
+    let graph_name = if g.name().starts_with('%') {
+        format!("_{}", g.name())
     } else {
-        g.name.clone()
+        g.name().to_string()
     };
     if let Some(node_name) = &opts.x_node {
         let Some(node_id) = find_node_by_name(g, node_name) else {
-            node_not_found(node_name, &g.name);
+            node_not_found(node_name, &g.name());
             return Ok(1);
         };
         let comps = if opts.use_clusters {
@@ -723,7 +723,7 @@ fn process_graph(
         } else if opts.x_mode == XMode::ByIndex {
             let start = opts.sort_index as usize;
             if start >= order.len() {
-                component_not_found(opts.sort_index, &g.name);
+                component_not_found(opts.sort_index, &g.name());
             } else {
                 let end = if opts.sort_final >= opts.sort_index {
                     (opts.sort_final as usize).min(order.len().saturating_sub(1))
@@ -758,7 +758,7 @@ fn process_graph(
             }
         }
         if opts.verbose {
-            verbose_total(*total_nodes, *total_edges, c_cnt, &g.name);
+            verbose_total(*total_nodes, *total_edges, c_cnt, &g.name());
         }
         return Ok((c_cnt > 1) as i32);
     }
@@ -769,7 +769,7 @@ fn process_graph(
             output.write_graph(&out)?;
         }
         if opts.verbose {
-            verbose_total(*total_nodes, *total_edges, c_cnt, &g.name);
+            verbose_total(*total_nodes, *total_edges, c_cnt, &g.name());
         }
         return Ok((c_cnt > 1) as i32);
     }
@@ -812,11 +812,11 @@ fn process_graph(
         }
     }
     if opts.print_mode == PrintMode::Extract && !extracted && opts.x_mode == XMode::ByIndex {
-        component_not_found(opts.x_index, &g.name);
+        component_not_found(opts.x_index, &g.name());
         return Ok(1);
     }
     if opts.verbose {
-        verbose_total(*total_nodes, *total_edges, c_cnt, &g.name);
+        verbose_total(*total_nodes, *total_edges, c_cnt, &g.name());
     }
     Ok((c_cnt > 1) as i32)
 }

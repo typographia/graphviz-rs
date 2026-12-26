@@ -2037,6 +2037,81 @@ impl DiagramChunkBuilder {
             .map_err(DiagramChunkError::from)
     }
 
+    fn graph_row(&self, row: u32) -> Result<(), DiagramChunkError> {
+        let limit = self.graphs.rows();
+        if row >= limit {
+            return Err(DiagramChunkError::RowOutOfRange {
+                what: "graph",
+                row,
+                count: limit,
+            });
+        }
+        Ok(())
+    }
+
+    /// Borrow one graph header's name straight out of the mutable blob while
+    /// the chunk is still being built.
+    pub fn graph_name(&self, row: u32) -> Result<&str, DiagramChunkError> {
+        self.graph_row(row)?;
+        let start = self.graphs.u32_at("name_start", row)?;
+        let len = self.graphs.u32_at("name_len", row)?;
+        let bytes = self
+            .blob
+            .get(
+                start as usize
+                    ..(start as usize).checked_add(len as usize).ok_or(
+                        DiagramChunkError::Chunk(ChunkError::LengthMismatch {
+                            expected: usize::MAX,
+                            actual: start as usize,
+                        }),
+                    )?,
+            )
+            .ok_or(DiagramChunkError::InvalidUtf8)?;
+        std::str::from_utf8(bytes).map_err(|_| DiagramChunkError::InvalidUtf8)
+    }
+
+    pub fn graph_kind(&self, row: u32) -> Result<u8, DiagramChunkError> {
+        self.graph_row(row)?;
+        self.graphs
+            .u8_at("kind", row)
+            .map_err(DiagramChunkError::from)
+    }
+
+    pub fn graph_name_html(&self, row: u32) -> Result<bool, DiagramChunkError> {
+        self.graph_row(row)?;
+        self.graphs
+            .bool_at("name_html", row)
+            .map_err(DiagramChunkError::from)
+    }
+
+    pub fn graph_strict(&self, row: u32) -> Result<bool, DiagramChunkError> {
+        self.graph_row(row)?;
+        self.graphs
+            .bool_at("strict", row)
+            .map_err(DiagramChunkError::from)
+    }
+
+    pub fn graph_seq(&self, row: u32) -> Result<u64, DiagramChunkError> {
+        self.graph_row(row)?;
+        self.graphs
+            .u64_at("seq", row)
+            .map_err(DiagramChunkError::from)
+    }
+
+    pub fn graph_anon_seq(&self, row: u32) -> Result<u64, DiagramChunkError> {
+        self.graph_row(row)?;
+        self.graphs
+            .u64_at("anon_seq", row)
+            .map_err(DiagramChunkError::from)
+    }
+
+    pub fn graph_graph_seq(&self, row: u32) -> Result<u64, DiagramChunkError> {
+        self.graph_row(row)?;
+        self.graphs
+            .u64_at("graph_seq", row)
+            .map_err(DiagramChunkError::from)
+    }
+
     pub fn node_rows(&self) -> u32 {
         self.nodes.rows()
     }
@@ -2622,6 +2697,41 @@ mod tests {
         let chunk = b.finish().unwrap();
         assert_eq!(chunk.node(1).unwrap().name, "<b>x</b>");
         assert!(chunk.node(1).unwrap().html);
+    }
+
+    #[test]
+    fn builder_exposes_graph_header_rows_and_patches_scalars() {
+        let mut b = DiagramChunkBuilder::new();
+        let ga = b.create_attr_table();
+        let na = b.create_attr_table();
+        let ea = b.create_attr_table();
+        let oa = b.create_attr_table();
+        let i = b
+            .push_graph_header(None, 0, "G", false, true, 7, 3, 2, ga, na, ea, oa)
+            .unwrap();
+        assert_eq!(b.graph_name(i).unwrap(), "G");
+        assert_eq!(b.graph_kind(i).unwrap(), 0);
+        assert!(!b.graph_name_html(i).unwrap());
+        assert!(b.graph_strict(i).unwrap());
+        assert_eq!(b.graph_seq(i).unwrap(), 7);
+        assert_eq!(b.graph_anon_seq(i).unwrap(), 3);
+        assert_eq!(b.graph_graph_seq(i).unwrap(), 2);
+        b.set_graph_anon_seq(i, 9).unwrap();
+        b.set_graph_graph_seq(i, 4).unwrap();
+        assert_eq!(b.graph_anon_seq(i).unwrap(), 9);
+        assert_eq!(b.graph_graph_seq(i).unwrap(), 4);
+        assert!(matches!(
+            b.graph_name(i + 1),
+            Err(DiagramChunkError::RowOutOfRange { what: "graph", .. })
+        ));
+        let chunk = b.finish().unwrap();
+        let record = chunk.graph(i).unwrap();
+        assert_eq!(record.name, "G");
+        assert_eq!(record.kind, 0);
+        assert!(record.strict);
+        assert_eq!(record.seq, 7);
+        assert_eq!(record.anon_seq, 9);
+        assert_eq!(record.graph_seq, 4);
     }
 
     #[test]

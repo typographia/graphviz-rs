@@ -228,7 +228,7 @@ pub fn make_html_or_plain_label(
         size: font.size,
         name: font.name.clone(),
         color: font.color.clone(),
-        subst: super::html::SubstCtx::node(&graph.name, &graph.node_name(id)),
+        subst: super::html::SubstCtx::node(&graph.name(), &graph.node_name(id)),
         graph,
         diag,
     };
@@ -287,11 +287,7 @@ pub fn make_plain_label(
     out
 }
 fn convert_charset(graph: &Graph, s: &str) -> Vec<u8> {
-    convert_charset_with(
-        graph.name.as_str(),
-        super::html::charset_is_latin1(graph),
-        s,
-    )
+    convert_charset_with(graph.name(), super::html::charset_is_latin1(graph), s)
 }
 pub(crate) fn convert_charset_with(graph_name: &str, latin1: bool, s: &str) -> Vec<u8> {
     if latin1 {
@@ -383,14 +379,14 @@ pub fn subst_obj_node(
     l_str: Option<&str>,
     esc_backslash: bool,
 ) -> String {
-    let alias = clobber_alias([&graph.name, graph.node_name(id), ""]);
+    let alias = clobber_alias([&graph.name(), graph.node_name(id), ""]);
     fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
         match alias {
             Some(w) if v.starts_with('%') => w,
             _ => v,
         }
     }
-    let g_str = pick(alias, &graph.name);
+    let g_str = pick(alias, &graph.name());
     let n_str = pick(alias, &graph.node_name(id));
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -485,7 +481,7 @@ pub fn subst_obj_edge(
     let (_, _, tp) = crate::common::shape::chk_port(e.attrs.get("tailport").unwrap_or(""));
     let (_, _, hp) = crate::common::shape::chk_port(e.attrs.get("headport").unwrap_or(""));
     let alias = clobber_alias([
-        graph.name.as_str(),
+        graph.name(),
         graph.node_name(e.tail),
         graph.node_name(e.head),
     ]);
@@ -495,10 +491,10 @@ pub fn subst_obj_edge(
             _ => v,
         }
     }
-    let g_str = pick(alias, &graph.name);
+    let g_str = pick(alias, &graph.name());
     let t_str = pick(alias, &graph.node_name(e.tail));
     let h_str = pick(alias, &graph.node_name(e.head));
-    let arrow = if matches!(graph.kind, GraphKind::Digraph) {
+    let arrow = if matches!(graph.kind(), GraphKind::Digraph) {
         "->"
     } else {
         "--"
@@ -841,10 +837,10 @@ pub fn make_edge_label_named(
                     name: font.name.clone(),
                     color: font.color.clone(),
                     subst: super::html::SubstCtx::edge(
-                        &graph.name,
+                        &graph.name(),
                         &graph.node_name(e.tail),
                         &graph.node_name(e.head),
-                        matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
+                        matches!(graph.kind(), crate::cgraph::model::GraphKind::Digraph),
                     ),
                     graph,
                     diag: &*diag,
@@ -875,7 +871,7 @@ pub fn make_edge_label_named(
                     diag.prev(&format!(
                         "in label of edge {} {} {}\n",
                         graph.node_name(e.tail),
-                        if matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph) {
+                        if matches!(graph.kind(), crate::cgraph::model::GraphKind::Digraph) {
                             "->"
                         } else {
                             "--"
@@ -890,7 +886,7 @@ pub fn make_edge_label_named(
                 diag.prev(&format!(
                     "in label of edge {} {} {}\n",
                     graph.node_name(e.tail),
-                    if matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph) {
+                    if matches!(graph.kind(), crate::cgraph::model::GraphKind::Digraph) {
                         "->"
                     } else {
                         "--"
@@ -903,17 +899,17 @@ pub fn make_edge_label_named(
     }
     let tail_name = graph.node_name(e.tail).to_string();
     let head_name = graph.node_name(e.head).to_string();
-    let alias = clobber_alias([&graph.name, &tail_name, &head_name]);
+    let alias = clobber_alias([&graph.name(), &tail_name, &head_name]);
     fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
         match alias {
             Some(w) if v.starts_with('%') => w,
             _ => v,
         }
     }
-    let g_name = pick(alias, &graph.name).to_string();
+    let g_name = pick(alias, &graph.name()).to_string();
     let tail_name = pick(alias, &tail_name).to_string();
     let head_name = pick(alias, &head_name).to_string();
-    let directed = matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph);
+    let directed = matches!(graph.kind(), crate::cgraph::model::GraphKind::Digraph);
     let arrow = if directed { "->" } else { "--" };
     let e_str = format!("{}{}{}", tail_name, arrow, head_name);
     let converted = html_entity_utf8(&subst_edge(
@@ -1029,7 +1025,7 @@ pub fn make_graph_label_at(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
-                    subst: super::html::SubstCtx::graph(&sg.name),
+                    subst: super::html::SubstCtx::graph(&sg.name()),
                     graph,
                     diag,
                 };
@@ -1058,18 +1054,18 @@ pub fn make_graph_label_at(
                     out.text = raw.to_string();
                 }
                 if diag.raised() {
-                    diag.prev(&format!("in label of graph {}\n", sg.name));
+                    diag.prev(&format!("in label of graph {}\n", sg.name()));
                 }
             }
             None => {
                 out.html = false;
                 out.text = raw.to_string();
-                diag.prev(&format!("in label of graph {}\n", sg.name));
+                diag.prev(&format!("in label of graph {}\n", sg.name()));
             }
         }
         return out;
     }
-    let substituted = subst_obj_graph_name(&sg.name, raw);
+    let substituted = subst_obj_graph_name(&sg.name(), raw);
     let converted = html_entity_utf8(&substituted);
     let text = converted.iter().map_collect_string(|&b| b as char);
     out.text.clone_from(&text);

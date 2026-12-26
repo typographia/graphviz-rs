@@ -492,7 +492,7 @@ pub(crate) fn spline_edges1(
         &mut coords,
         &mut bb,
         et,
-        matches!(g.kind, crate::cgraph::model::GraphKind::Digraph),
+        matches!(g.kind(), crate::cgraph::model::GraphKind::Digraph),
         ctx.concentrate,
         &mut ctx.diagnostics,
     );
