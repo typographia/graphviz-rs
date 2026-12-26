@@ -34,6 +34,8 @@ pub struct IrPathSnapshot {
     pub diagram_chunk_exports: u64,
     /// Explicit attribute-table walks during diagram chunk export.
     pub diagram_attr_table_walks: u64,
+    /// Explicit dictionary (`nodes` bucket) walks during diagram chunk export.
+    pub diagram_dict_walks: u64,
     /// Explicit diagram chunk -> graph reconstructions.
     pub diagram_chunk_reconstructions: u64,
     /// Explicit graph -> Drawing IR module projections.
@@ -61,6 +63,7 @@ struct ThreadState {
     plain_element_copies: u64,
     diagram_chunk_exports: u64,
     diagram_attr_table_walks: u64,
+    diagram_dict_walks: u64,
     diagram_chunk_reconstructions: u64,
     graph_to_module_calls: u64,
     module_to_graph_calls: u64,
@@ -105,6 +108,7 @@ pub fn snapshot() -> IrPathSnapshot {
         snap.plain_element_copies = state.plain_element_copies;
         snap.diagram_chunk_exports = state.diagram_chunk_exports;
         snap.diagram_attr_table_walks = state.diagram_attr_table_walks;
+        snap.diagram_dict_walks = state.diagram_dict_walks;
         snap.diagram_chunk_reconstructions = state.diagram_chunk_reconstructions;
         snap.graph_to_module_calls = state.graph_to_module_calls;
         snap.module_to_graph_calls = state.module_to_graph_calls;
@@ -194,6 +198,11 @@ pub fn note_diagram_chunk_export() {
 /// Record a walk over a live attribute table while exporting a diagram chunk.
 pub fn note_diagram_attr_table_walk() {
     with_thread(|state| state.diagram_attr_table_walks += 1);
+}
+
+/// Record a walk over a live `nodes` dictionary while exporting a diagram chunk.
+pub fn note_diagram_dict_walk() {
+    with_thread(|state| state.diagram_dict_walks += 1);
 }
 
 /// Record an explicit diagram-chunk reconstruction.

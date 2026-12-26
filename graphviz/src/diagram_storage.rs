@@ -40,6 +40,7 @@ fn encode_graph_node(
     parent: Option<u32>,
     builder: &mut DiagramChunkBuilder,
 ) -> Result<u32, DiagramChunkError> {
+    crate::ir_path::note_diagram_dict_walk();
     let dict_start = builder.dict_rows();
     for (key, id) in graph.nodes.iter() {
         builder.push_dict_entry(
@@ -131,26 +132,6 @@ pub fn graph_to_diagram_chunk(graph: &Graph) -> Result<DiagramChunk, DiagramChun
     builder.finish()
 }
 
-fn encode_parsed_dicts(
-    graph: &Graph,
-    builder: &mut DiagramChunkBuilder,
-) -> Result<(), DiagramChunkError> {
-    let index = graph
-        .parse_graph
-        .ok_or(DiagramChunkError::ParseStateMissing)?;
-    for (key, id) in graph.nodes.iter() {
-        builder.push_dict_entry_for_graph(
-            index,
-            key,
-            u32::try_from(*id).map_err(|_| DiagramChunkError::InvalidAttrOrder)?,
-        )?;
-    }
-    for subgraph in &graph.subgraphs {
-        encode_parsed_dicts(subgraph, builder)?;
-    }
-    Ok(())
-}
-
 fn set_chunk_attrs(
     attrs: &mut AttrList,
     chunk: &Arc<DiagramChunk>,
@@ -178,7 +159,6 @@ fn publish_parsed_diagram(graph: &mut Graph) -> Result<(), DiagramChunkError> {
             actual: builder.node_rows(),
         });
     }
-    encode_parsed_dicts(graph, &mut builder)?;
     let chunk = Arc::new(builder.finish()?);
     if !cell.set(chunk) {
         return Err(DiagramChunkError::ParseStateMissing);
@@ -272,6 +252,10 @@ fn check_graph_match(
             });
         }
     }
+    // Dictionary rows preserve membership, not the live `Dict` bucket order
+    // (parse records them as nodes join each scope; only explicit export
+    // reproduces the exact iteration order).  Compare membership regardless of
+    // ordering.
     let dict = chunk.graph_dict_entries(index)?;
     if dict.len() != record.dict_count as usize {
         return Err(DiagramChunkError::CountMismatch {
@@ -280,17 +264,27 @@ fn check_graph_match(
             actual: dict.len() as u32,
         });
     }
-    let mut dict_len = 0usize;
-    for (id, &node) in graph.nodes.iter() {
-        let (key, node_id) = dict[dict_len];
-        if key != id || node_id != node as u32 {
-            return Err(DiagramChunkError::CountMismatch {
-                what: "graph dict",
-                expected: dict_len as u32,
-                actual: dict_len as u32,
-            });
-        }
-        dict_len += 1;
+    if dict.len() != graph.nodes.len() {
+        return Err(DiagramChunkError::CountMismatch {
+            what: "graph dict",
+            expected: graph.nodes.len() as u32,
+            actual: dict.len() as u32,
+        });
+    }
+    let mut live: Vec<(&str, u32)> = graph
+        .nodes
+        .iter()
+        .map(|(key, id)| (key, *id as u32))
+        .collect();
+    let mut recorded: Vec<(&str, u32)> = dict.clone();
+    live.sort_unstable();
+    recorded.sort_unstable();
+    if live != recorded {
+        return Err(DiagramChunkError::CountMismatch {
+            what: "graph dict",
+            expected: live.len() as u32,
+            actual: recorded.len() as u32,
+        });
     }
     for subgraph in &graph.subgraphs {
         check_graph_match(subgraph, chunk, next, Some(index))?;

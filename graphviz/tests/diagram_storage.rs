@@ -266,6 +266,7 @@ fn parse_writes_attributes_into_chunk_builder_without_final_walk() {
     let snap = graphviz::ir_path::snapshot();
     assert_eq!(snap.diagram_chunk_exports, 0, "{snap:?}");
     assert_eq!(snap.diagram_attr_table_walks, 0, "{snap:?}");
+    assert_eq!(snap.diagram_dict_walks, 0, "{snap:?}");
     assert!(graph.is_chunk_backed());
     assert!(!graph.attrs.graph.is_parser_backed());
     assert!(!graph.attrs.node.is_parser_backed());
@@ -283,6 +284,7 @@ fn parse_writes_attributes_into_chunk_builder_without_final_walk() {
     let _ = graph_to_diagram_chunk(&graph).expect("explicit export");
     let explicit = graphviz::ir_path::snapshot();
     assert!(explicit.diagram_attr_table_walks > 0, "{explicit:?}");
+    assert!(explicit.diagram_dict_walks > 0, "{explicit:?}");
 }
 
 fn assert_all_attrs_chunk_backed(graph: &graphviz::cgraph::model::Graph) {
@@ -358,10 +360,16 @@ fn parsed_graph_records_are_written_directly_and_read_back_from_chunk() {
     }
     let root_dict = chunk.graph_dict_entries(0).expect("root dict");
     assert_eq!(root_dict.len(), graph.nodes.iter().count());
-    for ((key, id), (chunk_key, chunk_id)) in graph.nodes.iter().zip(root_dict.iter()) {
-        assert_eq!(*chunk_key, key);
-        assert_eq!(*chunk_id as usize, *id);
-    }
+    // Parse records dictionary membership as nodes join each scope, so the row
+    // order is membership order rather than the live `Dict` bucket order.
+    let mut live: Vec<(&str, usize)> = graph.nodes.iter().map(|(key, id)| (key, *id)).collect();
+    let mut recorded: Vec<(&str, usize)> = root_dict
+        .iter()
+        .map(|(key, id)| (*key, *id as usize))
+        .collect();
+    live.sort_unstable();
+    recorded.sort_unstable();
+    assert_eq!(live, recorded);
     let events = chunk.graph_events(0).expect("events");
     assert_eq!(events.len(), graph.parse_events().len());
     assert_eq!(
@@ -477,4 +485,48 @@ fn post_parse_defaults_keep_chunk_backed_facade_and_roundtrip() {
     let decoded = graph_from_diagram_chunk(&chunk).expect("decode");
     assert!(decoded.is_chunk_backed());
     assert_eq!(canonical(&graph), canonical(&decoded));
+}
+
+#[test]
+fn parsed_dict_rows_record_membership_per_scope_without_freeze_walk() {
+    use graphviz::cgraph::model::Graph;
+    fn sorted_membership(graph: &Graph) -> Vec<(String, usize)> {
+        let mut out: Vec<(String, usize)> = graph
+            .nodes
+            .iter()
+            .map(|(key, id)| (key.to_string(), *id))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+    fn check_scope(
+        graph: &Graph,
+        chunk: &drawing_ir::diagram_chunk::DiagramChunk,
+        index: &mut u32,
+    ) {
+        let dict = chunk.graph_dict_entries(*index).expect("dict rows");
+        let mut recorded: Vec<(String, usize)> = dict
+            .iter()
+            .map(|(key, id)| (key.to_string(), *id as usize))
+            .collect();
+        recorded.sort_unstable();
+        assert_eq!(recorded, sorted_membership(graph), "graph {index}");
+        for subgraph in &graph.subgraphs {
+            *index += 1;
+            check_scope(subgraph, chunk, index);
+        }
+    }
+
+    graphviz::ir_path::reset();
+    let graph = parse_dot(SRC).expect("parse");
+    let snap = graphviz::ir_path::snapshot();
+    assert_eq!(snap.diagram_dict_walks, 0, "{snap:?}");
+    let chunk = graph.diagram_chunk().expect("diagram chunk");
+    assert_eq!(chunk.graph_count().expect("graphs"), 2);
+    let mut index = 0;
+    check_scope(&graph, chunk, &mut index);
+
+    let exported = Arc::new(graph_to_diagram_chunk(&graph).expect("explicit export"));
+    let rebuilt = graph_from_diagram_chunk(&exported).expect("decode exported chunk");
+    assert_eq!(canonical(&rebuilt), canonical(&graph));
 }
