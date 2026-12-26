@@ -142,7 +142,18 @@ Shared implementation slices landed:
   neato pack component is split into scheduled `layout` and `geometry` passes
   (atomic wrapper retained for wasm) with pack/label and fdp spline
   preservation gates; `post_state_to_layout_state` no longer takes a cgraph
-  argument.
+  argument.  Cross-engine `profile` fallbacks now publish the target engine's
+  typed `LayoutState` directly when the fallback is provably one-step and
+  reuses the same prepared input (fresh layout, same spacing unit): dot
+  `profile=d2` (tala/layered), neato/fdp/twopi/osage `profile=d2`
+  (elk-stress/force/radial/box) and d2 engines' `profile=graphviz` targets
+  delegate through `adapter::profile_fallback_state` ->
+  `layout_algorithm::schedule_state_for_engine` instead of reading cgraph rows
+  back; `profile::{requested,effective}_..._for_options` resolve the redirect
+  before the cgraph is built.  Incremental (`previous`) fallbacks, dagre's
+  point-spacing mismatch and non-one-step redirects keep the cgraph readback.
+  Each delegated pair has a direct-vs-legacy and direct-vs-target state-hash
+  gate under its opt-in feature.
 
 Next concrete sharing candidates: the remaining router outer engine-row
 adapters, dot/neato graph/cluster property attribute publishers, pack input

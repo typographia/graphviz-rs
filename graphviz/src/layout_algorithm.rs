@@ -50,6 +50,71 @@ impl GraphvizAlgorithm {
     }
 }
 
+/// Resolve the direct `LayoutState` publisher for an engine whose layout is
+/// declared as a schedule.  Returns `None` for engines with no schedule-backed
+/// publisher so the caller can use the cgraph atomic path.
+pub(crate) fn schedule_state_for_engine(
+    engine: Engine,
+    problem: &LayoutProblem,
+    options: &LayoutEngineOptions,
+    previous: Option<&LayoutState>,
+) -> Option<Result<LayoutState, crate::layout::LayoutFailure>> {
+    match engine {
+        #[cfg(feature = "layout-dot")]
+        Engine::Dot => Some(crate::layout::dot::schedule::dot_layout_state_via_schedule(
+            problem, options, previous,
+        )),
+        #[cfg(feature = "layout-fdp")]
+        Engine::Fdp => Some(crate::layout::fdp::schedule::fdp_layout_state_via_schedule(
+            problem, options, previous,
+        )),
+        #[cfg(feature = "layout-sfdp")]
+        Engine::Sfdp => Some(
+            crate::layout::sfdp::schedule::sfdp_layout_state_via_schedule(
+                problem, options, previous,
+            ),
+        ),
+        #[cfg(feature = "layout-twopi")]
+        Engine::Twopi => Some(
+            crate::layout::twopi::schedule::twopi_layout_state_via_schedule(
+                problem, options, previous,
+            ),
+        ),
+        #[cfg(feature = "layout-circo")]
+        Engine::Circo => Some(
+            crate::layout::circo::schedule::circo_layout_state_via_schedule(
+                problem, options, previous,
+            ),
+        ),
+        #[cfg(feature = "layout-osage")]
+        Engine::Osage => Some(
+            crate::layout::osage::schedule::osage_layout_state_via_schedule(
+                problem, options, previous,
+            ),
+        ),
+        #[cfg(feature = "layout-patchwork")]
+        Engine::Patchwork => Some(
+            crate::layout::patchwork::schedule::patchwork_layout_state_via_schedule(
+                problem, options, previous,
+            ),
+        ),
+        #[cfg(feature = "layout-layered")]
+        Engine::Layered => Some(
+            crate::layout::dot::schedule::layered_layout_state_via_schedule(
+                problem, options, previous,
+            ),
+        ),
+        Engine::Nop1 | Engine::Nop2 => {
+            Some(crate::layout::nop_schedule::nop_layout_state_via_schedule(
+                engine, problem, options, previous,
+            ))
+        }
+        engine => crate::layout::neato::schedule::scaffold_layout_state_via_schedule(
+            engine, problem, options, previous,
+        ),
+    }
+}
+
 impl LayoutAlgorithm for GraphvizAlgorithm {
     fn id(&self) -> &'static str {
         // Keep a stable shared-engine id independent of the wrapped plugin;
@@ -124,84 +189,8 @@ impl LayoutAlgorithm for GraphvizAlgorithm {
 
         let previous_state = previous.map(|prev| LayoutState::from_result(problem, prev));
         {
-            let direct: Option<Result<LayoutState, crate::layout::LayoutFailure>> = match self
-                .engine
-            {
-                #[cfg(feature = "layout-dot")]
-                Engine::Dot => Some(crate::layout::dot::schedule::dot_layout_state_via_schedule(
-                    problem,
-                    options,
-                    previous_state.as_ref(),
-                )),
-                #[cfg(feature = "layout-fdp")]
-                Engine::Fdp => Some(crate::layout::fdp::schedule::fdp_layout_state_via_schedule(
-                    problem,
-                    options,
-                    previous_state.as_ref(),
-                )),
-                #[cfg(feature = "layout-sfdp")]
-                Engine::Sfdp => Some(
-                    crate::layout::sfdp::schedule::sfdp_layout_state_via_schedule(
-                        problem,
-                        options,
-                        previous_state.as_ref(),
-                    ),
-                ),
-                #[cfg(feature = "layout-twopi")]
-                Engine::Twopi => Some(
-                    crate::layout::twopi::schedule::twopi_layout_state_via_schedule(
-                        problem,
-                        options,
-                        previous_state.as_ref(),
-                    ),
-                ),
-                #[cfg(feature = "layout-circo")]
-                Engine::Circo => Some(
-                    crate::layout::circo::schedule::circo_layout_state_via_schedule(
-                        problem,
-                        options,
-                        previous_state.as_ref(),
-                    ),
-                ),
-                #[cfg(feature = "layout-osage")]
-                Engine::Osage => Some(
-                    crate::layout::osage::schedule::osage_layout_state_via_schedule(
-                        problem,
-                        options,
-                        previous_state.as_ref(),
-                    ),
-                ),
-                #[cfg(feature = "layout-patchwork")]
-                Engine::Patchwork => Some(
-                    crate::layout::patchwork::schedule::patchwork_layout_state_via_schedule(
-                        problem,
-                        options,
-                        previous_state.as_ref(),
-                    ),
-                ),
-                #[cfg(feature = "layout-layered")]
-                Engine::Layered => Some(
-                    crate::layout::dot::schedule::layered_layout_state_via_schedule(
-                        problem,
-                        options,
-                        previous_state.as_ref(),
-                    ),
-                ),
-                Engine::Nop1 | Engine::Nop2 => {
-                    Some(crate::layout::nop_schedule::nop_layout_state_via_schedule(
-                        self.engine,
-                        problem,
-                        options,
-                        previous_state.as_ref(),
-                    ))
-                }
-                engine => crate::layout::neato::schedule::scaffold_layout_state_via_schedule(
-                    engine,
-                    problem,
-                    options,
-                    previous_state.as_ref(),
-                ),
-            };
+            let direct =
+                schedule_state_for_engine(self.engine, problem, options, previous_state.as_ref());
             if let Some(result) = direct {
                 *state = result.map_err(|err| LayoutError::Engine(format!("{err:?}")))?;
                 return Ok(());
@@ -278,5 +267,126 @@ mod tests {
         drawing_ir::verify_module(&output.layout_module).expect("verified layout IR");
         assert_eq!(output.result.nodes.len(), 3);
         assert!(output.problem.nodes.iter().any(|n| n.id == "a"));
+    }
+}
+
+/// Cross-engine `profile` fallbacks publish the resolved target's typed
+/// `LayoutState` directly instead of reading the target's cgraph rows back.
+/// Each gate lives under the feature that decides the fallback target.
+#[cfg(test)]
+mod profile_fallback_tests {
+    use super::*;
+    use crate::layout::schedule::typed_layout_state_hash;
+    use drawing_ir::layout_bridge::EngineValue;
+    use drawing_ir::layout_problem::{LayoutEndpoint, LayoutLabel, ProblemEdge, ProblemNode};
+
+    fn fallback_problem() -> LayoutProblem {
+        let node = |id: &str, width: f64, height: f64| ProblemNode {
+            id: id.into(),
+            width,
+            height,
+            label: Some(LayoutLabel {
+                text: id.into(),
+                width: 14.0,
+                height: 12.0,
+            }),
+            ..ProblemNode::default()
+        };
+        let edge = |id: &str, source: u32, target: u32| ProblemEdge {
+            id: id.into(),
+            source: LayoutEndpoint::Node(source),
+            target: LayoutEndpoint::Node(target),
+            ..ProblemEdge::default()
+        };
+        let mut problem = LayoutProblem {
+            nodes: vec![
+                node("a", 72.0, 36.0),
+                node("b", 144.0, 72.0),
+                node("c", 72.0, 36.0),
+            ],
+            edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
+            ..LayoutProblem::default()
+        };
+        problem.rebuild_indexes();
+        problem
+    }
+
+    /// The algorithm path must equal the old cgraph readback byte for byte,
+    /// including the typed-column hash.
+    fn assert_direct_fallback(source: Engine, profile: &str) {
+        let problem = fallback_problem();
+        let mut options = LayoutEngineOptions::default();
+        options
+            .engine_specific
+            .insert("profile".into(), EngineValue::Str(profile.into()));
+        let expected =
+            crate::layout::adapter::legacy_state_from_cgraph(source, &problem, &options, None)
+                .unwrap_or_else(|e| panic!("{source:?} profile={profile} legacy: {e:?}"));
+        let mut direct = LayoutState::for_problem(&problem);
+        GraphvizAlgorithm::new(source)
+            .layout(&problem, &options, &mut direct, None)
+            .unwrap_or_else(|e| panic!("{source:?} profile={profile} algorithm: {e:?}"));
+        assert_eq!(
+            direct, expected,
+            "{source:?} profile={profile}: LayoutState"
+        );
+        assert_eq!(
+            typed_layout_state_hash(&direct),
+            typed_layout_state_hash(&expected),
+            "{source:?} profile={profile}: typed hash"
+        );
+        // The fallback must be the target engine's own typed publication, not
+        // the old cgraph readback path.
+        let target = crate::layout::profile::effective_engine_for_options(source, &options)
+            .expect("fallback target");
+        let target_state = schedule_state_for_engine(target, &problem, &options, None)
+            .expect("target has a schedule publisher")
+            .expect("target schedule state");
+        assert_eq!(
+            direct, target_state,
+            "{source:?} profile={profile}: fallback vs {target:?} schedule"
+        );
+    }
+
+    #[cfg(feature = "layout-tala")]
+    #[test]
+    fn dot_profile_d2_publishes_tala_state_directly() {
+        assert_direct_fallback(Engine::Dot, "d2");
+    }
+
+    #[cfg(all(feature = "layout-layered", not(feature = "layout-tala")))]
+    #[test]
+    fn dot_profile_d2_publishes_layered_state_directly() {
+        assert_direct_fallback(Engine::Dot, "d2");
+    }
+
+    #[cfg(all(feature = "layout-dot", feature = "layout-tala"))]
+    #[test]
+    fn tala_profile_graphviz_publishes_dot_state_directly() {
+        assert_direct_fallback(Engine::Tala, "graphviz");
+    }
+
+    #[cfg(all(feature = "layout-neato", feature = "layout-elk-graph"))]
+    #[test]
+    fn neato_profile_d2_publishes_elk_stress_state_directly() {
+        assert_direct_fallback(Engine::Neato, "d2");
+    }
+
+    #[cfg(all(feature = "layout-fdp", feature = "layout-elk-graph"))]
+    #[test]
+    fn fdp_profile_d2_publishes_elk_force_state_directly() {
+        assert_direct_fallback(Engine::Fdp, "d2");
+    }
+
+    #[cfg(all(feature = "layout-twopi", feature = "layout-elk-graph"))]
+    #[test]
+    fn twopi_profile_d2_publishes_elk_radial_state_directly() {
+        assert_direct_fallback(Engine::Twopi, "d2");
+    }
+
+    #[cfg(all(feature = "layout-osage", feature = "layout-elk-pack"))]
+    #[test]
+    fn osage_profile_d2_publishes_elk_box_state_directly() {
+        assert_direct_fallback(Engine::Osage, "d2");
     }
 }

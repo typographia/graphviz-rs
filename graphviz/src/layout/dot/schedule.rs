@@ -239,6 +239,19 @@ fn dot_layout_state_via_schedule_with_geometry(
     previous: Option<&LayoutState>,
     legacy_box_geometry: bool,
 ) -> Result<LayoutState, LayoutFailure> {
+    let effective =
+        crate::layout::profile::effective_engine_for_options(gvc::Engine::Dot, options)?;
+    if effective != gvc::Engine::Dot
+        && let Some(direct) = crate::layout::adapter::profile_fallback_state(
+            gvc::Engine::Dot,
+            effective,
+            problem,
+            options,
+            previous,
+        )
+    {
+        return direct;
+    }
     let (mut graph, edge_slots) =
         crate::layout::adapter::prepare_cgraph(gvc::Engine::Dot, problem, options, previous);
     graph.layout.charset = crate::common::shape::html::find_charset(&graph);
@@ -248,7 +261,7 @@ fn dot_layout_state_via_schedule_with_geometry(
             .attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
             .unwrap_or_default(),
     );
-    if crate::layout::profile::effective_engine(&graph, gvc::Engine::Dot)? != gvc::Engine::Dot {
+    if effective != gvc::Engine::Dot {
         gvc::layout(&mut graph, gvc::Engine::Dot)?;
         return Ok(crate::layout::adapter::publish_state(
             &graph,
