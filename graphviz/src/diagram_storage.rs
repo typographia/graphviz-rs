@@ -143,7 +143,7 @@ fn set_chunk_attrs(
 }
 
 fn publish_parsed_diagram(graph: &mut Graph) -> Result<(), DiagramChunkError> {
-    let mut builder = graph
+    let builder = graph
         .take_parse_builder()
         .ok_or(DiagramChunkError::ParseStateMissing)?;
     let cell = graph
