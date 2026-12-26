@@ -1167,10 +1167,12 @@ fn sequence_materializer_uses_reference_actor_geometry() {
 }
 
 #[test]
-fn sequence_with_notes_falls_back_to_generic_lowering() {
+fn sequence_with_notes_uses_note_geometry() {
     let svg = render_preview_svg(&parse(
         "sequenceDiagram\n  participant A\n  participant B\n  Note over A: hi\n  A->>B: go\n",
     ))
     .expect("sequence svg");
-    assert!(!svg.contains("seq-actor-top-"), "{svg}");
+    assert!(svg.contains("seq-actor-top-"), "{svg}");
+    assert!(svg.contains("id=\"seq-note-0\""), "{svg}");
+    assert!(svg.contains("width=\"150\" height=\"37\""), "{svg}");
 }
