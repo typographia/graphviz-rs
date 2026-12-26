@@ -1,6 +1,6 @@
 //! Shared layout-schedule scope helpers (T-065).
 use crate::layout::LayoutFailure;
-use drawing_ir::layout_problem::{LayoutProblem, LayoutState};
+use drawing_ir::layout_problem::{LayoutProblem, LayoutSize, LayoutState, Point};
 use drawing_ir::pass::{
     Anchor, AnchorKind, ExecutionScope, LayoutPass, PassContext, PassError, PassManager, Schedule,
 };
@@ -45,6 +45,124 @@ impl ScopeHasher {
     pub(crate) fn finish(&self) -> u64 {
         self.hash
     }
+}
+
+fn hash_f64(hash: &mut ScopeHasher, value: f64) {
+    hash.u64(value.to_bits());
+}
+
+fn hash_point(hash: &mut ScopeHasher, point: Point) {
+    hash_f64(hash, point.x);
+    hash_f64(hash, point.y);
+}
+
+fn hash_opt_point(hash: &mut ScopeHasher, point: Option<Point>) {
+    match point {
+        Some(point) => {
+            hash.bool(true);
+            hash_point(hash, point);
+        }
+        None => hash.bool(false),
+    }
+}
+
+fn hash_opt_size(hash: &mut ScopeHasher, size: Option<LayoutSize>) {
+    match size {
+        Some(size) => {
+            hash.bool(true);
+            hash_f64(hash, size.width);
+            hash_f64(hash, size.height);
+        }
+        None => hash.bool(false),
+    }
+}
+
+/// Deterministic FNV-1a digest of a complete [`LayoutState`].
+///
+/// Used by the direct-vs-published and atomic-vs-scheduled equivalence gates;
+/// it never feeds rendering.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "exercised by layout equivalence gates")
+)]
+pub(crate) fn typed_layout_state_hash(state: &LayoutState) -> u64 {
+    let mut hash = ScopeHasher::new(b"layout-state");
+    for &value in &state.node_x {
+        hash_f64(&mut hash, value);
+    }
+    hash.u64(state.node_x.len() as u64);
+    for &value in &state.node_y {
+        hash_f64(&mut hash, value);
+    }
+    for &value in &state.node_width {
+        hash_f64(&mut hash, value);
+    }
+    for &value in &state.node_height {
+        hash_f64(&mut hash, value);
+    }
+    for &pos in &state.node_xlabel_pos {
+        hash_opt_point(&mut hash, pos);
+    }
+    hash.u64(state.edge_points.len() as u64);
+    for range in &state.edge_points {
+        hash.u64(range.start as u64);
+        hash.u64(range.count as u64);
+    }
+    hash.u64(state.points.len() as u64);
+    for &point in &state.points {
+        hash_point(&mut hash, point);
+    }
+    for &pos in &state.edge_label_pos {
+        hash_opt_point(&mut hash, pos);
+    }
+    for &pos in &state.edge_head_label_pos {
+        hash_opt_point(&mut hash, pos);
+    }
+    for &pos in &state.edge_tail_label_pos {
+        hash_opt_point(&mut hash, pos);
+    }
+    for &pos in &state.edge_xlabel_pos {
+        hash_opt_point(&mut hash, pos);
+    }
+    for &value in &state.cluster_x {
+        hash_f64(&mut hash, value);
+    }
+    hash.u64(state.cluster_x.len() as u64);
+    for &value in &state.cluster_y {
+        hash_f64(&mut hash, value);
+    }
+    for &value in &state.cluster_width {
+        hash_f64(&mut hash, value);
+    }
+    for &value in &state.cluster_height {
+        hash_f64(&mut hash, value);
+    }
+    for &placed in &state.cluster_placed {
+        hash.bool(placed);
+    }
+    for path in &state.cluster_path {
+        match path {
+            Some(path) => {
+                hash.bool(true);
+                hash.bytes(path.as_bytes());
+            }
+            None => hash.bool(false),
+        }
+    }
+    for &pos in &state.cluster_label_pos {
+        hash_opt_point(&mut hash, pos);
+    }
+    for &size in &state.cluster_label_size {
+        hash_opt_size(&mut hash, size);
+    }
+    hash_f64(&mut hash, state.graph_width);
+    hash_f64(&mut hash, state.graph_height);
+    hash.u64(state.scratch.len() as u64);
+    for (key, value) in &state.scratch {
+        hash.bytes(key.as_bytes());
+        hash.u64(*value as u64);
+    }
+    hash.finish()
 }
 
 pub(crate) fn module_anchor_children(kind: AnchorKind) -> Vec<Anchor> {

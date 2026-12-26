@@ -13,8 +13,9 @@
 //!   port.  Spline endpoints move to the resolved anchor points.
 //! - edge_routing: spline keeps dot splines (with port endpoints applied)
 //!   or orthogonal rewrites each edge into an axis-aligned channel route.
-use crate::cgraph::model::{Bezier, Graph, Spline};
+use crate::cgraph::model::{Bezier, Graph};
 use crate::layout::LayoutFailure;
+use crate::layout::dot::state::{DOT_ROOT, DotState, Splines};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,26 +328,22 @@ fn side_point(bb: ((f64, f64), (f64, f64)), side: Side, frac: f64) -> (f64, f64)
     }
 }
 
-fn box_of(g: &Graph, id: usize) -> ((f64, f64), (f64, f64)) {
-    if let Some(ng) = g.layout.node_geom.get(id).and_then(|x| x.as_ref()) {
-        return ng.bb;
-    }
-    let p = g.layout.pos.get(id).and_then(|p| *p).unwrap_or((0.0, 0.0));
-    let (w, h) = (54.0, 36.0);
+fn box_of(st: &DotState, id: usize) -> ((f64, f64), (f64, f64)) {
+    let n = &st.node[id];
     (
-        (p.0 - w / 2.0, p.1 - h / 2.0),
-        (p.0 + w / 2.0, p.1 + h / 2.0),
+        (n.coord.0 - n.lw, n.coord.1 - n.ht / 2.0),
+        (n.coord.0 + n.rw, n.coord.1 + n.ht / 2.0),
     )
 }
 
 fn resolve(
-    g: &Graph,
     nodes: &[NodePorts],
+    boxes: &[((f64, f64), (f64, f64))],
     node: usize,
     raw: &str,
 ) -> Result<Anchor, LayoutFailure> {
     let end = parse_end(raw)?;
-    let bb = box_of(g, node);
+    let bb = boxes[node];
     if let Some(name) = &end.name {
         let p = nodes[node]
             .ports
@@ -381,9 +378,9 @@ fn facing_side(from: ((f64, f64), (f64, f64)), to: ((f64, f64), (f64, f64))) -> 
     }
 }
 
-fn assign_anchors(g: &Graph, nodes: &mut [NodePorts]) {
+fn assign_anchors(nodes: &mut [NodePorts], boxes: &[((f64, f64), (f64, f64))]) {
     for (id, np) in nodes.iter_mut().enumerate() {
-        let bb = box_of(g, id);
+        let bb = boxes[id];
         for p in np.ports.iter_mut() {
             if let Some((px, py)) = p.fixed {
                 let ((x0, y0), (x1, y1)) = bb;
@@ -715,15 +712,15 @@ fn ortho_route(
     simplify(pts)
 }
 
-fn set_endpoints(spl: &mut Spline, tail: &Anchor, head: &Anchor) {
-    if let Some(b) = spl.list.first_mut()
+fn set_endpoints(beziers: &mut [Bezier], tail: &Anchor, head: &Anchor) {
+    if let Some(b) = beziers.first_mut()
         && b.list.len() >= 4
     {
         let d0 = (tail.p.0 - b.list[0].0, tail.p.1 - b.list[0].1);
         b.list[0] = tail.p;
         b.list[1] = (b.list[1].0 + d0.0, b.list[1].1 + d0.1);
     }
-    if let Some(b) = spl.list.last_mut()
+    if let Some(b) = beziers.last_mut()
         && b.list.len() >= 4
     {
         let n = b.list.len();
@@ -733,10 +730,10 @@ fn set_endpoints(spl: &mut Spline, tail: &Anchor, head: &Anchor) {
     }
 }
 
-fn spline_bb(spl: &Spline) -> ((f64, f64), (f64, f64)) {
+fn spline_bb(beziers: &[Bezier]) -> ((f64, f64), (f64, f64)) {
     let mut lo = (f64::MAX, f64::MAX);
     let mut hi = (f64::MIN, f64::MIN);
-    for b in &spl.list {
+    for b in beziers {
         for &(x, y) in &b.list {
             lo = (lo.0.min(x), lo.1.min(y));
             hi = (hi.0.max(x), hi.1.max(y));
@@ -746,25 +743,26 @@ fn spline_bb(spl: &Spline) -> ((f64, f64), (f64, f64)) {
 }
 
 pub(crate) fn apply(
-    g: &mut Graph,
+    g: &Graph,
+    st: &mut DotState,
     mode: PortMode,
     routing: Routing,
     ends: &[(String, String)],
 ) -> Result<(), LayoutFailure> {
     let mut nodes = parse_ports(g)?;
     validate(g, &nodes, mode, ends)?;
-    assign_anchors(g, &mut nodes);
     let n_edges = g.edges.len();
     let boxes: Vec<((f64, f64), (f64, f64))> = (0..g.iter_nodes().count())
-        .map(|id| box_of(g, id))
+        .map(|id| box_of(st, id))
         .collect();
+    assign_anchors(&mut nodes, &boxes);
     let mut resolved: Vec<((f64, f64), Side, (f64, f64), Side, bool, usize)> =
         Vec::with_capacity(n_edges);
     for (ei, e) in g.edges.iter().enumerate() {
         let tp = ends.get(ei).map(|x| x.0.as_str()).unwrap_or("");
         let hp = ends.get(ei).map(|x| x.1.as_str()).unwrap_or("");
-        let tb = box_of(g, e.tail);
-        let hb = box_of(g, e.head);
+        let tb = boxes[e.tail];
+        let hb = boxes[e.head];
         let tail = if tp.is_empty() {
             let side = facing_side(tb, hb);
             Anchor {
@@ -772,7 +770,7 @@ pub(crate) fn apply(
                 side,
             }
         } else {
-            resolve(g, &nodes, e.tail, tp)?
+            resolve(&nodes, &boxes, e.tail, tp)?
         };
         let head = if hp.is_empty() {
             let side = facing_side(hb, tb);
@@ -781,7 +779,7 @@ pub(crate) fn apply(
                 side,
             }
         } else {
-            resolve(g, &nodes, e.head, hp)?
+            resolve(&nodes, &boxes, e.head, hp)?
         };
         resolved.push((
             tail.p,
@@ -793,7 +791,7 @@ pub(crate) fn apply(
         ));
     }
     for (ei, &(tp, ts, hp, hs, same, tail_id)) in resolved.iter().enumerate() {
-        if ei >= g.layout.splines.len() {
+        if ei >= st.n_real_edges || ei >= st.edge.len() {
             break;
         }
         let tail = Anchor { p: tp, side: ts };
@@ -801,7 +799,7 @@ pub(crate) fn apply(
         if routing == Routing::Orthogonal {
             let pts = ortho_route(tail, head, same, tail_id, &boxes);
             let list = cubic(&pts);
-            let mut spl = Spline {
+            let mut spl = Splines {
                 list: vec![Bezier {
                     list,
                     sflag: 0,
@@ -811,7 +809,7 @@ pub(crate) fn apply(
                 }],
                 bb: ((0.0, 0.0), (0.0, 0.0)),
             };
-            if let Some(old) = &g.layout.splines[ei]
+            if let Some(old) = &st.edge[ei].spl
                 && let Some(b) = old.list.first()
             {
                 spl.list[0].sflag = b.sflag;
@@ -819,26 +817,28 @@ pub(crate) fn apply(
                 spl.list[0].sp = b.sp;
                 spl.list[0].ep = b.ep;
             }
-            spl.bb = spline_bb(&spl);
-            g.layout.splines[ei] = Some(spl);
-        } else if let Some(spl) = g.layout.splines[ei].as_mut() {
+            spl.bb = spline_bb(&spl.list);
+            st.edge[ei].spl = Some(spl);
+        } else if let Some(spl) = st.edge[ei].spl.as_mut() {
             let untouched = mode == PortMode::Free
                 && ends
                     .get(ei)
                     .is_none_or(|(t, h)| t.is_empty() && h.is_empty());
             if !untouched {
-                set_endpoints(spl, &tail, &head);
-                spl.bb = spline_bb(spl);
+                set_endpoints(&mut spl.list, &tail, &head);
+                spl.bb = spline_bb(&spl.list);
             }
         }
     }
-    let mut bb = g.layout.bb;
-    for spl in g.layout.splines.iter().flatten() {
-        bb.0.0 = bb.0.0.min(spl.bb.0.0);
-        bb.0.1 = bb.0.1.min(spl.bb.0.1);
-        bb.1.0 = bb.1.0.max(spl.bb.1.0);
-        bb.1.1 = bb.1.1.max(spl.bb.1.1);
+    let mut bb = st.graph(DOT_ROOT).bb;
+    for edge in &st.edge[..st.n_real_edges.min(st.edge.len())] {
+        if let Some(spl) = &edge.spl {
+            bb.0.0 = bb.0.0.min(spl.bb.0.0);
+            bb.0.1 = bb.0.1.min(spl.bb.0.1);
+            bb.1.0 = bb.1.0.max(spl.bb.1.0);
+            bb.1.1 = bb.1.1.max(spl.bb.1.1);
+        }
     }
-    g.layout.bb = bb;
+    st.graph_mut(DOT_ROOT).bb = bb;
     Ok(())
 }

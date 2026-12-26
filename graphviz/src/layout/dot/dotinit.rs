@@ -1147,12 +1147,17 @@ pub(crate) fn layered_layout_phase(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
     _prep: &mut LayeredPrep,
-) -> Result<(), LayoutFailure> {
-    dot_layout_entry(g, ctx)
+) -> Result<DotState, LayoutFailure> {
+    dot_layout_state_core(g, ctx)
 }
 #[cfg(feature = "layout-layered")]
-pub(crate) fn layered_apply_phase(g: &mut Graph, prep: &LayeredPrep) -> Result<(), LayoutFailure> {
-    crate::layout::dot::layered::apply(g, prep.mode, prep.routing, &prep.ends)
+pub(crate) fn layered_apply_phase(
+    g: &mut Graph,
+    prep: &LayeredPrep,
+    st: &mut DotState,
+) -> Result<(), LayoutFailure> {
+    crate::layout::dot::layered::apply(g, st, prep.mode, prep.routing, &prep.ends)?;
+    attach_layout_rows(g, st)
 }
 #[cfg(all(feature = "layout-layered", test))]
 #[allow(
@@ -1161,10 +1166,13 @@ pub(crate) fn layered_apply_phase(g: &mut Graph, prep: &LayeredPrep) -> Result<(
 )]
 pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut prep = layered_prepare(g, ctx)?;
-    layered_layout_phase(g, ctx, &mut prep)?;
-    layered_apply_phase(g, &prep)
+    let mut st = layered_layout_phase(g, ctx, &mut prep)?;
+    layered_apply_phase(g, &prep, &mut st)
 }
-pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+pub(crate) fn dot_layout_state_core(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<DotState, LayoutFailure> {
     let mut st = DotState::new();
     if state::agnnodes(g) > 0 {
         st = do_dot(g, ctx)?;
@@ -1172,6 +1180,10 @@ pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
         dot_init_subg(g, &mut st, ctx);
     }
     super::postproc::dotneato_postprocess(ctx, g, &mut st)?;
+    Ok(st)
+}
+pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let st = dot_layout_state_core(g, ctx)?;
     attach_layout_rows(g, &st)?;
     Ok(())
 }

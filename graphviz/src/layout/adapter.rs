@@ -852,6 +852,85 @@ pub(crate) fn problem_cluster_paths(problem: &LayoutProblem) -> Vec<Vec<usize>> 
     paths
 }
 
+fn nop_attr_size(requested: f64) -> f64 {
+    if requested > 0.0 {
+        struct StackBuf {
+            bytes: [u8; 64],
+            len: usize,
+        }
+        impl std::fmt::Write for StackBuf {
+            fn write_str(&mut self, s: &str) -> std::fmt::Result {
+                let bytes = s.as_bytes();
+                if self.len + bytes.len() > self.bytes.len() {
+                    return Err(std::fmt::Error);
+                }
+                self.bytes[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+                self.len += bytes.len();
+                Ok(())
+            }
+        }
+        let mut buf = StackBuf {
+            bytes: [0; 64],
+            len: 0,
+        };
+        if std::fmt::Write::write_fmt(&mut buf, format_args!("{}", requested / 72.0)).is_ok()
+            && let Ok(raw) = std::str::from_utf8(&buf.bytes[..buf.len])
+            && let Ok(value) = raw.trim().parse::<f64>()
+        {
+            let scaled = value * 72.0;
+            if scaled.is_finite() && scaled > 0.0 {
+                return scaled;
+            }
+        }
+    }
+    requested
+}
+
+/// Direct `LayoutState` publication for nop1/nop2 (T-053).
+///
+/// Nop has no post-layout pass: its scheduled prepare state owns the parsed
+/// node positions and its publish pass owns the optional nop2 user splines.
+/// This adapts that phase state in problem order without cgraph name/path
+/// lookups or layout-row readback.
+pub(crate) fn nop_state_to_layout_state(
+    problem: &LayoutProblem,
+    prep: &crate::layout::nop::NopPrep,
+    splines: Option<&[Option<crate::cgraph::model::Spline>]>,
+    edge_slots: &[Option<usize>],
+) -> LayoutState {
+    let mut state = LayoutState::for_problem(problem);
+    for (ni, node) in problem.nodes.iter().enumerate() {
+        let (x, y) = prep
+            .positions
+            .get(ni)
+            .and_then(|pos| *pos)
+            .map(|p| (p[0], p[1]))
+            .unwrap_or((0.0, 0.0));
+        state.node_x[ni] = x;
+        state.node_y[ni] = y;
+        state.node_width[ni] = nop_attr_size(node.width);
+        state.node_height[ni] = nop_attr_size(node.height);
+    }
+    for (ei, _edge) in problem.edges.iter().enumerate() {
+        let Some(Some(edge_idx)) = edge_slots.get(ei).copied() else {
+            continue;
+        };
+        let points = splines
+            .and_then(|rows| rows.get(edge_idx))
+            .and_then(|slot| slot.as_ref())
+            .map(spline_points)
+            .unwrap_or_default();
+        let start = state.points.len();
+        state.points.extend(points);
+        state.edge_points[ei] = drawing_ir::CsrRange::new(start, state.points.len() - start);
+    }
+    let graph_size =
+        graph_size_from_bb(((0.0, 0.0), (0.0, 0.0)), &state, !problem.nodes.is_empty());
+    state.graph_width = graph_size.x;
+    state.graph_height = graph_size.y;
+    state
+}
+
 pub(crate) fn dot_state_to_layout_state(
     problem: &LayoutProblem,
     st: &crate::layout::dot::state::DotState,
@@ -977,6 +1056,57 @@ pub(crate) fn dot_state_to_layout_state(
     }
     let bb = st.graph(DOT_ROOT).bb;
     let graph_size = graph_size_from_bb(bb, &state, !problem.nodes.is_empty());
+    state.graph_width = graph_size.x;
+    state.graph_height = graph_size.y;
+    state
+}
+
+/// Direct `LayoutState` publication from a DOT phase state using the exact
+/// published `node_geom` box arithmetic (T-053).
+///
+/// Layered starts from the dot phase state and rewrites the routed splines and
+/// bb in that state; the dot pack/no-node fallback publishes from the same
+/// state.  Width and height are the box differences (`coord ± lw/rw/ht`),
+/// matching the legacy row publisher bit for bit even for fractional node
+/// sizes.
+#[cfg_attr(
+    not(any(feature = "layout-layered", feature = "layout-dot")),
+    allow(
+        dead_code,
+        reason = "used by dot fallback and layered direct state publication"
+    )
+)]
+pub(crate) fn dot_state_to_layout_state_box_geometry(
+    problem: &LayoutProblem,
+    st: &crate::layout::dot::state::DotState,
+    edge_slots: &[Option<usize>],
+) -> LayoutState {
+    use crate::layout::dot::state::DOT_ROOT;
+    let mut state = dot_state_to_layout_state(problem, st, edge_slots);
+    for (ni, node) in problem.nodes.iter().enumerate() {
+        if ni >= st.n_real_nodes {
+            continue;
+        }
+        let dnode = &st.node[ni];
+        let x0 = dnode.coord.0 - dnode.lw;
+        let x1 = dnode.coord.0 + dnode.rw;
+        let y0 = dnode.coord.1 - dnode.ht / 2.0;
+        let y1 = dnode.coord.1 + dnode.ht / 2.0;
+        let width = (x1 - x0).abs();
+        let height = (y1 - y0).abs();
+        if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 {
+            state.node_x[ni] = (x0 + x1) / 2.0;
+            state.node_y[ni] = (y0 + y1) / 2.0;
+            state.node_width[ni] = width;
+            state.node_height[ni] = height;
+        } else {
+            state.node_x[ni] = dnode.coord.0;
+            state.node_y[ni] = dnode.coord.1;
+            state.node_width[ni] = nop_attr_size(node.width);
+            state.node_height[ni] = nop_attr_size(node.height);
+        }
+    }
+    let graph_size = graph_size_from_bb(st.graph(DOT_ROOT).bb, &state, !problem.nodes.is_empty());
     state.graph_width = graph_size.x;
     state.graph_height = graph_size.y;
     state

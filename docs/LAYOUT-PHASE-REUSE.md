@@ -35,7 +35,15 @@ phase sequences are kept as `*_layout_direct` / `dot_layout_entry` / `nop` /
 `layered_layout` for the wasm path and for the equivalence gates (which
 compare direct phases against the scheduled path), and `GraphvizAlgorithm`
 consumes the per-engine `*_layout_state_via_schedule` result directly
-(including nop1/nop2 and layered).
+(including nop1/nop2 and layered).  nop1/nop2 publish `LayoutState` from the
+scheduled `NopPrep` positions and the publish pass's parsed user splines
+(`nop_state_to_layout_state`); layered keeps its working `DotState` in the
+schedule scope, applies port/routing rewrites on that state, and publishes
+the typed columns directly (`dot_state_to_layout_state_box_geometry`), also
+used by the dot pack/no-node state fallback.  Their atomic-vs-scheduled
+layout-row gates and direct-vs-published/typed-state hash gates are in
+`layout::schedule::typed_layout_state_hash`, `nop_schedule` and
+`dot::schedule::layered_schedule`.
 `dot/phase.rs` gives all dot phases the unified `(problem, state,
 phase_opts)` signature; rank is split into eleven nano-passes including a
 standalone `acyclic` pass, with an atomic-vs-nano state-hash gate.
