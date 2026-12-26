@@ -327,7 +327,32 @@ pub(crate) fn default_profile(engine: Engine) -> Profile {
 }
 
 pub(crate) fn requested_profile(g: &Graph, engine: Engine) -> Result<Profile, LayoutFailure> {
-    match g.attr(&[], AttrCat::Graph, "profile") {
+    resolve_requested(engine, g.attr(&[], AttrCat::Graph, "profile"))
+}
+
+/// Resolve the requested profile from the engine-specific options directly.
+/// `prepare_cgraph` copies every `engine_specific` entry onto the graph as a
+/// local attribute, so this agrees with [`requested_profile`] on a prepared
+/// graph while letting a schedule decide whether to delegate before it builds
+/// the cgraph working set.
+pub(crate) fn requested_profile_for_options(
+    engine: Engine,
+    options: &drawing_ir::layout_bridge::LayoutEngineOptions,
+) -> Result<Profile, LayoutFailure> {
+    let raw = options
+        .engine_specific
+        .get("profile")
+        .map(|value| match value {
+            drawing_ir::layout_bridge::EngineValue::Bool(b) => b.to_string(),
+            drawing_ir::layout_bridge::EngineValue::Int(i) => i.to_string(),
+            drawing_ir::layout_bridge::EngineValue::Float(f) => f.to_string(),
+            drawing_ir::layout_bridge::EngineValue::Str(s) => s.clone(),
+        });
+    resolve_requested(engine, raw.as_deref())
+}
+
+fn resolve_requested(engine: Engine, raw: Option<&str>) -> Result<Profile, LayoutFailure> {
+    match raw {
         None => Ok(default_profile(engine)),
         Some(raw) => Profile::parse(raw).ok_or_else(|| LayoutFailure::Aborted {
             message: format!(
@@ -341,7 +366,19 @@ pub(crate) fn requested_profile(g: &Graph, engine: Engine) -> Result<Profile, La
 }
 
 pub(crate) fn effective_engine(g: &Graph, engine: Engine) -> Result<Engine, LayoutFailure> {
-    let requested = requested_profile(g, engine)?;
+    resolve_effective(engine, requested_profile(g, engine)?)
+}
+
+/// Option-based counterpart of [`effective_engine`] for prepared-schedule
+/// boundaries.
+pub(crate) fn effective_engine_for_options(
+    engine: Engine,
+    options: &drawing_ir::layout_bridge::LayoutEngineOptions,
+) -> Result<Engine, LayoutFailure> {
+    resolve_effective(engine, requested_profile_for_options(engine, options)?)
+}
+
+fn resolve_effective(engine: Engine, requested: Profile) -> Result<Engine, LayoutFailure> {
     let Some(route) = route_for(engine) else {
         return Err(unsupported(engine, requested));
     };

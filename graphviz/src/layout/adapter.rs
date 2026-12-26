@@ -819,6 +819,38 @@ fn spline_points(spline: &crate::cgraph::model::Spline) -> Vec<Point> {
     bezier_points(&spline.list, spline.bb)
 }
 
+/// Publish a cross-engine profile fallback `LayoutState` directly from the
+/// resolved target engine's schedule instead of reading the target's cgraph
+/// layout rows back through [`publish_state`].
+///
+/// This is byte-equivalent to the old readback only when the target runs on a
+/// graph prepared identically to the source: a fresh layout (no `previous`
+/// state, so no TALA continuity / notranslate / previous-position attributes)
+/// and the same spacing unit (only `dagre` prepares in points).  It also has
+/// to be a one-step redirect: the requested profile must be the target's
+/// default, otherwise the target schedule would resolve the profile again and
+/// run a third engine the public boundary never would.  When any of those
+/// conditions fails the caller keeps the cgraph readback.
+pub(crate) fn profile_fallback_state(
+    source: Engine,
+    target: Engine,
+    problem: &LayoutProblem,
+    options: &LayoutEngineOptions,
+    previous: Option<&LayoutState>,
+) -> Option<Result<LayoutState, crate::layout::LayoutFailure>> {
+    if source == target
+        || previous.is_some()
+        || spacing_in_points(source) != spacing_in_points(target)
+    {
+        return None;
+    }
+    match crate::layout::profile::effective_engine_for_options(target, options) {
+        Ok(resolved) if resolved == target => {}
+        _ => return None,
+    }
+    crate::layout_algorithm::schedule_state_for_engine(target, problem, options, previous)
+}
+
 #[cfg(test)]
 pub(crate) fn legacy_state_from_cgraph(
     engine: Engine,

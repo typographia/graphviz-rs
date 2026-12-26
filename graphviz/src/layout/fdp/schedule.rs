@@ -95,6 +95,19 @@ pub(crate) fn fdp_layout_state_via_schedule(
     options: &LayoutEngineOptions,
     previous: Option<&LayoutState>,
 ) -> Result<LayoutState, LayoutFailure> {
+    let effective =
+        crate::layout::profile::effective_engine_for_options(crate::gvc::Engine::Fdp, options)?;
+    if effective != crate::gvc::Engine::Fdp
+        && let Some(direct) = crate::layout::adapter::profile_fallback_state(
+            crate::gvc::Engine::Fdp,
+            effective,
+            problem,
+            options,
+            previous,
+        )
+    {
+        return direct;
+    }
     let (mut graph, edge_slots) =
         crate::layout::adapter::prepare_cgraph(crate::gvc::Engine::Fdp, problem, options, previous);
     graph.layout.charset = crate::common::shape::html::find_charset(&graph);
@@ -104,9 +117,7 @@ pub(crate) fn fdp_layout_state_via_schedule(
             .attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
             .unwrap_or_default(),
     );
-    if crate::layout::profile::effective_engine(&graph, crate::gvc::Engine::Fdp)?
-        != crate::gvc::Engine::Fdp
-    {
+    if effective != crate::gvc::Engine::Fdp {
         crate::gvc::layout(&mut graph, crate::gvc::Engine::Fdp)?;
         return Ok(crate::layout::adapter::publish_state(
             &graph,

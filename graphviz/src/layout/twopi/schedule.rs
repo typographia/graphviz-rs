@@ -89,6 +89,19 @@ pub(crate) fn twopi_layout_state_via_schedule(
     options: &LayoutEngineOptions,
     previous: Option<&LayoutState>,
 ) -> Result<LayoutState, LayoutFailure> {
+    let effective =
+        crate::layout::profile::effective_engine_for_options(crate::gvc::Engine::Twopi, options)?;
+    if effective != crate::gvc::Engine::Twopi
+        && let Some(direct) = crate::layout::adapter::profile_fallback_state(
+            crate::gvc::Engine::Twopi,
+            effective,
+            problem,
+            options,
+            previous,
+        )
+    {
+        return direct;
+    }
     let (mut graph, edge_slots) = crate::layout::adapter::prepare_cgraph(
         crate::gvc::Engine::Twopi,
         problem,
@@ -102,9 +115,7 @@ pub(crate) fn twopi_layout_state_via_schedule(
             .attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
             .unwrap_or_default(),
     );
-    if crate::layout::profile::effective_engine(&graph, crate::gvc::Engine::Twopi)?
-        != crate::gvc::Engine::Twopi
-    {
+    if effective != crate::gvc::Engine::Twopi {
         crate::gvc::layout(&mut graph, crate::gvc::Engine::Twopi)?;
         return Ok(crate::layout::adapter::publish_state(
             &graph,

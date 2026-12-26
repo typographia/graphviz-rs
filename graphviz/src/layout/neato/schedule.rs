@@ -624,6 +624,14 @@ fn run_scaffold_layout_state(
     options: &LayoutEngineOptions,
     previous: Option<&LayoutState>,
 ) -> Result<LayoutState, LayoutFailure> {
+    let effective = crate::layout::profile::effective_engine_for_options(engine, options)?;
+    if effective != engine
+        && let Some(direct) = crate::layout::adapter::profile_fallback_state(
+            engine, effective, problem, options, previous,
+        )
+    {
+        return direct;
+    }
     let (mut graph, edge_slots) =
         crate::layout::adapter::prepare_cgraph(engine, problem, options, previous);
     graph.layout.charset = crate::common::shape::html::find_charset(&graph);
@@ -633,7 +641,7 @@ fn run_scaffold_layout_state(
             .attr(&[], AttrCat::Graph, "concentrate")
             .unwrap_or_default(),
     );
-    if crate::layout::profile::effective_engine(&graph, engine)? != engine {
+    if effective != engine {
         crate::gvc::layout(&mut graph, engine)?;
         return Ok(crate::layout::adapter::publish_state(
             &graph,
