@@ -181,7 +181,7 @@ struct ClusterInfo {
 }
 
 fn is_cluster_path(g: &Graph, path: &[usize]) -> bool {
-    let name = g.subgraph(path).name.as_bytes();
+    let name = g.subgraph(path).name().as_bytes();
     (name.len() >= 7 && name[..7].eq_ignore_ascii_case(b"cluster"))
         || g.attr(path, AttrCat::Graph, "cluster")
             .is_some_and(crate::common::map_bool)

@@ -410,7 +410,7 @@ fn walk_near_subgraphs(
             let pos = NearPos::parse(raw).ok_or_else(|| {
                 fail(format!(
                     "subgraph {}: invalid near value \"{raw}\" (expected top-left, top-center, top-right, center-left, center-right, bottom-left, bottom-center or bottom-right)",
-                    g.subgraph(&child).name
+                    g.subgraph(&child).name()
                 ))
             })?;
             out.push((child.clone(), pos));

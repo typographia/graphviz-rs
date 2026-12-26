@@ -59,7 +59,7 @@ fn build_tree(g: &Graph, nlist: &[usize]) -> Result<RadialTree, LayoutFailure> {
         list.sort_unstable();
         list.dedup();
     }
-    let natural_root = if g.kind == GraphKind::Digraph {
+    let natural_root = if g.kind() == GraphKind::Digraph {
         let roots: Vec<usize> = (0..n).filter(|&i| indeg[i] == 0).collect();
         match roots.as_slice() {
             [only] => *only,

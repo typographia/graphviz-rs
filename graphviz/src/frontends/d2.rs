@@ -3807,7 +3807,7 @@ pub fn d2_module_to_graph(module: &Module) -> Result<Graph, FrontendError> {
             .subgraph(&parent_path)
             .subgraphs
             .iter()
-            .any(|g| g.name == name)
+            .any(|g| g.name() == name)
         {
             name = format!("cluster_{}_{}", sanitize_name(key), sanitize_name(&id));
         }
