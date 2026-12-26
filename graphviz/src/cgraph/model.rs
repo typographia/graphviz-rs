@@ -949,6 +949,49 @@ impl Clone for Graph {
     }
 }
 
+/// Inline table-id chain built while walking a graph path during parsing.
+/// Parsed graphs are usually shallow, so keep the common case on the stack
+/// instead of allocating one `Vec` per node/edge/subgraph creation.
+enum TableChain {
+    Inline { buf: [u32; 16], len: usize },
+    Spilled(Vec<u32>),
+}
+
+impl Default for TableChain {
+    fn default() -> Self {
+        TableChain::Inline {
+            buf: [0; 16],
+            len: 0,
+        }
+    }
+}
+
+impl TableChain {
+    fn push(&mut self, id: u32) {
+        match self {
+            TableChain::Inline { buf, len } => {
+                if *len < buf.len() {
+                    buf[*len] = id;
+                    *len += 1;
+                } else {
+                    let mut spilled = Vec::with_capacity(buf.len() * 2);
+                    spilled.extend_from_slice(&buf[..*len]);
+                    spilled.push(id);
+                    *self = TableChain::Spilled(spilled);
+                }
+            }
+            TableChain::Spilled(ids) => ids.push(id),
+        }
+    }
+
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            TableChain::Inline { buf, len } => &buf[..*len],
+            TableChain::Spilled(ids) => ids.as_slice(),
+        }
+    }
+}
+
 impl Graph {
     pub fn diagram_chunk(&self) -> Option<&Arc<drawing_ir::diagram_chunk::DiagramChunk>> {
         self.attrs.graph.chunk()
@@ -1536,8 +1579,8 @@ impl Graph {
         self.create_subgraph(parent, Some(name), name_html)
     }
 
-    fn parsed_table_chain(&self, path: &[usize], cat: AttrCat) -> Vec<u32> {
-        let mut chain = Vec::new();
+    fn parsed_table_chain(&self, path: &[usize], cat: AttrCat) -> TableChain {
+        let mut chain = TableChain::default();
         for depth in 0..=path.len() {
             let graph = self.subgraph(&path[..depth]);
             let table = match cat {
@@ -1572,7 +1615,7 @@ impl Graph {
             let node_attrs = builder.create_attr_table();
             let edge_attrs = builder.create_attr_table();
             let own_attrs = builder.create_attr_table();
-            let _ = builder.table_inherit(own_attrs, &chain);
+            let _ = builder.table_inherit(own_attrs, chain.as_slice());
             let index = builder
                 .push_graph_header(
                     Some(parent_index),
@@ -1809,7 +1852,7 @@ impl Graph {
             let chain = self.parsed_table_chain(path, AttrCat::Node);
             let builder = self.parser_builder_mut().expect("parse builder");
             let table = builder.create_attr_table();
-            let _ = builder.table_inherit(table, &chain);
+            let _ = builder.table_inherit(table, chain.as_slice());
             let index = builder
                 .push_node_with_table(name, html, table)
                 .expect("push parsed node record");
@@ -1938,7 +1981,7 @@ impl Graph {
             let chain = self.parsed_table_chain(path, AttrCat::Edge);
             let builder = self.parser_builder_mut().expect("parse builder");
             let table = builder.create_attr_table();
-            let _ = builder.table_inherit(table, &chain);
+            let _ = builder.table_inherit(table, chain.as_slice());
             AttrList::from_parsed(table, cell)
         } else {
             let mut attrs = AttrList::default();

@@ -590,3 +590,42 @@ fn attach_converts_owned_header_to_chunk_rows() {
         "attached header still read owned fields"
     );
 }
+
+#[test]
+fn deep_nested_default_inheritance_matches_reconstruction() {
+    let depth = 20usize;
+    let mut src = String::from("digraph G {\n  node [shape=box];\n");
+    for level in 0..depth {
+        src.push_str(&format!("  subgraph cluster_d{level} {{\n"));
+        if level == 5 {
+            src.push_str("    node [shape=hexagon];\n");
+        }
+    }
+    src.push_str("    deep [label=\"deep node\"];\n");
+    for _ in 0..depth {
+        src.push_str("  }\n");
+    }
+    src.push_str("}\n");
+
+    let graph = parse_dot(&src).expect("parse deep graph");
+    let mut path = Vec::new();
+    for level in 0..depth {
+        path.push(0);
+        let scope = graph.subgraph(&path);
+        assert_eq!(scope.subgraphs.len(), usize::from(level + 1 < depth));
+    }
+    let deep = graph
+        .subgraph(&path)
+        .nodes
+        .iter()
+        .next()
+        .expect("deep node");
+    assert_eq!(*deep.1, 0, "only one node in the deep scope");
+    assert_eq!(graph.node_attr(0, "shape"), Some("hexagon"));
+    assert_eq!(graph.node_attr(0, "label"), Some("deep node"));
+
+    let exported = Arc::new(graph_to_diagram_chunk(&graph).expect("export"));
+    let rebuilt = graph_from_diagram_chunk(&exported).expect("reconstruct");
+    assert_eq!(canonical(&graph), canonical(&rebuilt));
+    assert_eq!(rebuilt.node_attr(0, "shape"), Some("hexagon"));
+}
