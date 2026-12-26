@@ -1037,7 +1037,7 @@ fn shared_drawir_materializer_and_svg_smoke() {
     assert!(svg_seq.contains("Bob"), "{svg_seq}");
     assert!(svg_seq.contains("hello"), "{svg_seq}");
     assert!(
-        svg_seq.contains("draw-path") || svg_seq.contains("edge-"),
+        svg_seq.contains("sequence-message-line") || svg_seq.contains("draw-path"),
         "{svg_seq}"
     );
 

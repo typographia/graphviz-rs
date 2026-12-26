@@ -5034,3 +5034,609 @@ pub(crate) fn materialize_activity_profile(
         (block.height + 20.0).ceil().max(10.0),
     ))
 }
+
+struct SequenceParticipant {
+    label: String,
+    width: f64,
+    height: f64,
+    fill: String,
+    fill_opacity: Option<f64>,
+}
+
+struct SequenceMessage {
+    from: usize,
+    to: usize,
+    lines: Vec<String>,
+    dashed: bool,
+    number: Option<i64>,
+    line: i64,
+}
+
+struct SequenceNote {
+    target: usize,
+    position: String,
+    text: String,
+    line: i64,
+}
+
+fn sequence_participant_fill(color: Option<&str>) -> (String, Option<f64>) {
+    let Some(color) = color else {
+        return ("#E2E2F0".to_string(), None);
+    };
+    if color.eq_ignore_ascii_case("#transparent") || color.eq_ignore_ascii_case("transparent") {
+        return ("none".to_string(), None);
+    }
+    if let Some(hex) = color.strip_prefix('#')
+        && hex.len() == 8
+        && hex.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        let rgb = &color[..7];
+        let alpha = u8::from_str_radix(&hex[6..8], 16).unwrap_or(255);
+        if alpha == 0 {
+            return ("none".to_string(), None);
+        }
+        if alpha == 255 {
+            return (rgb.to_string(), None);
+        }
+        return (rgb.to_string(), Some(alpha as f64 / 255.0));
+    }
+    (color.to_string(), None)
+}
+
+fn sequence_apply_fill(builder: &mut DrawBuilder, fill: &str, opacity: Option<f64>) {
+    let Some(op) = builder.children.last_mut() else {
+        return;
+    };
+    let Some(Attr::Dict(map)) = op.attrs.get_mut("fill") else {
+        return;
+    };
+    map.insert("color".to_string(), Attr::str(fill));
+    if let Some(opacity) = opacity {
+        map.insert("opacity".to_string(), Attr::float(opacity));
+    }
+}
+
+fn sequence_has_markup(text: &str) -> bool {
+    [
+        "<$", "[[", "{{", "<b>", "<i>", "<u>", "<color", "<back", "<size",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
+fn sequence_text_height(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    family: &str,
+    size: f64,
+) -> f64 {
+    metrics
+        .inner()
+        .measure_with_family("", family, size, false, false)
+        .height
+}
+
+pub(crate) fn materialize_sequence_profile(
+    ops: &[&Operation],
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let is_sequence = ops.iter().any(|op| {
+        op.name == "diagram.document"
+            && op_str(op, "name").is_some_and(|name| name.eq_ignore_ascii_case("sequence"))
+    });
+    if !is_sequence {
+        return None;
+    }
+    if ops.iter().any(|op| op.name == "diagram.cluster") {
+        return None;
+    }
+    let mut participant_ops: Vec<&Operation> = Vec::new();
+    for op in ops {
+        if op.name != "diagram.node" {
+            continue;
+        }
+        match op_str(op, "element_kind") {
+            Some("note") => continue,
+            Some("lifeline") => {}
+            _ => return None,
+        }
+        let label = op_str(op, "label").unwrap_or("");
+        if label.contains('\n') || sequence_has_markup(label) {
+            return None;
+        }
+        if let Some(seq) = op_dict(op, "sequence") {
+            if dict_str(seq, "kind") != Some("participant") {
+                return None;
+            }
+            if seq.contains_key("activation") {
+                return None;
+            }
+        }
+        if let Some(body) = op_dict(op, "body") {
+            if body.contains_key("created")
+                || body.contains_key("destroyed")
+                || body.contains_key("destroy")
+            {
+                return None;
+            }
+        }
+        participant_ops.push(op);
+    }
+    if participant_ops.is_empty() {
+        return None;
+    }
+    let mut value_to_index: BTreeMap<drawing_ir::ValueId, usize> = BTreeMap::new();
+    let mut participants: Vec<SequenceParticipant> = Vec::with_capacity(participant_ops.len());
+    for (index, op) in participant_ops.iter().enumerate() {
+        let label = op_str(op, "label").unwrap_or("").to_string();
+        let text_h = sequence_text_height(metrics, "SansSerif", 14.0);
+        let width = text_width(metrics, &label, "SansSerif", 14.0, false, false) + 14.0;
+        let color = op_dict(op, "body").and_then(|body| dict_str(body, "color"));
+        let (fill, fill_opacity) = sequence_participant_fill(color);
+        participants.push(SequenceParticipant {
+            label,
+            width,
+            height: text_h + 14.0,
+            fill,
+            fill_opacity,
+        });
+        if let Some((value, _)) = op.results.first() {
+            value_to_index.insert(*value, index);
+        }
+    }
+    let mut messages: Vec<SequenceMessage> = Vec::new();
+    for op in ops {
+        if op.name != "diagram.edge" {
+            continue;
+        }
+        if op_str(op, "edge_kind") != Some("message") {
+            return None;
+        }
+        let from = value_to_index.get(op.operands.first()?)?;
+        let to = value_to_index.get(op.operands.get(1)?)?;
+        let label = op_str(op, "label").unwrap_or("");
+        if sequence_has_markup(label) {
+            return None;
+        }
+        let lines = split_activity_cell_lines(label);
+        if lines.is_empty() || lines.iter().any(|line| line.contains('\n')) {
+            return None;
+        }
+        let arrow = op_dict(op, "body")
+            .and_then(|body| dict_str(body, "arrow"))
+            .or_else(|| op_dict(op, "sequence").and_then(|seq| dict_str(seq, "arrow")))
+            .unwrap_or("");
+        let dashed = arrow.contains("--")
+            || op_dict(op, "sequence")
+                .and_then(|seq| seq.get("reply"))
+                .is_some_and(|reply| matches!(reply, Attr::Bool(true)));
+        let number = op_dict(op, "sequence").and_then(|seq| match seq.get("number") {
+            Some(Attr::Int(value)) => Some(*value),
+            _ => None,
+        });
+        let line = op_dict(op, "plantuml")
+            .and_then(|plantuml| match plantuml.get("line") {
+                Some(Attr::Int(value)) => Some(*value),
+                _ => None,
+            })
+            .unwrap_or(i64::MAX);
+        messages.push(SequenceMessage {
+            from: *from,
+            to: *to,
+            lines,
+            dashed,
+            number,
+            line,
+        });
+    }
+    if messages.is_empty() {
+        return None;
+    }
+    let mut notes: Vec<SequenceNote> = Vec::new();
+    for op in ops {
+        if op.name != "plantuml.note" {
+            continue;
+        }
+        let Some(note) = op_dict(op, "note") else {
+            continue;
+        };
+        if dict_str(note, "kind") != Some("sequence_note") {
+            continue;
+        }
+        let text = dict_str(note, "text").unwrap_or("");
+        if text.contains('\n') || sequence_has_markup(text) {
+            return None;
+        }
+        let position = dict_str(note, "position").unwrap_or("over").to_string();
+        let line = match note.get("line") {
+            Some(Attr::Int(value)) => *value,
+            _ => i64::MAX,
+        };
+        let target = match op.operands.len() {
+            2 => *value_to_index.get(op.operands.get(1)?)?,
+            1 => {
+                let mut best: Option<(i64, usize)> = None;
+                for message in &messages {
+                    if message.line < line
+                        && best.map_or(true, |(best_line, _)| message.line >= best_line)
+                    {
+                        best = Some((message.line, message.from));
+                    }
+                }
+                best.map(|(_, target)| target)?
+            }
+            _ => return None,
+        };
+        notes.push(SequenceNote {
+            target,
+            position,
+            text: text.to_string(),
+            line,
+        });
+    }
+    let message_text_h = sequence_text_height(metrics, "SansSerif", 13.0);
+    let participant_ascent = font_ascent(metrics, "SansSerif", 14.0, false, false);
+    let count = participants.len();
+    let mut req = vec![vec![0.0f64; count]; count];
+    for message in &messages {
+        if message.from == message.to {
+            continue;
+        }
+        let prefix = message.number.map_or(0.0, |number| {
+            text_width(metrics, &number.to_string(), "SansSerif", 13.0, true, false) + 4.0
+        });
+        let mut text_w = 0.0f64;
+        for (line_index, line) in message.lines.iter().enumerate() {
+            let line_w = text_width(metrics, line, "SansSerif", 13.0, false, false)
+                + if line_index == 0 { prefix } else { 0.0 };
+            text_w = text_w.max(line_w);
+        }
+        let width = text_w + 24.0;
+        let (a, b) = (message.from, message.to);
+        if width > req[a][b] {
+            req[a][b] = width;
+        }
+        if width > req[b][a] {
+            req[b][a] = width;
+        }
+    }
+    let mut centers = vec![0.0f64; count];
+    centers[0] = 5.0 + participants[0].width / 2.0;
+    for j in 1..count {
+        let min_gap = participants[j - 1].width / 2.0 + participants[j].width / 2.0 + 10.0;
+        let mut best = centers[j - 1] + min_gap;
+        for i in 0..j {
+            if req[i][j] > 0.0 {
+                best = best.max(centers[i] + req[i][j]);
+            }
+        }
+        centers[j] = best;
+    }
+    let head_top = 5.0;
+    let head_h = participants[0].height;
+    let life_top = head_top + head_h + 1.0;
+    let mut events: Vec<(i64, u8, usize)> = Vec::with_capacity(messages.len() + notes.len());
+    for (index, message) in messages.iter().enumerate() {
+        events.push((message.line, 0, index));
+    }
+    for (index, note) in notes.iter().enumerate() {
+        events.push((note.line, 1, index));
+    }
+    events.sort_by_key(|event| (event.0, event.1));
+    let mut line_ys: Vec<f64> = vec![0.0; messages.len()];
+    let mut note_boxes: Vec<(f64, f64, f64)> = vec![(0.0, 0.0, 0.0); notes.len()];
+    let mut last_msg_y: Option<f64> = None;
+    let mut last_msg_lines = 0usize;
+    let mut last_msg_self = false;
+    let mut last_note_bottom: Option<f64> = None;
+    let mut content_bottom = life_top;
+    let mut first_message = true;
+    for (_, kind, index) in events {
+        if kind == 0 {
+            let message = &messages[index];
+            let self_extra = if last_msg_self { 13.0 } else { 0.0 };
+            let y = if first_message {
+                life_top + message.lines.len() as f64 * message_text_h + 16.0
+            } else if let Some(note_bottom) = last_note_bottom.take() {
+                note_bottom + 26.2656
+            } else {
+                last_msg_y.unwrap_or(life_top)
+                    + last_msg_lines as f64 * message_text_h
+                    + 14.0
+                    + self_extra
+            };
+            line_ys[index] = y;
+            last_msg_y = Some(y);
+            last_msg_lines = message.lines.len();
+            last_msg_self = message.from == message.to;
+            first_message = false;
+            content_bottom = y;
+        } else {
+            let note = &notes[index];
+            let target = &participants[note.target];
+            let target_center = centers[note.target];
+            let lifeline = target_center - target.width / 2.0 + (target.width / 2.0).floor();
+            let text_w = text_width(metrics, &note.text, "SansSerif", 13.0, false, false);
+            let width = (text_w + 20.0).ceil();
+            let left = match note.position.as_str() {
+                "left" => (lifeline - 4.5).floor() - width,
+                "right" => (lifeline + 4.5).round(),
+                _ => (lifeline - width / 2.0).round(),
+            };
+            let self_extra = if last_msg_self { 13.0 } else { 0.0 };
+            let top = last_msg_y.unwrap_or(life_top) + 13.0 + self_extra;
+            note_boxes[index] = (left, top, width);
+            last_note_bottom = Some(top + 25.0);
+            content_bottom = top + 25.0;
+        }
+    }
+    let footer_top = content_bottom + 17.0;
+    let mut max_right = 0.0f64;
+    for (index, participant) in participants.iter().enumerate() {
+        max_right = max_right.max(centers[index] + participant.width / 2.0);
+    }
+    for message in &messages {
+        if message.from == message.to {
+            max_right = max_right.max(centers[message.from] + 43.0);
+        }
+    }
+    let min_note_left = note_boxes
+        .iter()
+        .map(|(left, _, _)| *left)
+        .fold(f64::INFINITY, f64::min);
+    let x_shift = if min_note_left.is_finite() {
+        (5.0 - min_note_left).max(0.0)
+    } else {
+        0.0
+    };
+    let mut note_right = 0.0f64;
+    for (left, _, width) in &note_boxes {
+        note_right = note_right.max(left + width);
+    }
+    let canvas_w = (max_right + x_shift + 5.0)
+        .max(note_right + x_shift + 7.0)
+        .ceil()
+        .max(10.0);
+    let canvas_h = (footer_top + head_h + 5.0).ceil().max(10.0);
+    for center in centers.iter_mut() {
+        *center += x_shift;
+    }
+    for (left, _, _) in note_boxes.iter_mut() {
+        *left += x_shift;
+    }
+
+    for (index, participant) in participants.iter().enumerate() {
+        let left = centers[index] - participant.width / 2.0;
+        let life_x = left + (participant.width / 2.0).floor();
+        let mut geometry = BTreeMap::new();
+        geometry.insert("shape".to_string(), Attr::str("line"));
+        geometry.insert(
+            "points".to_string(),
+            points_attr(&[(life_x, life_top), (life_x, footer_top + 1.0)]),
+        );
+        builder.shape_geometry_styled(
+            format!("sequence-lifeline:{index}"),
+            geometry,
+            "none",
+            "#181818",
+            0.5,
+            &[("dash", "5,5")],
+        );
+        for (suffix, top) in [("head", head_top), ("tail", footer_top)] {
+            rounded_rect(
+                builder,
+                format!("sequence-{suffix}:{index}"),
+                left,
+                top,
+                participant.width,
+                participant.height,
+                2.5,
+                2.5,
+                &participant.fill,
+                "#181818",
+                0.5,
+            );
+            sequence_apply_fill(builder, &participant.fill, participant.fill_opacity);
+            let _ = builder.text_styled(
+                format!("sequence-{suffix}-label:{index}"),
+                left + 7.0,
+                top + 7.0 + participant_ascent,
+                std::slice::from_ref(&participant.label),
+                "start",
+                14.0,
+                "#000000",
+                Some("sans-serif"),
+                false,
+            );
+        }
+    }
+    for (index, note) in notes.iter().enumerate() {
+        let (left, top, width) = note_boxes[index];
+        let right = left + width;
+        let bottom = top + 25.0;
+        let mut body = BTreeMap::new();
+        body.insert("shape".to_string(), Attr::str("polygon"));
+        body.insert(
+            "points".to_string(),
+            points_attr(&[
+                (left, top),
+                (left, bottom),
+                (right, bottom),
+                (right, top + 10.0),
+                (right - 10.0, top),
+            ]),
+        );
+        builder.shape_geometry_styled(
+            format!("sequence-note:{index}"),
+            body,
+            "#FEFFDD",
+            "#181818",
+            0.5,
+            &[],
+        );
+        let mut fold = BTreeMap::new();
+        fold.insert("shape".to_string(), Attr::str("polygon"));
+        fold.insert(
+            "points".to_string(),
+            points_attr(&[
+                (right - 10.0, top),
+                (right - 10.0, top + 10.0),
+                (right, top + 10.0),
+            ]),
+        );
+        builder.shape_geometry_styled(
+            format!("sequence-note-fold:{index}"),
+            fold,
+            "#FEFFDD",
+            "#181818",
+            0.5,
+            &[],
+        );
+        let _ = builder.text_styled(
+            format!("sequence-note-label:{index}"),
+            left + 6.0,
+            top + 17.0669,
+            std::slice::from_ref(&note.text),
+            "start",
+            13.0,
+            "#000000",
+            Some("sans-serif"),
+            false,
+        );
+    }
+    for (index, message) in messages.iter().enumerate() {
+        let y = line_ys[index];
+        let from_x = centers[message.from];
+        let to_x = centers[message.to];
+        let self_message = message.from == message.to;
+        let label_x;
+        if self_message {
+            let c = from_x;
+            let x2 = c + 42.0;
+            let bottom = y + 13.0;
+            for (suffix, points) in [
+                ("top", vec![(c, y), (x2, y)]),
+                ("side", vec![(x2, y), (x2, bottom)]),
+                ("return", vec![(c + 1.0, bottom), (x2, bottom)]),
+            ] {
+                let mut line = BTreeMap::new();
+                line.insert("shape".to_string(), Attr::str("line"));
+                line.insert("points".to_string(), points_attr(&points));
+                builder.shape_geometry_styled(
+                    format!("sequence-message-{suffix}:{index}"),
+                    line,
+                    "none",
+                    "#181818",
+                    1.0,
+                    &[],
+                );
+            }
+            let mut head = BTreeMap::new();
+            head.insert("shape".to_string(), Attr::str("polygon"));
+            head.insert(
+                "points".to_string(),
+                points_attr(&[
+                    (c + 11.0, bottom - 4.0),
+                    (c + 1.0, bottom),
+                    (c + 11.0, bottom + 4.0),
+                    (c + 7.0, bottom),
+                ]),
+            );
+            builder.shape_geometry_styled(
+                format!("sequence-message-head:{index}"),
+                head,
+                "#181818",
+                "#181818",
+                1.0,
+                &[],
+            );
+            label_x = c + 7.0;
+        } else {
+            let rightward = to_x > from_x;
+            let (x1, x2, tip, lbl) = if rightward {
+                (from_x, to_x - 6.0, to_x - 2.0, from_x + 7.0)
+            } else {
+                (to_x + 5.0, from_x - 1.0, to_x + 1.0, to_x + 17.0)
+            };
+            let points = if rightward {
+                [
+                    (tip - 10.0, y - 4.0),
+                    (tip, y),
+                    (tip - 10.0, y + 4.0),
+                    (tip - 6.0, y),
+                ]
+            } else {
+                [
+                    (tip + 10.0, y - 4.0),
+                    (tip, y),
+                    (tip + 10.0, y + 4.0),
+                    (tip + 6.0, y),
+                ]
+            };
+            let mut head = BTreeMap::new();
+            head.insert("shape".to_string(), Attr::str("polygon"));
+            head.insert("points".to_string(), points_attr(&points));
+            builder.shape_geometry_styled(
+                format!("sequence-message-head:{index}"),
+                head,
+                "#181818",
+                "#181818",
+                1.0,
+                &[],
+            );
+            let mut geometry = BTreeMap::new();
+            geometry.insert("shape".to_string(), Attr::str("line"));
+            geometry.insert("points".to_string(), points_attr(&[(x1, y), (x2, y)]));
+            let extras: &[(&str, &str)] = if message.dashed {
+                &[("dash", "2,2")]
+            } else {
+                &[]
+            };
+            builder.shape_geometry_styled(
+                format!("sequence-message-line:{index}"),
+                geometry,
+                "none",
+                "#181818",
+                1.0,
+                extras,
+            );
+            label_x = lbl;
+        }
+        let last = message.lines.len() - 1;
+        let last_baseline = y - 5.06591796875;
+        let number_prefix = if let Some(number) = message.number {
+            let number_text = number.to_string();
+            let number_w = text_width(metrics, &number_text, "SansSerif", 13.0, true, false);
+            let baseline = last_baseline - last as f64 * message_text_h;
+            let _ = builder.text_styled(
+                format!("sequence-message-number:{index}"),
+                label_x,
+                baseline,
+                std::slice::from_ref(&number_text),
+                "start",
+                13.0,
+                "#000000",
+                Some("sans-serif"),
+                true,
+            );
+            number_w + 4.0
+        } else {
+            0.0
+        };
+        for (line_index, line) in message.lines.iter().enumerate() {
+            let baseline = last_baseline - (last - line_index) as f64 * message_text_h;
+            let _ = builder.text_styled(
+                format!("sequence-message-label:{index}:{line_index}"),
+                label_x + number_prefix,
+                baseline,
+                std::slice::from_ref(line),
+                "start",
+                13.0,
+                "#000000",
+                Some("sans-serif"),
+                false,
+            );
+        }
+    }
+    Some((canvas_w, canvas_h))
+}
