@@ -7287,10 +7287,340 @@ fn mermaid_pie_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<Conten
     })
 }
 
+const MERMAID_SEQUENCE_ACTOR_FILL: &str = "#ECECFF";
+const MERMAID_SEQUENCE_ACTOR_BORDER: &str = "hsl(259.6261682243, 59.7765363128%, 87.9019607843%)";
+const MERMAID_SEQUENCE_SIGNAL: &str = "#333";
+
+fn mermaid_sequence_text_height(text: &str) -> f64 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let descender = text
+        .chars()
+        .any(|c| matches!(c, 'g' | 'j' | 'p' | 'q' | 'y' | 'Q'));
+    if descender { 18.0 } else { 17.0 }
+}
+
+fn mermaid_sequence_participant_width(label: &str) -> f64 {
+    150.0f64.max(mermaid_browser_text_width(label, 16.0) + 2.0 * 10.0)
+}
+
+fn mermaid_sequence_marker_end() -> Attr {
+    Attr::dict([(
+        "end",
+        Attr::dict([
+            ("width", Attr::float(12.0)),
+            ("height", Attr::float(12.0)),
+            ("ref_x", Attr::float(7.9)),
+            ("ref_y", Attr::float(5.0)),
+            ("orient", Attr::str("auto-start-reverse")),
+            ("marker_units", Attr::str("userSpaceOnUse")),
+            (
+                "body",
+                Attr::str("<path d=\"M -1 0 L 10 5 L 0 10 z\" fill=\"#333\" stroke=\"#333\" />"),
+            ),
+        ]),
+    )])
+}
+
+fn mermaid_sequence_chart(ops: &[&Operation], builder: &mut DrawBuilder) -> Option<ContentLayout> {
+    let document = ops
+        .iter()
+        .find(|op| op.name == "diagram.document")
+        .copied()?;
+    if attr_str_opt(document, "name") != Some("sequenceDiagram") {
+        return None;
+    }
+    if ops.iter().any(|op| op.name == "diagram.cluster") {
+        return None;
+    }
+    if let Some(meta) = attr_dict(document, "metadata")
+        && matches!(meta.get("autonumber"), Some(Attr::Bool(true)))
+    {
+        return None;
+    }
+    let autonumber = ops
+        .iter()
+        .find(|op| op.name == "mermaid.source")
+        .and_then(|op| attr_dict(op, "source"))
+        .and_then(|map| attr_dict_from(map, "metadata"))
+        .is_some_and(|meta| matches!(meta.get("autonumber"), Some(Attr::Bool(true))));
+    if autonumber {
+        return None;
+    }
+    let mut participant_ids: Vec<String> = Vec::new();
+    let mut participant_labels: Vec<String> = Vec::new();
+    for op in ops.iter().copied().filter(|op| op.name == "diagram.node") {
+        if attr_dict(op, "note").is_some() {
+            return None;
+        }
+        let seq = attr_dict(op, "sequence")?;
+        if attr_str_opt_from(seq, "kind") != Some("participant") {
+            return None;
+        }
+        if attr_str_opt_from(seq, "participant") != Some("lifeline") {
+            return None;
+        }
+        if seq.contains_key("activation") {
+            return None;
+        }
+        if let Some(body) = attr_dict(op, "body") {
+            for flag in ["created", "destroyed"] {
+                if matches!(body.get(flag), Some(Attr::Bool(true))) {
+                    return None;
+                }
+            }
+        }
+        let mermaid = attr_dict(op, "mermaid");
+        let id = mermaid
+            .and_then(|map| attr_str_opt_from(map, "id"))
+            .or_else(|| attr_str_opt(op, "id"))?;
+        let label = attr_str_opt(op, "label").unwrap_or(id);
+        if label.contains('\n') {
+            return None;
+        }
+        participant_ids.push(id.to_string());
+        participant_labels.push(label.to_string());
+    }
+    if participant_ids.is_empty() {
+        return None;
+    }
+    if participant_ids.len() != ops.iter().filter(|op| op.name == "diagram.node").count() {
+        return None;
+    }
+
+    struct SeqMessage {
+        from: usize,
+        to: usize,
+        label: String,
+        reply: bool,
+    }
+    let mut messages: Vec<SeqMessage> = Vec::new();
+    for op in ops.iter().copied().filter(|op| op.name == "diagram.edge") {
+        if let Some(body) = attr_dict(op, "body") {
+            for flag in [
+                "mermaid_activation",
+                "mermaid_source_circle",
+                "mermaid_target_circle",
+            ] {
+                if body.contains_key(flag) {
+                    return None;
+                }
+            }
+        }
+        let seq = attr_dict(op, "sequence")?;
+        let kind = attr_str_opt_from(seq, "kind")?;
+        if kind != "message" && kind != "reply" {
+            return None;
+        }
+        if seq.contains_key("activation") || seq.contains_key("destroy") {
+            return None;
+        }
+        let mermaid = attr_dict(op, "mermaid")?;
+        let arrow = attr_str_opt_from(mermaid, "arrow").unwrap_or("");
+        if arrow.contains(')') || arrow.contains('x') || arrow.contains('(') {
+            return None;
+        }
+        let from_id = attr_str_opt_from(mermaid, "from")?;
+        let to_id = attr_str_opt_from(mermaid, "to")?;
+        let from = participant_ids.iter().position(|id| id == from_id)?;
+        let to = participant_ids.iter().position(|id| id == to_id)?;
+        if from == to {
+            return None;
+        }
+        let label = attr_str_opt(op, "label").unwrap_or("").to_string();
+        if label.contains('\n') {
+            return None;
+        }
+        messages.push(SeqMessage {
+            from,
+            to,
+            label,
+            reply: kind == "reply",
+        });
+    }
+
+    let count = participant_ids.len();
+    let widths: Vec<f64> = participant_labels
+        .iter()
+        .map(|label| mermaid_sequence_participant_width(label))
+        .collect();
+    let mut max_message_width = vec![0.0f64; count];
+    for msg in &messages {
+        let width = if msg.label.is_empty() {
+            0.0
+        } else {
+            mermaid_browser_text_width(&msg.label, 16.0) + 2.0 * 10.0
+        };
+        if msg.to == msg.from + 1 {
+            max_message_width[msg.from] = max_message_width[msg.from].max(width);
+        } else if msg.from == msg.to + 1 {
+            max_message_width[msg.to] = max_message_width[msg.to].max(width);
+        }
+    }
+    let mut margins = vec![50.0f64; count];
+    for i in 0..count {
+        let message_width = max_message_width[i];
+        if message_width <= 0.0 {
+            continue;
+        }
+        let next_width = widths.get(i + 1).copied();
+        let computed = match next_width {
+            Some(next_width) => message_width + 50.0 - widths[i] / 2.0 - next_width / 2.0,
+            None => message_width + 50.0 - widths[i] / 2.0,
+        };
+        margins[i] = computed.max(50.0);
+    }
+    let mut xs = Vec::with_capacity(count);
+    let mut prev_width = 0.0f64;
+    let mut prev_margin = 0.0f64;
+    for i in 0..count {
+        xs.push(prev_width + prev_margin);
+        prev_width += widths[i] + prev_margin;
+        prev_margin = margins[i];
+    }
+    let actor_height = 65.0f64;
+    let centers: Vec<f64> = xs.iter().zip(&widths).map(|(x, w)| x + w / 2.0).collect();
+    let max_right = xs
+        .iter()
+        .zip(&widths)
+        .map(|(x, w)| x + w)
+        .fold(0.0f64, f64::max);
+    let diagram_margin_x = 50.0f64;
+    let diagram_margin_y = 10.0f64;
+
+    let mut line_ys = Vec::with_capacity(messages.len());
+    let mut vertical_pos = actor_height;
+    for msg in &messages {
+        let height = mermaid_sequence_text_height(&msg.label);
+        vertical_pos += 10.0 + 2.0 * height;
+        line_ys.push(vertical_pos);
+    }
+    let bottom_actor_y = vertical_pos + 2.0 * 10.0;
+    let box_height = vertical_pos + 2.0 * 10.0 + actor_height + 10.0;
+    let width = max_right + 2.0 * diagram_margin_x;
+    let height = box_height + 11.0;
+    let dx = diagram_margin_x;
+    let dy = diagram_margin_y;
+
+    for i in 0..count {
+        let x = xs[i] + dx;
+        let y = dy;
+        mermaid_emit_round_rect(
+            builder,
+            format!("seq-actor-top-{i}"),
+            x,
+            y,
+            widths[i],
+            actor_height,
+            MERMAID_SEQUENCE_ACTOR_FILL,
+            MERMAID_SEQUENCE_ACTOR_BORDER,
+            1.0,
+            3.0,
+        );
+        let _ = builder.text_styled(
+            format!("seq-actor-top-label-{i}"),
+            centers[i] + dx,
+            y + actor_height / 2.0,
+            &[participant_labels[i].clone()],
+            "middle",
+            16.0,
+            "#333333",
+            Some("trebuchet ms"),
+            false,
+        );
+        mermaid_emit_line(
+            builder,
+            format!("seq-actor-line-{i}"),
+            centers[i] + dx,
+            dy + actor_height,
+            centers[i] + dx,
+            dy + bottom_actor_y,
+            MERMAID_SEQUENCE_ACTOR_BORDER,
+            2.0,
+        );
+        let bottom_y = dy + bottom_actor_y;
+        mermaid_emit_round_rect(
+            builder,
+            format!("seq-actor-bottom-{i}"),
+            x,
+            bottom_y,
+            widths[i],
+            actor_height,
+            MERMAID_SEQUENCE_ACTOR_FILL,
+            MERMAID_SEQUENCE_ACTOR_BORDER,
+            1.0,
+            3.0,
+        );
+        let _ = builder.text_styled(
+            format!("seq-actor-bottom-label-{i}"),
+            centers[i] + dx,
+            bottom_y + actor_height / 2.0,
+            &[participant_labels[i].clone()],
+            "middle",
+            16.0,
+            "#333333",
+            Some("trebuchet ms"),
+            false,
+        );
+    }
+
+    for (index, msg) in messages.iter().enumerate() {
+        let from_center = centers[msg.from];
+        let to_center = centers[msg.to];
+        let dir = if to_center >= from_center { 1.0 } else { -1.0 };
+        let x1 = from_center + dir * 1.0 + dx;
+        let x2 = to_center - dir * 4.0 + dx;
+        let y = dy + line_ys[index];
+        let segments = [
+            PathSegment::new('M', vec![x1, y]),
+            PathSegment::new('L', vec![x2, y]),
+        ];
+        let mut stroke_map = BTreeMap::new();
+        stroke_map.insert("color".to_string(), Attr::str(MERMAID_SEQUENCE_SIGNAL));
+        stroke_map.insert("width".to_string(), Attr::float(1.5));
+        if msg.reply {
+            stroke_map.insert("dash".to_string(), Attr::str("3, 3"));
+        }
+        let mut op = Operation::new("draw.path")
+            .with_attr("id", Attr::str(format!("seq-message-{index}")))
+            .with_attr("d", drawing_ir::path::encode(&segments))
+            .with_attr("stroke", Attr::Dict(stroke_map))
+            .with_attr("markers", mermaid_sequence_marker_end());
+        op.span = None;
+        builder.push(op, "draw.path");
+        if !msg.label.is_empty() {
+            let text_x = ((x1 + x2) / 2.0).round();
+            let _ = builder.text_styled(
+                format!("seq-message-label-{index}"),
+                text_x,
+                y - 29.0 + 16.0,
+                std::slice::from_ref(&msg.label),
+                "middle",
+                16.0,
+                "#333333",
+                Some("trebuchet ms"),
+                false,
+            );
+        }
+    }
+
+    Some(ContentLayout {
+        width,
+        height,
+        exact_canvas: Some((width, height)),
+        view_box: None,
+        suppress_background: false,
+    })
+}
+
 fn materialize_mermaid_native_chart(
     ops: &[&Operation],
     builder: &mut DrawBuilder,
 ) -> Option<ContentLayout> {
+    if let Some(layout) = mermaid_sequence_chart(ops, builder) {
+        return Some(layout);
+    }
     if let Some(packet_op) = ops.iter().find(|op| op.name == "mermaid.packet") {
         if let Some(layout) = mermaid_packet_chart(packet_op, ops, builder) {
             return Some(layout);
@@ -12908,6 +13238,13 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
         }
     }
     let exact_canvas = content.as_ref().and_then(|layout| layout.exact_canvas);
+    if custom_canvas.is_none()
+        && profile == DialectProfile::Mermaid
+        && has_graph
+        && let Some((cw, ch)) = exact_canvas
+    {
+        custom_canvas = Some((cw, ch));
+    }
     if let Some(layout) = &content {
         max_x = max_x.max(layout.width);
         max_y = max_y.max(layout.height);

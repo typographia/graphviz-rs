@@ -1149,3 +1149,28 @@ fn extended_headers_multiline_quotes_and_diagrams_parse() {
         ));
     }
 }
+
+#[test]
+fn sequence_materializer_uses_reference_actor_geometry() {
+    let svg = render_preview_svg(&parse(
+        "sequenceDiagram\n  participant Alice\n  participant Bob\n  Alice->>Bob: Hello Bob\n  Bob-->>Alice: Hi Alice\n",
+    ))
+    .expect("sequence svg");
+    assert!(svg.contains("width=\"450\""), "{svg}");
+    assert!(svg.contains("height=\"259\""), "{svg}");
+    assert_eq!(svg.matches("seq-actor-top-label-").count(), 2, "{svg}");
+    assert_eq!(svg.matches("seq-actor-bottom-label-").count(), 2, "{svg}");
+    assert_eq!(svg.matches("seq-actor-line-").count(), 2, "{svg}");
+    assert!(svg.contains("id=\"seq-message-0\""), "{svg}");
+    assert!(svg.contains("id=\"seq-message-1\""), "{svg}");
+    assert!(svg.contains("auto-start-reverse"), "{svg}");
+}
+
+#[test]
+fn sequence_with_notes_falls_back_to_generic_lowering() {
+    let svg = render_preview_svg(&parse(
+        "sequenceDiagram\n  participant A\n  participant B\n  Note over A: hi\n  A->>B: go\n",
+    ))
+    .expect("sequence svg");
+    assert!(!svg.contains("seq-actor-top-"), "{svg}");
+}
