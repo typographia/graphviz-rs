@@ -741,7 +741,7 @@ fn cgraph_bridge_sets_profile_and_fails_closed_for_unsupported_profile() {
     assert_eq!(graph.edges.len(), 2);
     assert_eq!(graph.subgraph(&[]).subgraphs.len(), 1);
     let outer = &graph.subgraph(&[]).subgraphs[0];
-    assert!(outer.name.starts_with("cluster_"));
+    assert!(outer.name().starts_with("cluster_"));
     assert_eq!(
         graph.attr(&[0], graphviz::cgraph::model::AttrCat::Graph, "label"),
         Some("Outer")

@@ -585,7 +585,7 @@ fn cluster_box(g: &Graph, name: &str) -> ((f64, f64), (f64, f64)) {
         .layout
         .cluster_paths
         .iter()
-        .position(|p| g.subgraph(p).name == name)
+        .position(|p| g.subgraph(p).name() == name)
         .unwrap_or_else(|| panic!("cluster {name} missing: {:?}", g.layout.cluster_paths));
     g.layout.clusters[idx].bb
 }
@@ -661,7 +661,7 @@ fn elk_layered_nested_clusters_and_cross_hierarchy_edges() {
         .layout
         .cluster_paths
         .iter()
-        .position(|p| lab.subgraph(p).name == "cluster_a")
+        .position(|p| lab.subgraph(p).name() == "cluster_a")
         .unwrap();
     assert!(lab.layout.clusters[idx].label_pos.is_some());
     assert!(lab.layout.clusters[idx].label_dimen.is_some());

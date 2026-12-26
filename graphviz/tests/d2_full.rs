@@ -217,14 +217,14 @@ mod grid {
                 g.layout
                     .cluster_paths
                     .iter()
-                    .position(|p| g.subgraph(p).name == "cluster_left")
+                    .position(|p| g.subgraph(p).name() == "cluster_left")
             })
             .expect("left cluster");
         let right = g
             .layout
             .cluster_paths
             .iter()
-            .position(|p| g.subgraph(p).name == "cluster_right")
+            .position(|p| g.subgraph(p).name() == "cluster_right")
             .expect("right cluster");
         let lb = g.layout.clusters[left].bb;
         let rb = g.layout.clusters[right].bb;
@@ -260,7 +260,7 @@ mod grid {
             .layout
             .cluster_paths
             .iter()
-            .position(|p| g.subgraph(p).name == "cluster_a")
+            .position(|p| g.subgraph(p).name() == "cluster_a")
             .expect("cluster_a");
         let bb = g.layout.clusters[ca].bb;
         let verts = spline_vertices(&g, 1);
@@ -612,7 +612,7 @@ mod sequence {
             .layout
             .cluster_paths
             .iter()
-            .position(|p| g.subgraph(p).name == "cluster_phase")
+            .position(|p| g.subgraph(p).name() == "cluster_phase")
             .expect("cluster_phase");
         let bb = g.layout.clusters[ix].bb;
         let cw: f64 = node_attr(&g, "cap", "sequence-caption-width")

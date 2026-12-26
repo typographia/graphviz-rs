@@ -44,7 +44,7 @@ fn cluster_index(g: &Graph, name: &str) -> usize {
     g.layout
         .cluster_paths
         .iter()
-        .position(|path| g.subgraph(path).name == name)
+        .position(|path| g.subgraph(path).name() == name)
         .unwrap_or_else(|| panic!("cluster {name} missing"))
 }
 

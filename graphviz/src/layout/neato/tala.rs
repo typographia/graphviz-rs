@@ -1204,7 +1204,7 @@ struct TweenMatches {
 }
 
 fn cluster_name(g: &Graph, path: &[usize]) -> String {
-    g.subgraph(path).name().clone()
+    g.subgraph(path).name().to_string()
 }
 
 fn match_tween_graphs(start: &Graph, end: &Graph) -> TweenMatches {
@@ -4925,7 +4925,7 @@ fn resolve_container_ref(
         return None;
     }
     for (ci, c) in clusters.iter().enumerate() {
-        let name = &g.subgraph(&c.path).name();
+        let name = g.subgraph(&c.path).name();
         if name == raw || cluster_name_matches(raw, name) {
             return Some(ContainerResolved::Cluster(ci));
         }
@@ -13767,7 +13767,7 @@ fn nested_path_name(g: &Graph, path: &[usize]) -> String {
     for (depth, &ix) in path.iter().enumerate() {
         let mut prefix = path[..depth].to_vec();
         prefix.push(ix);
-        let name = g.subgraph(&prefix).name().clone();
+        let name = g.subgraph(&prefix).name().to_string();
         if !name.is_empty() {
             parts.push(name);
         } else {

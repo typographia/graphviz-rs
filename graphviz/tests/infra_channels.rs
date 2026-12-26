@@ -391,7 +391,7 @@ mod tala_channels {
             .layout
             .cluster_paths
             .iter()
-            .position(|p| g.subgraph(p).name == "cluster_0")
+            .position(|p| g.subgraph(p).name() == "cluster_0")
             .expect("cluster index");
         let nc = g.layout.cluster_paths.len();
         let baseline = svg(&g);

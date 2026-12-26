@@ -1850,7 +1850,7 @@ fn cluster_index(g: &Graph, name: &str) -> usize {
     g.layout
         .cluster_paths
         .iter()
-        .position(|p| g.subgraph(p).name == name)
+        .position(|p| g.subgraph(p).name() == name)
         .unwrap_or_else(|| panic!("cluster {name} not published: {:?}", g.layout.cluster_paths))
 }
 
