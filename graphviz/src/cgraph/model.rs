@@ -1286,21 +1286,6 @@ impl Graph {
         }
         next
     }
-    pub(crate) fn set_graph_graph_seq_value(&mut self, value: u64) {
-        if let HeaderBacking::Owned(fields) = &mut self.header {
-            fields.graph_seq = value;
-            return;
-        }
-        if self.parse_state.is_some() {
-            let index = self.header_row_index();
-            self.parser_builder_mut()
-                .expect("parse builder")
-                .set_graph_graph_seq(index, value)
-                .expect("patch parsed graph graph_seq");
-        } else {
-            self.header_overlay_mut().graph_seq = value;
-        }
-    }
     /// Read a subgraph's inherited kind/strict from the root's builder or
     /// chunk.  Needed during parsing, when child graphs do not own the mutable
     /// builder that holds their header row.
@@ -1495,9 +1480,6 @@ impl Graph {
             self.cmd_graph_attrs_overlay.clear();
             self.cmd_graph_attrs_replaced = false;
         }
-    }
-    pub(crate) fn set_parse_graph_index(&mut self, index: u32) {
-        self.parse_graph = Some(index);
     }
     pub fn subgraph(&self, path: &[usize]) -> &Graph {
         let mut g = self;

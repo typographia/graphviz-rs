@@ -5258,7 +5258,7 @@ pub(crate) fn materialize_sequence_profile(
                 let mut best: Option<(i64, usize)> = None;
                 for message in &messages {
                     if message.line < line
-                        && best.map_or(true, |(best_line, _)| message.line >= best_line)
+                        && best.is_none_or(|(best_line, _)| message.line >= best_line)
                     {
                         best = Some((message.line, message.from));
                     }

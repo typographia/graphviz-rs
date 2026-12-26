@@ -1094,12 +1094,11 @@ fn d2_single_grid_panel_root(ops: &[&Operation]) -> bool {
         }
         match op.name.as_str() {
             "diagram.node" => top_nodes += 1,
-            "diagram.cluster" => {
+            "diagram.cluster"
                 if d2_object_prop(op, "grid-rows").is_some()
-                    || d2_object_prop(op, "grid-columns").is_some()
-                {
-                    grid_panels += 1;
-                }
+                    || d2_object_prop(op, "grid-columns").is_some() =>
+            {
+                grid_panels += 1;
             }
             _ => {}
         }
