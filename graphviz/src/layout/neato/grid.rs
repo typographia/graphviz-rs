@@ -273,6 +273,8 @@ struct ClusterInfo {
     direct_nodes: Vec<usize>,
     label: Option<String>,
     label_dimen: Option<(f64, f64)>,
+    /// Explicit container size (`width`/`height` props), in points.
+    explicit: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1533,6 +1535,7 @@ fn discover_clusters(g: &Graph, nlist: &[usize], local_of: &[usize]) -> Vec<Clus
                     direct_nodes: Vec::new(),
                     label: None,
                     label_dimen: None,
+                    explicit: None,
                 });
                 if let Some(p) = parent {
                     out[p].children.push(idx);
@@ -1594,6 +1597,17 @@ fn discover_clusters(g: &Graph, nlist: &[usize], local_of: &[usize]) -> Vec<Clus
         {
             out[ci].label = Some(raw_label);
             out[ci].label_dimen = Some(dimen);
+        }
+        let width = g
+            .attr(&out[ci].path, AttrCat::Graph, "width")
+            .and_then(|raw| c_strtod(&raw).map(|(v, _)| v))
+            .filter(|v| v.is_finite() && *v > 0.0);
+        let height = g
+            .attr(&out[ci].path, AttrCat::Graph, "height")
+            .and_then(|raw| c_strtod(&raw).map(|(v, _)| v))
+            .filter(|v| v.is_finite() && *v > 0.0);
+        if width.is_some() || height.is_some() {
+            out[ci].explicit = Some((width.unwrap_or(0.0), height.unwrap_or(0.0)));
         }
     }
     out
@@ -2436,24 +2450,54 @@ fn layout_panel(
     if let Some(ci) = panel {
         let (px, py) = panel_padding(ctx.g, &path, grid.hgap, grid.vgap);
         let label_dimen = ctx.clusters[ci].label_dimen;
-        let pad_top = py
-            + label_dimen
-                .map(|(_, lh)| lh + CLUSTER_LABEL_PADDING)
-                .unwrap_or(0.0);
-        bbox = Rect {
-            x: -px,
-            y: -pad_top,
-            w: total_w + 2.0 * px,
-            h: total_h + pad_top + py,
-        };
-        if let Some((lw, _)) = label_dimen
-            && lw + 2.0 * LABEL_PADDING > total_w
-        {
-            let extra = (lw + 2.0 * LABEL_PADDING - total_w) / 2.0;
-            bbox.x -= extra;
-            bbox.w += 2.0 * extra;
+        if let Some((ew, eh)) = ctx.clusters[ci].explicit {
+            let pad_top = py
+                + label_dimen
+                    .map(|(_, lh)| lh + 2.0 * LABEL_PADDING + 2.0)
+                    .unwrap_or(0.0);
+            let w = ew.max(total_w + 2.0 * px);
+            let h = eh.max(total_h + pad_top + py);
+            let dx = ((w - total_w) / 2.0).floor();
+            let dy = pad_top + (h - pad_top - py - total_h) / 2.0;
+            for (_, center) in node_centers.iter_mut() {
+                center.0 += dx;
+                center.1 += dy;
+            }
+            for rect in cluster_boxes.values_mut() {
+                rect.x += dx;
+                rect.y += dy;
+            }
+            for pos in cluster_labels.values_mut() {
+                pos.0 += dx;
+                pos.1 += dy;
+            }
+            label_pos_out = label_dimen.map(|(_, lh)| (w / 2.0, lh / 2.0 + LABEL_PADDING));
+            bbox = Rect {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h,
+            };
+        } else {
+            let pad_top = py
+                + label_dimen
+                    .map(|(_, lh)| lh + CLUSTER_LABEL_PADDING)
+                    .unwrap_or(0.0);
+            bbox = Rect {
+                x: -px,
+                y: -pad_top,
+                w: total_w + 2.0 * px,
+                h: total_h + pad_top + py,
+            };
+            if let Some((lw, _)) = label_dimen
+                && lw + 2.0 * LABEL_PADDING > total_w
+            {
+                let extra = (lw + 2.0 * LABEL_PADDING - total_w) / 2.0;
+                bbox.x -= extra;
+                bbox.w += 2.0 * extra;
+            }
+            label_pos_out = label_dimen.map(|_| (total_w / 2.0, -pad_top / 2.0));
         }
-        label_pos_out = label_dimen.map(|_| (total_w / 2.0, -pad_top / 2.0));
     }
     Ok(PanelOutcome {
         bbox,
