@@ -824,13 +824,18 @@ fn spline_points(spline: &crate::cgraph::model::Spline) -> Vec<Point> {
 /// layout rows back through [`publish_state`].
 ///
 /// This is byte-equivalent to the old readback only when the target runs on a
-/// graph prepared identically to the source: a fresh layout (no `previous`
-/// state, so no TALA continuity / notranslate / previous-position attributes)
-/// and the same spacing unit (only `dagre` prepares in points).  It also has
-/// to be a one-step redirect: the requested profile must be the target's
-/// default, otherwise the target schedule would resolve the profile again and
-/// run a third engine the public boundary never would.  When any of those
-/// conditions fails the caller keeps the cgraph readback.
+/// graph prepared identically to the source.  The prepared graph depends on
+/// `previous` only through TALA continuity: `prepare_cgraph` injects
+/// `tala-prev-box`/`tala-prev-route` and skips the `pin`/`notranslate`
+/// defaults for TALA nodes, so a previous-state fallback stays on the readback
+/// when either endpoint is TALA.  For two non-TALA engines the previous
+/// position/pin/notranslate attributes are engine-independent, so an
+/// incremental fallback can publish directly too.  Both endpoints must also
+/// share the spacing unit (only `dagre` prepares in points).  It also has to
+/// be a one-step redirect: the requested profile must be the target's default,
+/// otherwise the target schedule would resolve the profile again and run a
+/// third engine the public boundary never would.  When any of those conditions
+/// fails the caller keeps the cgraph readback.
 pub(crate) fn profile_fallback_state(
     source: Engine,
     target: Engine,
@@ -839,8 +844,8 @@ pub(crate) fn profile_fallback_state(
     previous: Option<&LayoutState>,
 ) -> Option<Result<LayoutState, crate::layout::LayoutFailure>> {
     if source == target
-        || previous.is_some()
         || spacing_in_points(source) != spacing_in_points(target)
+        || (previous.is_some() && (is_tala_engine(source) || is_tala_engine(target)))
     {
         return None;
     }

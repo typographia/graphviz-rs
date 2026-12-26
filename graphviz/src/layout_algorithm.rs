@@ -278,7 +278,9 @@ mod profile_fallback_tests {
     use super::*;
     use crate::layout::schedule::typed_layout_state_hash;
     use drawing_ir::layout_bridge::EngineValue;
-    use drawing_ir::layout_problem::{LayoutEndpoint, LayoutLabel, ProblemEdge, ProblemNode};
+    use drawing_ir::layout_problem::{
+        LayoutEndpoint, LayoutLabel, ProblemCluster, ProblemEdge, ProblemNode,
+    };
 
     fn fallback_problem() -> LayoutProblem {
         let node = |id: &str, width: f64, height: f64| ProblemNode {
@@ -307,6 +309,45 @@ mod profile_fallback_tests {
             edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
             ..LayoutProblem::default()
         };
+        problem.rebuild_indexes();
+        problem
+    }
+
+    fn fallback_clustered_problem() -> LayoutProblem {
+        let node = |id: &str| ProblemNode {
+            id: id.into(),
+            width: 72.0,
+            height: 36.0,
+            label: Some(LayoutLabel {
+                text: id.into(),
+                width: 14.0,
+                height: 12.0,
+            }),
+            ..ProblemNode::default()
+        };
+        let edge = |id: &str, source: u32, target: u32| ProblemEdge {
+            id: id.into(),
+            source: LayoutEndpoint::Node(source),
+            target: LayoutEndpoint::Node(target),
+            ..ProblemEdge::default()
+        };
+        let mut problem = LayoutProblem {
+            nodes: vec![node("a"), node("b"), node("c"), node("d")],
+            edges: vec![edge("ab", 0, 1), edge("bc", 1, 2), edge("cd", 2, 3)],
+            clusters: vec![ProblemCluster {
+                attrs: Default::default(),
+                id: "c0".into(),
+                parent: None,
+                label: Some(LayoutLabel {
+                    text: "group".into(),
+                    width: 30.0,
+                    height: 14.0,
+                }),
+            }],
+            ..LayoutProblem::default()
+        };
+        problem.nodes[0].parent = Some(0);
+        problem.nodes[1].parent = Some(0);
         problem.rebuild_indexes();
         problem
     }
@@ -348,10 +389,96 @@ mod profile_fallback_tests {
         );
     }
 
+    /// Incremental two-non-TALA-engine fallbacks must publish the target's
+    /// typed `LayoutState` directly and still match the readback byte for byte.
+    fn assert_direct_fallback_with_previous(
+        source: Engine,
+        profile: &str,
+        problem: &LayoutProblem,
+    ) {
+        let mut options = LayoutEngineOptions::default();
+        options
+            .engine_specific
+            .insert("profile".into(), EngineValue::Str(profile.into()));
+        let mut prev_state = LayoutState::for_problem(problem);
+        GraphvizAlgorithm::new(source)
+            .layout(problem, &options, &mut prev_state, None)
+            .unwrap_or_else(|e| panic!("{source:?}: previous layout failed: {e:?}"));
+        let prev_result = prev_state.to_result(problem);
+        let expected = crate::layout::adapter::legacy_state_from_cgraph(
+            source,
+            problem,
+            &options,
+            Some(&prev_state),
+        )
+        .unwrap_or_else(|e| panic!("{source:?} profile={profile} legacy: {e:?}"));
+        let mut direct = LayoutState::for_problem(problem);
+        GraphvizAlgorithm::new(source)
+            .layout(problem, &options, &mut direct, Some(&prev_result))
+            .unwrap_or_else(|e| panic!("{source:?} profile={profile} algorithm: {e:?}"));
+        assert_eq!(
+            direct, expected,
+            "{source:?} profile={profile} previous: LayoutState"
+        );
+        assert_eq!(
+            typed_layout_state_hash(&direct),
+            typed_layout_state_hash(&expected),
+            "{source:?} profile={profile} previous: typed hash"
+        );
+        let target = crate::layout::profile::effective_engine_for_options(source, &options)
+            .expect("fallback target");
+        let target_state = schedule_state_for_engine(target, problem, &options, Some(&prev_state))
+            .expect("target has a schedule publisher")
+            .expect("target schedule state");
+        assert_eq!(
+            direct, target_state,
+            "{source:?} profile={profile} previous: fallback vs {target:?} schedule"
+        );
+    }
+
     #[cfg(feature = "layout-tala")]
     #[test]
     fn dot_profile_d2_publishes_tala_state_directly() {
         assert_direct_fallback(Engine::Dot, "d2");
+    }
+
+    #[cfg(feature = "layout-tala")]
+    #[test]
+    fn tala_previous_fallback_stays_on_readback() {
+        let problem = fallback_problem();
+        let options = LayoutEngineOptions::default();
+        let prev = LayoutState::for_problem(&problem);
+        assert!(
+            crate::layout::adapter::profile_fallback_state(
+                Engine::Dot,
+                Engine::Tala,
+                &problem,
+                &options,
+                Some(&prev),
+            )
+            .is_none(),
+            "a previous-state redirect to TALA must keep the cgraph readback"
+        );
+        assert!(
+            crate::layout::adapter::profile_fallback_state(
+                Engine::Tala,
+                Engine::Dot,
+                &problem,
+                &options,
+                Some(&prev),
+            )
+            .is_none(),
+            "a previous-state redirect from TALA must keep the cgraph readback"
+        );
+    }
+
+    #[cfg(all(feature = "layout-neato", feature = "layout-elk-graph"))]
+    #[test]
+    fn neato_profile_d2_publishes_elk_stress_state_directly_with_previous() {
+        let basic = fallback_problem();
+        assert_direct_fallback_with_previous(Engine::Neato, "d2", &basic);
+        let clustered = fallback_clustered_problem();
+        assert_direct_fallback_with_previous(Engine::Neato, "d2", &clustered);
     }
 
     #[cfg(all(feature = "layout-layered", not(feature = "layout-tala")))]
@@ -360,10 +487,28 @@ mod profile_fallback_tests {
         assert_direct_fallback(Engine::Dot, "d2");
     }
 
+    #[cfg(all(feature = "layout-layered", not(feature = "layout-tala")))]
+    #[test]
+    fn dot_profile_d2_publishes_layered_state_directly_with_previous() {
+        let basic = fallback_problem();
+        assert_direct_fallback_with_previous(Engine::Dot, "d2", &basic);
+        let clustered = fallback_clustered_problem();
+        assert_direct_fallback_with_previous(Engine::Dot, "d2", &clustered);
+    }
+
     #[cfg(all(feature = "layout-dot", feature = "layout-tala"))]
     #[test]
     fn tala_profile_graphviz_publishes_dot_state_directly() {
         assert_direct_fallback(Engine::Tala, "graphviz");
+    }
+
+    #[cfg(all(feature = "layout-elk-layered", not(feature = "layout-tala")))]
+    #[test]
+    fn elk_layered_profile_graphviz_publishes_dot_state_directly_with_previous() {
+        let basic = fallback_problem();
+        assert_direct_fallback_with_previous(Engine::ElkLayered, "graphviz", &basic);
+        let clustered = fallback_clustered_problem();
+        assert_direct_fallback_with_previous(Engine::ElkLayered, "graphviz", &clustered);
     }
 
     #[cfg(all(feature = "layout-neato", feature = "layout-elk-graph"))]
@@ -376,6 +521,15 @@ mod profile_fallback_tests {
     #[test]
     fn fdp_profile_d2_publishes_elk_force_state_directly() {
         assert_direct_fallback(Engine::Fdp, "d2");
+    }
+
+    #[cfg(all(feature = "layout-fdp", feature = "layout-elk-graph"))]
+    #[test]
+    fn fdp_profile_d2_publishes_elk_force_state_directly_with_previous() {
+        let basic = fallback_problem();
+        assert_direct_fallback_with_previous(Engine::Fdp, "d2", &basic);
+        let clustered = fallback_clustered_problem();
+        assert_direct_fallback_with_previous(Engine::Fdp, "d2", &clustered);
     }
 
     #[cfg(all(feature = "layout-twopi", feature = "layout-elk-graph"))]

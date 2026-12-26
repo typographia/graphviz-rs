@@ -150,10 +150,17 @@ Shared implementation slices landed:
   delegate through `adapter::profile_fallback_state` ->
   `layout_algorithm::schedule_state_for_engine` instead of reading cgraph rows
   back; `profile::{requested,effective}_..._for_options` resolve the redirect
-  before the cgraph is built.  Incremental (`previous`) fallbacks, dagre's
-  point-spacing mismatch and non-one-step redirects keep the cgraph readback.
-  Each delegated pair has a direct-vs-legacy and direct-vs-target state-hash
-  gate under its opt-in feature.
+  before the cgraph is built.  Incremental (`previous`) fallbacks now publish
+  directly too when neither endpoint is TALA, because `prepare_cgraph` only
+  makes the previous state engine-dependent through TALA continuity
+  (`tala-prev-box`/`tala-prev-route` and its `pin`/`notranslate` exception);
+  for two non-TALA engines the previous `pos`/`pin`/`notranslate` attributes
+  are identical, so the source- and target-prepared graphs match.  TALA on
+  either side, dagre's point-spacing mismatch and non-one-step redirects keep
+  the cgraph readback.  Each delegated pair has a direct-vs-legacy and
+  direct-vs-target state-hash gate under its opt-in feature; incremental
+  (previous-state) gates cover neato→elk-stress, fdp→elk-force, dot→layered
+  and the reverse elk-layered→dot redirect.
 
 Next concrete sharing candidates: the remaining router outer engine-row
 adapters, dot/neato graph/cluster property attribute publishers, pack input
