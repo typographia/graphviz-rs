@@ -10,6 +10,7 @@ pub(crate) struct NopPrep {
     bad_pos: Vec<(String, String)>,
     no_pos: Option<(String, String)>,
     node_len: usize,
+    pub(crate) positions: Vec<Option<[f64; 2]>>,
 }
 pub(crate) fn nop_prepare(
     g: &mut Graph,
@@ -81,6 +82,7 @@ pub(crate) fn nop_prepare(
         bad_pos,
         no_pos,
         node_len,
+        positions: pos,
     })
 }
 pub(crate) fn nop_layout_phase(
@@ -115,8 +117,19 @@ pub(crate) fn nop_layout_phase(
     }
     Ok(())
 }
+#[cfg(test)]
 pub(crate) fn nop_publish_phase(g: &mut Graph, diag: &mut crate::layout::Diagnostics) {
-    nop_init_edges(g, diag);
+    if let Some(splines) = nop_parse_user_splines(g, diag) {
+        nop_write_user_splines(g, splines);
+    }
+}
+
+pub(crate) fn nop_write_user_splines(
+    g: &mut Graph,
+    splines: Vec<Option<crate::cgraph::model::Spline>>,
+) {
+    g.layout.splines.assign_vec(splines);
+    g.layout.user_splines.assign_vec(g.layout.splines.to_vec());
 }
 #[cfg(test)]
 #[allow(
@@ -132,62 +145,62 @@ pub(crate) fn nop(
     nop_publish_phase(g, diag);
     Ok(())
 }
-fn nop_init_edges(g: &mut Graph, diag: &mut crate::layout::Diagnostics) {
+pub(crate) fn nop_parse_user_splines(
+    g: &Graph,
+    diag: &mut crate::layout::Diagnostics,
+) -> Option<Vec<Option<crate::cgraph::model::Spline>>> {
     use crate::common::spline::UserSplineError;
     if g.edges.is_empty() {
-        return;
+        return None;
     }
     if g.layout.nop_level < 2
         || g.attr_def(&[], crate::cgraph::model::AttrCat::Edge, "pos")
             .is_none()
     {
-        return;
+        return None;
     }
     let directed = matches!(g.kind, crate::cgraph::model::GraphKind::Digraph);
-    g.layout
-        .splines
-        .assign_vec((0..g.edges.len()).map_collect(|i| {
-            let e = &g.edges[i];
-            let ((sflag, eflag), arrow_warn) = crate::common::spline::arrow_flags_warned(
-                directed,
-                e.attrs.get("dir").filter(|v| !v.is_empty()),
-                e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
-                e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
-            );
-            if !e.attrs.get("pos").unwrap_or_default().is_empty()
-                && let Some(w) = arrow_warn
-            {
-                crate::common::warn_stderr(&w);
-            }
-            match crate::common::spline::parse_user_spline(
-                e.attrs.get("pos").unwrap_or_default(),
-                sflag,
-                eflag,
-            ) {
-                Ok(list) => Some(crate::cgraph::model::Spline {
-                    list,
-                    bb: ((0.0, 0.0), (0.0, 0.0)),
-                }),
-                Err(UserSplineError::Empty) => None,
-                Err(kind) => {
-                    if crate::common::once("nop2 user_spline pos") {
-                        let tail = g.node_name(e.tail);
-                        let head = g.node_name(e.head);
-                        let text = match kind {
-                            UserSplineError::PointCount => format!(
-                                "pos attribute for edge ({tail},{head}) doesn't have 3n+1 points\n"
-                            ),
-                            _ => {
-                                format!("syntax error in pos attribute for edge ({tail},{head})\n")
-                            }
-                        };
-                        diag.record(crate::layout::DiagLevel::Warn, text);
-                    }
-                    None
+    Some((0..g.edges.len()).map_collect(|i| {
+        let e = &g.edges[i];
+        let ((sflag, eflag), arrow_warn) = crate::common::spline::arrow_flags_warned(
+            directed,
+            e.attrs.get("dir").filter(|v| !v.is_empty()),
+            e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
+            e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
+        );
+        if !e.attrs.get("pos").unwrap_or_default().is_empty()
+            && let Some(w) = arrow_warn
+        {
+            crate::common::warn_stderr(&w);
+        }
+        match crate::common::spline::parse_user_spline(
+            e.attrs.get("pos").unwrap_or_default(),
+            sflag,
+            eflag,
+        ) {
+            Ok(list) => Some(crate::cgraph::model::Spline {
+                list,
+                bb: ((0.0, 0.0), (0.0, 0.0)),
+            }),
+            Err(UserSplineError::Empty) => None,
+            Err(kind) => {
+                if crate::common::once("nop2 user_spline pos") {
+                    let tail = g.node_name(e.tail);
+                    let head = g.node_name(e.head);
+                    let text = match kind {
+                        UserSplineError::PointCount => format!(
+                            "pos attribute for edge ({tail},{head}) doesn't have 3n+1 points\n"
+                        ),
+                        _ => {
+                            format!("syntax error in pos attribute for edge ({tail},{head})\n")
+                        }
+                    };
+                    diag.record(crate::layout::DiagLevel::Warn, text);
                 }
+                None
             }
-        }));
-    g.layout.user_splines.assign_vec(g.layout.splines.to_vec());
+        }
+    }))
 }
 #[cold]
 fn push_bad_pos_err(pre: &mut Vec<(crate::layout::DiagLevel, String)>, name: &str, raw: &str) {

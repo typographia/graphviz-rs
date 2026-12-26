@@ -115,9 +115,13 @@ fn run_dot_layout_schedule(
     ctx: &mut LayoutCtx,
     path: &[usize],
 ) -> Result<(), LayoutFailure> {
-    run_dot_layout_schedule_with(g, ctx, path, None, None, &[])
+    run_dot_layout_schedule_with(g, ctx, path, None, None, &[], false)
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "scheduled phase executor threads optional LayoutState publication mode"
+)]
 fn run_dot_layout_schedule_with(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -125,9 +129,19 @@ fn run_dot_layout_schedule_with(
     problem: Option<&LayoutProblem>,
     layout_state: Option<&mut LayoutState>,
     edge_slots: &[Option<usize>],
+    legacy_box_geometry: bool,
 ) -> Result<(), LayoutFailure> {
     let schedule = dot_layout_schedule();
-    execute_dot_schedule(g, ctx, path, problem, layout_state, edge_slots, &schedule)?;
+    execute_dot_schedule(
+        g,
+        ctx,
+        path,
+        problem,
+        layout_state,
+        edge_slots,
+        &schedule,
+        legacy_box_geometry,
+    )?;
     Ok(())
 }
 
@@ -143,6 +157,7 @@ fn execute_dot_schedule(
     layout_state: Option<&mut LayoutState>,
     edge_slots: &[Option<usize>],
     schedule: &Schedule,
+    legacy_box_geometry: bool,
 ) -> Result<DotState, LayoutFailure> {
     let maxphase = state::late_int_graph_at(g, path, "phase", -1, 1) as i32;
     let mut st = DotState::new();
@@ -166,6 +181,7 @@ fn execute_dot_schedule(
             problem,
             layout_state,
             edge_slots,
+            legacy_box_geometry,
         };
         let result = manager.run(&mut scope, schedule);
         (result, scope.failure.take())
@@ -188,7 +204,7 @@ pub(crate) fn dot_component_layout_via_schedule(
     path: &[usize],
 ) -> Result<DotState, LayoutFailure> {
     let schedule = dot_component_layout_schedule();
-    execute_dot_schedule(g, ctx, path, None, None, &[], &schedule)
+    execute_dot_schedule(g, ctx, path, None, None, &[], &schedule, false)
 }
 
 #[cfg(feature = "layout-dot")]
@@ -200,6 +216,28 @@ pub(crate) fn dot_layout_state_via_schedule(
     problem: &LayoutProblem,
     options: &LayoutEngineOptions,
     previous: Option<&LayoutState>,
+) -> Result<LayoutState, LayoutFailure> {
+    dot_layout_state_via_schedule_with_geometry(problem, options, previous, false)
+}
+
+#[cfg(feature = "layout-layered")]
+#[allow(
+    dead_code,
+    reason = "exercised by the layered profile fallback equivalence gate"
+)]
+pub(crate) fn dot_layout_state_via_schedule_legacy_box(
+    problem: &LayoutProblem,
+    options: &LayoutEngineOptions,
+    previous: Option<&LayoutState>,
+) -> Result<LayoutState, LayoutFailure> {
+    dot_layout_state_via_schedule_with_geometry(problem, options, previous, true)
+}
+
+fn dot_layout_state_via_schedule_with_geometry(
+    problem: &LayoutProblem,
+    options: &LayoutEngineOptions,
+    previous: Option<&LayoutState>,
+    legacy_box_geometry: bool,
 ) -> Result<LayoutState, LayoutFailure> {
     let (mut graph, edge_slots) =
         crate::layout::adapter::prepare_cgraph(gvc::Engine::Dot, problem, options, previous);
@@ -219,12 +257,14 @@ pub(crate) fn dot_layout_state_via_schedule(
         ));
     }
     if !schedule_applicable(&graph) {
-        dotinit::dot_layout_entry(&mut graph, &mut ctx)?;
-        return Ok(crate::layout::adapter::publish_state(
-            &graph,
-            problem,
-            &edge_slots,
-        ));
+        let st = dotinit::dot_layout_state_core(&mut graph, &mut ctx)?;
+        return Ok(
+            crate::layout::adapter::dot_state_to_layout_state_box_geometry(
+                problem,
+                &st,
+                &edge_slots,
+            ),
+        );
     }
     let mut state = LayoutState::for_problem(problem);
     run_dot_layout_schedule_with(
@@ -234,6 +274,7 @@ pub(crate) fn dot_layout_state_via_schedule(
         Some(problem),
         Some(&mut state),
         &edge_slots,
+        legacy_box_geometry,
     )?;
     Ok(state)
 }
@@ -251,6 +292,7 @@ struct DotScheduleScope<'a> {
     problem: Option<&'a LayoutProblem>,
     layout_state: Option<&'a mut LayoutState>,
     edge_slots: &'a [Option<usize>],
+    legacy_box_geometry: bool,
 }
 
 impl ExecutionScope for DotScheduleScope<'_> {
@@ -427,11 +469,19 @@ impl LayoutPass<DotScheduleScope<'_>> for PublishPass {
                     problem,
                     layout_state,
                     edge_slots,
+                    legacy_box_geometry,
                     ..
                 } = scope;
                 let problem = problem.expect("checked");
                 let layout_state = layout_state.as_deref_mut().expect("checked");
-                phase::phase_publish_layout_state(problem, layout_state, state, edge_slots)
+                if *legacy_box_geometry {
+                    *layout_state = crate::layout::adapter::dot_state_to_layout_state_box_geometry(
+                        problem, state, edge_slots,
+                    );
+                    Ok(())
+                } else {
+                    phase::phase_publish_layout_state(problem, layout_state, state, edge_slots)
+                }
             };
             return match result {
                 Ok(()) => Ok(()),
@@ -724,7 +774,11 @@ mod layered_schedule {
         graph: &'a mut Graph,
         ctx: &'a mut LayoutCtx,
         prep: Option<LayeredPrep>,
+        state: Option<DotState>,
         failure: Option<LayoutFailure>,
+        problem: Option<&'a LayoutProblem>,
+        layout_state: Option<&'a mut LayoutState>,
+        edge_slots: &'a [Option<usize>],
     }
 
     impl ExecutionScope for LayeredScope<'_> {
@@ -733,6 +787,10 @@ mod layered_schedule {
             hash.u64(self.graph.iter_nodes().count() as u64);
             hash.u64(self.graph.edges.len() as u64);
             hash.bool(self.prep.is_some());
+            hash.bool(self.state.is_some());
+            if let Some(st) = &self.state {
+                hash.u64(layout_state_hash(st));
+            }
             hash.finish()
         }
 
@@ -776,7 +834,11 @@ mod layered_schedule {
                 graph,
                 ctx,
                 prep,
+                state,
                 failure,
+                problem,
+                layout_state,
+                edge_slots,
             } = scope;
             match self.phase {
                 Phase::Prepare => match layered_prepare(graph, ctx) {
@@ -794,7 +856,10 @@ mod layered_schedule {
                         });
                     };
                     match layered_layout_phase(graph, ctx, data) {
-                        Ok(()) => Ok(()),
+                        Ok(layered) => {
+                            *state = Some(layered);
+                            Ok(())
+                        }
                         Err(err) => {
                             crate::layout::schedule::record_failure(failure, &pass_name, err)
                         }
@@ -807,8 +872,24 @@ mod layered_schedule {
                             message: "layered.prepare did not run".to_string(),
                         });
                     };
-                    match layered_apply_phase(graph, data) {
-                        Ok(()) => Ok(()),
+                    let Some(layered) = state.as_mut() else {
+                        return Err(PassError::Failed {
+                            pass: pass_name,
+                            message: "layered.layout did not run".to_string(),
+                        });
+                    };
+                    match layered_apply_phase(graph, data, layered) {
+                        Ok(()) => {
+                            if let (Some(problem), Some(layout_state)) =
+                                (*problem, layout_state.as_deref_mut())
+                            {
+                                *layout_state =
+                                    crate::layout::adapter::dot_state_to_layout_state_box_geometry(
+                                        problem, layered, edge_slots,
+                                    );
+                            }
+                            Ok(())
+                        }
                         Err(err) => {
                             crate::layout::schedule::record_failure(failure, &pass_name, err)
                         }
@@ -818,9 +899,12 @@ mod layered_schedule {
         }
     }
 
-    pub fn layered_layout_via_schedule(
+    fn layered_layout_via_schedule_with(
         g: &mut Graph,
         ctx: &mut LayoutCtx,
+        problem: Option<&LayoutProblem>,
+        layout_state: Option<&mut LayoutState>,
+        edge_slots: &[Option<usize>],
     ) -> Result<(), LayoutFailure> {
         let schedule = layered_layout_schedule();
         let mut manager: PassManager<LayeredScope<'_>> = PassManager::new();
@@ -839,7 +923,11 @@ mod layered_schedule {
             graph: g,
             ctx,
             prep: None,
+            state: None,
             failure: None,
+            problem,
+            layout_state,
+            edge_slots,
         };
         let result = manager.run(&mut scope, &schedule);
         if let Some(failure) = scope.failure.take() {
@@ -849,6 +937,13 @@ mod layered_schedule {
             message: error.to_string().into(),
             anchor: "layout/layered/schedule",
         })
+    }
+
+    pub fn layered_layout_via_schedule(
+        g: &mut Graph,
+        ctx: &mut LayoutCtx,
+    ) -> Result<(), LayoutFailure> {
+        layered_layout_via_schedule_with(g, ctx, None, None, &[])
     }
 
     #[allow(
@@ -876,19 +971,17 @@ mod layered_schedule {
         if crate::layout::profile::effective_engine(&graph, crate::gvc::Engine::Layered)?
             != crate::gvc::Engine::Layered
         {
-            crate::gvc::layout(&mut graph, crate::gvc::Engine::Layered)?;
-            return Ok(crate::layout::adapter::publish_state(
-                &graph,
-                problem,
-                &edge_slots,
-            ));
+            return super::dot_layout_state_via_schedule_legacy_box(problem, options, previous);
         }
-        layered_layout_via_schedule(&mut graph, &mut ctx)?;
-        Ok(crate::layout::adapter::publish_state(
-            &graph,
-            problem,
+        let mut state = LayoutState::for_problem(problem);
+        layered_layout_via_schedule_with(
+            &mut graph,
+            &mut ctx,
+            Some(problem),
+            Some(&mut state),
             &edge_slots,
-        ))
+        )?;
+        Ok(state)
     }
 
     #[cfg(test)]
@@ -923,6 +1016,9 @@ mod layered_schedule {
             for source in [
                 r#"digraph G { a -> b -> c; }"#,
                 r#"digraph G { direction=LR; a -> b; a -> c; b -> d; c -> d; }"#,
+                r#"digraph G { subgraph cluster_0 { label="c"; a -> b; } b -> c; }"#,
+                r#"digraph G { port_constraints=fixed_side; a -> b [tailport=e, headport=w]; }"#,
+                r#"digraph G { edge_routing=spline; a -> b; b -> c; }"#,
             ] {
                 let mut atomic_g = parse(source);
                 let mut atomic_ctx = LayoutCtx::default();
@@ -938,6 +1034,193 @@ mod layered_schedule {
                     .expect("production layered");
                 assert_eq!(atomic_g.layout, prod_g.layout);
             }
+        }
+
+        #[test]
+        fn layered_direct_state_matches_atomic_legacy_and_algorithm_hashes() {
+            use crate::layout::schedule::typed_layout_state_hash;
+            use crate::layout_algorithm::GraphvizAlgorithm;
+            use drawing_ir::layout_bridge::{EngineValue, LayoutEngineOptions};
+            use drawing_ir::layout_engine::LayoutAlgorithm;
+            use drawing_ir::layout_problem::{
+                LayoutEndpoint, LayoutLabel, LayoutProblem, LayoutState, ProblemCluster,
+                ProblemEdge, ProblemNode,
+            };
+
+            fn node(id: &str, width: f64, height: f64) -> ProblemNode {
+                ProblemNode {
+                    id: id.into(),
+                    width,
+                    height,
+                    label: Some(LayoutLabel {
+                        text: id.into(),
+                        width: 14.0,
+                        height: 12.0,
+                    }),
+                    ..ProblemNode::default()
+                }
+            }
+            fn edge(id: &str, source: u32, target: u32) -> ProblemEdge {
+                ProblemEdge {
+                    id: id.into(),
+                    source: LayoutEndpoint::Node(source),
+                    target: LayoutEndpoint::Node(target),
+                    ..ProblemEdge::default()
+                }
+            }
+            let mut basic = LayoutProblem {
+                nodes: vec![
+                    node("a", 72.0, 36.0),
+                    node("b", 90.3, 40.7),
+                    node("c", 60.0, 30.0),
+                ],
+                edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
+                ..LayoutProblem::default()
+            };
+            basic.rebuild_indexes();
+            let mut clustered = LayoutProblem {
+                nodes: vec![
+                    node("a", 72.0, 36.0),
+                    node("b", 72.0, 36.0),
+                    node("c", 72.0, 36.0),
+                ],
+                edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
+                clusters: vec![ProblemCluster {
+                    id: "c0".into(),
+                    parent: None,
+                    label: Some(LayoutLabel {
+                        text: "group".into(),
+                        width: 30.0,
+                        height: 14.0,
+                    }),
+                }],
+                ..LayoutProblem::default()
+            };
+            clustered.nodes[0].parent = Some(0);
+            clustered.rebuild_indexes();
+            let mut spline = LayoutEngineOptions::default();
+            spline
+                .engine_specific
+                .insert("edge_routing".into(), EngineValue::Str("spline".into()));
+            let fixtures: [(&LayoutProblem, LayoutEngineOptions); 3] = [
+                (&basic, LayoutEngineOptions::default()),
+                (&clustered, LayoutEngineOptions::default()),
+                (&basic, spline),
+            ];
+            for (fixture, (problem, options)) in fixtures.iter().enumerate() {
+                let expected = crate::layout::adapter::legacy_state_from_cgraph(
+                    crate::gvc::Engine::Layered,
+                    problem,
+                    options,
+                    None,
+                )
+                .unwrap_or_else(|e| panic!("fixture {fixture}: legacy state failed: {e:?}"));
+                let (mut graph, edge_slots) = crate::layout::adapter::prepare_cgraph(
+                    crate::gvc::Engine::Layered,
+                    problem,
+                    options,
+                    None,
+                );
+                graph.layout.charset = crate::common::shape::html::find_charset(&graph);
+                let mut ctx = LayoutCtx::default();
+                ctx.concentrate = crate::common::map_bool(
+                    graph
+                        .attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
+                        .unwrap_or_default(),
+                );
+                crate::layout::dot::dotinit::layered_layout(&mut graph, &mut ctx)
+                    .unwrap_or_else(|e| panic!("fixture {fixture}: atomic layered failed: {e:?}"));
+                let atomic = crate::layout::adapter::publish_state(&graph, problem, &edge_slots);
+                let direct = layered_layout_state_via_schedule(problem, options, None)
+                    .unwrap_or_else(|e| panic!("fixture {fixture}: direct state failed: {e:?}"));
+                let mut published = LayoutState::for_problem(problem);
+                GraphvizAlgorithm::new(crate::gvc::Engine::Layered)
+                    .layout(problem, options, &mut published, None)
+                    .unwrap_or_else(|e| panic!("fixture {fixture}: algorithm failed: {e:?}"));
+                assert_eq!(direct, expected, "fixture {fixture}: direct vs legacy");
+                assert_eq!(direct, atomic, "fixture {fixture}: direct vs atomic");
+                assert_eq!(direct, published, "fixture {fixture}: direct vs algorithm");
+                assert_eq!(
+                    typed_layout_state_hash(&direct),
+                    typed_layout_state_hash(&expected),
+                    "fixture {fixture}: direct-vs-published state hash"
+                );
+                assert_eq!(
+                    typed_layout_state_hash(&direct),
+                    typed_layout_state_hash(&atomic),
+                    "fixture {fixture}: atomic-vs-scheduled state hash"
+                );
+                assert_eq!(
+                    typed_layout_state_hash(&direct),
+                    typed_layout_state_hash(&published),
+                    "fixture {fixture}: direct-vs-algorithm state hash"
+                );
+            }
+
+            let mut profile = LayoutEngineOptions::default();
+            profile
+                .engine_specific
+                .insert("profile".into(), EngineValue::Str("graphviz".into()));
+            let expected = crate::layout::adapter::legacy_state_from_cgraph(
+                crate::gvc::Engine::Layered,
+                &basic,
+                &profile,
+                None,
+            )
+            .expect("profile=graphviz legacy state");
+            let direct = layered_layout_state_via_schedule(&basic, &profile, None)
+                .expect("profile=graphviz direct state");
+            let mut published = LayoutState::for_problem(&basic);
+            GraphvizAlgorithm::new(crate::gvc::Engine::Layered)
+                .layout(&basic, &profile, &mut published, None)
+                .expect("profile=graphviz algorithm");
+            assert_eq!(direct, expected);
+            assert_eq!(direct, published);
+            assert_eq!(
+                typed_layout_state_hash(&direct),
+                typed_layout_state_hash(&expected)
+            );
+
+            let mut packed = LayoutProblem {
+                nodes: vec![
+                    node("a", 72.0, 36.0),
+                    node("b", 90.3, 40.7),
+                    node("c", 60.0, 30.0),
+                    node("d", 72.0, 36.0),
+                ],
+                edges: vec![edge("ab", 0, 1), edge("cd", 2, 3)],
+                ..LayoutProblem::default()
+            };
+            packed.rebuild_indexes();
+            let mut packed_options = LayoutEngineOptions::default();
+            packed_options
+                .engine_specific
+                .insert("profile".into(), EngineValue::Str("graphviz".into()));
+            packed_options
+                .engine_specific
+                .insert("pack".into(), EngineValue::Int(0));
+            let expected = crate::layout::adapter::legacy_state_from_cgraph(
+                crate::gvc::Engine::Layered,
+                &packed,
+                &packed_options,
+                None,
+            )
+            .expect("packed profile=graphviz legacy state");
+            let direct = layered_layout_state_via_schedule(&packed, &packed_options, None)
+                .expect("packed profile=graphviz direct state");
+            let mut published = LayoutState::for_problem(&packed);
+            GraphvizAlgorithm::new(crate::gvc::Engine::Layered)
+                .layout(&packed, &packed_options, &mut published, None)
+                .expect("packed profile=graphviz algorithm");
+            assert_eq!(direct, expected, "packed profile fallback direct vs legacy");
+            assert_eq!(
+                direct, published,
+                "packed profile fallback direct vs algorithm"
+            );
+            assert_eq!(
+                typed_layout_state_hash(&direct),
+                typed_layout_state_hash(&expected)
+            );
         }
     }
 }
