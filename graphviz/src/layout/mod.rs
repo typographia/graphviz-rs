@@ -400,6 +400,17 @@ pub struct LayoutCtx {
         )
     )]
     pub(crate) pending_edge_labels: Option<Vec<Option<(f64, f64)>>>,
+    /// Cell sizes chosen by the grid engine, so the shared postprocess can
+    /// resize objects to their grid tracks like d2grid (indexed by graph node,
+    /// sizes in points).
+    #[cfg_attr(
+        not(feature = "layout-structured"),
+        allow(
+            dead_code,
+            reason = "only the opt-in grid engine publishes grid cell sizes"
+        )
+    )]
+    pub(crate) grid_cell_sizes: Vec<(usize, f64, f64)>,
 }
 impl LayoutCtx {
     pub(crate) fn supply_routes(&mut self, routes: SuppliedRoutes) {

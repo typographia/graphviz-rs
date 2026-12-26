@@ -295,6 +295,7 @@ struct PanelOutcome {
     total_w: f64,
     total_h: f64,
     node_centers: HashMap<usize, (f64, f64)>,
+    node_sizes: HashMap<usize, (f64, f64)>,
     cluster_boxes: HashMap<usize, Rect>,
     cluster_labels: HashMap<usize, (f64, f64)>,
 }
@@ -1126,22 +1127,33 @@ fn place_dynamic(
                 continue;
             }
             let hgap = grid.hgap + track_gap.get(r).copied().unwrap_or(0.0);
-            let extra = (max_x - row_widths[r]).max(0.0);
-            let (lead, gap) = if k == 1 {
-                (extra / 2.0, hgap)
-            } else {
-                (0.0, hgap + extra / (k - 1) as f64)
-            };
+            // d2 grows the objects themselves to fill the target track: a
+            // lone object spans the whole row, multi-object rows scale their
+            // widths proportionally while the gaps stay fixed.
             let row_height = row.iter().map(|&o| grid.h[o]).fold(0.0, f64::max);
-            let mut cx = lead;
+            let scale = if k == 1 {
+                if grid.w[row[0]] > 0.0 {
+                    max_x / grid.w[row[0]]
+                } else {
+                    1.0
+                }
+            } else {
+                let natural: f64 = row.iter().map(|&o| grid.w[o]).sum();
+                if natural > 0.0 {
+                    (max_x - hgap * (k - 1) as f64) / natural
+                } else {
+                    1.0
+                }
+            };
+            let mut cx = 0.0;
             for &o in row {
                 placed[o] = Placed {
                     x: cx,
                     y: cy,
-                    w: grid.w[o],
-                    h: grid.h[o],
+                    w: grid.w[o] * scale,
+                    h: row_height,
                 };
-                cx += grid.w[o] + gap;
+                cx += placed[o].w + hgap;
             }
             let after = if r + 1 < layout.len() {
                 grid.vgap + track_cross.get(r).copied().unwrap_or(0.0)
@@ -1171,22 +1183,32 @@ fn place_dynamic(
                 continue;
             }
             let vgap = grid.vgap + track_gap.get(c).copied().unwrap_or(0.0);
-            let extra = (max_y - col_heights[c]).max(0.0);
-            let (lead, gap) = if k == 1 {
-                (extra / 2.0, vgap)
-            } else {
-                (0.0, vgap + extra / (k - 1) as f64)
-            };
+            // Symmetric for column-directed grids: heights fill the target
+            // column, widths follow the widest object in the column.
             let col_width = col.iter().map(|&o| grid.w[o]).fold(0.0, f64::max);
-            let mut cy = lead;
+            let scale = if k == 1 {
+                if grid.h[col[0]] > 0.0 {
+                    max_y / grid.h[col[0]]
+                } else {
+                    1.0
+                }
+            } else {
+                let natural: f64 = col.iter().map(|&o| grid.h[o]).sum();
+                if natural > 0.0 {
+                    (max_y - vgap * (k - 1) as f64) / natural
+                } else {
+                    1.0
+                }
+            };
+            let mut cy = 0.0;
             for &o in col {
                 placed[o] = Placed {
                     x: cx,
                     y: cy,
-                    w: grid.w[o],
-                    h: grid.h[o],
+                    w: col_width,
+                    h: grid.h[o] * scale,
                 };
-                cy += grid.h[o] + gap;
+                cy += placed[o].h + vgap;
             }
             let after = if c + 1 < layout.len() {
                 grid.hgap + track_cross.get(c).copied().unwrap_or(0.0)
@@ -2202,6 +2224,7 @@ fn layout_panel(
     };
 
     let mut node_centers: HashMap<usize, (f64, f64)> = HashMap::new();
+    let mut node_sizes: HashMap<usize, (f64, f64)> = HashMap::new();
     let mut cluster_boxes: HashMap<usize, Rect> = HashMap::new();
     let mut cluster_labels: HashMap<usize, (f64, f64)> = HashMap::new();
     for (i, item) in items.iter().enumerate() {
@@ -2209,9 +2232,12 @@ fn layout_panel(
         match *item {
             ItemKind::Node(global) => {
                 let m = margins[i];
-                let cx = p.x + m.left + (p.w - m.left - m.right) / 2.0;
-                let cy = p.y + m.top + (p.h - m.top - m.bottom) / 2.0;
+                let inner_w = (p.w - m.left - m.right).max(0.0);
+                let inner_h = (p.h - m.top - m.bottom).max(0.0);
+                let cx = p.x + m.left + inner_w / 2.0;
+                let cy = p.y + m.top + inner_h / 2.0;
                 node_centers.insert(global, (cx, cy));
+                node_sizes.insert(global, (inner_w, inner_h));
             }
             ItemKind::Cluster(ci) => {
                 let Some(child) = child_outcomes.get(&ci) else {
@@ -2432,6 +2458,7 @@ fn layout_panel(
         total_w,
         total_h,
         node_centers,
+        node_sizes,
         cluster_boxes,
         cluster_labels,
     })
@@ -3599,6 +3626,11 @@ pub(crate) fn grid_solve(
         bar_hints: HashMap::new(),
     };
     let root = layout_panel(&mut ctx, None)?;
+    layout_ctx.grid_cell_sizes = root
+        .node_sizes
+        .iter()
+        .map(|(&global, &(w, h))| (global, w, h))
+        .collect();
     for (local, &global) in nlist.iter().enumerate() {
         if let Some(&(cx, cy)) = root.node_centers.get(&global) {
             let gx = cx - root.total_w / 2.0;

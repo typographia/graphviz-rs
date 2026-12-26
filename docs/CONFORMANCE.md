@@ -57,13 +57,13 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 41/274 PlantUML, 29/78 Mermaid, 159/306 D2
+### 2. Pixel-level identical — 41/274 PlantUML, 29/78 Mermaid, 162/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
 mapping and per-profile layout-engine preference.  PlantUML `latex`, `math`,
 `def`, `creole` and suppressed-`dot` diagrams match pixel-for-pixel, and the
-2026-12-25 PlantUML profile pass raised the total to **36/274**: shared
+2026-12-25 PlantUML profile pass raised the total to **41/274**: shared
 preprocessor macro expansion for simple `!procedure`/`!function`/`!unquoted`
 definitions, the unsupported `project` release page, wire/flow/regex/files/
 HCL/WBS/BPM profile materializers, single-node state/component/rectangle
@@ -109,7 +109,18 @@ label boxes/modifier shifts and 3D/double-border cluster rendering are ported,
 dotted class property definitions and class expansion on property assignment
 are supported, non-remote links are stripped, tooltip/link appendix icons use
 shape-aware placement and are emitted after edges, and raw-body markers use
-6-decimal attribute precision.  D2 parse remains 363/363.
+6-decimal attribute precision.  A fifth pass raised D2 to **162/306**:
+D2 root containers with `grid-rows`/`grid-columns` now route to the shared
+grid engine through the common lowering (it was already a port of
+`d2layouts/d2grid` but unwired), dynamic grid tracks resize objects to their
+row/column tracks like d2 instead of distributing leftover into gaps,
+dotted `classes.Name: {...}` definitions merge into node styles, and appendix
+icon bounds only reserve space for links that the cleaned-link rule actually
+emits.  The remaining 144 reference mismatches are 143 size_diff plus one
+pixel_diff (dagger_grid); the size gaps are concentrated in nested grids
+(root dagre with grid panels), sequence (lifeline/note draw ops are not in the
+shared materializer yet), near, legend, sketch, and markdown/code label
+metrics.  D2 parse remains 363/363.
 Mermaid (29/78; remaining 49 include 3 official error-SVG references pie_basic/radar_basic/treemap_basic and dagre/flowchart/sequence/state/class/er/mindmap/architecture/requirement families) and
 PlantUML (41/274) were re-measured after the shared changes with no
 regression; their remaining gaps are still layout/theme/CSS geometry rather
@@ -121,7 +132,7 @@ Next milestones (must stay general, shared-pipeline based):
 
 1. **D2 render parity**: port complete D2 layout/theme/shape/font/sketch/
    SVG emission semantics into the shared IR/profile pipeline; verify
-   against the 306 reference SVGs pixel-exactly (currently 159/306).
+   against the 306 reference SVGs pixel-exactly (currently 162/306).
 2. **Mermaid render parity**: port dagre/layout geometry, theme, label
    metrics and SVG emission for the 78 official reference pairs and the
    full fixture render-validity suite.
