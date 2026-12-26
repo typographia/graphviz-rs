@@ -1512,6 +1512,33 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
+            } else if let Some(class_raw) = raw.strip_prefix("classes.")
+                && !class_raw.is_empty()
+            {
+                if let Some(class_block) = &entry.block {
+                    let mut props = BTreeMap::new();
+                    if let Some((class_name, prop_prefix)) = class_raw.split_once('.') {
+                        flatten_into(class_block, prop_prefix, &mut props, &|s| {
+                            self.substitute(s)
+                        });
+                        self.classes
+                            .entry(class_name.to_string())
+                            .or_default()
+                            .extend(props);
+                    } else {
+                        flatten_into(class_block, "", &mut props, &|s| self.substitute(s));
+                        self.classes.insert(class_raw.to_string(), props);
+                    }
+                } else if let Some((class_name, prop)) = class_raw.split_once('.')
+                    && !prop.is_empty()
+                    && let Some(label) = &entry.label
+                {
+                    let value = self.substitute(&label.text);
+                    self.classes
+                        .entry(class_name.to_string())
+                        .or_default()
+                        .insert(prop.to_string(), value);
+                }
             }
         }
         self.root_props = self.extract_props(ast);
@@ -3464,13 +3491,16 @@ pub fn materialize_draw_module_verified(
             format!("diagram.document kind '{kind}' is not d2"),
         ));
     }
-    let engine = crate::ir_lowering::layout_engine_for(crate::dialect_profile::DialectProfile::D2)
-        .ok_or_else(|| {
-            FrontendError::new(
-                FRONTEND_ID,
-                "no layout engine compiled into this build for D2 lowering",
-            )
-        })?;
+    let engine = crate::ir_lowering::layout_engine_for_module(
+        module_ref,
+        crate::dialect_profile::DialectProfile::D2,
+    )
+    .ok_or_else(|| {
+        FrontendError::new(
+            FRONTEND_ID,
+            "no layout engine compiled into this build for D2 lowering",
+        )
+    })?;
     crate::ir_lowering::lower_verified_diagram_module(
         module,
         engine,

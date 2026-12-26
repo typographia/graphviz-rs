@@ -1037,6 +1037,45 @@ fn d2_root_rankdir(module: &Module) -> Option<RankDir> {
     None
 }
 
+/// Root-level D2 grid properties (`grid-rows`, `grid-columns`, gaps).
+///
+/// D2 stores them in `d2.metadata.root_props`; the grid layout engine reads
+/// them from graph attributes, so the shared lowering forwards them through
+/// `engine_specific` when the root container itself is a grid.
+fn d2_root_grid_props(module: &Module) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut ops = Vec::new();
+    collect_ops(&module.ops, &mut ops);
+    for op in ops {
+        if op.name != "d2.metadata" {
+            continue;
+        }
+        let Some(root) = attr_dict(op, "metadata").and_then(|m| attr_dict_from(m, "root_props"))
+        else {
+            continue;
+        };
+        for key in [
+            "grid-rows",
+            "grid-columns",
+            "grid-gap",
+            "horizontal-gap",
+            "vertical-gap",
+            "gap",
+        ] {
+            let value = match root.get(key) {
+                Some(Attr::Str(text)) if !text.trim().is_empty() => Some(text.trim().to_string()),
+                Some(Attr::Int(n)) => Some(n.to_string()),
+                Some(Attr::Float(n)) if n.is_finite() => Some(format_f64(*n)),
+                _ => None,
+            };
+            if let Some(value) = value {
+                out.insert(key.to_string(), value);
+            }
+        }
+    }
+    out
+}
+
 fn mermaid_root_rankdir(module: &Module) -> Option<RankDir> {
     let mut ops = Vec::new();
     collect_ops(&module.ops, &mut ops);
@@ -1107,6 +1146,11 @@ fn profile_layout_options(
                 "d2_cluster_order".to_string(),
                 drawing_ir::EngineValue::Bool(true),
             );
+            for (key, value) in d2_root_grid_props(module) {
+                options
+                    .engine_specific
+                    .insert(key, drawing_ir::EngineValue::Str(value));
+            }
             if let Some(rankdir) = d2_root_rankdir(module) {
                 options.rankdir = rankdir;
             }
@@ -1144,6 +1188,22 @@ pub fn profile_for_module(module: &Module) -> DialectProfile {
 /// Preferred layout engine for a dialect profile.
 pub fn layout_engine_for(profile: DialectProfile) -> Option<Engine> {
     profile.engine()
+}
+
+/// Preferred engine for a concrete module: the dialect default unless the
+/// document declares a layout family that has its own registered engine.
+///
+/// D2 root containers with `grid-rows`/`grid-columns` are laid out by the
+/// grid engine (the shared port of `d2layouts/d2grid`); everything else keeps
+/// the profile preference.
+pub fn layout_engine_for_module(module: &Module, profile: DialectProfile) -> Option<Engine> {
+    if profile == DialectProfile::D2
+        && !d2_root_grid_props(module).is_empty()
+        && let Some(engine) = Engine::parse("grid")
+    {
+        return Some(engine);
+    }
+    layout_engine_for(profile)
 }
 
 /// Run the shared `diagram -> layout -> draw` lowering.
@@ -12030,10 +12090,15 @@ fn d2_build_plan(
         let multiple = d2_style_flag(op, "multiple");
         let shadow = d2_style_flag(op, "shadow");
         let link_tooltip = op.is_some_and(|op| {
-            attr_str_opt_from_opt_metadata(op, "URL").is_some()
-                || attr_str_opt_from_opt_metadata(op, "tooltip").is_some()
-                || d2_node_prop(op, "link").is_some()
-                || d2_node_prop(op, "tooltip").is_some()
+            let tooltip = attr_str_opt_from_opt_metadata(op, "tooltip")
+                .or_else(|| d2_node_prop(op, "tooltip"))
+                .is_some_and(|value| !value.is_empty());
+            let link = attr_str_opt_from_opt_metadata(op, "URL")
+                .or_else(|| d2_node_prop(op, "link"))
+                .filter(|value| !value.is_empty())
+                .and_then(d2_clean_link)
+                .is_some();
+            tooltip || link
         });
         let icon = if shape_key == "image" {
             None
@@ -14558,7 +14623,7 @@ pub fn render_diagram_svg_with_engine(
     engine: Option<Engine>,
 ) -> Result<String, DiagramLoweringError> {
     let profile = profile_for_module(module);
-    let Some(engine) = engine.or_else(|| layout_engine_for(profile)) else {
+    let Some(engine) = engine.or_else(|| layout_engine_for_module(module, profile)) else {
         return Err(DiagramLoweringError::Layout(
             "no layout engine compiled into this build".to_string(),
         ));
@@ -14575,7 +14640,8 @@ pub fn render_verified_diagram_svg_with_engine(
     engine: Option<Engine>,
 ) -> Result<String, DiagramLoweringError> {
     let profile = profile_for_module(module.as_module());
-    let Some(engine) = engine.or_else(|| layout_engine_for(profile)) else {
+    let Some(engine) = engine.or_else(|| layout_engine_for_module(module.as_module(), profile))
+    else {
         return Err(DiagramLoweringError::Layout(
             "no layout engine compiled into this build".to_string(),
         ));

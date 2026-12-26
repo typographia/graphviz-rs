@@ -992,10 +992,16 @@ pub(crate) fn neato_post_to_layout_state(
     let mut state = LayoutState::for_problem(problem);
     for (ni, node) in problem.nodes.iter().enumerate() {
         let info = &tables.nodes[ni];
-        let coord = st.nodes[ni].coord;
+        let row = &st.nodes[ni];
+        let coord = row.coord;
+        let (lw, rw, ht) = if row.lw + row.rw > 0.0 && row.ht > 0.0 {
+            (row.lw, row.rw, row.ht)
+        } else {
+            (info.lw, info.rw, info.ht)
+        };
         let ((x0, y0), (x1, y1)) = (
-            (coord.0 - info.lw, coord.1 - info.ht / 2.0),
-            (coord.0 + info.rw, coord.1 + info.ht / 2.0),
+            (coord.0 - lw, coord.1 - ht / 2.0),
+            (coord.0 + rw, coord.1 + ht / 2.0),
         );
         let width = (x1 - x0).abs();
         let height = (y1 - y0).abs();

@@ -3126,6 +3126,17 @@ fn postprocess_state(
         live: g.node_live(),
     };
     let mut st = st;
+    if !ctx.grid_cell_sizes.is_empty() {
+        for &(id, w, h) in &ctx.grid_cell_sizes {
+            if let Some(row) = st.nodes.get_mut(id) {
+                row.width_in = w / 72.0;
+                row.height_in = h / 72.0;
+                row.lw = w / 2.0;
+                row.rw = w / 2.0;
+                row.ht = h;
+            }
+        }
+    }
     for (gi, ch) in children.into_iter().enumerate() {
         st.graphs[gi].children = ch;
     }
@@ -3240,8 +3251,8 @@ pub(crate) fn publish_post_state(
             root_label_requires_text: true,
             root_label_requires_set: true,
             node_dims: &|id| {
-                let info = &tables.nodes[id];
-                (info.lw, info.rw, info.ht)
+                let row = &st.nodes[id];
+                (row.lw, row.rw, row.ht)
             },
         },
     );
