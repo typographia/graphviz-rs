@@ -1430,9 +1430,34 @@ impl Graph {
     pub fn node_key(&self, id: NodeId) -> std::borrow::Cow<'_, str> {
         id_key(self.node_name(id), self.node_html(id))
     }
+    /// Link a node's membership row into the parse builder so freezing the
+    /// diagram chunk no longer has to walk the owned `nodes` dictionary.
+    fn record_parse_dict_membership(
+        &mut self,
+        depth: usize,
+        path: &[usize],
+        key: &str,
+        id: NodeId,
+    ) {
+        if self.parse_state.is_none() {
+            return;
+        }
+        let Some(graph_index) = self.subgraph(&path[..depth]).parse_graph else {
+            return;
+        };
+        let builder = self.parser_builder_mut().expect("parse builder");
+        builder
+            .push_dict_entry_for_graph(graph_index, key, id as u32)
+            .expect("push parsed dict row");
+    }
     pub fn install_node(&mut self, path: &[usize], id: NodeId) {
         let key = self.node_key(id).into_owned();
+        let existed = self.subgraph(path).nodes.contains_key(&key);
         self.subgraph_mut(path).nodes.insert(&key, id);
+        if !existed {
+            let depth = path.len();
+            self.record_parse_dict_membership(depth, path, key.as_str(), id);
+        }
     }
     pub fn lookup_node(&mut self, path: &[usize], name: &str) -> Option<NodeId> {
         self.lookup_node_html(path, name, false)
@@ -1446,7 +1471,11 @@ impl Graph {
             if let Some(id) = self.subgraph_mut(&path[..depth]).nodes.get_mtf(&key) {
                 let id = *id;
                 for d in (depth + 1..=path.len()).rev() {
+                    let existed = self.subgraph(&path[..d]).nodes.contains_key(&key);
                     self.subgraph_mut(&path[..d]).nodes.insert(&key, id);
+                    if !existed {
+                        self.record_parse_dict_membership(d, path, key.as_ref(), id);
+                    }
                 }
                 return Some(id);
             }
@@ -1487,6 +1516,7 @@ impl Graph {
         self.node_table.push(node);
         for depth in (0..=path.len()).rev() {
             self.subgraph_mut(&path[..depth]).nodes.insert(&key, id);
+            self.record_parse_dict_membership(depth, path, key.as_ref(), id);
         }
         id
     }
