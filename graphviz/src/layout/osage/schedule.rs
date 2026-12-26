@@ -245,6 +245,7 @@ mod tests {
             nodes: vec![node("a", 72.0, 36.0), node("b", 72.0, 36.0)],
             edges: vec![edge("ab", 0, 1)],
             clusters: vec![ProblemCluster {
+                attrs: Default::default(),
                 id: "c0".into(),
                 parent: None,
                 label: Some(LayoutLabel {

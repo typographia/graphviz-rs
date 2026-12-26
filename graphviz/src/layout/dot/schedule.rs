@@ -706,6 +706,7 @@ mod tests {
                 edge("ab2", 0, 1),
             ],
             clusters: vec![ProblemCluster {
+                attrs: Default::default(),
                 id: "c0".into(),
                 parent: None,
                 label: Some(LayoutLabel {
@@ -1086,6 +1087,7 @@ mod layered_schedule {
                 ],
                 edges: vec![edge("ab", 0, 1), edge("bc", 1, 2)],
                 clusters: vec![ProblemCluster {
+                    attrs: Default::default(),
                     id: "c0".into(),
                     parent: None,
                     label: Some(LayoutLabel {

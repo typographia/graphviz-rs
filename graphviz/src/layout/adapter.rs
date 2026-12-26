@@ -341,6 +341,9 @@ pub(crate) fn prepare_cgraph(
         if let Some(label) = &cluster.label {
             graph.set_local_graph_attr(&path, "label", &label.text, false);
         }
+        for (key, value) in &cluster.attrs {
+            graph.set_local_graph_attr(&path, key, value, false);
+        }
         if is_tala_engine(engine)
             && let Some(prev) = previous
             && prev.cluster_placed.get(ci).copied().unwrap_or(false)

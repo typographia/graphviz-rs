@@ -1905,6 +1905,12 @@ impl<'a> Lowerer<'a> {
             let mut candidate = scope[..prefix_len].to_vec();
             candidate.extend(prefix.iter().cloned());
             if let Some(binding) = self.objects.get(&candidate).cloned() {
+                // A key that repeats the enclosing container's own name inside
+                // that container is a child of it, not the container itself:
+                // skip the self match so the child can be created in scope.
+                if candidate == scope && prefix.len() == 1 {
+                    continue;
+                }
                 found = Some(binding);
                 break;
             }

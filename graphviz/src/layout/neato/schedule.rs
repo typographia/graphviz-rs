@@ -1575,6 +1575,7 @@ mod tests {
                 edge("ab2", 0, 1),
             ],
             clusters: vec![ProblemCluster {
+                attrs: Default::default(),
                 id: "c0".into(),
                 parent: None,
                 label: Some(LayoutLabel {

@@ -179,6 +179,9 @@ pub struct ProblemEdge {
 /// One cluster in the cluster tree (`parent` is the enclosing cluster index).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProblemCluster {
+    /// Cluster-level graph attributes forwarded to the layout engine
+    /// (for example grid track/gap options on a nested panel).
+    pub attrs: BTreeMap<String, String>,
     pub id: String,
     pub parent: Option<u32>,
     pub label: Option<LayoutLabel>,
@@ -999,6 +1002,7 @@ mod tests {
                 ..ProblemEdge::default()
             }],
             clusters: vec![ProblemCluster {
+                attrs: Default::default(),
                 id: "c".into(),
                 label: Some("C".into()),
                 ..ProblemCluster::default()
@@ -1165,11 +1169,13 @@ mod tests {
         bad.edges.clear();
         bad.clusters = vec![
             ProblemCluster {
+                attrs: Default::default(),
                 id: "x".into(),
                 parent: Some(1),
                 ..ProblemCluster::default()
             },
             ProblemCluster {
+                attrs: Default::default(),
                 id: "y".into(),
                 parent: Some(0),
                 ..ProblemCluster::default()
