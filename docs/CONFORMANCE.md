@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 41/274 PlantUML, 31/78 Mermaid, 162/306 D2
+### 2. Pixel-level identical — 41/274 PlantUML, 31/78 Mermaid, 163/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -116,10 +116,19 @@ grid engine through the common lowering (it was already a port of
 row/column tracks like d2 instead of distributing leftover into gaps,
 dotted `classes.Name: {...}` definitions merge into node styles, and appendix
 icon bounds only reserve space for links that the cleaned-link rule actually
-emits.  The remaining 144 reference mismatches are 143 size_diff plus one
-pixel_diff (dagger_grid); the size gaps are concentrated in nested grids
-(root dagre with grid panels), sequence (lifeline/note draw ops are not in the
-shared materializer yet), near, legend, sketch, and markdown/code label
+emits.  A sixth pass raised D2 to **163/306** by wiring nested grid panels
+through the shared grid engine: a board whose only child is a single grid
+container now selects the grid engine, cluster-level grid track/gap props are
+carried on `ProblemCluster` through the layout bridge into cgraph cluster
+attributes, nested panel node sizes propagate back to the root grid outcome
+(so every object fills its track like d2), grid-panel boxes are trusted
+instead of re-fitted to content, and an inside-container name that repeats the
+container's own name now creates the child object instead of capturing the
+container.  The remaining 143 reference mismatches are 142 size_diff plus one
+pixel_diff (dagger_grid); the size gaps are concentrated in nested grids whose
+parent is a dagre board with multiple grid children, grid container
+explicit-size/label-band handling, sequence (lifeline/note draw ops are not in
+the shared materializer yet), near, legend, sketch, and markdown/code label
 metrics.  D2 parse remains 363/363.
 Mermaid advanced from 29/78 to **31/78**: a shared Mermaid sequence
 materializer now emits actor boxes, mirrored foot boxes, lifelines, message
@@ -142,7 +151,7 @@ Next milestones (must stay general, shared-pipeline based):
 
 1. **D2 render parity**: port complete D2 layout/theme/shape/font/sketch/
    SVG emission semantics into the shared IR/profile pipeline; verify
-   against the 306 reference SVGs pixel-exactly (currently 162/306).
+   against the 306 reference SVGs pixel-exactly (currently 163/306).
 2. **Mermaid render parity**: port dagre/layout geometry, theme, label
    metrics and SVG emission for the 78 official reference pairs and the
    full fixture render-validity suite.

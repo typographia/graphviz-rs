@@ -431,6 +431,7 @@ mod tests {
                 },
             ],
             clusters: vec![ProblemCluster {
+                attrs: Default::default(),
                 id: "c0".into(),
                 parent: None,
                 label: Some(LayoutLabel {

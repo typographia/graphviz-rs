@@ -1046,7 +1046,7 @@ fn d2_root_grid_props(module: &Module) -> std::collections::BTreeMap<String, Str
     let mut out = std::collections::BTreeMap::new();
     let mut ops = Vec::new();
     collect_ops(&module.ops, &mut ops);
-    for op in ops {
+    for &op in &ops {
         if op.name != "d2.metadata" {
             continue;
         }
@@ -1073,7 +1073,38 @@ fn d2_root_grid_props(module: &Module) -> std::collections::BTreeMap<String, Str
             }
         }
     }
+    // A board whose only child is a single grid panel uses the grid engine at
+    // the root as well: the root panel is a one-cell wrapper around the panel,
+    // which is laid out recursively from its own track attributes.
+    if out.is_empty() && d2_single_grid_panel_root(&ops) {
+        out.insert("grid-rows".to_string(), "1".to_string());
+    }
     out
+}
+
+/// True when the root board has exactly one top-level container that declares
+/// grid tracks and no top-level nodes of its own.
+fn d2_single_grid_panel_root(ops: &[&Operation]) -> bool {
+    let mut top_nodes = 0usize;
+    let mut grid_panels = 0usize;
+    for op in ops {
+        let parent = attr_str_opt(op, "parent_id");
+        if parent.is_some() {
+            continue;
+        }
+        match op.name.as_str() {
+            "diagram.node" => top_nodes += 1,
+            "diagram.cluster" => {
+                if d2_object_prop(op, "grid-rows").is_some()
+                    || d2_object_prop(op, "grid-columns").is_some()
+                {
+                    grid_panels += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    top_nodes == 0 && grid_panels == 1
 }
 
 fn mermaid_root_rankdir(module: &Module) -> Option<RankDir> {
@@ -9495,6 +9526,10 @@ fn d2_doc_theme(module: &Module) -> D2DocTheme {
     D2DocTheme { palette }
 }
 
+fn d2_cluster_is_grid(op: &Operation) -> bool {
+    d2_object_prop(op, "grid-rows").is_some() || d2_object_prop(op, "grid-columns").is_some()
+}
+
 fn d2_cluster_shape(op: Option<&Operation>) -> String {
     let Some(op) = op else {
         return "rect".to_string();
@@ -12679,6 +12714,15 @@ fn d2_build_plan(
             h: 0.0,
         });
         let info = cluster_infos.get(cluster_id);
+        // Grid panels are sized by the grid engine (track sizes, gaps and
+        // label band); keep that box instead of re-fitting it to the content.
+        if cluster_ops
+            .get(cluster_id)
+            .is_some_and(|op| d2_cluster_is_grid(op))
+        {
+            fitted_clusters.insert(cluster_id.clone(), raw);
+            continue;
+        }
         let square = info.is_some_and(|info| {
             matches!(
                 info.shape.as_str(),

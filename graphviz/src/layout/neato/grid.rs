@@ -2251,6 +2251,9 @@ fn layout_panel(
                 for (&n, &(cx, cy)) in &child.node_centers {
                     node_centers.insert(n, (cx + shift_x, cy + shift_y));
                 }
+                for (&n, &(w, h)) in &child.node_sizes {
+                    node_sizes.insert(n, (w, h));
+                }
                 for (&cj, r) in &child.cluster_boxes {
                     cluster_boxes.insert(
                         cj,

@@ -641,6 +641,39 @@ fn verify_generated_owned(module: Module) -> Result<VerifiedModule<'static>, Lay
     VerifiedModule::verify(module).map_err(|errors| invalid_module(&errors))
 }
 
+/// Grid-family layout options carried by a D2 cluster's typed props.
+///
+/// D2 stores a container's `grid-rows`/`grid-columns`/gap properties in
+/// `d2_cluster.props`; the grid engine reads them from the cluster's DOT graph
+/// attributes, so the bridge forwards the grid-related subset to the problem.
+fn cluster_layout_attrs(op: &Operation) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some(Attr::Dict(d2)) = op.attrs.get("d2_cluster") else {
+        return out;
+    };
+    let Some(Attr::Dict(props)) = d2.get("props") else {
+        return out;
+    };
+    for (key, value) in props {
+        let grid = key.starts_with("grid-")
+            || matches!(
+                key.as_str(),
+                "gap" | "horizontal-gap" | "vertical-gap" | "cell-label-pos"
+            );
+        if !grid {
+            continue;
+        }
+        let rendered = match value {
+            Attr::Str(text) if !text.trim().is_empty() => text.trim().to_string(),
+            Attr::Int(n) => n.to_string(),
+            Attr::Float(n) if n.is_finite() => n.to_string(),
+            _ => continue,
+        };
+        out.insert(key.clone(), rendered);
+    }
+    out
+}
+
 impl LayoutProblem {
     /// Build a layout problem from chunk-backed diagram storage, verifying the
     /// chunks at the trust boundary with the generated chunk verifier instead
@@ -712,6 +745,7 @@ impl LayoutProblem {
                     }
                     let parent = optional_str(op, "parent_id")?;
                     clusters.push(ProblemCluster {
+                        attrs: cluster_layout_attrs(op),
                         id,
                         parent: None,
                         label: optional_str(op, "label")?.map(LayoutLabel::text),
