@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 54/274 PlantUML, 33/78 Mermaid, 164/306 D2
+### 2. Pixel-level identical — 56/274 PlantUML, 33/78 Mermaid, 164/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -72,8 +72,7 @@ Creole table cells (including `%newline()`/escaped newlines and leading blank
 rows).  A further shared activity pass adds start/stop/action/fork/join layout
 with PlantUML action metrics, fork/join bars (12px side margins, 28px gap for
 two branches and 10px otherwise) and recursive partition wrappers (36.2969px
-title band, 10px outer top offset), raising PlantUML to **41/274**.  A shared sequence pass then adds participant/message materialization (participant frames from text metrics, dashed lifelines, solid/dashed message arrows, multi-line labels and leftward/rightward routing), raising PlantUML to **48/274** (221 size_diff, 2 pixel_diff, 3 reference raster errors). A further sequence pass adds autonumber-prefixed bold message labels, sequence note boxes (left/right/over placement with horizontal scene shift to keep notes inside the margin) and self-message loops, raising PlantUML to **54/274** (215 size_diff, 2 pixel_diff, 3 reference raster errors); the
-remaining activity gaps are decision/merge/loop routing and swimlane lanes.
+title band, 10px outer top offset), raising PlantUML to **41/274**.  A shared sequence pass then adds participant/message materialization (participant frames from text metrics, dashed lifelines, solid/dashed message arrows, multi-line labels and leftward/rightward routing), raising PlantUML to **48/274** (221 size_diff, 2 pixel_diff, 3 reference raster errors). A further sequence pass adds autonumber-prefixed bold message labels, sequence note boxes (left/right/over placement with horizontal scene shift to keep notes inside the margin) and self-message loops, raising PlantUML to **54/274** (215 size_diff, 2 pixel_diff, 3 reference raster errors); a further sequence refinement then integer-rounds over-note placement against the participant center and applies `skinparam monochrome true` to implicit/explicit participant fills, raising PlantUML to **56/274** (214 size_diff, 1 pixel_diff, 3 reference raster errors); the remaining activity gaps are decision/merge/loop routing and swimlane lanes.
 PlantUML DrawIR scenes opt into Java-style half-up 4-decimal number
 formatting through shared scene metadata while other dialects keep
 D2/Mermaid scene six-decimal emission and Graphviz's default shared `format_double`
@@ -154,7 +153,7 @@ state 7, class 6,
 sequence 4 (activation/fragment/autonumber variants), er 4, mindmap 4,
 architecture 1, requirement 1.  These need the corresponding
 Mermaid layout/shape geometry and CSS-resolved emission.
-PlantUML (54/274) was re-measured after the shared changes with no
+PlantUML (56/274) was re-measured after the shared changes with no
 regression.  Mermaid parse remains 1637/1637 and PlantUML parse remains
 286/286.  No fixture exceptions or hard-coded reference
 dimensions were added.
@@ -170,7 +169,7 @@ Next milestones (must stay general, shared-pipeline based):
 3. **PlantUML render parity**: extend the profile from text/title/Creole and
    simple shared profiles to Java PlantUML-equivalent layout, style, sprite
    rendering and font metrics for the remaining reference SVGs (currently
-   54/274).
+   56/274).
 4. Keep the harness as the only acceptance gate; empty/skipped results are
    not counted as passes.
 

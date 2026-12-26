@@ -5361,7 +5361,7 @@ pub(crate) fn materialize_sequence_profile(
             let left = match note.position.as_str() {
                 "left" => (lifeline - 4.5).floor() - width,
                 "right" => (lifeline + 4.5).round(),
-                _ => (lifeline - width / 2.0).round(),
+                _ => target_center.round() - (width / 2.0).round(),
             };
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
             let top = last_msg_y.unwrap_or(life_top) + 13.0 + self_extra;

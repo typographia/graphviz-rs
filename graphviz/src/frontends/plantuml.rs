@@ -166,6 +166,7 @@ fn parse_source(
     diagram.title = src.title.clone();
     diagram.direction = src.direction.clone();
     diagram.name = src.start_name.clone();
+    diagram.monochrome = src.monochrome;
     match src.kind {
         Kind::Class => parse_class(&src, &mut diagram)?,
         Kind::Sequence => parse_sequence(&src, &mut diagram)?,
@@ -378,6 +379,7 @@ struct Source {
     start_line_text: String,
     kind: Kind,
     start_line: u32,
+    monochrome: bool,
 }
 
 fn line_err(line: &Line, message: impl Into<String>) -> FrontendError {
@@ -786,6 +788,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
     let mut lines: Vec<Line> = Vec::new();
     let mut title: Option<String> = None;
     let mut direction: Option<String> = None;
+    let mut monochrome = false;
     let mut i = body_start;
     let mut in_block_comment = false;
     let mut in_style = false;
@@ -871,6 +874,10 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             continue;
         }
         if lower.starts_with("skinparam") {
+            if let Some(value) = lower.strip_prefix("skinparam monochrome") {
+                let value = value.trim();
+                monochrome = value == "true";
+            }
             if lower.contains('{') && !lower.contains('}') {
                 skip_until = Some("}".to_string());
             }
@@ -1041,6 +1048,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
         start_line_text,
         kind: final_kind,
         start_line,
+        monochrome,
     })
 }
 
@@ -2144,6 +2152,7 @@ struct Diagram {
     charts: Vec<ChartRec>,
     texts: Vec<TextRec>,
     extensions: Vec<ExtensionRec>,
+    monochrome: bool,
 }
 
 impl Diagram {
@@ -2163,6 +2172,7 @@ impl Diagram {
             charts: Vec::new(),
             texts: Vec::new(),
             extensions: Vec::new(),
+            monochrome: false,
         }
     }
 
@@ -3432,6 +3442,20 @@ fn push_participant_event(
     }
 }
 
+fn apply_sequence_monochrome(d: &mut Diagram, key: &str) {
+    if !d.monochrome {
+        return;
+    }
+    let Some(&idx) = d.node_index.get(key) else {
+        return;
+    };
+    if !d.nodes[idx].body.contains_key("color") {
+        d.nodes[idx]
+            .body
+            .insert("color".to_string(), Attr::str("#E3E3E3"));
+    }
+}
+
 fn declare_sequence_participant(
     d: &mut Diagram,
     keyword: &str,
@@ -3476,6 +3500,10 @@ fn declare_sequence_participant(
             .body
             .insert("color".to_string(), Attr::str(color.clone()));
         d.nodes[idx].style = Some(style_for_color(color));
+    } else if d.monochrome {
+        d.nodes[idx]
+            .body
+            .insert("color".to_string(), Attr::str("#E3E3E3"));
     }
     d.nodes[idx]
         .body
@@ -3769,6 +3797,8 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             }
             let from = d.endpoint_node(&from_raw, "lifeline", line);
             let to = d.endpoint_node(&to_raw, "lifeline", line);
+            apply_sequence_monochrome(d, &from);
+            apply_sequence_monochrome(d, &to);
             let label_clean = label.as_ref().map(|s| s.trim().to_string());
             d.add_edge(from.clone(), to.clone(), label_clean, None, "message", line);
             let edge_idx = d.edges.len() - 1;
