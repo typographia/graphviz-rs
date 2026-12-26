@@ -908,8 +908,6 @@ pub(crate) const SOURCE_CODE_SEMIBOLD_SYMBOL_XMAX: [i16; 96] = [
     552,
 ];
 pub(crate) const TIMES_SERIF_UPEM: u16 = 2048;
-pub(crate) const TIMES_SERIF_ASCENT: u16 = 1825;
-pub(crate) const TIMES_SERIF_DESCENT: u16 = 443;
 pub(crate) const TIMES_SERIF: [u16; LATIN_LEN] = [
     512, 682, 836, 1024, 1024, 1706, 1593, 369, 682, 682, 1024, 1155, 512, 682, 512, 569, 1024,
     1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 569, 569, 1155, 1155, 1155, 909, 1886,

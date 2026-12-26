@@ -2459,7 +2459,7 @@ fn layout_panel(
             let h = eh.max(total_h + pad_top + py);
             let dx = ((w - total_w) / 2.0).floor();
             let dy = pad_top + (h - pad_top - py - total_h) / 2.0;
-            for (_, center) in node_centers.iter_mut() {
+            for center in node_centers.values_mut() {
                 center.0 += dx;
                 center.1 += dy;
             }
