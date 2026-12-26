@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 41/274 PlantUML, 31/78 Mermaid, 162/306 D2
+### 2. Pixel-level identical — 41/274 PlantUML, 32/78 Mermaid, 162/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -121,17 +121,21 @@ pixel_diff (dagger_grid); the size gaps are concentrated in nested grids
 (root dagre with grid panels), sequence (lifeline/note draw ops are not in the
 shared materializer yet), near, legend, sketch, and markdown/code label
 metrics.  D2 parse remains 363/363.
-Mermaid advanced from 29/78 to **31/78**: a shared Mermaid sequence
+Mermaid advanced from 29/78 to **32/78**: a shared Mermaid sequence
 materializer now emits actor boxes, mirrored foot boxes, lifelines, message
 lines (solid/dashed), and the sequence arrowhead marker at the reference
 coordinates for the participant/message-only subset (sequence_basic,
 sequence_collab); the layout follows the reference sequence algorithm
 (150x65 actors, 50px actor margin with label-driven widening, 10px message
 bump plus per-message text height, 20px footer gap, diagram margins).  The
-remaining 47 are 3 official error-SVG references (pie_basic/radar_basic/
-treemap_basic) plus 44 graph references: flowchart 15, state 7, class 6,
-sequence 6 (activation/notes/fragment/autonumber variants and oauth), er 4,
-mindmap 4, architecture 1, requirement 1.  These need the corresponding
+same materializer handles sequence notes with the reference `buildNoteModel`
+geometry: note-over single/multi-actor spans, left/right placement from actor
+margins, `noteMargin` height and theme colors (`#fff5ad` fill, `#aaaa33`
+stroke, black note text), so sequence_notes is pixel-identical.  The
+remaining 46 are 3 official error-SVG references (pie_basic/radar_basic/
+treemap_basic) plus 43 graph references: flowchart 15, state 7, class 6,
+sequence 5 (activation/fragment/autonumber variants and oauth label widening),
+er 4, mindmap 4, architecture 1, requirement 1.  These need the corresponding
 Mermaid layout/shape geometry and CSS-resolved emission.
 PlantUML (41/274) was re-measured after the shared changes with no
 regression.  Mermaid parse remains 1637/1637 and PlantUML parse remains
