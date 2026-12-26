@@ -339,7 +339,7 @@ fn is_a_cluster(st: &DotState, g: &Graph, gi: GraphIx) -> bool {
     if st.is_main_root(gi) {
         return true;
     }
-    let name = g.subgraph(&st.graph(gi).path).name.as_bytes();
+    let name = g.subgraph(&st.graph(gi).path).name().as_bytes();
     if name.len() >= 7 && name[..7].eq_ignore_ascii_case(b"cluster") {
         return true;
     }
@@ -690,7 +690,7 @@ fn compile_samerank(
         }
         NORANK => {}
         _ => {
-            let name = g.subgraph(&st.graph(ug).path).name.clone();
+            let name = g.subgraph(&st.graph(ug).path).name();
             let rank = g
                 .attr(&st.graph(ug).path, AttrCat::Graph, "rank")
                 .unwrap_or("");

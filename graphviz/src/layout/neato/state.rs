@@ -320,7 +320,7 @@ pub fn scan_graph_mode(
                 diag.record(DiagLevel::Warn, format!("bad edge len \"{raw}\""));
                 diag.record_prev(&format!(
                     " in {} - setting to {}\n",
-                    g.name,
+                    g.name(),
                     crate::render::fmt::fmt_f(dfltlen, 2)
                 ));
                 len = dfltlen;
@@ -710,14 +710,14 @@ pub fn scope_graph_display_name(g: &Graph, scope: &Scope) -> String {
     if scope.path.is_empty() {
         graph_name(g)
     } else {
-        g.subgraph(&scope.path).name.clone()
+        g.subgraph(&scope.path).name().to_string()
     }
 }
 pub fn graph_name(g: &Graph) -> String {
-    if g.name.is_empty() {
+    if g.name().is_empty() {
         "%1".to_string()
     } else {
-        g.name.clone()
+        g.name().to_string()
     }
 }
 pub fn make_graph_data_scoped(

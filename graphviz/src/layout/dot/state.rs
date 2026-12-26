@@ -1135,7 +1135,7 @@ digraph G {
         }
         check(&st, &g);
         let cl = (0..st.graphs.len())
-            .find(|&gi| g.subgraph(&st.graph(gi).path).name == "cluster_C")
+            .find(|&gi| g.subgraph(&st.graph(gi).path).name() == "cluster_C")
             .expect("cluster_C");
         let (d, _) = g
             .iter_nodes()

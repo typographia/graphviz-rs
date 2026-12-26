@@ -275,11 +275,11 @@ fn make_graph_like_label(
         if tl.html {
             tl
         } else {
-            text::make_simple_text_label(font, &sg.name)
+            text::make_simple_text_label(font, &sg.name())
         }
     } else {
-        let sub = text::subst_obj_graph(&sg.name, None, raw, false);
-        let conv = text::convert_charset_with(&sg.name, latin1, &sub);
+        let sub = text::subst_obj_graph(&sg.name(), None, raw, false);
+        let conv = text::convert_charset_with(&sg.name(), latin1, &sub);
         let text = conv.iter().map_collect_string(|&b| b as char);
         text::make_simple_text_label(font, &text)
     };
@@ -663,7 +663,7 @@ fn arrow_flags(g: &Graph, eidx: usize, quiet: bool) -> (u32, u32) {
         if v.is_empty() { None } else { Some(v) }
     };
     let ((sflag, eflag), warn) = crate::common::spline::arrow_flags_warned(
-        g.kind == GraphKind::Digraph,
+        g.kind() == GraphKind::Digraph,
         attr("dir"),
         attr("arrowhead"),
         attr("arrowtail"),
@@ -2264,7 +2264,7 @@ fn init_edge<'a>(g: &'a Graph, i: usize, nodes: &[NodeGeom<'a>]) -> io::Result<E
     use crate::common::shape::{html, text};
     let e = &g.subgraph(&[]).edges[i];
     let (tail, head) = (e.tail, e.head);
-    let directed = g.kind == GraphKind::Digraph;
+    let directed = g.kind() == GraphKind::Digraph;
     let tail_raw = g.edge_attr(&[], i, "tailport").unwrap_or_default();
     let head_raw = g.edge_attr(&[], i, "headport").unwrap_or_default();
     let (tname, tcompass, _) = crate::common::shape::chk_port(tail_raw);
@@ -2653,7 +2653,7 @@ fn adjust_nop_nodes(
         has_edge: Some(&|a: usize, b: usize| {
             let (na, nb) = (nodes[a].id, nodes[b].id);
             g.find_edge(&[], na, nb, None).is_some()
-                || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph)
+                || (matches!(g.kind(), crate::cgraph::model::GraphKind::Graph)
                     && g.find_edge(&[], nb, na, None).is_some())
         }),
         prism: Some(adjust::PrismInput {

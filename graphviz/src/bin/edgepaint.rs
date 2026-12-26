@@ -345,7 +345,7 @@ fn check_loops_or_multiedges(g: &Graph) -> bool {
         if e.tail == e.head {
             return true;
         }
-        let pair = match g.kind {
+        let pair = match g.kind() {
             GraphKind::Digraph => (e.tail, e.head),
             GraphKind::Graph => (e.tail.min(e.head), e.tail.max(e.head)),
         };
@@ -380,11 +380,11 @@ fn validate_positions(g: &Graph) -> bool {
 
 fn clarify(g: &mut Graph, params: &Params) -> Result<(), ()> {
     if check_loops_or_multiedges(g) {
-        eprintln!("Error: Graph {} contains loops or multiedges", g.name);
+        eprintln!("Error: Graph {} contains loops or multiedges", g.name());
         return Err(());
     }
     if !validate_positions(g) {
-        missing_pos_error(&g.name);
+        missing_pos_error(&g.name());
     }
     graphviz::edgepaint::edge_distinct_coloring(
         &params.color_scheme,

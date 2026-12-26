@@ -68,7 +68,7 @@ pub(crate) fn nop_prepare(
         }
     }
     let port_warnings = collect_unrecognized_ports(g);
-    let graph = g.name.clone();
+    let graph = g.name().to_string();
     let mut no_pos = None;
     for (id, _node) in g.iter_nodes() {
         if pos[id].is_none() && !g.node_name(id).as_bytes().starts_with(b"cluster") {
@@ -159,7 +159,7 @@ pub(crate) fn nop_parse_user_splines(
     {
         return None;
     }
-    let directed = matches!(g.kind, crate::cgraph::model::GraphKind::Digraph);
+    let directed = matches!(g.kind(), crate::cgraph::model::GraphKind::Digraph);
     Some((0..g.edges.len()).map_collect(|i| {
         let e = &g.edges[i];
         let ((sflag, eflag), arrow_warn) = crate::common::spline::arrow_flags_warned(

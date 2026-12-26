@@ -43,8 +43,8 @@ fn two_components_in_discovery_order() {
     assert_eq!(comps.len(), 2);
     assert_eq!(member_names(&g, &comps[0].members), ["a", "b"]);
     assert_eq!(member_names(&g, &comps[1].members), ["c", "d"]);
-    assert_eq!(g.subgraph(&comps[0].path).name, "_cc_0");
-    assert_eq!(g.subgraph(&comps[1].path).name, "_cc_1");
+    assert_eq!(g.subgraph(&comps[0].path).name(), "_cc_0");
+    assert_eq!(g.subgraph(&comps[1].path).name(), "_cc_1");
     let _ = ids;
 }
 #[test]
@@ -91,15 +91,15 @@ fn prefix_rules() {
     let (mut g, _) = chain_graph(&[("a", "b"), ("c", "d")]);
     let mut marks = MarkStore::new();
     let comps = ccomps(&mut g, &[], Some("neato_cc"), &mut marks);
-    assert_eq!(g.subgraph(&comps[0].path).name, "neato_cc0");
-    assert_eq!(g.subgraph(&comps[1].path).name, "neato_cc1");
+    assert_eq!(g.subgraph(&comps[0].path).name(), "neato_cc0");
+    assert_eq!(g.subgraph(&comps[1].path).name(), "neato_cc1");
     let mut marks = MarkStore::new();
     let comps = ccomps(&mut g, &[], Some("a-b"), &mut marks);
-    assert_eq!(g.subgraph(&comps[0].path).name, "_cc_0");
+    assert_eq!(g.subgraph(&comps[0].path).name(), "_cc_0");
     let mut marks = MarkStore::new();
     let comps = ccomps(&mut g, &[], Some(""), &mut marks);
-    assert_eq!(g.subgraph(&comps[0].path).name, "0");
-    assert_eq!(g.subgraph(&comps[1].path).name, "1");
+    assert_eq!(g.subgraph(&comps[0].path).name(), "0");
+    assert_eq!(g.subgraph(&comps[1].path).name(), "1");
 }
 #[test]
 fn marks_persist_and_repeats_are_safe() {

@@ -399,7 +399,7 @@ fn adjust_component(
         has_edge: Some(&|a: usize, b: usize| {
             let (na, nb) = (comp.nodes[a], comp.nodes[b]);
             g.find_edge(&[], na, nb, None).is_some()
-                || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph)
+                || (matches!(g.kind(), crate::cgraph::model::GraphKind::Graph)
                     && g.find_edge(&[], nb, na, None).is_some())
         }),
         prism: Some(adjust::PrismInput {

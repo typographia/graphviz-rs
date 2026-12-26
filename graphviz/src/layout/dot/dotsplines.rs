@@ -1627,7 +1627,7 @@ fn st_rank_probe(v: VNodeId) -> StProbe {
 }
 fn arrow_flags_of(g: &Graph, st: &DotState, e: EdgeIx) -> (u32, u32) {
     let ((mut sflag, mut eflag), arrow_warn) = crate::common::spline::arrow_flags_warned(
-        g.kind == crate::cgraph::model::GraphKind::Digraph,
+        g.kind() == crate::cgraph::model::GraphKind::Digraph,
         g.edges[e].attrs.get("dir").filter(|v| !v.is_empty()),
         g.edges[e].attrs.get("arrowhead").filter(|v| !v.is_empty()),
         g.edges[e].attrs.get("arrowtail").filter(|v| !v.is_empty()),
@@ -2386,7 +2386,7 @@ fn make_flat_adj_edges(
         if !st.flat_record_warned {
             st.flat_record_warned = true;
             ctx.diagnostics.record(DiagLevel::Warn, "flat edge between adjacent nodes one of which has a record shape - replace records with HTML-like labels\n");
-            let arrow = if g.kind == crate::cgraph::model::GraphKind::Digraph {
+            let arrow = if g.kind() == crate::cgraph::model::GraphKind::Digraph {
                 "->"
             } else {
                 "--"
@@ -2433,7 +2433,7 @@ fn transformf(p: Pt, del: Pt, flip: bool) -> Pt {
 }
 fn clone_graph_model(g: &Graph) -> Graph {
     let _ = g;
-    let mut auxg = Graph::new(g.kind, "auxg", false);
+    let mut auxg = Graph::new(g.kind(), "auxg", false);
     for name in NODE_AUX_DECLS {
         auxg.declare_attr(&[], AttrCat::Node, name);
     }

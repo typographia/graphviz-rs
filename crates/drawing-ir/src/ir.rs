@@ -1166,6 +1166,11 @@ impl ChunkBuilder {
         Ok(&self.pool.bytes()[start..start + width])
     }
 
+    pub fn u8_at(&self, column: &str, row: u32) -> Result<u8, ChunkError> {
+        let bytes = self.read_cell(column, row, ColumnType::U8)?;
+        Ok(bytes[0])
+    }
+
     pub fn u32_at(&self, column: &str, row: u32) -> Result<u32, ChunkError> {
         let bytes = self.read_cell(column, row, ColumnType::U32)?;
         Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))

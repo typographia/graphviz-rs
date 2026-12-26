@@ -130,7 +130,7 @@ impl PolyGeometryKey {
                 PolyDesc::Star => 1,
                 PolyDesc::Cylinder => 2,
             },
-            graph_name: graph.name.clone(),
+            graph_name: graph.name().to_string(),
             node_name: graph.node_name(id).to_string(),
             charset: graph.layout.charset.to_str().to_string(),
             node_attrs: snapshot(&graph.node(id).attrs),
@@ -164,7 +164,7 @@ pub struct RecordLayoutKey {
 impl RecordLayoutKey {
     pub fn new(graph: &Graph, id: NodeId, label: &TextLabel, text: &str) -> Self {
         Self {
-            graph_name: graph.name.clone(),
+            graph_name: graph.name().to_string(),
             node_name: graph.node_name(id).to_string(),
             charset: graph.layout.charset.to_str().to_string(),
             node_attrs: snapshot(&graph.node(id).attrs),

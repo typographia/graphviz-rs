@@ -29,7 +29,7 @@ pub fn render_pov(graph: &Graph, rich: &RichResult, w: &mut dyn io::Write) -> io
     if let Some(c) = &rich.comment {
         p.comment(c);
     }
-    p.begin_graph(&graph.name);
+    p.begin_graph(&graph.name());
     let multi = rich.layers.len() > 1;
     for layer in &rich.layers {
         if multi {

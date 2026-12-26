@@ -710,7 +710,7 @@ fn route_style(g: &Graph, e: usize) -> RouteStyle {
     let (sflag, eflag) = crate::layout::support::router::edge_arrow_flags(
         g,
         e,
-        matches!(g.kind, GraphKind::Digraph),
+        matches!(g.kind(), GraphKind::Digraph),
     );
     RouteStyle {
         sflag,

@@ -38,7 +38,7 @@ pub fn render_tk(g: &Graph, rich: &RichResult, w: &mut dyn io::Write) -> io::Res
         ctx.comment(c);
     }
     ctx.out.extend_from_slice(b"# Title: ");
-    devfmt::push_latin1(&mut ctx.out, &g.name);
+    devfmt::push_latin1(&mut ctx.out, &g.name());
     ctx.out.extend_from_slice(b" Pages: 1\n");
     ctx.window = Window::None;
     for prim in &rich.prims {

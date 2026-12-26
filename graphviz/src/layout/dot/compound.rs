@@ -215,9 +215,9 @@ impl ClustMap {
 fn cluster_name<'a>(g: &'a Graph, st: &DotState, gi: GraphIx) -> &'a str {
     let path = st.graph(gi).path.clone();
     if path.is_empty() {
-        &g.name
+        &g.name()
     } else {
-        &g.subgraph(&path).name
+        &g.subgraph(&path).name()
     }
 }
 fn fill_map(ctx: &mut LayoutCtx, g: &Graph, st: &DotState, gi: GraphIx, map: &mut ClustMap) {

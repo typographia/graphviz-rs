@@ -1137,7 +1137,7 @@ fn contain_nodes(
     let rn = t.facts[gi]
         .rn
         .expect("GD_rn set by make_lrvn (position.c:1082)");
-    let name = g.subgraph(&st.graph(gi).path).name.clone();
+    let name = g.subgraph(&st.graph(gi).path).name();
     let minrank = st.graph(gi).minrank;
     let maxrank = st.graph(gi).maxrank;
     for r in minrank..=maxrank {

@@ -292,15 +292,15 @@ pub fn render_map(
                 out.push_str("default ");
                 out.push_str(&xml_escape(url));
                 out.push(' ');
-                out.push_str(&xml_escape(&g.name));
+                out.push_str(&xml_escape(&g.name()));
                 out.push('\n');
             }
         }
         MapFormat::Cmapx => {
             out.push_str("<map id=\"");
-            out.push_str(&xml_escape(&g.name));
+            out.push_str(&xml_escape(&g.name()));
             out.push_str("\" name=\"");
-            out.push_str(&xml_escape(&g.name));
+            out.push_str(&xml_escape(&g.name()));
             out.push_str("\">\n");
         }
         _ => {}

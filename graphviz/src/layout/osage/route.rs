@@ -225,7 +225,7 @@ fn install_ortho_spline(
     _ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let (tail, head) = (st.edge[i].tail, st.edge[i].head);
-    let digraph = g.kind == crate::cgraph::model::GraphKind::Digraph;
+    let digraph = g.kind() == crate::cgraph::model::GraphKind::Digraph;
     let style = RouteStyle::from_edge(g, i, digraph);
     let tail_row = &st.node[tail];
     let head_row = &st.node[head];
@@ -526,7 +526,7 @@ fn install_spline(
     _ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let (tail, head) = (st.edge[i].tail, st.edge[i].head);
-    let digraph = g.kind == crate::cgraph::model::GraphKind::Digraph;
+    let digraph = g.kind() == crate::cgraph::model::GraphKind::Digraph;
     let style = RouteStyle::from_edge(g, i, digraph);
     let tail_row = &st.node[tail];
     let head_row = &st.node[head];

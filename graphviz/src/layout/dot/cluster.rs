@@ -358,7 +358,7 @@ pub fn mark_clusters(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: 
         for n in members {
             if st.node[n].ranktype != NORMAL {
                 let name = g.node_name(n).to_string();
-                let gname = g.subgraph(st.graph(gi).path.as_slice()).name.clone();
+                let gname = g.subgraph(st.graph(gi).path.as_slice()).name();
                 ctx.diagnostics.record(
                     DiagLevel::Warn,
                     format!("{name} was already in a rankset, deleted from cluster {gname}\n"),

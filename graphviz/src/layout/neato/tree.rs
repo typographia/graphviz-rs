@@ -93,7 +93,7 @@ fn build_tree(g: &Graph, nlist: &[usize], vertical: bool) -> Result<Tree, Layout
                 .ok_or_else(|| fail("root is not in the graph"))?;
             index[&id]
         }
-        _ if g.kind == GraphKind::Digraph => {
+        _ if g.kind() == GraphKind::Digraph => {
             let roots: Vec<usize> = (0..n).filter(|&i| indeg[i] == 0).collect();
             match roots.as_slice() {
                 [only] => *only,

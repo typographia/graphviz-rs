@@ -388,7 +388,7 @@ fn remove_overlap_as_fdp(
         has_edge: Some(&|a: usize, b: usize| {
             let (na, nb) = (cv.members[a], cv.members[b]);
             dg.g.find_edge(&[], na, nb, None).is_some()
-                || (matches!(dg.g.kind, crate::cgraph::model::GraphKind::Graph)
+                || (matches!(dg.g.kind(), crate::cgraph::model::GraphKind::Graph)
                     && dg.g.find_edge(&[], nb, na, None).is_some())
         }),
         prism: Some(adjust::PrismInput {

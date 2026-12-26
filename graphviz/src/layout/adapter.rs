@@ -552,7 +552,7 @@ pub(crate) fn publish_state(
             .subgraph(&path)
             .subgraphs
             .iter()
-            .position(|s| s.name == name)
+            .position(|s| s.name() == name)
         {
             path.push(sub);
         }

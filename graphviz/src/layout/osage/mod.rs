@@ -360,7 +360,7 @@ fn make_node_label(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
-                    subst: shape::html::SubstCtx::node(&g.name, &g.node_name(id)),
+                    subst: shape::html::SubstCtx::node(&g.name(), &g.node_name(id)),
                     graph: g,
                     diag: &*diag,
                 };
@@ -599,7 +599,7 @@ fn edge_late_nnstring(g: &Graph, i: usize, name: &str, dflt: &str) -> String {
     }
 }
 fn is_a_cluster(g: &Graph, path: &[usize]) -> bool {
-    let name = g.subgraph(path).name.clone();
+    let name = g.subgraph(path).name();
     if name.len() >= 7 && name.as_bytes()[..7].eq_ignore_ascii_case(b"cluster") {
         return true;
     }
@@ -748,7 +748,7 @@ fn layout(
         cattr = g.attr_def(&[], AttrCat::Graph, "sortv").is_some();
         vattr = g.attr_def(&[], AttrCat::Node, "sortv").is_some();
         if !cattr && !vattr {
-            ctx.diagnostics.record(DiagLevel::Warn, format!("Graph {} has array packing with user values but no \"sortv\" attributes are defined.", g.name));
+            ctx.diagnostics.record(DiagLevel::Warn, format!("Graph {} has array packing with user values but no \"sortv\" attributes are defined.", g.name()));
         }
     }
     let mut gs: Vec<Boxf> = Vec::new();

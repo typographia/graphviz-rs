@@ -142,7 +142,7 @@ pub(crate) fn import_coord_clusters_from_dot(
     if use_clusters {
         let mut gid = 1i32;
         for si in 0..g.subgraphs.len() {
-            let name = g.subgraphs[si].name.clone();
+            let name = g.subgraphs[si].name();
             if !name.starts_with("cluster") {
                 continue;
             }

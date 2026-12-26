@@ -40,7 +40,7 @@ impl GraphTree {
     }
 }
 fn is_a_cluster(g: &Graph, path: &[usize]) -> bool {
-    let name = g.subgraph(path).name.clone();
+    let name = g.subgraph(path).name();
     if name.len() >= 7 && name.as_bytes()[..7].eq_ignore_ascii_case(b"cluster") {
         return true;
     }

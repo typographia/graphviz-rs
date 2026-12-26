@@ -882,7 +882,7 @@ fn poly_init_inner(
             crate::common::warn_stderr(&format!(
                 "node '{}', graph '{}' size too small for label\n",
                 graph.node_name(id),
-                graph.name
+                graph.name()
             ));
         }
         bb = (width, height);
