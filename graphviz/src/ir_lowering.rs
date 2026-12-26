@@ -9,7 +9,7 @@
 use crate::common::text_metrics::measure_label_lines;
 use crate::dialect_profile::{
     DialectProfile, DialectTextMetrics, DialectTheme, mermaid_browser_line_height,
-    mermaid_browser_text_width,
+    mermaid_browser_text_width, mermaid_calculate_text_width,
 };
 use crate::frontends::common::DrawBuilder;
 use crate::gvc::Engine;
@@ -7566,7 +7566,7 @@ fn mermaid_sequence_chart(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
         let width = if msg.label.is_empty() {
             0.0
         } else {
-            mermaid_browser_text_width(&msg.label, 16.0) + 2.0 * 10.0
+            mermaid_calculate_text_width(&msg.label, 16.0) + 2.0 * 10.0
         };
         if msg.to == msg.from + 1 {
             max_message_width[msg.from] = max_message_width[msg.from].max(width);

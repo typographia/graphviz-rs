@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 54/274 PlantUML, 32/78 Mermaid, 163/306 D2
+### 2. Pixel-level identical — 54/274 PlantUML, 33/78 Mermaid, 163/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -130,7 +130,7 @@ parent is a dagre board with multiple grid children, grid container
 explicit-size/label-band handling, sequence (lifeline/note draw ops are not in
 the shared materializer yet), near, legend, sketch, and markdown/code label
 metrics.  D2 parse remains 363/363.
-Mermaid advanced from 29/78 to **32/78**: a shared Mermaid sequence
+Mermaid advanced from 29/78 to **33/78**: a shared Mermaid sequence
 materializer now emits actor boxes, mirrored foot boxes, lifelines, message
 lines (solid/dashed), and the sequence arrowhead marker at the reference
 coordinates for the participant/message-only subset (sequence_basic,
@@ -140,11 +140,16 @@ bump plus per-message text height, 20px footer gap, diagram margins).  The
 same materializer handles sequence notes with the reference `buildNoteModel`
 geometry: note-over single/multi-actor spans, left/right placement from actor
 margins, `noteMargin` height and theme colors (`#fff5ad` fill, `#aaaa33`
-stroke, black note text), so sequence_notes is pixel-identical.  The
-remaining 46 are 3 official error-SVG references (pie_basic/radar_basic/
-treemap_basic) plus 43 graph references: flowchart 15, state 7, class 6,
-sequence 5 (activation/fragment/autonumber variants and oauth label widening),
-er 4, mindmap 4, architecture 1, requirement 1.  These need the corresponding
+stroke, black note text), so sequence_notes is pixel-identical.  The shared
+sequence message metrics now use Mermaid's `calculateTextDimensions` model
+(whole-pixel rounded Times/serif advance table with kerning, chosen because
+the configured browser font family falls back to the default serif face),
+which fixes actor-margin widening for long labels and makes sequence_oauth
+pixel-identical.  The remaining 45 are 3 official error-SVG references
+(pie_basic/radar_basic/treemap_basic) plus 42 graph references: flowchart 15,
+state 7, class 6,
+sequence 4 (activation/fragment/autonumber variants), er 4, mindmap 4,
+architecture 1, requirement 1.  These need the corresponding
 Mermaid layout/shape geometry and CSS-resolved emission.
 PlantUML (54/274) was re-measured after the shared changes with no
 regression.  Mermaid parse remains 1637/1637 and PlantUML parse remains
