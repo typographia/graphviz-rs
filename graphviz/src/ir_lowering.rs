@@ -12821,7 +12821,13 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
     let custom_view_box = content.as_ref().and_then(|layout| layout.view_box);
     let mut custom_canvas: Option<(f64, f64)> = None;
     #[cfg(feature = "text-plantuml")]
-    if profile == DialectProfile::PlantUml && layout.clusters.is_empty() {
+    if profile == DialectProfile::PlantUml {
+        custom_canvas =
+            crate::plantuml_profile::materialize_activity_profile(&ops, &metrics, &mut builder);
+    }
+    #[cfg(feature = "text-plantuml")]
+    if profile == DialectProfile::PlantUml && layout.clusters.is_empty() && custom_canvas.is_none()
+    {
         let node_list: Vec<&Operation> = ops
             .iter()
             .copied()
