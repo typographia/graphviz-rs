@@ -31,6 +31,26 @@ pub enum DiagramFamily {
 }
 
 impl DiagramFamily {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Graph => "graph",
+            Self::Flowchart => "flowchart",
+            Self::Grid => "grid",
+            Self::Sequence => "sequence",
+            Self::Activity => "activity",
+            Self::Class => "class",
+            Self::State => "state",
+            Self::Er => "er",
+            Self::Mindmap => "mindmap",
+            Self::Architecture => "architecture",
+            Self::Requirement => "requirement",
+            Self::Component => "component",
+            Self::Chart => "chart",
+            Self::Table => "table",
+            Self::Text => "text",
+        }
+    }
+
     pub fn detect(profile: DialectProfile, ops: &[&Operation]) -> Self {
         let _ = profile;
         if ops.iter().any(|op| op.name == "diagram.table") {
@@ -318,6 +338,20 @@ impl std::fmt::Display for SceneLayoutError {
 }
 
 impl std::error::Error for SceneLayoutError {}
+
+/// Declarative capability advertised by a dialect scene plugin.  The
+/// conformance harness joins these rows with measured fixture families so a
+/// silent fallback to an unregistered family is visible in the report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneCapability {
+    pub dialect: &'static str,
+    pub family: DiagramFamily,
+    pub layout_plugin: &'static str,
+    pub layout_status: &'static str,
+    pub layout_invariant: &'static str,
+    pub style_resolver: &'static str,
+    pub emitter: &'static str,
+}
 
 /// Contract implemented by each dialect-family layout plugin.
 pub trait DialectLayout {

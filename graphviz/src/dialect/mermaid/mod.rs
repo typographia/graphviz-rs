@@ -26,7 +26,9 @@ fn family(module: &Module) -> DiagramFamily {
         "architecture" | "architecture-beta" => DiagramFamily::Architecture,
         "requirement" | "requirementdiagram" => DiagramFamily::Requirement,
         "pie" | "journey" | "timeline" | "gantt" | "gitgraph" | "sankey" | "block" | "kanban"
-        | "c4" => DiagramFamily::Chart,
+        | "c4" | "quadrant" | "packet" | "radar" | "treemap" | "xychart" | "venn" | "ishikawa"
+        | "wardley" | "info" => DiagramFamily::Chart,
+        "zenuml" => DiagramFamily::Sequence,
         _ => DiagramFamily::Graph,
     }
 }

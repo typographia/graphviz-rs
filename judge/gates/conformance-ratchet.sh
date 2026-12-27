@@ -33,6 +33,7 @@ try:
 except FileNotFoundError:
     baseline = {"dialects": {}}
 dialects = baseline.setdefault("dialects", {})
+families_base = baseline.setdefault("families", {})
 failures = []
 for name, row in report.items():
     base = dialects.setdefault(name, {})
@@ -50,7 +51,43 @@ for name, row in report.items():
             failures.append(f"{name}: parse_ok {parse_ok} < baseline {base.get('parse_ok')}")
         if row.get("pixel_total", 0) and pixel_ok < int(base.get("pixel_ok", 0)):
             failures.append(f"{name}: pixel_ok {pixel_ok} < baseline {base.get('pixel_ok')}")
-    print(f"{name}: parse {parse_ok}/{parse_total}, pixel {pixel_ok}/{row.get('pixel_total', 0)}")
+    fam_report = row.get("families", {})
+    fam_base = families_base.setdefault(name, {}) if update or name in families_base else {}
+    if update:
+        for fam, frow in fam_report.items():
+            entry = fam_base.setdefault(fam, {})
+            entry["parse_total"] = max(int(entry.get("parse_total", 0)), int(frow.get("parse_total", 0)))
+            entry["parse_ok"] = max(int(entry.get("parse_ok", 0)), int(frow.get("parse_ok", 0)))
+            if frow.get("pixel_total", 0):
+                entry["pixel_ok"] = max(int(entry.get("pixel_ok", 0)), int(frow.get("pixel_ok", 0)))
+    else:
+        for fam, frow in sorted(fam_report.items()):
+            entry = fam_base.get(fam)
+            if not entry:
+                continue
+            if int(frow.get("parse_ok", 0)) < int(entry.get("parse_ok", 0)):
+                failures.append(
+                    f"{name}/{fam}: parse_ok {frow.get('parse_ok', 0)} < baseline {entry.get('parse_ok')}"
+                )
+            if (
+                frow.get("pixel_total", 0)
+                and int(frow.get("pixel_ok", 0)) < int(entry.get("pixel_ok", 0))
+            ):
+                failures.append(
+                    f"{name}/{fam}: pixel_ok {frow.get('pixel_ok', 0)} < baseline {entry.get('pixel_ok')}"
+                )
+        if row.get("pixel_total", 0):
+            for fam, entry in sorted(fam_base.items()):
+                if int(entry.get("pixel_ok", 0)) > 0 and fam not in fam_report:
+                    failures.append(f"{name}/{fam}: capability family disappeared from report")
+    print(
+        f"{name}: parse {parse_ok}/{parse_total}, pixel {pixel_ok}/{row.get('pixel_total', 0)}"
+    )
+    for fam, frow in sorted(fam_report.items()):
+        print(
+            f"  {name}/{fam}: parse {frow.get('parse_ok', 0)}/{frow.get('parse_total', 0)}, "
+            f"pixel {frow.get('pixel_ok', 0)}/{frow.get('pixel_total', 0)}"
+        )
 if update:
     json.dump(baseline, open(baseline_path, "w", encoding="utf-8"), indent=2)
     open(baseline_path, "a").write("\n")

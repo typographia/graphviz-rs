@@ -13,3 +13,16 @@ pub mod mermaid;
 pub mod plantuml;
 pub mod scene;
 pub mod style;
+
+/// All scene plugins compiled into this build.  This registry is the source
+/// of truth for the conformance capability report and scene/capability gate.
+pub fn capabilities() -> Vec<crate::dialect::scene::SceneCapability> {
+    let mut out = Vec::new();
+    #[cfg(feature = "text-d2")]
+    out.extend_from_slice(d2::layout::CAPABILITIES);
+    #[cfg(feature = "text-mermaid")]
+    out.extend_from_slice(mermaid::layout::CAPABILITIES);
+    #[cfg(feature = "text-plantuml")]
+    out.extend_from_slice(plantuml::layout::CAPABILITIES);
+    out
+}

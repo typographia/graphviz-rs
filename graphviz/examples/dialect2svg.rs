@@ -59,10 +59,30 @@ fn sanitize(message: &str) -> String {
     message.replace(['\t', '\n', '\r'], " ")
 }
 
+fn scene_family(frontend: &str, module: &drawing_ir::Module) -> &'static str {
+    // Without any `text-*` feature every arm below is compiled out.
+    let _ = (frontend, module);
+    match frontend {
+        #[cfg(feature = "text-plantuml")]
+        "plantuml" | "puml" => graphviz::dialect::plantuml::scene(module).family.as_str(),
+        #[cfg(feature = "text-mermaid")]
+        "mermaid" | "mmd" => graphviz::dialect::mermaid::scene(module).family.as_str(),
+        #[cfg(feature = "text-d2")]
+        "d2" | "d2lang" | "d2-lang" => graphviz::dialect::d2::scene(module).family.as_str(),
+        _ => "unknown",
+    }
+}
+
 enum Outcome {
-    Ok(String),
+    Ok {
+        svg: String,
+        family: &'static str,
+    },
     ParseErr(String),
-    RenderErr(String),
+    RenderErr {
+        message: String,
+        family: &'static str,
+    },
     Panic(String),
 }
 
@@ -73,9 +93,10 @@ fn render_guarded(frontend: &str, source: &str) -> Outcome {
             Ok(Err(e)) => return Outcome::ParseErr(e),
             Err(payload) => return Outcome::Panic(panic_message(payload)),
         };
+    let family = scene_family(frontend, &parsed);
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render(frontend, &parsed))) {
-        Ok(Ok(svg)) => Outcome::Ok(svg),
-        Ok(Err(e)) => Outcome::RenderErr(e),
+        Ok(Ok(svg)) => Outcome::Ok { svg, family },
+        Ok(Err(e)) => Outcome::RenderErr { message: e, family },
         Err(payload) => Outcome::Panic(panic_message(payload)),
     }
 }
@@ -100,38 +121,66 @@ fn run_one(frontend: &str, input: &str, output: &str) {
         }
     };
     match render_guarded(frontend, &source) {
-        Outcome::Ok(svg) => {
+        Outcome::Ok { svg, family } => {
             if let Some(parent) = std::path::Path::new(output).parent()
                 && let Err(e) = fs::create_dir_all(parent)
             {
                 println!(
-                    "{frontend}\t{input}\tio_err\t{}",
+                    "{frontend}\t{input}\tio_err\t{}\t{family}",
                     sanitize(&format!("mkdir: {e}"))
                 );
                 return;
             }
             match fs::write(output, svg) {
-                Ok(()) => println!("{frontend}\t{input}\tok\t"),
+                Ok(()) => println!("{frontend}\t{input}\tok\t\t{family}"),
                 Err(e) => println!(
-                    "{frontend}\t{input}\tio_err\t{}",
+                    "{frontend}\t{input}\tio_err\t{}\t{family}",
                     sanitize(&format!("write: {e}"))
                 ),
             }
         }
         Outcome::ParseErr(message) => {
-            println!("{frontend}\t{input}\tparse_err\t{}", sanitize(&message))
+            println!(
+                "{frontend}\t{input}\tparse_err\t{}\tunknown",
+                sanitize(&message)
+            )
         }
-        Outcome::RenderErr(message) => {
-            println!("{frontend}\t{input}\trender_err\t{}", sanitize(&message))
+        Outcome::RenderErr { message, family } => {
+            println!(
+                "{frontend}\t{input}\trender_err\t{}\t{family}",
+                sanitize(&message)
+            )
         }
         Outcome::Panic(message) => {
-            println!("{frontend}\t{input}\tpanic\t{}", sanitize(&message))
+            println!(
+                "{frontend}\t{input}\tpanic\t{}\tunknown",
+                sanitize(&message)
+            )
         }
+    }
+}
+
+fn print_capabilities() {
+    for capability in graphviz::dialect::capabilities() {
+        println!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            capability.dialect,
+            capability.family.as_str(),
+            capability.layout_plugin,
+            capability.layout_status,
+            capability.layout_invariant,
+            capability.style_resolver,
+            capability.emitter
+        );
     }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() == 1 && args[0] == "--capabilities" {
+        print_capabilities();
+        return;
+    }
     if args.len() == 2 && args[0] == "--manifest" {
         let file = fs::File::open(&args[1]).expect("open manifest");
         for line in io::BufReader::new(file).lines() {
@@ -152,14 +201,14 @@ fn main() {
         let source = fs::read_to_string(&args[2]);
         match source {
             Ok(source) => match render_guarded(&args[0], &source) {
-                Outcome::Ok(svg) => {
+                Outcome::Ok { svg, .. } => {
                     print!("{svg}");
                 }
                 Outcome::ParseErr(message) => {
                     eprintln!("parse_error: {message}");
                     std::process::exit(1);
                 }
-                Outcome::RenderErr(message) => {
+                Outcome::RenderErr { message, .. } => {
                     eprintln!("render_error: {message}");
                     std::process::exit(1);
                 }
@@ -175,6 +224,6 @@ fn main() {
         }
         return;
     }
-    eprintln!("usage: dialect2svg <frontend> <input> | --manifest <tsv>");
+    eprintln!("usage: dialect2svg <frontend> <input> | --manifest <tsv> | --capabilities");
     std::process::exit(2);
 }

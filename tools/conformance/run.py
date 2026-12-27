@@ -47,6 +47,32 @@ def sanitize_name(rel: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "_", rel)
 
 
+FAMILY_TOKENS = [
+    "activity", "sequence", "class", "state", "er", "mindmap",
+    "architecture", "requirement", "flowchart", "grid", "near",
+    "legend", "sketch", "theme", "markdown", "component", "object",
+    "usecase", "deployment", "chart", "gantt", "pie", "timeline",
+    "wbs", "json", "yaml", "salt", "ditaa", "nwdiag", "archimate",
+    "bpm", "files", "flow", "wire", "regex", "hcl", "ebnf", "math",
+    "latex", "project", "syntax",
+]
+
+
+def infer_family(entry: dict) -> str:
+    """Fallback capability family from the fixture label/path.
+
+    Successful renders carry the authoritative family from the scene builder;
+    this fallback only classifies parse failures that never reach a scene.
+    """
+    source = entry.get("source")
+    text = f"{entry.get('label') or ''} {source.name if source else ''} {source.parent.name if source else ''}".lower()
+    for token in FAMILY_TOKENS:
+        pattern = rf"(^|[^a-z0-9]){re.escape(token)}($|[^a-z0-9])"
+        if re.search(pattern, text):
+            return token
+    return "graph"
+
+
 def add_plantuml(root: Path, corpus: dict, manifest: list):
     tests = root / "plantuml-rs/crate/tests"
     fixtures = tests / "fixtures"
@@ -67,7 +93,7 @@ def add_plantuml(root: Path, corpus: dict, manifest: list):
         if ref is None or not ref.exists():
             cand = tests / "reference" / p.relative_to(fixtures).with_suffix(".svg")
             ref = cand if cand.exists() else None
-        corpus["plantuml"].append({"source": p, "ref": ref})
+        corpus["plantuml"].append({"source": p, "ref": ref, "label": rel})
         out = f"plantuml/{sanitize_name(rel)}.svg"
         manifest.append(("plantuml", p, out))
 
@@ -254,6 +280,26 @@ def pixel_equal(a: Path, b: Path, tmp: Path, key: str) -> dict:
     }
 
 
+def read_capabilities(helper: Path) -> dict:
+    res = run([str(helper), "--capabilities"], cwd=REPO)
+    if res.returncode != 0:
+        return {}
+    registered = {}
+    for line in res.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 7:
+            continue
+        dialect, family, plugin, status, invariant, style, emitter = parts
+        registered.setdefault(dialect, {})[family] = {
+            "layout_plugin": plugin,
+            "layout_status": status,
+            "layout_invariant": invariant,
+            "style_resolver": style,
+            "emitter": emitter,
+        }
+    return registered
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default="/home/nzinfo/src.diagram-port")
@@ -311,15 +357,18 @@ def main() -> int:
             td = None
         if td:
             helper = Path(td) / "debug/examples/dialect2svg"
+    registered = read_capabilities(helper)
     print("rendering...")
     render_res = run([str(helper), "--manifest", str(manifest_path)], cwd=REPO)
     statuses = {}
     for line in render_res.stdout.splitlines():
         parts = line.split("\t")
-        if len(parts) >= 4:
-            statuses[(parts[0], parts[1])] = (parts[2], parts[3])
+        if len(parts) >= 5:
+            statuses[(parts[0], parts[1])] = (parts[2], parts[3], parts[4])
+        elif len(parts) == 4:
+            statuses[(parts[0], parts[1])] = (parts[2], parts[3], "")
         elif len(parts) == 3:
-            statuses[(parts[0], parts[1])] = (parts[2], "")
+            statuses[(parts[0], parts[1])] = (parts[2], "", "")
 
     if args.manifest_only:
         print(f"manifest: {manifest_path}")
@@ -337,16 +386,34 @@ def main() -> int:
         error_samples = []
         error_rows = []
         ref_status = Counter()
+        families = {}
         pixel_diffs = []
         pixel_ok = 0
         pixel_total = 0
         ref_total = 0
         for idx, entry in enumerate(entries):
             src = str(entry["source"])
-            st, msg = statuses.get((dialect, src), ("missing", "not rendered"))
+            st, msg, scene_family = statuses.get(
+                (dialect, src), ("missing", "not rendered", "")
+            )
+            family = (
+                scene_family
+                if scene_family and scene_family != "unknown"
+                else infer_family(entry)
+            )
+            frow = families.setdefault(family, {
+                "parse_total": 0,
+                "parse_ok": 0,
+                "reference_total": 0,
+                "pixel_total": 0,
+                "pixel_ok": 0,
+                "statuses": {},
+            })
+            frow["parse_total"] += 1
             parsed_ok = st in ("ok", "render_err")
             if parsed_ok:
                 ok += 1
+                frow["parse_ok"] += 1
             if st != "ok":
                 # Group errors by normalized message prefix with digits masked.
                 norm = re.sub(r"\d+", "N", msg)
@@ -357,35 +424,45 @@ def main() -> int:
                     error_samples.append({
                         "source": str(entry["source"]),
                         "stage": st,
+                        "family": family,
                         "error": msg[:240],
                     })
                 if st != "render_err":
-                    error_rows.append(f"{st}	{entry['source']}	{msg}")
+                    error_rows.append(f"{st}\t{entry['source']}\t{msg}")
             ref = entry.get("ref")
             if ref is None:
                 continue
             ref_total += 1
+            frow["reference_total"] += 1
             if st != "ok":
-                ref_status["parse_error" if not parsed_ok else "render_error"] += 1
+                status = "parse_error" if not parsed_ok else "render_error"
+                ref_status[status] += 1
+                frow["statuses"][status] = frow["statuses"].get(status, 0) + 1
                 continue
             if args.no_pixel:
                 ref_status["rendered"] += 1
+                frow["statuses"]["rendered"] = frow["statuses"].get("rendered", 0) + 1
                 continue
             out_svg = out / manifest_dst[(dialect, src)] if (dialect, src) in manifest_dst else None
             if out_svg is None or not out_svg.exists():
                 ref_status["missing_output"] += 1
+                frow["statuses"]["missing_output"] = frow["statuses"].get("missing_output", 0) + 1
                 continue
             key = f"{dialect}_{idx}"
             res = pixel_equal(out_svg, ref, workdir, key)
             ref_status[res["status"]] += 1
+            frow["statuses"][res["status"]] = frow["statuses"].get(res["status"], 0) + 1
             pixel_total += 1
+            frow["pixel_total"] += 1
             if res["status"] == "equal":
                 pixel_ok += 1
+                frow["pixel_ok"] += 1
             else:
                 pixel_diffs.append({
                     "source": str(entry["source"]),
                     "ref": str(ref),
                     "label": entry.get("label"),
+                    "family": family,
                     **res,
                 })
         report[dialect] = {
@@ -399,6 +476,7 @@ def main() -> int:
             "pixel_ok": pixel_ok,
             "pixel_total": pixel_total,
             "pixel_diff_samples": pixel_diffs[:20],
+            "families": families,
         }
         print()
         print(f"== {dialect}: parse {ok}/{total} ({report[dialect]['parse_rate']})")
@@ -407,6 +485,11 @@ def main() -> int:
                 print(f"   parse-error {v:4d}  {k}")
         if ref_total:
             print(f"   reference cases: {ref_total}  status: {dict(ref_status)}")
+            for fam, row in sorted(families.items()):
+                print(
+                    f"   family {fam}: parse {row['parse_ok']}/{row['parse_total']}, "
+                    f"pixel {row['pixel_ok']}/{row['pixel_total']}"
+                )
             for sample in pixel_diffs[:5]:
                 print(f"   diff: {sample['source']} -> {sample['status']} {sample.get('diff_pixels','')}")
 
@@ -414,6 +497,51 @@ def main() -> int:
     report_path = out / "report.json"
     report_path.write_text(json.dumps(report, indent=2))
     print(f"\nreport: {report_path}")
+    required_fields = [
+        "layout_plugin",
+        "layout_status",
+        "layout_invariant",
+        "style_resolver",
+        "emitter",
+    ]
+    observed = {
+        dialect: row.get("families", {})
+        for dialect, row in report.items()
+    }
+    dialects = sorted(set(observed) | set(registered))
+    unregistered = {}
+    unobserved = {}
+    incomplete = []
+    for dialect in dialects:
+        seen = set(observed.get(dialect, {}))
+        known = set(registered.get(dialect, {}))
+        missing = sorted(seen - known)
+        if missing:
+            unregistered[dialect] = missing
+        extra = sorted(known - seen) if observed.get(dialect) else []
+        if extra:
+            unobserved[dialect] = extra
+        for family, capability in sorted(registered.get(dialect, {}).items()):
+            for field in required_fields:
+                if not capability.get(field):
+                    incomplete.append({
+                        "dialect": dialect,
+                        "family": family,
+                        "field": field,
+                    })
+    capabilities = {
+        "schema": 1,
+        "registered": registered,
+        "observed": observed,
+        "unregistered": unregistered,
+        "unobserved": unobserved,
+        "incomplete": incomplete,
+    }
+    capabilities_path = out / "capabilities.json"
+    capabilities_path.write_text(json.dumps(capabilities, indent=2))
+    print(f"capabilities: {capabilities_path}")
+    if unregistered:
+        print(f"unregistered scene families: {unregistered}")
     return 0
 
 

@@ -21,5 +21,114 @@
       "parse_ok": 0,
       "pixel_ok": 0
     }
+  },
+  "families": {
+    "plantuml": {
+      "activity": {
+        "parse_total": 32,
+        "parse_ok": 32,
+        "pixel_ok": 11
+      },
+      "graph": {
+        "parse_total": 47,
+        "parse_ok": 47,
+        "pixel_ok": 23
+      },
+      "chart": {
+        "parse_total": 19,
+        "parse_ok": 19,
+        "pixel_ok": 4
+      },
+      "class": {
+        "parse_total": 28,
+        "parse_ok": 28,
+        "pixel_ok": 0
+      },
+      "component": {
+        "parse_total": 17,
+        "parse_ok": 17,
+        "pixel_ok": 1
+      },
+      "sequence": {
+        "parse_total": 117,
+        "parse_ok": 117,
+        "pixel_ok": 15
+      },
+      "state": {
+        "parse_total": 17,
+        "parse_ok": 17,
+        "pixel_ok": 2
+      },
+      "er": {
+        "parse_total": 9,
+        "parse_ok": 9,
+        "pixel_ok": 0
+      }
+    },
+    "mermaid": {
+      "architecture": {
+        "parse_total": 7,
+        "parse_ok": 7,
+        "pixel_ok": 0
+      },
+      "chart": {
+        "parse_total": 544,
+        "parse_ok": 544,
+        "pixel_ok": 29
+      },
+      "class": {
+        "parse_total": 254,
+        "parse_ok": 254,
+        "pixel_ok": 0
+      },
+      "er": {
+        "parse_total": 88,
+        "parse_ok": 88,
+        "pixel_ok": 0
+      },
+      "flowchart": {
+        "parse_total": 395,
+        "parse_ok": 395,
+        "pixel_ok": 0
+      },
+      "mindmap": {
+        "parse_total": 34,
+        "parse_ok": 34,
+        "pixel_ok": 0
+      },
+      "requirement": {
+        "parse_total": 48,
+        "parse_ok": 48,
+        "pixel_ok": 0
+      },
+      "sequence": {
+        "parse_total": 170,
+        "parse_ok": 170,
+        "pixel_ok": 4
+      },
+      "state": {
+        "parse_total": 97,
+        "parse_ok": 97,
+        "pixel_ok": 0
+      }
+    },
+    "d2": {
+      "graph": {
+        "parse_total": 311,
+        "parse_ok": 311,
+        "pixel_ok": 161
+      },
+      "grid": {
+        "parse_total": 17,
+        "parse_ok": 17,
+        "pixel_ok": 3
+      },
+      "sequence": {
+        "parse_total": 35,
+        "parse_ok": 35,
+        "pixel_ok": 0
+      }
+    },
+    "textusm": {}
   }
 }

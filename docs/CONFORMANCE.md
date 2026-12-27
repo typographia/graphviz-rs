@@ -203,3 +203,47 @@ contract onto Drawing IR:
     features reject with UnsupportedFeature
 - graphviz/tests/shared_layout_pipeline.rs: D2, Mermaid and PlantUML modules
   run through the shared layout pipeline and emit verified layout IR.
+
+## 3. 能力级报告与剩余差异（2026-12-27）
+
+`tools/conformance/run.py` 现在把 `dialect2svg` 场景构建器返回的
+`DiagramFamily` 写入每例状态，报告在 `report.json` 中按
+`dialect × DiagramFamily` 汇总 parse/pixel，并生成 `capabilities.json`
+（`SceneCapability` 注册表 + observed 计数 + unregistered/incomplete）。
+能力注册表来源是 `graphviz::dialect::capabilities()`（D2 3、Mermaid 10、
+PlantUML 8 个 family），每项声明 layout plugin/invariant、style resolver 与
+shared emitter。`judge/gates/scene-capability.sh` 运行
+`tests/scene_capability.rs` 和 parse-only 报告，要求所有被语料触达的 scene
+family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 family
+级 pixel_ok。
+
+当前剩余差异（`pixel_ok/pixel_total`）：
+
+| Dialect | Family | Pixel | Remaining focus |
+|---|---|---|---|
+| PlantUML | activity | 11/32 | decision/merge/loop routing, swimlane lanes |
+| PlantUML | sequence | 15/116 | notes/fragments/activation and message variants |
+| PlantUML | graph | 23/39 | component/usecase/deployment graph geometry |
+| PlantUML | chart | 4/16 | salt/mindmap/wbs/gantt/chart profiles |
+| PlantUML | class | 0/28 | compartment/relation geometry and markers |
+| PlantUML | component | 1/17 | component/object/deployment symbols |
+| PlantUML | er | 0/9 | entity compartments/cardinality markers |
+| PlantUML | state | 2/17 | composite/parallel state routing |
+| Mermaid | chart | 29/32 | 3 official error-SVG references plus chart styling |
+| Mermaid | sequence | 4/8 | activation/fragment/autonumber variants |
+| Mermaid | flowchart | 0/15 | flowchart shape/edge/subgraph geometry |
+| Mermaid | class | 0/6 | compartment/relationship geometry |
+| Mermaid | er | 0/4 | entity/cardinality geometry |
+| Mermaid | mindmap | 0/4 | tree layout and node shapes |
+| Mermaid | state | 0/7 | state/composite geometry |
+| Mermaid | architecture | 0/1 | architecture boundary/icon geometry |
+| Mermaid | requirement | 0/1 | requirement node/relation geometry |
+| D2 | graph | 161/263 | nested grid boards, near/legend/sketch, markdown/code labels |
+| D2 | grid | 3/9 | nested grid tracks/label bands |
+| D2 | sequence | 0/34 | actor/lifeline/message/note geometry |
+
+`tests/scene_capability.rs` covers representative sources for every registered
+family (scene detection, plugin family, finite geometry, shared scene render
+byte-parity with the legacy path).  The legacy materializers in
+`ir_lowering.rs::materialize_non_graph` and `plantuml_profile.rs` are still
+present as the migration shim and are the next T-155 deletion target.

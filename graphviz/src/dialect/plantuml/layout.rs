@@ -1,13 +1,88 @@
 //! PlantUML family layout plugins (T-154 migration, first slice).
 
 use crate::dialect::scene::{
-    DiagramFamily, DialectLayout, DialectScene, PlacedScene, SceneLayoutError,
+    DiagramFamily, DialectLayout, DialectScene, PlacedScene, SceneCapability, SceneLayoutError,
 };
 use crate::dialect_profile::DialectProfile;
 use crate::gvc::Engine;
 use crate::layout_algorithm::GraphvizAlgorithm;
 use drawing_ir::layout_engine::{layout_diagram_module, layout_diagram_module_verified};
 use drawing_ir::{LayoutEngineOptions, LayoutResult, Module, VerifiedModule};
+
+pub const CAPABILITIES: &[SceneCapability] = &[
+    SceneCapability {
+        dialect: "plantuml",
+        family: DiagramFamily::Activity,
+        layout_plugin: "PlantUmlFamilyLayout::activity (dot)",
+        layout_status: "migration_shim",
+        layout_invariant: "sequential action/fork/partition lanes on finite canvas",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_plantuml_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "plantuml",
+        family: DiagramFamily::Sequence,
+        layout_plugin: "PlantUmlFamilyLayout::sequence (sequence)",
+        layout_status: "migration_shim",
+        layout_invariant: "participant/lifeline/message/note slots on finite canvas",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_plantuml_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "plantuml",
+        family: DiagramFamily::Class,
+        layout_plugin: "PlantUmlFamilyLayout::class (dot)",
+        layout_status: "migration_shim",
+        layout_invariant: "classifier compartments and relation routing",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_plantuml_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "plantuml",
+        family: DiagramFamily::State,
+        layout_plugin: "PlantUmlFamilyLayout::state (dot)",
+        layout_status: "migration_shim",
+        layout_invariant: "state nodes and transition routing",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_plantuml_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "plantuml",
+        family: DiagramFamily::Component,
+        layout_plugin: "PlantUmlFamilyLayout::component (dot)",
+        layout_status: "migration_shim",
+        layout_invariant: "component/object/usecase boundary geometry",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_plantuml_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "plantuml",
+        family: DiagramFamily::Er,
+        layout_plugin: "PlantUmlFamilyLayout::er (dot)",
+        layout_status: "migration_shim",
+        layout_invariant: "entity nodes with cardinality-labeled relations",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_plantuml_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "plantuml",
+        family: DiagramFamily::Chart,
+        layout_plugin: "PlantUmlFamilyLayout::chart (dot)",
+        layout_status: "migration_shim",
+        layout_invariant: "chart/diagram-kind scene with finite primitives",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_plantuml_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "plantuml",
+        family: DiagramFamily::Graph,
+        layout_plugin: "PlantUmlFamilyLayout::graph (dot)",
+        layout_status: "migration_shim",
+        layout_invariant: "generic graph fallback with finite geometry",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_plantuml_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+];
 
 #[derive(Clone, Copy, Debug)]
 pub enum PlantUmlLayoutFamily {

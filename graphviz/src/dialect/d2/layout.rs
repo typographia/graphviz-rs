@@ -6,7 +6,8 @@
 //! existing D2 bytes and pixel baselines are unchanged.
 
 use crate::dialect::scene::{
-    DiagramFamily, DialectLayout, DialectScene, PlacedScene, SceneLayoutError, SceneNode,
+    DiagramFamily, DialectLayout, DialectScene, PlacedScene, SceneCapability, SceneLayoutError,
+    SceneNode,
 };
 use crate::dialect_profile::{DialectProfile, DialectTextMetrics};
 use crate::gvc::Engine;
@@ -18,6 +19,36 @@ use drawing_ir::{
     CsrRange, EngineValue, LayoutEndpoint, LayoutEngineOptions, LayoutLabel, LayoutProblem,
     LayoutResult, LayoutState, Module, ProblemCluster, ProblemEdge, ProblemNode, RankDir,
 };
+
+pub const CAPABILITIES: &[SceneCapability] = &[
+    SceneCapability {
+        dialect: "d2",
+        family: DiagramFamily::Graph,
+        layout_plugin: "D2FamilyLayout::graph (dagre)",
+        layout_status: "migration_shim",
+        layout_invariant: "finite PlacedScene; D2 flip height and container bounds",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_d2_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "d2",
+        family: DiagramFamily::Grid,
+        layout_plugin: "D2FamilyLayout::grid (grid)",
+        layout_status: "migration_shim",
+        layout_invariant: "row/column tracks, gaps and label band inside finite boxes",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_d2_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "d2",
+        family: DiagramFamily::Sequence,
+        layout_plugin: "D2FamilyLayout::sequence (sequence)",
+        layout_status: "migration_shim",
+        layout_invariant: "actor/lifeline/message/note slots on finite canvas",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_d2_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+];
 
 #[derive(Clone, Copy, Debug)]
 pub enum D2LayoutFamily {

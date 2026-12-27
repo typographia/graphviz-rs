@@ -5,13 +5,106 @@
 //! migration shim, so Mermaid bytes/pixel baselines stay unchanged.
 
 use crate::dialect::scene::{
-    DiagramFamily, DialectLayout, DialectScene, PlacedScene, SceneLayoutError,
+    DiagramFamily, DialectLayout, DialectScene, PlacedScene, SceneCapability, SceneLayoutError,
 };
 use crate::dialect_profile::DialectProfile;
 use crate::gvc::Engine;
 use crate::layout_algorithm::GraphvizAlgorithm;
 use drawing_ir::layout_engine::{layout_diagram_module, layout_diagram_module_verified};
 use drawing_ir::{LayoutEngineOptions, LayoutResult, Module, VerifiedModule};
+
+pub const CAPABILITIES: &[SceneCapability] = &[
+    SceneCapability {
+        dialect: "mermaid",
+        family: DiagramFamily::Flowchart,
+        layout_plugin: "MermaidFamilyLayout::flowchart (dagre)",
+        layout_status: "migration_shim",
+        layout_invariant: "finite flowchart scene with ranked nodes and routed edges",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "mermaid",
+        family: DiagramFamily::Graph,
+        layout_plugin: "MermaidFamilyLayout::graph (dagre fallback)",
+        layout_status: "migration_shim",
+        layout_invariant: "finite generic graph scene fallback",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "mermaid",
+        family: DiagramFamily::Sequence,
+        layout_plugin: "MermaidFamilyLayout::sequence (sequence)",
+        layout_status: "migration_shim",
+        layout_invariant: "actor/lifeline/message/note slots on finite canvas",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "mermaid",
+        family: DiagramFamily::Class,
+        layout_plugin: "MermaidFamilyLayout::class (dagre)",
+        layout_status: "migration_shim",
+        layout_invariant: "classifier nodes with compartment geometry",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "mermaid",
+        family: DiagramFamily::State,
+        layout_plugin: "MermaidFamilyLayout::state (dagre)",
+        layout_status: "migration_shim",
+        layout_invariant: "state nodes with transition routing",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "mermaid",
+        family: DiagramFamily::Er,
+        layout_plugin: "MermaidFamilyLayout::er (dagre)",
+        layout_status: "migration_shim",
+        layout_invariant: "entity nodes with cardinality-labeled relations",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "mermaid",
+        family: DiagramFamily::Mindmap,
+        layout_plugin: "MermaidFamilyLayout::mindmap (tree)",
+        layout_status: "migration_shim",
+        layout_invariant: "tree node placement with finite branch bounds",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "mermaid",
+        family: DiagramFamily::Architecture,
+        layout_plugin: "MermaidFamilyLayout::architecture (dagre)",
+        layout_status: "migration_shim",
+        layout_invariant: "service/group nodes with attachment routing",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "mermaid",
+        family: DiagramFamily::Requirement,
+        layout_plugin: "MermaidFamilyLayout::requirement (dagre)",
+        layout_status: "migration_shim",
+        layout_invariant: "requirement/risk nodes with traceability edges",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+    SceneCapability {
+        dialect: "mermaid",
+        family: DiagramFamily::Chart,
+        layout_plugin: "MermaidFamilyLayout::chart (dagre fallback)",
+        layout_status: "migration_shim",
+        layout_invariant: "chart scene with finite emitted primitives",
+        style_resolver: "DialectStyleResolver -> SceneStyle",
+        emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
+    },
+];
 
 #[derive(Clone, Copy, Debug)]
 pub enum MermaidLayoutFamily {
@@ -73,7 +166,8 @@ impl MermaidFamilyLayout {
 impl DialectLayout for MermaidFamilyLayout {
     fn family(&self) -> DiagramFamily {
         match self.family {
-            MermaidLayoutFamily::Flowchart | MermaidLayoutFamily::Graph => DiagramFamily::Flowchart,
+            MermaidLayoutFamily::Flowchart => DiagramFamily::Flowchart,
+            MermaidLayoutFamily::Graph => DiagramFamily::Graph,
             MermaidLayoutFamily::Sequence => DiagramFamily::Sequence,
             MermaidLayoutFamily::Class => DiagramFamily::Class,
             MermaidLayoutFamily::State => DiagramFamily::State,
