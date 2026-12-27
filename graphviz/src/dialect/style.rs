@@ -63,6 +63,7 @@ impl DialectStyleResolver {
             raw_style: raw_style(op),
         };
         apply_op_style(op, &mut style, true);
+        apply_d2_props(op, "d2_node", &mut style);
         style
     }
 
@@ -84,6 +85,7 @@ impl DialectStyleResolver {
             raw_style: raw_style(op),
         };
         apply_op_style(op, &mut style, false);
+        apply_d2_props(op, "d2_edge", &mut style);
         style
     }
 
@@ -94,6 +96,7 @@ impl DialectStyleResolver {
         if style.fill.as_deref() == Some(self.theme().background) {
             style.fill = None;
         }
+        apply_d2_props(op, "d2_cluster", &mut style);
         style
     }
 }
@@ -146,6 +149,78 @@ fn apply_op_style(op: &Operation, style: &mut SceneStyle, node: bool) {
     }
     if node && style.fill.as_deref() == Some("none") {
         style.fill = None;
+    }
+}
+
+fn apply_d2_props(op: &Operation, attr: &str, style: &mut SceneStyle) {
+    let Some(Attr::Dict(map)) = op.attrs.get(attr) else {
+        return;
+    };
+    let Some(Attr::Dict(props)) = map.get("props") else {
+        return;
+    };
+    let get = |key: &str| {
+        props
+            .get(&format!("style.{key}"))
+            .and_then(|value| attr_text_value(value))
+    };
+    if let Some(value) = get("fill") {
+        style.fill = Some(value);
+    }
+    if let Some(value) = get("stroke") {
+        style.stroke = Some(value);
+    }
+    if let Some(value) = get("stroke-width").and_then(|value| parse_number(&value)) {
+        style.stroke_width = value;
+    }
+    if let Some(value) = get("font-size").and_then(|value| parse_number(&value)) {
+        style.font_size = value;
+    }
+    if let Some(value) = get("font-family") {
+        style.font_family = value;
+    }
+    if let Some(value) = get("font-color").or_else(|| get("color")) {
+        style.text_color = Some(value);
+    }
+    if let Some(value) = get("opacity").and_then(|value| parse_number(&value)) {
+        style.opacity = Some(value.clamp(0.0, 1.0));
+    }
+    if let Some(value) = get("stroke-dash").or_else(|| get("dash")) {
+        style.dash = Some(value);
+    }
+    if let Some(value) = get("bold").and_then(|value| parse_bool(&value)) {
+        style.font_bold = value;
+    }
+    if let Some(value) = get("italic").and_then(|value| parse_bool(&value)) {
+        style.font_italic = value;
+    }
+}
+
+fn attr_text_value(value: &Attr) -> Option<String> {
+    match value {
+        Attr::Str(value) if !value.trim().is_empty() => Some(value.trim().to_string()),
+        Attr::Int(value) => Some(value.to_string()),
+        Attr::Float(value) if value.is_finite() => Some(value.to_string()),
+        Attr::Bool(value) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+fn parse_number(value: &str) -> Option<f64> {
+    value
+        .trim()
+        .trim_end_matches("px")
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+}
+
+fn parse_bool(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
     }
 }
 
@@ -248,5 +323,26 @@ mod tests {
         assert_eq!(style.stroke.as_deref(), Some(theme.edge_color));
         assert_eq!(style.stroke_width, theme.edge_width);
         assert_eq!(style.text_color.as_deref(), Some(theme.edge_label_color));
+    }
+
+    #[test]
+    fn d2_nested_style_props_resolve_into_same_tokens() {
+        let op = Operation::new("diagram.node").with_attr(
+            "d2_node",
+            Attr::dict([(
+                "props",
+                Attr::dict([
+                    ("style.fill", Attr::str("#abcdef")),
+                    ("style.stroke", Attr::str("#123456")),
+                    ("style.font-size", Attr::str("22")),
+                    ("style.bold", Attr::str("true")),
+                ]),
+            )]),
+        );
+        let style = DialectStyleResolver::new(DialectProfile::D2).node_style(&op);
+        assert_eq!(style.fill.as_deref(), Some("#abcdef"));
+        assert_eq!(style.stroke.as_deref(), Some("#123456"));
+        assert_eq!(style.font_size, 22.0);
+        assert!(style.font_bold);
     }
 }
