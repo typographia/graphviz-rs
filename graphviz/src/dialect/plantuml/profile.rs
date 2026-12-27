@@ -2,7 +2,7 @@ use crate::dialect::style::{
     PLANTUML_PROFILE_BACKGROUND, PLANTUML_PROFILE_BLACK, PLANTUML_PROFILE_BLUE,
     PLANTUML_PROFILE_DARK, PLANTUML_PROFILE_FILE_BODY, PLANTUML_PROFILE_FILE_DETAIL,
     PLANTUML_PROFILE_FILE_FOLD, PLANTUML_PROFILE_FOLDER_BACK, PLANTUML_PROFILE_FOLDER_FRONT,
-    PLANTUML_PROFILE_GRAY, PLANTUML_PROFILE_INK, PLANTUML_PROFILE_LIFELINE,
+    PLANTUML_PROFILE_GRAY, PLANTUML_PROFILE_GROUP, PLANTUML_PROFILE_INK, PLANTUML_PROFILE_LIFELINE,
     PLANTUML_PROFILE_MAROON, PLANTUML_PROFILE_NOTE, PLANTUML_PROFILE_PANEL, PLANTUML_PROFILE_RED,
 };
 use crate::dialect_profile::{DialectProfile, DialectTextMetrics};
@@ -5422,6 +5422,12 @@ struct SequenceNote {
     line: i64,
 }
 
+struct SequenceRef {
+    targets: Vec<usize>,
+    text: String,
+    line: i64,
+}
+
 fn sequence_participant_fill(color: Option<&str>) -> (String, Option<f64>) {
     let Some(color) = color else {
         return (PLANTUML_PROFILE_LIFELINE.to_string(), None);
@@ -5637,7 +5643,43 @@ pub(crate) fn materialize_sequence_profile(
             line,
         });
     }
+    let mut refs: Vec<SequenceRef> = Vec::new();
+    for op in ops {
+        if op.name != "plantuml.note" {
+            continue;
+        }
+        let Some(note) = op_dict(op, "note") else {
+            continue;
+        };
+        if dict_str(note, "kind") != Some("sequence_ref") {
+            continue;
+        }
+        let text = dict_str(note, "text").unwrap_or("");
+        if text.contains('\n') || sequence_has_markup(text) {
+            return None;
+        }
+        let line = match note.get("line") {
+            Some(Attr::Int(value)) => *value,
+            _ => i64::MAX,
+        };
+        let mut targets = Vec::new();
+        for operand in op.operands.iter().skip(1) {
+            targets.push(*value_to_index.get(operand)?);
+        }
+        if targets.is_empty() {
+            return None;
+        }
+        refs.push(SequenceRef {
+            targets,
+            text: text.to_string(),
+            line,
+        });
+    }
     let message_text_h = sequence_text_height(metrics, "SansSerif", 13.0);
+    let participant_text_h = sequence_text_height(metrics, "SansSerif", 14.0);
+    let ref_height = message_text_h + participant_text_h + 5.0 + 2.0 + 0.671875;
+    let ref_line_height = sequence_text_height(metrics, "SansSerif", 12.0);
+    let ref_ascent = font_ascent(metrics, "SansSerif", 12.0, false, false);
     let participant_ascent = font_ascent(metrics, "SansSerif", 14.0, false, false);
     let count = participants.len();
     let mut req = vec![vec![0.0f64; count]; count];
@@ -5678,20 +5720,26 @@ pub(crate) fn materialize_sequence_profile(
     let head_top = 5.0;
     let head_h = participants[0].height;
     let life_top = head_top + head_h + 1.0;
-    let mut events: Vec<(i64, u8, usize)> = Vec::with_capacity(messages.len() + notes.len());
+    let mut events: Vec<(i64, u8, usize)> =
+        Vec::with_capacity(messages.len() + notes.len() + refs.len());
     for (index, message) in messages.iter().enumerate() {
         events.push((message.line, 0, index));
     }
     for (index, note) in notes.iter().enumerate() {
         events.push((note.line, 1, index));
     }
+    for (index, reference) in refs.iter().enumerate() {
+        events.push((reference.line, 2, index));
+    }
     events.sort_by_key(|event| (event.0, event.1));
     let mut line_ys: Vec<f64> = vec![0.0; messages.len()];
     let mut note_boxes: Vec<(f64, f64, f64)> = vec![(0.0, 0.0, 0.0); notes.len()];
+    let mut ref_tops: Vec<f64> = vec![0.0; refs.len()];
     let mut last_msg_y: Option<f64> = None;
     let mut last_msg_lines = 0usize;
     let mut last_msg_self = false;
     let mut last_note_bottom: Option<f64> = None;
+    let mut last_ref_bottom: Option<f64> = None;
     let mut content_bottom = life_top;
     let mut first_message = true;
     for (_, kind, index) in events {
@@ -5702,6 +5750,8 @@ pub(crate) fn materialize_sequence_profile(
                 life_top + message.lines.len() as f64 * message_text_h + 16.0
             } else if let Some(note_bottom) = last_note_bottom.take() {
                 note_bottom + 26.2656
+            } else if let Some(ref_bottom) = last_ref_bottom.take() {
+                ref_bottom + message_text_h + 11.0
             } else {
                 last_msg_y.unwrap_or(life_top)
                     + last_msg_lines as f64 * message_text_h
@@ -5714,7 +5764,7 @@ pub(crate) fn materialize_sequence_profile(
             last_msg_self = message.from == message.to;
             first_message = false;
             content_bottom = y;
-        } else {
+        } else if kind == 1 {
             let note = &notes[index];
             let target = &participants[note.target];
             let target_center = centers[note.target];
@@ -5730,7 +5780,16 @@ pub(crate) fn materialize_sequence_profile(
             let top = last_msg_y.unwrap_or(life_top) + 13.0 + self_extra;
             note_boxes[index] = (left, top, width);
             last_note_bottom = Some(top + 25.0);
+            last_ref_bottom = None;
             content_bottom = top + 25.0;
+        } else {
+            let self_extra = if last_msg_self { 13.0 } else { 0.0 };
+            let top = last_msg_y.unwrap_or(life_top) + 8.0 + self_extra;
+            ref_tops[index] = top;
+            let bottom = top + ref_height;
+            last_ref_bottom = Some(bottom);
+            last_note_bottom = None;
+            content_bottom = bottom;
         }
     }
     let footer_top = content_bottom + 17.0;
@@ -5742,6 +5801,12 @@ pub(crate) fn materialize_sequence_profile(
         if message.from == message.to {
             max_right = max_right.max(centers[message.from] + 43.0);
         }
+    }
+    for reference in &refs {
+        let lo = reference.targets.iter().copied().min().unwrap_or(0);
+        let hi = reference.targets.iter().copied().max().unwrap_or(0);
+        max_right = max_right.max(centers[hi] + participants[hi].width / 2.0 + 3.0);
+        let _ = lo;
     }
     let min_note_left = note_boxes
         .iter()
@@ -5862,6 +5927,78 @@ pub(crate) fn materialize_sequence_profile(
             std::slice::from_ref(&note.text),
             "start",
             13.0,
+            PLANTUML_PROFILE_BLACK,
+            Some("sans-serif"),
+            false,
+        );
+    }
+    for (index, reference) in refs.iter().enumerate() {
+        let lo = reference.targets.iter().copied().min().unwrap_or(0);
+        let hi = reference.targets.iter().copied().max().unwrap_or(0);
+        let left = centers[lo] - participants[lo].width / 2.0 - 3.0;
+        let right = centers[hi] + participants[hi].width / 2.0 + 3.0;
+        let width = right - left;
+        let top = ref_tops[index];
+        let mut frame = BTreeMap::new();
+        frame.insert("shape".to_string(), Attr::str("rect"));
+        frame.insert("x".to_string(), Attr::float(left));
+        frame.insert("y".to_string(), Attr::float(top));
+        frame.insert("width".to_string(), Attr::float(width));
+        frame.insert("height".to_string(), Attr::float(ref_height));
+        builder.shape_geometry_styled(
+            format!("sequence-ref:{index}"),
+            frame,
+            "none",
+            PLANTUML_PROFILE_BLACK,
+            1.5,
+            &[],
+        );
+        let ref_text_w = text_width(metrics, "ref", "SansSerif", 13.0, true, false);
+        let tab_right = left + 15.0 + ref_text_w.floor() + 30.0;
+        let tab_bottom = top + 17.0;
+        let notch = 10.0;
+        let mut d = String::new();
+        d.push_str(&format!("M {left} {top} "));
+        d.push_str(&format!("L {tab_right} {top} "));
+        d.push_str(&format!("L {tab_right} {} ", tab_bottom - notch));
+        d.push_str(&format!("L {} {} ", tab_right - notch, tab_bottom));
+        d.push_str(&format!("L {left} {tab_bottom} "));
+        d.push_str(&format!("L {left} {top}"));
+        let mut tab = BTreeMap::new();
+        tab.insert("shape".to_string(), Attr::str("path"));
+        tab.insert("d".to_string(), Attr::str(d));
+        builder.shape_geometry_styled(
+            format!("sequence-ref-tab:{index}"),
+            tab,
+            PLANTUML_PROFILE_GROUP,
+            PLANTUML_PROFILE_BLACK,
+            2.0,
+            &[],
+        );
+        let _ = builder.text_styled(
+            format!("sequence-ref-kind:{index}"),
+            left + 13.0,
+            top + 14.0669,
+            &["ref".to_string()],
+            "start",
+            13.0,
+            PLANTUML_PROFILE_BLACK,
+            Some("sans-serif"),
+            true,
+        );
+        let label_w = text_width(metrics, &reference.text, "SansSerif", 12.0, false, false);
+        let label_x = left + width / 2.0 - label_w / 2.0;
+        let body_top = top + 17.0;
+        let body_height = ref_height - 17.0;
+        let top_margin = ((body_height - ref_line_height) / 2.0).floor();
+        let label_y = body_top + top_margin + ref_ascent;
+        let _ = builder.text_styled(
+            format!("sequence-ref-label:{index}"),
+            label_x,
+            label_y,
+            std::slice::from_ref(&reference.text),
+            "start",
+            12.0,
             PLANTUML_PROFILE_BLACK,
             Some("sans-serif"),
             false,
