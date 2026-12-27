@@ -192,7 +192,7 @@ fn layout_module_with_mermaid_core(
     engine: Engine,
 ) -> Result<LayoutResult, SceneLayoutError> {
     let driver = GraphvizAlgorithm::new(engine);
-    let options = mermaid_layout_options(module);
+    let options = crate::dialect::mermaid::layout_options(module, &LayoutEngineOptions::default());
     let layout_input = crate::dialect::layout_input_module(module, DialectProfile::Mermaid);
     let output = match layout_input.as_ref() {
         Some(input) => layout_diagram_module(&driver, input, &options, None)
@@ -212,15 +212,4 @@ fn layout_module_with_mermaid_core(
         }
     };
     Ok(output.result)
-}
-
-fn mermaid_layout_options(module: &Module) -> LayoutEngineOptions {
-    let mut options = LayoutEngineOptions::default();
-    options.nodesep = 50.0;
-    options.edgesep = 20.0;
-    options.ranksep = 50.0;
-    if let Some(rankdir) = crate::dialect::mermaid::mermaid_root_rankdir(module) {
-        options.rankdir = rankdir;
-    }
-    options
 }
