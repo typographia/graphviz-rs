@@ -150,16 +150,15 @@ impl DialectLayout for PlantUmlFamilyLayout {
         let source = scene.source.as_ref().ok_or_else(|| {
             SceneLayoutError::InvalidGeometry("PlantUML migration shim needs source module".into())
         })?;
-        let layout = layout_module_with_plantuml_core(source)?;
+        let layout = layout_module_with_plantuml_core(source, self.engine())?;
         Ok(PlacedScene::new(scene.clone(), layout))
     }
 }
 
-fn layout_module_with_plantuml_core(module: &Module) -> Result<LayoutResult, SceneLayoutError> {
-    let engine = crate::ir_lowering::layout_engine_for_module(module, DialectProfile::PlantUml)
-        .ok_or_else(|| {
-            SceneLayoutError::InvalidGeometry("no PlantUML layout engine compiled".into())
-        })?;
+fn layout_module_with_plantuml_core(
+    module: &Module,
+    engine: Engine,
+) -> Result<LayoutResult, SceneLayoutError> {
     let driver = GraphvizAlgorithm::new(engine);
     let options = crate::ir_lowering::profile_layout_options(
         module,

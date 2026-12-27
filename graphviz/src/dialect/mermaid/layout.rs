@@ -71,9 +71,9 @@ pub const CAPABILITIES: &[SceneCapability] = &[
     SceneCapability {
         dialect: "mermaid",
         family: DiagramFamily::Mindmap,
-        layout_plugin: "MermaidFamilyLayout::mindmap (tree)",
+        layout_plugin: "MermaidFamilyLayout::mindmap (dagre migration shim)",
         layout_status: "migration_shim",
-        layout_invariant: "tree node placement with finite branch bounds",
+        layout_invariant: "tree-structured scene on the shared dagre layout until native tree layout lands",
         style_resolver: "DialectStyleResolver -> SceneStyle",
         emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
     },
@@ -124,7 +124,6 @@ impl MermaidLayoutFamily {
     fn engine(self) -> Engine {
         match self {
             Self::Sequence => Engine::parse("sequence"),
-            Self::Mindmap => Engine::parse("tree"),
             _ => Engine::parse("dagre"),
         }
         .or_else(|| Engine::parse("dot"))
@@ -183,16 +182,15 @@ impl DialectLayout for MermaidFamilyLayout {
         let source = scene.source.as_ref().ok_or_else(|| {
             SceneLayoutError::InvalidGeometry("Mermaid migration shim needs source module".into())
         })?;
-        let layout = layout_module_with_mermaid_core(source)?;
+        let layout = layout_module_with_mermaid_core(source, self.engine())?;
         Ok(PlacedScene::new(scene.clone(), layout))
     }
 }
 
-fn layout_module_with_mermaid_core(module: &Module) -> Result<LayoutResult, SceneLayoutError> {
-    let engine = crate::ir_lowering::layout_engine_for_module(module, DialectProfile::Mermaid)
-        .ok_or_else(|| {
-            SceneLayoutError::InvalidGeometry("no Mermaid layout engine compiled".into())
-        })?;
+fn layout_module_with_mermaid_core(
+    module: &Module,
+    engine: Engine,
+) -> Result<LayoutResult, SceneLayoutError> {
     let driver = GraphvizAlgorithm::new(engine);
     let options = mermaid_layout_options(module);
     let layout_input = crate::ir_lowering::layout_input_module(module, DialectProfile::Mermaid);
