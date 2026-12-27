@@ -6,6 +6,7 @@
 //! output bytes.
 
 pub mod d2;
+pub(crate) mod emit;
 #[cfg(feature = "text-mermaid")]
 pub mod mermaid;
 #[cfg(feature = "text-plantuml")]

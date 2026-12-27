@@ -4,10 +4,10 @@
 //! `dialect::style::mermaid_chart_colors`, so this module contains no color
 //! literals of its own.
 
+use crate::dialect::emit::ContentLayout;
 use crate::dialect::style::mermaid_chart_colors as colors;
 use crate::dialect_profile::{mermaid_browser_line_height, mermaid_browser_text_width};
 use crate::frontends::common::DrawBuilder;
-use crate::ir_lowering::ContentLayout;
 use drawing_ir::path::PathSegment;
 use drawing_ir::{Attr, Operation};
 use std::collections::BTreeMap;

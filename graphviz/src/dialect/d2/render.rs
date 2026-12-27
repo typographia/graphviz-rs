@@ -2,14 +2,14 @@
 //! `ir_lowering` as part of T-155).  Palette colors live in
 //! `dialect::style::d2_geometry_colors`.
 
+use crate::dialect::emit::{
+    attr_dict, attr_dict_from, attr_str_opt, attr_str_opt_from, collect_ops, edge_style_bool,
+    edge_style_f64, edge_style_raw, format_f64, op_style, style_color_cow, style_f64, style_str,
+};
 use crate::dialect::style::d2_geometry_colors as colors;
 use crate::dialect_profile::{DialectProfile, DialectTheme};
 use crate::frontends::common::DrawBuilder;
-use crate::ir_lowering::{
-    attr_dict, attr_dict_from, attr_str_opt, attr_str_opt_from, collect_ops, edge_style_bool,
-    edge_style_f64, edge_style_raw, ensure_dict_entry, format_f64, op_style, style_color_cow,
-    style_f64, style_str,
-};
+use crate::ir_lowering::ensure_dict_entry;
 use drawing_ir::path::PathSegment;
 use drawing_ir::{Attr, LayoutResult, Module, Operation, Point, RankDir};
 use std::collections::BTreeMap;

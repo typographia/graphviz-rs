@@ -155,6 +155,10 @@ pub(crate) mod d2_geometry_colors {
     pub(crate) const C51: &str = "#4A6FF3";
 }
 
+/// Shared DrawIR materializer table fills (T-155 emitter extraction).
+pub(crate) const SHARED_EMITTER_HEADER_FILL: &str = "#eef2f7";
+pub(crate) const SHARED_EMITTER_BODY_FILL: &str = "#ffffff";
+
 /// Shared color tokens for PlantUML profile primitives (wire/flow/regex/files/
 /// HCL/WBS/BPM and state/component/activity/sequence fallbacks).  The profile
 /// module consumes these constants instead of embedding literals.

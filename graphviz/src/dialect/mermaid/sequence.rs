@@ -5,12 +5,12 @@
 //! `DialectStyleResolver`.  The scene-layout migration replaces the internal
 //! geometry incrementally without changing rendered bytes.
 
+use crate::dialect::emit::ContentLayout;
 use crate::dialect::style::{DialectStyleResolver, MermaidSequenceStyle};
 use crate::dialect_profile::{
     DialectProfile, mermaid_browser_text_width, mermaid_calculate_text_width,
 };
 use crate::frontends::common::DrawBuilder;
-use crate::ir_lowering::ContentLayout;
 use drawing_ir::path::PathSegment;
 use drawing_ir::{Attr, Operation};
 use std::collections::BTreeMap;

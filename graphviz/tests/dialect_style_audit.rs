@@ -19,6 +19,7 @@ fn production_source(path: &str) -> String {
 fn dialect_scene_modules_do_not_hardcode_colors() {
     let files = [
         "src/dialect/scene.rs",
+        "src/dialect/emit.rs",
         "src/dialect/d2/mod.rs",
         "src/dialect/d2/layout.rs",
         "src/dialect/d2/render.rs",
