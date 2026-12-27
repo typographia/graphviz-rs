@@ -11,11 +11,12 @@ fn d2_scene_plugin_renders_a_verified_svg() {
 }
 
 #[test]
-fn d2_scene_plugin_matches_existing_path_for_simple_graph() {
+fn d2_default_render_routes_through_scene_plugin() {
     let source = "a -> b\n";
     let module = graphviz::frontends::d2::parse_d2_to_module(source).expect("d2 parse");
-    let old = graphviz::frontends::d2::render_diagram_module_svg(&module).expect("old d2 render");
-    let new =
+    let default =
+        graphviz::frontends::d2::render_diagram_module_svg(&module).expect("default d2 render");
+    let scene =
         graphviz::ir_lowering::render_d2_scene_plugin_svg(&module).expect("scene plugin render");
-    assert_eq!(new, old);
+    assert_eq!(scene, default);
 }

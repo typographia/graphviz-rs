@@ -3627,7 +3627,8 @@ pub(crate) fn wrap_d2_viewport(svg: String) -> String {
     )
 }
 
-/// Lower a parsed D2 module to DrawIR and render SVG via shared SVG backend.
+/// Lower a parsed D2 module to DrawIR and render SVG through the default
+/// scene-plugin path after one boundary verification.
 pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendError> {
     let verified = VerifiedModule::verify_ref(module).map_err(|errors| {
         let details = errors
@@ -3640,10 +3641,7 @@ pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendErro
             format!("cannot materialize invalid Drawing IR: {details}"),
         )
     })?;
-    let draw = materialize_draw_module_verified(&verified)?;
-    drawing_ir::render_svg_str_verified(&draw)
-        .map(wrap_d2_viewport)
-        .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG render failed: {err}")))
+    render_diagram_module_svg_verified(&verified)
 }
 
 /// Verified-module render without repeating boundary verification.
@@ -4057,5 +4055,34 @@ mod label_metrics_tests {
             drawing_ir::print_generic(&direct)
         );
         assert_eq!(d2_lowering_schedule().entries.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod scene_route_tests {
+    use super::*;
+
+    fn legacy_render(module: &Module) -> String {
+        let verified = VerifiedModule::verify_ref(module).expect("verify");
+        let draw = materialize_draw_module_verified(&verified).expect("legacy materialize");
+        let svg = drawing_ir::render_svg_str_verified(&draw).expect("legacy render");
+        wrap_d2_viewport(svg)
+    }
+
+    #[test]
+    fn default_render_matches_legacy_materializer_for_graph_grid_and_sequence() {
+        for (name, source) in [
+            ("graph", "a -> b\n"),
+            (
+                "grid",
+                "direction: down\ngrid-rows: 1\ngrid-columns: 2\na\nb\n",
+            ),
+            ("sequence", "shape: sequence_diagram\na -> b: hello\n"),
+        ] {
+            let module = parse_d2_to_module(source).expect("d2 parse");
+            let legacy = legacy_render(&module);
+            let rendered = render_diagram_module_svg(&module).expect("default render");
+            assert_eq!(rendered, legacy, "D2 {name} legacy parity");
+        }
     }
 }
