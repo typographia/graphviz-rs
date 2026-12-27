@@ -7,6 +7,8 @@
 //! layout geometry.  Label sizes go through the shared `TextMetrics` service.
 
 use crate::common::text_metrics::measure_label_lines;
+#[cfg(feature = "text-d2")]
+use crate::dialect::scene::DialectLayout;
 use crate::dialect_profile::{
     DialectProfile, DialectTextMetrics, DialectTheme, mermaid_browser_line_height,
     mermaid_browser_text_width, mermaid_calculate_text_width,
@@ -1389,6 +1391,40 @@ pub fn lower_verified_diagram_module_with_profile(
         layout_module: output.layout_module,
         draw_module,
     })
+}
+
+/// Render a D2 module through the new semantic scene + family layout plugin
+/// path.  This is an opt-in migration path (T-152): the default D2 lowering and
+/// byte/pixel baselines remain on the existing path until the plugin reaches
+/// layout parity.
+#[cfg(feature = "text-d2")]
+pub fn render_d2_scene_plugin_svg(module: &Module) -> Result<String, DiagramLoweringError> {
+    let scene = crate::dialect::d2::scene(module);
+    let plugin =
+        crate::dialect::d2::layout::D2FamilyLayout::for_family(scene.family).ok_or_else(|| {
+            DiagramLoweringError::Layout(format!(
+                "no D2 layout plugin compiled for family {:?}",
+                scene.family
+            ))
+        })?;
+    let placed = plugin
+        .layout(&scene)
+        .map_err(|error| DiagramLoweringError::Layout(error.to_string()))?;
+    let verified =
+        VerifiedModule::verify_ref(module).map_err(|errors| layout_input_error(&errors))?;
+    let d2_flip = if placed.layout.nodes.is_empty() {
+        None
+    } else {
+        Some(d2_flip_height(&placed.layout))
+    };
+    let draw = materialize_diagram_draw_verified_with_profile_and_flip(
+        &verified,
+        &placed.layout,
+        DialectProfile::D2,
+        d2_flip,
+    )?;
+    drawing_ir::render_svg_str_verified(&draw)
+        .map_err(|err| DiagramLoweringError::Render(err.to_string()))
 }
 
 /// Lower and render a diagram module to SVG through the shared DrawIR
