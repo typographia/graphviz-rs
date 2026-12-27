@@ -696,26 +696,22 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         }
     });
     let has_content = has_graph || has_non_graph;
-    let d2_cluster_parent_map = if profile == DialectProfile::D2 {
-        d2_cluster_parents(&cluster_ops)
-    } else {
-        BTreeMap::new()
-    };
-    let d2_plan = if profile == DialectProfile::D2 && has_graph && !has_non_graph {
-        d2_build_plan(
-            module,
-            layout,
-            &node_ops,
-            &cluster_ops,
-            &edge_ops,
-            &d2_cluster_parent_map,
-            &theme,
-            root_shift,
-            d2_flip,
-        )
-    } else {
-        None
-    };
+    let D2EmitContext {
+        cluster_parent_map: d2_cluster_parent_map,
+        plan: d2_plan,
+    } = d2_emit_context(
+        profile,
+        module,
+        layout,
+        &node_ops,
+        &cluster_ops,
+        &edge_ops,
+        &theme,
+        root_shift,
+        has_graph,
+        has_non_graph,
+        d2_flip,
+    );
     let (ox, oy) = if let Some(plan) = &d2_plan {
         (plan.ox, plan.oy)
     } else {

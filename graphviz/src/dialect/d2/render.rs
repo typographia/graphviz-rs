@@ -5781,6 +5781,53 @@ pub(crate) fn d2_extend_shape_bbox(
     let _ = (x1, y1, x2, y2);
 }
 
+pub(crate) struct D2EmitContext {
+    pub cluster_parent_map: BTreeMap<String, String>,
+    pub plan: Option<D2Plan>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn d2_emit_context(
+    profile: DialectProfile,
+    module: &Module,
+    layout: &LayoutResult,
+    node_ops: &BTreeMap<String, &Operation>,
+    cluster_ops: &BTreeMap<String, &Operation>,
+    edge_ops: &BTreeMap<String, &Operation>,
+    theme: &DialectTheme,
+    root_shift: f64,
+    has_graph: bool,
+    has_non_graph: bool,
+    d2_flip: Option<f64>,
+) -> D2EmitContext {
+    if profile != DialectProfile::D2 {
+        return D2EmitContext {
+            cluster_parent_map: BTreeMap::new(),
+            plan: None,
+        };
+    }
+    let cluster_parent_map = d2_cluster_parents(cluster_ops);
+    let plan = if has_graph && !has_non_graph {
+        d2_build_plan(
+            module,
+            layout,
+            node_ops,
+            cluster_ops,
+            edge_ops,
+            &cluster_parent_map,
+            theme,
+            root_shift,
+            d2_flip,
+        )
+    } else {
+        None
+    };
+    D2EmitContext {
+        cluster_parent_map,
+        plan,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn d2_build_plan(
     module: &Module,
