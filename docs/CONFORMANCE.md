@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 56/274 PlantUML, 33/78 Mermaid, 164/306 D2
+### 2. Pixel-level identical — 56/274 PlantUML, 34/78 Mermaid, 164/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -132,7 +132,7 @@ size_diff plus one pixel_diff (dagger_grid); the size gaps are concentrated in
 nested grids whose parent is a dagre board with multiple grid children,
 sequence lifeline/note geometry, near, legend, sketch, and markdown/code label
 metrics.  D2 parse remains 363/363.
-Mermaid advanced from 29/78 to **33/78**: a shared Mermaid sequence
+Mermaid advanced from 29/78 to **34/78**: a shared Mermaid sequence
 materializer now emits actor boxes, mirrored foot boxes, lifelines, message
 lines (solid/dashed), and the sequence arrowhead marker at the reference
 coordinates for the participant/message-only subset (sequence_basic,
@@ -147,10 +147,12 @@ sequence message metrics now use Mermaid's `calculateTextDimensions` model
 (whole-pixel rounded Times/serif advance table with kerning, chosen because
 the configured browser font family falls back to the default serif face),
 which fixes actor-margin widening for long labels and makes sequence_oauth
-pixel-identical.  The remaining 45 are 3 official error-SVG references
+pixel-identical.  Sequence autonumber now emits the reference marker-start
+number badge and makes sequence_autonumber pixel-identical, raising Mermaid
+to **34/78**.  The remaining 44 are 3 official error-SVG references
 (pie_basic/radar_basic/treemap_basic) plus 42 graph references: flowchart 15,
 state 7, class 6,
-sequence 4 (activation/fragment/autonumber variants), er 4, mindmap 4,
+sequence 3 (activation/fragment variants), er 4, mindmap 4,
 architecture 1, requirement 1.  These need the corresponding
 Mermaid layout/shape geometry and CSS-resolved emission.
 PlantUML (56/274) was re-measured after the shared changes with no
@@ -230,7 +232,7 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 | PlantUML | er | 0/9 | entity compartments/cardinality markers |
 | PlantUML | state | 2/17 | composite/parallel state routing |
 | Mermaid | chart | 29/32 | 3 official error-SVG references plus chart styling |
-| Mermaid | sequence | 4/8 | activation/fragment/autonumber variants |
+| Mermaid | sequence | 5/8 | activation/fragment variants |
 | Mermaid | flowchart | 0/15 | flowchart shape/edge/subgraph geometry |
 | Mermaid | class | 0/6 | compartment/relationship geometry |
 | Mermaid | er | 0/4 | entity/cardinality geometry |

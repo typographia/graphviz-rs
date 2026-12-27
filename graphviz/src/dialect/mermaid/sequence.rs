@@ -146,6 +146,25 @@ fn mermaid_sequence_marker_end(style: &MermaidSequenceStyle) -> Attr {
     )])
 }
 
+fn mermaid_sequence_number_marker(style: &MermaidSequenceStyle) -> Attr {
+    Attr::dict([(
+        "start",
+        Attr::dict([
+            ("width", Attr::float(60.0)),
+            ("height", Attr::float(40.0)),
+            ("ref_x", Attr::float(15.0)),
+            ("ref_y", Attr::float(15.0)),
+            ("orient", Attr::str("auto")),
+            ("marker_units", Attr::str("strokeWidth")),
+            ("shape", Attr::str("circle")),
+            ("cx", Attr::float(15.0)),
+            ("cy", Attr::float(15.0)),
+            ("r", Attr::float(6.0)),
+            ("fill", Attr::str(style.signal)),
+        ]),
+    )])
+}
+
 pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Option<ContentLayout> {
     let style = DialectStyleResolver::new(DialectProfile::Mermaid).mermaid_sequence_style();
     let document = ops
@@ -158,20 +177,14 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
     if ops.iter().any(|op| op.name == "diagram.cluster") {
         return None;
     }
-    if let Some(meta) = attr_dict(document, "metadata")
-        && matches!(meta.get("autonumber"), Some(Attr::Bool(true)))
-    {
-        return None;
-    }
-    let autonumber = ops
-        .iter()
-        .find(|op| op.name == "mermaid.source")
-        .and_then(|op| attr_dict(op, "source"))
-        .and_then(|map| attr_dict_from(map, "metadata"))
-        .is_some_and(|meta| matches!(meta.get("autonumber"), Some(Attr::Bool(true))));
-    if autonumber {
-        return None;
-    }
+    let autonumber = attr_dict(document, "metadata")
+        .is_some_and(|meta| matches!(meta.get("autonumber"), Some(Attr::Bool(true))))
+        || ops
+            .iter()
+            .find(|op| op.name == "mermaid.source")
+            .and_then(|op| attr_dict(op, "source"))
+            .and_then(|map| attr_dict_from(map, "metadata"))
+            .is_some_and(|meta| matches!(meta.get("autonumber"), Some(Attr::Bool(true))));
 
     let mut node_id_by_value: BTreeMap<u32, String> = BTreeMap::new();
     for op in ops.iter().copied().filter(|op| op.name == "diagram.node") {
@@ -610,6 +623,33 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
             .with_attr("markers", mermaid_sequence_marker_end(&style));
         op.span = None;
         builder.push(op, "draw.path");
+        if autonumber {
+            let marker_segments = [
+                PathSegment::new('M', vec![x1, y]),
+                PathSegment::new('L', vec![x1, y]),
+            ];
+            let mut marker_stroke = BTreeMap::new();
+            marker_stroke.insert("color".to_string(), Attr::str("none"));
+            marker_stroke.insert("width".to_string(), Attr::float(2.0));
+            let mut marker_op = Operation::new("draw.path")
+                .with_attr("id", Attr::str(format!("seq-number-marker-{index}")))
+                .with_attr("d", drawing_ir::path::encode(&marker_segments))
+                .with_attr("stroke", Attr::Dict(marker_stroke))
+                .with_attr("markers", mermaid_sequence_number_marker(&style));
+            marker_op.span = None;
+            builder.push(marker_op, "draw.path");
+            let _ = builder.text_styled(
+                format!("seq-number-{index}"),
+                x1,
+                y + 4.0,
+                &[format!("{}", index + 1)],
+                "middle",
+                12.0,
+                style.number,
+                Some("sans-serif"),
+                false,
+            );
+        }
         if !msg.label.is_empty() {
             let text_x = ((x1 + x2) / 2.0).round();
             let _ = builder.text_styled(

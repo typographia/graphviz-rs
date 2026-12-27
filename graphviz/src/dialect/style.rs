@@ -203,6 +203,7 @@ pub struct MermaidSequenceStyle {
     pub note_fill: &'static str,
     pub note_stroke: &'static str,
     pub note_text: &'static str,
+    pub number: &'static str,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -232,6 +233,7 @@ impl DialectStyleResolver {
             note_fill: "#fff5ad",
             note_stroke: "#aaaa33",
             note_text: "#000000",
+            number: "#ffffff",
         }
     }
 
