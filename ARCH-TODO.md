@@ -174,7 +174,7 @@
 
 ## A-15 方言场景化布局架构
 
-- [ ] **A-15** D2 / Mermaid / PlantUML 从“全局引擎 + materializer 方言补丁”迁移为“DialectScene + 图族布局插件 + 共享样式/发射”，设计见 `docs/DIALECT-PARITY-ARCHITECTURE.md` — 规模 XL
+- [~] **A-15** D2 / Mermaid / PlantUML 从“全局引擎 + materializer 方言补丁”迁移为“DialectScene + 图族布局插件 + 共享样式/发射”，设计见 `docs/DIALECT-PARITY-ARCHITECTURE.md` — 规模 XL
   - 问题：当前 `DialectProfile::engine()` 只选一个全局引擎，`ir_lowering`/`plantuml_profile` 用大量方言分支直接拼几何与 SVG；像素差异靠 fixture 级补丁收敛，缺少图族能力边界和结构测试（P10）。
   - 验收：lowering 不再按方言写节点/边/标签几何；每个 `DiagramFamily` 有独立 layout 模块与 scene/capability 测试；样式/字体/数值策略只经 `DialectStyleResolver`/`SvgRenderPolicy`；现有 Graphviz 字节基线、D2/Mermaid/PlantUML pixel baseline、parse、wasm ≤ 3 MB、chunk/verify/perf 门禁均不回退。
   - 依赖：A-06、A-08、A-10、A-11；任务 T-150…T-155。

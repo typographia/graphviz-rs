@@ -11,6 +11,7 @@ pub mod cli;
 pub mod common;
 mod d2_markdown;
 pub mod diagram_storage;
+pub mod dialect;
 pub mod dialect_profile;
 pub use common::text_metrics::GraphvizTextMetrics;
 pub mod dot_syntax;
