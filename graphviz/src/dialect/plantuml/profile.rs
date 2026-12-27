@@ -5,7 +5,7 @@ use crate::dialect::style::{
     PLANTUML_PROFILE_GRAY, PLANTUML_PROFILE_INK, PLANTUML_PROFILE_LIFELINE,
     PLANTUML_PROFILE_MAROON, PLANTUML_PROFILE_NOTE, PLANTUML_PROFILE_PANEL, PLANTUML_PROFILE_RED,
 };
-use crate::dialect_profile::DialectTextMetrics;
+use crate::dialect_profile::{DialectProfile, DialectTextMetrics};
 use crate::frontends::common::DrawBuilder;
 use drawing_ir::text_metrics::MemoizedMetrics;
 use drawing_ir::{Attr, Operation};
@@ -3800,6 +3800,300 @@ fn draw_bpm(
         canvas_dim(layout.width + 20.0 + 1.0),
         canvas_dim(layout.height + 20.0 + 1.0),
     ))
+}
+
+pub(crate) fn materialize_text_profile(
+    op: &Operation,
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    if profile != DialectProfile::PlantUml {
+        return None;
+    }
+    let kind = op_str(op, "text_kind")?.trim().to_ascii_lowercase();
+    let id = op_str(op, "id").unwrap_or("text");
+    let content = op_str(op, "content").unwrap_or("");
+    let metrics = profile.metrics();
+    match kind.as_str() {
+        "math" | "latex" => {
+            let display = content.trim().replace(' ', "\u{a0}");
+            let measure = metrics.measure_with_family(&display, "Monospaced", 14.0, false, false);
+            let layout_w = 5.0 + measure.width + 1.0;
+            let layout_h = 5.0 + measure.height - 1.0;
+            let _ = builder.text_styled(
+                format!("plantuml-text:{id}"),
+                5.0,
+                5.0 + measure.ascent,
+                &[display],
+                "start",
+                14.0,
+                PLANTUML_PROFILE_BLACK,
+                Some("monospace"),
+                false,
+            );
+            Some((
+                ((layout_w + 1.0) as i32 as f64).max(10.0),
+                ((layout_h + 1.0) as i32 as f64).max(10.0),
+            ))
+        }
+        "def" => {
+            let display = content.trim();
+            let measure = metrics.measure_with_family(display, "SansSerif", 14.0, false, false);
+            let layout_w = measure.width + 1.0;
+            let layout_h = measure.height - 1.0;
+            let _ = builder.text_styled(
+                format!("plantuml-text:{id}"),
+                0.0,
+                measure.ascent,
+                &[display.to_string()],
+                "start",
+                14.0,
+                PLANTUML_PROFILE_BLACK,
+                Some("sans-serif"),
+                false,
+            );
+            Some((
+                ((layout_w + 1.0) as i32 as f64).max(10.0),
+                ((layout_h + 1.0) as i32 as f64).max(10.0),
+            ))
+        }
+        "creole" => {
+            let bullet_radius = 2.5;
+            let bullet_dim_w = 12.0;
+            let bullet_dim_h = 5.0;
+            let bullet_starting_altitude = -5.0;
+            let bullet_dx = 3.0;
+            let text_limit_footprint = 1.5;
+            let mut y_top = 0.0f64;
+            let mut max_x = 0.0f64;
+            let mut max_y = 0.0f64;
+            let mut index = 0usize;
+            for line in content.lines() {
+                let t = line.trim();
+                if t.is_empty() {
+                    continue;
+                }
+                let heading_level = t.chars().take_while(|&c| c == '=').count();
+                if heading_level > 0 && heading_level <= 5 {
+                    let text = t[heading_level..].trim();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let fs = match heading_level {
+                        1 => 18.0,
+                        2 => 16.0,
+                        _ => 14.0,
+                    };
+                    let measure = metrics.measure_with_family(text, "Serif", fs, true, false);
+                    let baseline = y_top + measure.ascent;
+                    let _ = builder.text_styled(
+                        format!("plantuml-creole:{id}:{index}"),
+                        0.0,
+                        baseline,
+                        &[text.to_string()],
+                        "start",
+                        fs,
+                        PLANTUML_PROFILE_BLACK,
+                        Some("Serif"),
+                        true,
+                    );
+                    max_x = max_x.max(measure.width);
+                    max_y = max_y.max(baseline + text_limit_footprint);
+                    y_top += measure.height;
+                    index += 1;
+                    continue;
+                }
+                let bullet_level = t.chars().take_while(|&c| c == '*').count();
+                if bullet_level > 0 {
+                    let text = t[bullet_level..].trim();
+                    let measure = metrics.measure_with_family(text, "Serif", 14.0, false, false);
+                    let bullet_atom_y =
+                        y_top + measure.height - (bullet_dim_h - bullet_starting_altitude);
+                    let cx = bullet_dx + bullet_radius;
+                    let cy = bullet_atom_y + bullet_radius;
+                    let baseline = y_top + measure.ascent;
+                    builder.shape_typed(
+                        format!("plantuml-bullet:{id}:{index}"),
+                        "ellipse",
+                        cx - bullet_radius,
+                        cy - bullet_radius,
+                        bullet_radius * 2.0,
+                        bullet_radius * 2.0,
+                        PLANTUML_PROFILE_BLACK,
+                        "none",
+                        0.0,
+                    );
+                    let _ = builder.text_styled(
+                        format!("plantuml-creole:{id}:{index}"),
+                        bullet_dim_w,
+                        baseline,
+                        &[text.to_string()],
+                        "start",
+                        14.0,
+                        PLANTUML_PROFILE_BLACK,
+                        Some("Serif"),
+                        false,
+                    );
+                    max_x = max_x.max(bullet_dim_w + measure.width);
+                    max_y = max_y
+                        .max(baseline + text_limit_footprint)
+                        .max(bullet_atom_y + bullet_dim_h - 1.0);
+                    y_top += measure.height;
+                    index += 1;
+                    continue;
+                }
+                let measure = metrics.measure_with_family(t, "Serif", 14.0, false, false);
+                let baseline = y_top + measure.ascent;
+                let _ = builder.text_styled(
+                    format!("plantuml-creole:{id}:{index}"),
+                    0.0,
+                    baseline,
+                    &[t.to_string()],
+                    "start",
+                    14.0,
+                    PLANTUML_PROFILE_BLACK,
+                    Some("Serif"),
+                    false,
+                );
+                max_x = max_x.max(measure.width);
+                max_y = max_y.max(baseline + text_limit_footprint);
+                y_top += measure.height;
+                index += 1;
+            }
+            let layout_w = max_x + 1.0;
+            let layout_h = max_y + 1.0;
+            Some((
+                ((layout_w + 1.0) as i32 as f64).max(10.0),
+                ((layout_h + 1.0) as i32 as f64).max(10.0),
+            ))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn materialize_unsupported_release_profile(
+    ops: &[&Operation],
+    profile: DialectProfile,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    if profile != DialectProfile::PlantUml {
+        return None;
+    }
+    let kind = ops.iter().find_map(|op| {
+        if op.name != "plantuml.extension" {
+            return None;
+        }
+        let map = op_dict(op, "extension")?;
+        dict_str(map, "kind")
+    })?;
+    if kind != "project" {
+        return None;
+    }
+    let lines = [
+        (
+            "Diagram not supported by this release of PlantUML",
+            true,
+            "plantuml-unsupported-title",
+        ),
+        (
+            "PlantUML version 1.2026.2 / bb8550d [2026-02-27 17:45:29 UTC]",
+            false,
+            "plantuml-unsupported-version",
+        ),
+        ("License GPL", false, "plantuml-unsupported-license"),
+    ];
+    let dm = metrics.inner();
+    let base = dm.measure_with_family("", "SansSerif", 12.0, false, false);
+    let x = 5.0;
+    let mut max_right = 0.0f64;
+    for (index, (text, bold, id)) in lines.iter().enumerate() {
+        let measure = dm.measure_with_family(text, "SansSerif", 12.0, *bold, false);
+        max_right = max_right.max(x + measure.width);
+        let baseline = x + base.ascent + (base.ascent + (base.height - base.ascent)) * index as f64;
+        let _ = builder.text_styled(
+            (*id).to_string(),
+            x,
+            baseline,
+            &[(*text).to_string()],
+            "start",
+            12.0,
+            PLANTUML_PROFILE_BLACK,
+            Some("sans-serif"),
+            *bold,
+        );
+    }
+    let last_baseline = x + base.ascent + (base.ascent + (base.height - base.ascent)) * 2.0;
+    let width = (max_right + 1.0).ceil().max(10.0);
+    let height = (last_baseline + (base.height - base.ascent))
+        .ceil()
+        .max(10.0);
+    Some((width, height))
+}
+
+pub(crate) fn materialize_title_profile(
+    ops: &[&Operation],
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    if profile != DialectProfile::PlantUml {
+        return None;
+    }
+    if ops.iter().any(|op| {
+        matches!(
+            op.name.as_str(),
+            "diagram.node"
+                | "diagram.cluster"
+                | "diagram.edge"
+                | "diagram.text"
+                | "diagram.table"
+                | "diagram.chart"
+        )
+    }) {
+        return None;
+    }
+    if let Some(extension) = ops.iter().find(|op| op.name == "plantuml.extension") {
+        let map = op_dict(extension, "extension")?;
+        if dict_str(map, "diagram_kind") == Some("dot") {
+            return Some((100.0, 100.0));
+        }
+    }
+    let metadata = ops
+        .iter()
+        .find(|op| op.name == "plantuml.metadata")
+        .and_then(|op| op_dict(op, "metadata"))?;
+    let title = dict_str(metadata, "title")?;
+    let lines: Vec<String> = title.split('\n').map(str::to_string).collect();
+    let metrics = profile.metrics();
+    let mut max_w = 0.0f64;
+    let mut line_h = 0.0f64;
+    for line in &lines {
+        let m = metrics.measure_with_family(line, "SansSerif", 14.0, true, false);
+        max_w = max_w.max(m.width);
+        line_h = m.height;
+    }
+    let text_h = line_h * lines.len().max(1) as f64;
+    let bordered_w = max_w + 2.0 * 5.0 + 1.0;
+    let bordered_h = text_h + 2.0 * 5.0 + 1.0;
+    let title_w = bordered_w + 2.0 * 5.0;
+    let title_h = bordered_h + 2.0 * 5.0;
+    let canvas_w = ((title_w + 1.0 + 5.0) as i32 as f64 + 1.0).max(10.0);
+    let canvas_h = ((title_h + 1.0 + 5.0) as i32 as f64 + 1.0).max(10.0);
+    let ascent = metrics
+        .measure_with_family("", "SansSerif", 14.0, true, false)
+        .ascent;
+    let _ = builder.text_styled(
+        "plantuml-title".to_string(),
+        10.0,
+        5.0 + 5.0 + ascent,
+        &lines,
+        "start",
+        14.0,
+        PLANTUML_PROFILE_BLACK,
+        Some("sans-serif"),
+        true,
+    );
+    Some((canvas_w, canvas_h))
 }
 
 fn op_str<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
