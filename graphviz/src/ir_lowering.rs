@@ -1020,7 +1020,7 @@ fn prepare_profile_ops(
     changed
 }
 
-fn d2_root_rankdir(module: &Module) -> Option<RankDir> {
+pub(crate) fn d2_root_rankdir(module: &Module) -> Option<RankDir> {
     let mut ops = Vec::new();
     collect_ops(&module.ops, &mut ops);
     for op in ops {
@@ -1044,7 +1044,7 @@ fn d2_root_rankdir(module: &Module) -> Option<RankDir> {
 /// D2 stores them in `d2.metadata.root_props`; the grid layout engine reads
 /// them from graph attributes, so the shared lowering forwards them through
 /// `engine_specific` when the root container itself is a grid.
-fn d2_root_grid_props(module: &Module) -> std::collections::BTreeMap<String, String> {
+pub(crate) fn d2_root_grid_props(module: &Module) -> std::collections::BTreeMap<String, String> {
     let mut out = std::collections::BTreeMap::new();
     let mut ops = Vec::new();
     collect_ops(&module.ops, &mut ops);
@@ -1154,7 +1154,7 @@ fn mermaid_root_rankdir(module: &Module) -> Option<RankDir> {
     None
 }
 
-fn max_edge_label_size(module: &Module, profile: DialectProfile) -> (f64, f64) {
+pub(crate) fn max_edge_label_size(module: &Module, profile: DialectProfile) -> (f64, f64) {
     let mut ops = Vec::new();
     collect_ops(&module.ops, &mut ops);
     let mut max_w = 0.0f64;

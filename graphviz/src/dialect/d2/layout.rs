@@ -15,8 +15,8 @@ use drawing_ir::TextMetrics;
 use drawing_ir::layout_engine::LayoutAlgorithm;
 use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
-    CsrRange, LayoutEndpoint, LayoutEngineOptions, LayoutLabel, LayoutProblem, LayoutResult,
-    LayoutState, Module, ProblemCluster, ProblemEdge, ProblemNode,
+    CsrRange, EngineValue, LayoutEndpoint, LayoutEngineOptions, LayoutLabel, LayoutProblem,
+    LayoutResult, LayoutState, Module, ProblemCluster, ProblemEdge, ProblemNode, RankDir,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -98,19 +98,60 @@ impl DialectLayout for D2FamilyLayout {
     }
 }
 
+fn d2_layout_options(module: &Module) -> LayoutEngineOptions {
+    let mut options = LayoutEngineOptions::default();
+    options.nodesep = 60.0;
+    options.edgesep = 20.0;
+    options
+        .engine_specific
+        .insert("tie_keep_first".to_string(), EngineValue::Bool(true));
+    options
+        .engine_specific
+        .insert("fixed_node_sizes".to_string(), EngineValue::Bool(true));
+    options
+        .engine_specific
+        .insert("d2_cluster_order".to_string(), EngineValue::Bool(true));
+    for (key, value) in crate::ir_lowering::d2_root_grid_props(module) {
+        options.engine_specific.insert(key, EngineValue::Str(value));
+    }
+    if let Some(rankdir) = crate::ir_lowering::d2_root_rankdir(module) {
+        options.rankdir = rankdir;
+    }
+    let (max_w, max_h) = crate::ir_lowering::max_edge_label_size(module, DialectProfile::D2);
+    options.ranksep = if matches!(options.rankdir, RankDir::Lr | RankDir::Rl) {
+        100.0f64.max(max_w + 40.0)
+    } else {
+        100.0f64.max(max_h + 40.0)
+    };
+    options
+}
+
+fn d2_flip_height(layout: &LayoutResult) -> f64 {
+    if layout.graph_size.y.is_finite() && layout.graph_size.y > 0.0 {
+        return layout.graph_size.y;
+    }
+    let mut min_top = f64::INFINITY;
+    let mut max_bottom = f64::NEG_INFINITY;
+    for node in &layout.nodes {
+        let half = node.height / 2.0;
+        min_top = min_top.min(node.y - half);
+        max_bottom = max_bottom.max(node.y + half);
+    }
+    if !min_top.is_finite() || !max_bottom.is_finite() {
+        return 0.0;
+    }
+    (min_top + max_bottom).round()
+}
+
 fn layout_module_with_d2_core(module: &Module) -> Result<LayoutResult, SceneLayoutError> {
+    use drawing_ir::VerifiedModule;
     use drawing_ir::layout_engine::layout_diagram_module;
     use drawing_ir::layout_engine::layout_diagram_module_verified;
-    use drawing_ir::{LayoutEngineOptions, VerifiedModule};
 
     let engine = crate::ir_lowering::layout_engine_for_module(module, DialectProfile::D2)
         .ok_or_else(|| SceneLayoutError::InvalidGeometry("no D2 layout engine compiled".into()))?;
     let driver = GraphvizAlgorithm::new(engine);
-    let options = crate::ir_lowering::profile_layout_options(
-        module,
-        DialectProfile::D2,
-        &LayoutEngineOptions::default(),
-    );
+    let options = d2_layout_options(module);
     let layout_input = crate::ir_lowering::layout_input_module(module, DialectProfile::D2);
     let output = match layout_input.as_ref() {
         Some(input) => layout_diagram_module(&driver, input, &options, None)
@@ -130,7 +171,7 @@ fn layout_module_with_d2_core(module: &Module) -> Result<LayoutResult, SceneLayo
         }
     };
     let mut result = output.result;
-    let d2_flip = (!result.nodes.is_empty()).then(|| crate::ir_lowering::d2_flip_height(&result));
+    let d2_flip = (!result.nodes.is_empty()).then(|| d2_flip_height(&result));
     if let Some(flip_height) = d2_flip {
         crate::ir_lowering::d2_adjust_layout_result(
             module,
