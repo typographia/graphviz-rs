@@ -56,10 +56,12 @@ for name, row in report.items():
     if update:
         for fam, frow in fam_report.items():
             entry = fam_base.setdefault(fam, {})
-            entry["parse_total"] = max(int(entry.get("parse_total", 0)), int(frow.get("parse_total", 0)))
-            entry["parse_ok"] = max(int(entry.get("parse_ok", 0)), int(frow.get("parse_ok", 0)))
+            # Family totals follow the current scene classification; a
+            # reviewed `--update-baseline` may move fixtures between families.
+            entry["parse_total"] = int(frow.get("parse_total", 0))
+            entry["parse_ok"] = int(frow.get("parse_ok", 0))
             if frow.get("pixel_total", 0):
-                entry["pixel_ok"] = max(int(entry.get("pixel_ok", 0)), int(frow.get("pixel_ok", 0)))
+                entry["pixel_ok"] = int(frow.get("pixel_ok", 0))
     else:
         for fam, frow in sorted(fam_report.items()):
             entry = fam_base.get(fam)

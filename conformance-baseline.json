@@ -114,14 +114,14 @@
     },
     "d2": {
       "graph": {
-        "parse_total": 311,
-        "parse_ok": 311,
-        "pixel_ok": 161
+        "parse_total": 291,
+        "parse_ok": 291,
+        "pixel_ok": 159
       },
       "grid": {
-        "parse_total": 17,
-        "parse_ok": 17,
-        "pixel_ok": 3
+        "parse_total": 37,
+        "parse_ok": 37,
+        "pixel_ok": 5
       },
       "sequence": {
         "parse_total": 35,

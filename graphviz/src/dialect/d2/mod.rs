@@ -40,8 +40,21 @@ pub fn scene(module: &Module) -> DialectScene {
         }
     }
 
-    let root_props = d2_root_props(&ops);
-    let root_grid = grid_tracks(&root_props);
+    let mut root_props = d2_root_props(&ops);
+    let mut root_grid = grid_tracks(&root_props);
+    if root_grid.is_none() {
+        // Mirror the layout engine selection for boards whose only child is a
+        // grid panel: the synthetic root receives one grid row so the scene
+        // family matches the grid engine chosen by the lowering.
+        let fallback = crate::ir_lowering::d2_root_grid_props(module);
+        let fallback_tracks = grid_tracks(&fallback);
+        if fallback_tracks.is_some() {
+            root_grid = fallback_tracks;
+            for (key, value) in fallback {
+                root_props.entry(key).or_insert(value);
+            }
+        }
+    }
     let sequence = d2_root_is_sequence(&ops);
     if root_grid.is_some() || sequence {
         let style = DialectStyleResolver::new(DialectProfile::D2)

@@ -238,8 +238,8 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 | Mermaid | state | 0/7 | state/composite geometry |
 | Mermaid | architecture | 0/1 | architecture boundary/icon geometry |
 | Mermaid | requirement | 0/1 | requirement node/relation geometry |
-| D2 | graph | 161/263 | nested grid boards, near/legend/sketch, markdown/code labels |
-| D2 | grid | 3/9 | nested grid tracks/label bands |
+| D2 | graph | 159/253 | nested grid boards, near/legend/sketch, markdown/code labels |
+| D2 | grid | 5/19 | nested grid tracks/label bands |
 | D2 | sequence | 0/34 | actor/lifeline/message/note geometry |
 
 `tests/scene_capability.rs` covers representative sources for every registered

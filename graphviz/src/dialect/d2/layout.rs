@@ -72,17 +72,21 @@ impl D2FamilyLayout {
     }
 
     pub fn grid() -> Option<Self> {
-        Engine::parse("grid").map(|engine| Self {
-            family: D2LayoutFamily::Grid,
-            engine,
-        })
+        Engine::parse("grid")
+            .or_else(|| Engine::parse("dagre"))
+            .map(|engine| Self {
+                family: D2LayoutFamily::Grid,
+                engine,
+            })
     }
 
     pub fn sequence() -> Option<Self> {
-        Engine::parse("sequence").map(|engine| Self {
-            family: D2LayoutFamily::Sequence,
-            engine,
-        })
+        Engine::parse("sequence")
+            .or_else(|| Engine::parse("dagre"))
+            .map(|engine| Self {
+                family: D2LayoutFamily::Sequence,
+                engine,
+            })
     }
 
     pub fn for_family(family: DiagramFamily) -> Option<Self> {
@@ -113,7 +117,7 @@ impl DialectLayout for D2FamilyLayout {
 
     fn layout(&self, scene: &DialectScene) -> Result<PlacedScene, SceneLayoutError> {
         if let Some(source) = &scene.source {
-            let layout = layout_module_with_d2_core(source)?;
+            let layout = layout_module_with_d2_core(source, self.engine)?;
             return Ok(PlacedScene::new(scene.clone(), layout));
         }
         let problem = build_problem(scene);
@@ -174,13 +178,14 @@ fn d2_flip_height(layout: &LayoutResult) -> f64 {
     (min_top + max_bottom).round()
 }
 
-fn layout_module_with_d2_core(module: &Module) -> Result<LayoutResult, SceneLayoutError> {
+fn layout_module_with_d2_core(
+    module: &Module,
+    engine: Engine,
+) -> Result<LayoutResult, SceneLayoutError> {
     use drawing_ir::VerifiedModule;
     use drawing_ir::layout_engine::layout_diagram_module;
     use drawing_ir::layout_engine::layout_diagram_module_verified;
 
-    let engine = crate::ir_lowering::layout_engine_for_module(module, DialectProfile::D2)
-        .ok_or_else(|| SceneLayoutError::InvalidGeometry("no D2 layout engine compiled".into()))?;
     let driver = GraphvizAlgorithm::new(engine);
     let options = d2_layout_options(module);
     let layout_input = crate::ir_lowering::layout_input_module(module, DialectProfile::D2);

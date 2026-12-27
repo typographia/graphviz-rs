@@ -129,6 +129,10 @@ fn d2_capability_families_render_through_scene_plugins() {
         DiagramFamily::Grid,
     );
     check_d2(
+        "grid: {\n  grid-rows: 1\n  grid-columns: 2\n  a\n  b\n}\n",
+        DiagramFamily::Grid,
+    );
+    check_d2(
         "shape: sequence_diagram\na -> b: hello\n",
         DiagramFamily::Sequence,
     );
