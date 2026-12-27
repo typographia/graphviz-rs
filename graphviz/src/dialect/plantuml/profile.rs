@@ -4817,21 +4817,21 @@ fn activity_sequence(mut children: Vec<ActivityBlock>) -> ActivityBlock {
     }
 }
 
-fn activity_fork(
-    branches: Vec<ActivityBlock>,
-    join_bar_width: f64,
-    bar_width: f64,
-) -> ActivityBlock {
+fn activity_fork(branches: Vec<ActivityBlock>, left_margin: f64) -> ActivityBlock {
     let gap = if branches.len() == 2 { 28.0 } else { 10.0 };
     let mut offsets = Vec::with_capacity(branches.len());
-    let mut x = 12.0;
+    let mut x = left_margin;
     for branch in &branches {
         offsets.push(x);
         x += branch.width + gap;
     }
+    let bar_width = if branches.is_empty() {
+        0.0
+    } else {
+        x - gap + 12.0
+    };
     let max_branch_height = branches.iter().map(|b| b.height).fold(0.0f64, f64::max);
     let height = 6.0 + 20.0 + max_branch_height + 20.0 + 6.0;
-    let _ = join_bar_width;
     ActivityBlock {
         width: bar_width,
         height,
@@ -4925,6 +4925,11 @@ fn activity_layout_sequence(
             )?;
             let (_, title) = clusters.get(parent)?;
             let title_width = text_width(metrics, title, "SansSerif", 14.0, false, false);
+            let content = if let ActivityBlockKind::Fork { branches, .. } = &content.kind {
+                activity_fork(branches.clone(), 4.0 + title_width)
+            } else {
+                content
+            };
             let box_height = 36.296875 + content.height + 12.0;
             let width = content.width + 20.0;
             blocks.push(ActivityBlock {
@@ -4974,10 +4979,7 @@ fn activity_layout_sequence(
                         ignore_parent,
                     )?);
                 }
-                let gap = if branches.len() == 2 { 28.0 } else { 10.0 };
-                let total: f64 = branches.iter().map(|b| b.width).sum();
-                let bar_width = total + 24.0 + gap * branches.len().saturating_sub(1) as f64;
-                blocks.push(activity_fork(branches, bar_width, bar_width));
+                blocks.push(activity_fork(branches, 12.0));
                 current = nodes[join_index].children.first().copied();
             }
             _ => return None,
