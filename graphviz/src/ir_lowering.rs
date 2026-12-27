@@ -1424,7 +1424,35 @@ pub fn render_d2_scene_plugin_svg(module: &Module) -> Result<String, DiagramLowe
         d2_flip,
     )?;
     drawing_ir::render_svg_str_verified(&draw)
+        .map(crate::frontends::d2::wrap_d2_viewport)
         .map_err(|err| DiagramLoweringError::Render(err.to_string()))
+}
+
+#[cfg(feature = "text-d2")]
+pub(crate) fn lower_d2_legacy(module: &Module) -> Result<LayoutResult, DiagramLoweringError> {
+    let engine = layout_engine_for_module(module, DialectProfile::D2).ok_or_else(|| {
+        DiagramLoweringError::Layout("no D2 layout engine compiled into this build".to_string())
+    })?;
+    let driver = GraphvizAlgorithm::new(engine);
+    let options =
+        profile_layout_options(module, DialectProfile::D2, &LayoutEngineOptions::default());
+    let layout_input = layout_input_module(module, DialectProfile::D2);
+    let output = match layout_input.as_ref() {
+        Some(input) => layout_diagram_module(&driver, input, &options, None)
+            .map_err(|err| DiagramLoweringError::Layout(err.to_string()))?,
+        None => {
+            let verified =
+                VerifiedModule::verify_ref(module).map_err(|errors| layout_input_error(&errors))?;
+            layout_diagram_module_verified(&driver, &verified, &options, None)
+                .map_err(|err| DiagramLoweringError::Layout(err.to_string()))?
+        }
+    };
+    let mut result = output.result;
+    let d2_flip = (!result.nodes.is_empty()).then(|| d2_flip_height(&result));
+    if let Some(flip_height) = d2_flip {
+        d2_adjust_layout_result(module, DialectProfile::D2, &mut result, flip_height);
+    }
+    Ok(result)
 }
 
 /// Lower and render a diagram module to SVG through the shared DrawIR

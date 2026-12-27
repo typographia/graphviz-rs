@@ -81,6 +81,11 @@ impl DialectLayout for D2FamilyLayout {
     }
 
     fn layout(&self, scene: &DialectScene) -> Result<PlacedScene, SceneLayoutError> {
+        if let Some(source) = &scene.source {
+            let layout = crate::ir_lowering::lower_d2_legacy(source)
+                .map_err(|error| SceneLayoutError::InvalidGeometry(error.to_string()))?;
+            return Ok(PlacedScene::new(scene.clone(), layout));
+        }
         let problem = build_problem(scene);
         let mut state = LayoutState::for_problem(&problem);
         GraphvizAlgorithm::new(self.engine)
@@ -277,6 +282,7 @@ mod tests {
             }],
             containers: Vec::new(),
             root: None,
+            source: None,
         }
     }
 

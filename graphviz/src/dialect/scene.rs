@@ -7,6 +7,7 @@ use crate::dialect_profile::DialectProfile;
 use drawing_ir::semantics::{edge_endpoint_id, value_id_map};
 use drawing_ir::{Attr, LayoutResult, Module, Operation};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Semantic family used to choose a layout plugin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -168,6 +169,10 @@ pub struct DialectScene {
     pub containers: Vec<SceneContainer>,
     /// Optional synthetic document/root container (D2 grid/sequence roots).
     pub root: Option<SceneContainer>,
+    /// Source module retained for the migration shim.  Family plugins may use
+    /// it while an existing layout core is being wrapped; it is not a semantic
+    /// input and will be removed once plugins are self-contained.
+    pub source: Option<Arc<Module>>,
 }
 
 impl DialectScene {
@@ -274,6 +279,7 @@ impl DialectScene {
             edges,
             containers,
             root: None,
+            source: Some(Arc::new(module.clone())),
         }
     }
 }

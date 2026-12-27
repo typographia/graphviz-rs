@@ -3597,7 +3597,7 @@ pub fn lower_d2_module_scheduled(module: &Module) -> Result<Module, FrontendErro
     Ok(working)
 }
 
-fn wrap_d2_viewport(svg: String) -> String {
+pub(crate) fn wrap_d2_viewport(svg: String) -> String {
     let Some(svg_start) = svg.find("<svg") else {
         return svg;
     };
@@ -3650,10 +3650,8 @@ pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendErro
 pub fn render_diagram_module_svg_verified(
     module: &VerifiedModule<'_>,
 ) -> Result<String, FrontendError> {
-    let draw = materialize_draw_module_verified(module)?;
-    drawing_ir::render_svg_str_verified(&draw)
-        .map(wrap_d2_viewport)
-        .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG render failed: {err}")))
+    crate::ir_lowering::render_d2_scene_plugin_svg(module.as_module())
+        .map_err(|err| FrontendError::new(FRONTEND_ID, err.to_string()))
 }
 
 /// Parse D2 source and render SVG via the shared DrawIR/SVG path.
