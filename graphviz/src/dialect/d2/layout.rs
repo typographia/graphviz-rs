@@ -15,8 +15,8 @@ use drawing_ir::TextMetrics;
 use drawing_ir::layout_engine::LayoutAlgorithm;
 use drawing_ir::text_metrics::{FontSpec, MemoizedMetrics};
 use drawing_ir::{
-    CsrRange, LayoutEndpoint, LayoutEngineOptions, LayoutLabel, LayoutProblem, LayoutState,
-    ProblemCluster, ProblemEdge, ProblemNode,
+    CsrRange, LayoutEndpoint, LayoutEngineOptions, LayoutLabel, LayoutProblem, LayoutResult,
+    LayoutState, Module, ProblemCluster, ProblemEdge, ProblemNode,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -82,8 +82,7 @@ impl DialectLayout for D2FamilyLayout {
 
     fn layout(&self, scene: &DialectScene) -> Result<PlacedScene, SceneLayoutError> {
         if let Some(source) = &scene.source {
-            let layout = crate::ir_lowering::lower_d2_legacy(source)
-                .map_err(|error| SceneLayoutError::InvalidGeometry(error.to_string()))?;
+            let layout = layout_module_with_d2_core(source)?;
             return Ok(PlacedScene::new(scene.clone(), layout));
         }
         let problem = build_problem(scene);
@@ -97,6 +96,50 @@ impl DialectLayout for D2FamilyLayout {
             .map_err(|error| SceneLayoutError::InvalidGeometry(error.to_string()))?;
         Ok(PlacedScene::new(scene.clone(), layout))
     }
+}
+
+fn layout_module_with_d2_core(module: &Module) -> Result<LayoutResult, SceneLayoutError> {
+    use drawing_ir::layout_engine::layout_diagram_module;
+    use drawing_ir::layout_engine::layout_diagram_module_verified;
+    use drawing_ir::{LayoutEngineOptions, VerifiedModule};
+
+    let engine = crate::ir_lowering::layout_engine_for_module(module, DialectProfile::D2)
+        .ok_or_else(|| SceneLayoutError::InvalidGeometry("no D2 layout engine compiled".into()))?;
+    let driver = GraphvizAlgorithm::new(engine);
+    let options = crate::ir_lowering::profile_layout_options(
+        module,
+        DialectProfile::D2,
+        &LayoutEngineOptions::default(),
+    );
+    let layout_input = crate::ir_lowering::layout_input_module(module, DialectProfile::D2);
+    let output = match layout_input.as_ref() {
+        Some(input) => layout_diagram_module(&driver, input, &options, None)
+            .map_err(|error| SceneLayoutError::InvalidGeometry(error.to_string()))?,
+        None => {
+            let verified = VerifiedModule::verify_ref(module).map_err(|errors| {
+                SceneLayoutError::InvalidGeometry(
+                    errors
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                )
+            })?;
+            layout_diagram_module_verified(&driver, &verified, &options, None)
+                .map_err(|error| SceneLayoutError::InvalidGeometry(error.to_string()))?
+        }
+    };
+    let mut result = output.result;
+    let d2_flip = (!result.nodes.is_empty()).then(|| crate::ir_lowering::d2_flip_height(&result));
+    if let Some(flip_height) = d2_flip {
+        crate::ir_lowering::d2_adjust_layout_result(
+            module,
+            DialectProfile::D2,
+            &mut result,
+            flip_height,
+        );
+    }
+    Ok(result)
 }
 
 fn build_problem(scene: &DialectScene) -> LayoutProblem {
