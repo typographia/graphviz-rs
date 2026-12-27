@@ -7,7 +7,7 @@
 //! layout geometry.  Label sizes go through the shared `TextMetrics` service.
 
 use crate::common::text_metrics::measure_label_lines;
-#[cfg(feature = "text-d2")]
+#[cfg(any(feature = "text-d2", feature = "text-mermaid"))]
 use crate::dialect::scene::DialectLayout;
 use crate::dialect_profile::{
     DialectProfile, DialectTextMetrics, DialectTheme, mermaid_browser_line_height,
@@ -1135,7 +1135,7 @@ fn d2_single_grid_panel_root(ops: &[&Operation]) -> bool {
     top_nodes == 0 && grid_panels == 1
 }
 
-fn mermaid_root_rankdir(module: &Module) -> Option<RankDir> {
+pub(crate) fn mermaid_root_rankdir(module: &Module) -> Option<RankDir> {
     let mut ops = Vec::new();
     collect_ops(&module.ops, &mut ops);
     for op in ops {
@@ -1425,6 +1425,28 @@ pub fn render_d2_scene_plugin_svg(module: &Module) -> Result<String, DiagramLowe
     )?;
     drawing_ir::render_svg_str_verified(&draw)
         .map(crate::frontends::d2::wrap_d2_viewport)
+        .map_err(|err| DiagramLoweringError::Render(err.to_string()))
+}
+
+/// Render a Mermaid module through the semantic scene + family layout plugin
+/// path.  Existing Mermaid bytes are preserved by the migration shim until
+/// each family layout core replaces the legacy core.
+#[cfg(feature = "text-mermaid")]
+pub fn render_mermaid_scene_plugin_svg(module: &Module) -> Result<String, DiagramLoweringError> {
+    let scene = crate::dialect::mermaid::scene(module);
+    let plugin = crate::dialect::mermaid::layout::MermaidFamilyLayout::for_family(scene.family);
+    let placed = plugin
+        .layout(&scene)
+        .map_err(|error| DiagramLoweringError::Layout(error.to_string()))?;
+    let verified =
+        VerifiedModule::verify_ref(module).map_err(|errors| layout_input_error(&errors))?;
+    let draw = materialize_diagram_draw_verified_with_profile_and_flip(
+        &verified,
+        &placed.layout,
+        DialectProfile::Mermaid,
+        None,
+    )?;
+    drawing_ir::render_svg_str_verified(&draw)
         .map_err(|err| DiagramLoweringError::Render(err.to_string()))
 }
 

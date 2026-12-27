@@ -1502,14 +1502,14 @@ fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, F
 /// Render a parsed Mermaid module to SVG through the shared
 /// `diagram -> layout -> draw` lowering (T-080).
 pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
-    crate::ir_lowering::render_diagram_svg_with_engine(module, None)
+    crate::ir_lowering::render_mermaid_scene_plugin_svg(module)
         .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 
 /// Render an already verified Mermaid module through the shared lowering
 /// without repeating the boundary verifier.
 pub fn render_preview_svg_verified(module: &VerifiedModule<'_>) -> Result<String, FrontendError> {
-    crate::ir_lowering::render_verified_diagram_svg_with_engine(module, None)
+    crate::ir_lowering::render_mermaid_scene_plugin_svg(module.as_module())
         .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 
