@@ -111,6 +111,35 @@ fn mermaid_emit_round_rect(
     builder.shape_geometry_styled(id, geometry, fill, stroke, stroke_width, &[]);
 }
 
+fn mermaid_emit_styled_path(
+    builder: &mut DrawBuilder,
+    id: String,
+    segments: &[PathSegment],
+    fill: Option<&str>,
+    stroke: &str,
+    width: f64,
+    dash: Option<&str>,
+) {
+    let mut op = Operation::new("draw.path")
+        .with_attr("id", Attr::str(id))
+        .with_attr("d", drawing_ir::path::encode(segments));
+    if let Some(fill) = fill {
+        op = op.with_attr(
+            "fill",
+            Attr::dict([("kind", Attr::str("solid")), ("color", Attr::str(fill))]),
+        );
+    }
+    let mut stroke_map = BTreeMap::new();
+    stroke_map.insert("color".to_string(), Attr::str(stroke));
+    stroke_map.insert("width".to_string(), Attr::float(width));
+    if let Some(dash) = dash {
+        stroke_map.insert("dash".to_string(), Attr::str(dash));
+    }
+    op = op.with_attr("stroke", Attr::Dict(stroke_map));
+    op.span = None;
+    builder.push(op, "draw.path");
+}
+
 fn mermaid_sequence_text_height(text: &str) -> f64 {
     if text.is_empty() {
         return 0.0;
@@ -174,8 +203,33 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
     if attr_str_opt(document, "name") != Some("sequenceDiagram") {
         return None;
     }
-    if ops.iter().any(|op| op.name == "diagram.cluster") {
-        return None;
+    let mut fragment_defs: Vec<(String, String, Vec<String>)> = Vec::new();
+    for op in ops
+        .iter()
+        .copied()
+        .filter(|op| op.name == "diagram.cluster")
+    {
+        if attr_str_opt(op, "cluster_kind") != Some("combined_fragment") {
+            return None;
+        }
+        let cluster_id = attr_dict(op, "mermaid")
+            .and_then(|mermaid| attr_str_opt_from(mermaid, "id"))
+            .or_else(|| attr_str_opt(op, "id"))
+            .map(|id| id.strip_prefix("cluster:").unwrap_or(id))
+            .map(str::to_string)?;
+        let fragment = attr_dict(op, "fragment")?;
+        let kind = attr_str_opt_from(fragment, "kind")?.to_string();
+        let guards = match fragment.get("guards") {
+            Some(Attr::Array(items)) => items
+                .iter()
+                .filter_map(|item| match item {
+                    Attr::Str(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        fragment_defs.push((cluster_id, kind, guards));
     }
     let autonumber = attr_dict(document, "metadata")
         .is_some_and(|meta| matches!(meta.get("autonumber"), Some(Attr::Bool(true))))
@@ -319,6 +373,8 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
         to: usize,
         label: String,
         reply: bool,
+        fragment: Option<String>,
+        fragment_section: usize,
         line: u32,
         col: u32,
         line_y: f64,
@@ -362,11 +418,25 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
             .as_ref()
             .map(|span| (span.line, span.column))
             .unwrap_or((0, 0));
+        let fragment_section = mermaid
+            .get("metadata")
+            .and_then(|value| match value {
+                Attr::Dict(meta) => meta.get("fragment_section"),
+                _ => None,
+            })
+            .and_then(|value| match value {
+                Attr::Int(section) if *section >= 0 => Some(*section as usize),
+                Attr::Float(section) if *section >= 0.0 => Some(*section as usize),
+                _ => None,
+            })
+            .unwrap_or(0);
         messages.push(SeqMessage {
             from,
             to,
             label,
             reply: kind == "reply",
+            fragment: attr_str_opt(op, "fragment_id").map(str::to_string),
+            fragment_section,
             line,
             col,
             line_y: 0.0,
@@ -493,6 +563,51 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
     let dy = diagram_margin_y;
     let width = content_max_x - content_min_x + 2.0 * diagram_margin_x;
 
+    struct RawFragment {
+        id: String,
+        kind: String,
+        guards: Vec<String>,
+        sections: Vec<Vec<usize>>,
+    }
+    let mut fragments: Vec<RawFragment> = fragment_defs
+        .into_iter()
+        .map(|(id, kind, guards)| RawFragment {
+            id,
+            sections: vec![Vec::new(); guards.len().max(1)],
+            kind,
+            guards,
+        })
+        .collect();
+    for (message_index, msg) in messages.iter().enumerate() {
+        if let Some(fragment_id) = &msg.fragment {
+            let index = fragments
+                .iter()
+                .position(|fragment| &fragment.id == fragment_id)?;
+            let section = msg.fragment_section;
+            let sec = fragments[index].sections.get_mut(section)?;
+            sec.push(message_index);
+        }
+    }
+    let mut extra_before = vec![0.0f64; messages.len()];
+    let mut trailing_frame_pad = 0.0f64;
+    let mut fragment_last_messages = vec![false; messages.len()];
+    for fragment in &fragments {
+        let mut all_indices: Vec<usize> = fragment.sections.iter().flatten().copied().collect();
+        all_indices.sort_unstable();
+        let last = *all_indices.last()?;
+        for section in &fragment.sections {
+            if let Some(start) = section.first().copied() {
+                extra_before[start] += 45.0;
+            }
+        }
+        fragment_last_messages[last] = true;
+        if last + 1 < messages.len() {
+            extra_before[last + 1] += 10.0;
+        } else {
+            trailing_frame_pad += 10.0;
+        }
+    }
+
     let mut events: Vec<(u32, u32, bool, usize)> = Vec::with_capacity(messages.len() + notes.len());
     for (index, msg) in messages.iter().enumerate() {
         events.push((msg.line, msg.col, false, index));
@@ -512,7 +627,7 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
         } else {
             let msg = &mut messages[*index];
             let height = mermaid_sequence_text_height(&msg.label);
-            vertical_pos += 10.0 + 2.0 * height;
+            vertical_pos += 10.0 + 2.0 * height + extra_before[*index];
             msg.line_y = vertical_pos;
             if msg.from == msg.to {
                 vertical_pos += 30.0;
@@ -550,7 +665,12 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
                 activation_stacks[pid].push((top, depth));
                 active[pid] = true;
             } else if let Some((start_y, depth)) = activation_stacks[pid].pop() {
-                let height = (message_y - start_y).max(1.0);
+                let end_y = if fragment_last_messages[message_index] {
+                    message_y + 10.0
+                } else {
+                    message_y
+                };
+                let height = (end_y - start_y).max(1.0);
                 activations.push((pid, start_y, height, depth as f64, message_index));
                 active[pid] = !activation_stacks[pid].is_empty();
             }
@@ -562,9 +682,64 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
             activations.push((pid, *start_y, (end_y - *start_y).max(1.0), *depth as f64, 0));
         }
     }
+    vertical_pos += trailing_frame_pad;
     let bottom_actor_y = vertical_pos + 2.0 * 10.0;
     let box_height = vertical_pos + 2.0 * 10.0 + actor_height + 10.0;
     let height = box_height + 11.0;
+
+    struct FragmentLayout {
+        kind: String,
+        guards: Vec<String>,
+        dividers: Vec<f64>,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    }
+    let mut fragment_layouts: Vec<FragmentLayout> = Vec::new();
+    for fragment in &fragments {
+        let sections: Vec<(usize, usize)> = fragment
+            .sections
+            .iter()
+            .filter_map(|section| Some((*section.first()?, *section.last()?)))
+            .collect();
+        if sections.is_empty() {
+            continue;
+        }
+        let first = sections.first()?.0;
+        let last = sections.last()?.1;
+        let first_height = mermaid_sequence_text_height(&messages[first].label);
+        let y = messages[first].line_y - 45.0 - 2.0 * first_height;
+        let bottom = messages[last].line_y + 10.0;
+        let mut min_center = f64::INFINITY;
+        let mut max_center = f64::NEG_INFINITY;
+        for section in &fragment.sections {
+            for message_index in section {
+                let msg = &messages[*message_index];
+                min_center = min_center.min(centers[msg.from]).min(centers[msg.to]);
+                max_center = max_center.max(centers[msg.from]).max(centers[msg.to]);
+            }
+        }
+        if !min_center.is_finite() || !max_center.is_finite() {
+            return None;
+        }
+        let mut dividers = Vec::new();
+        for pair in sections.windows(2) {
+            let prev_last = pair[0].1;
+            dividers.push(messages[prev_last].line_y + 15.0);
+        }
+        fragment_layouts.push(FragmentLayout {
+            kind: fragment.kind.clone(),
+            guards: fragment.guards.clone(),
+            dividers,
+            x: min_center - 11.0,
+            y,
+            width: (max_center - min_center)
+                + 11.0
+                + if fragment.kind == "alt" { 15.0 } else { 11.0 },
+            height: bottom - y,
+        });
+    }
 
     for i in 0..count {
         let x = xs[i] + dx;
@@ -644,6 +819,132 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
             style.activation_border,
             1.0,
         );
+    }
+
+    for (index, frame) in fragment_layouts.iter().enumerate() {
+        let x = frame.x + dx;
+        let y = frame.y + dy;
+        let right = x + frame.width;
+        let bottom = y + frame.height;
+        let line = |builder: &mut DrawBuilder,
+                    id: String,
+                    x1: f64,
+                    y1: f64,
+                    x2: f64,
+                    y2: f64,
+                    dash: Option<&str>| {
+            let segments = [
+                PathSegment::new('M', vec![x1, y1]),
+                PathSegment::new('L', vec![x2, y2]),
+            ];
+            mermaid_emit_styled_path(builder, id, &segments, None, style.actor_border, 2.0, dash);
+        };
+        line(
+            builder,
+            format!("seq-frame-{index}-top"),
+            x,
+            y,
+            right,
+            y,
+            Some("2, 2"),
+        );
+        line(
+            builder,
+            format!("seq-frame-{index}-right"),
+            right,
+            y,
+            right,
+            bottom,
+            Some("2, 2"),
+        );
+        line(
+            builder,
+            format!("seq-frame-{index}-bottom"),
+            x,
+            bottom,
+            right,
+            bottom,
+            Some("2, 2"),
+        );
+        line(
+            builder,
+            format!("seq-frame-{index}-left"),
+            x,
+            y,
+            x,
+            bottom,
+            Some("2, 2"),
+        );
+        for (divider_index, divider_y) in frame.dividers.iter().enumerate() {
+            let divider_y = y + (*divider_y - frame.y);
+            line(
+                builder,
+                format!("seq-frame-{index}-divider-{divider_index}"),
+                x,
+                divider_y,
+                right,
+                divider_y,
+                Some("3, 3"),
+            );
+        }
+        let label_box = [
+            PathSegment::new('M', vec![x, y]),
+            PathSegment::new('L', vec![x + 50.0, y]),
+            PathSegment::new('L', vec![x + 50.0, y + 13.0]),
+            PathSegment::new('L', vec![x + 41.6, y + 20.0]),
+            PathSegment::new('L', vec![x, y + 20.0]),
+            PathSegment::new('Z', Vec::new()),
+        ];
+        mermaid_emit_styled_path(
+            builder,
+            format!("seq-frame-{index}-label-box"),
+            &label_box,
+            Some(style.actor_fill),
+            style.actor_border,
+            1.0,
+            None,
+        );
+        let _ = builder.text_styled(
+            format!("seq-frame-{index}-kind"),
+            x + 25.0,
+            y + 13.0,
+            std::slice::from_ref(&frame.kind),
+            "middle",
+            16.0,
+            style.note_text,
+            Some("trebuchet ms"),
+            false,
+        );
+        let center_x = x + frame.width / 2.0;
+        for (section_index, guard) in frame.guards.iter().enumerate() {
+            let guard_x = if section_index == 0 {
+                center_x + 25.0
+            } else {
+                center_x
+            };
+            let guard_y = if section_index == 0 {
+                y + 18.0
+            } else {
+                y + (frame
+                    .dividers
+                    .get(section_index - 1)
+                    .copied()
+                    .unwrap_or(frame.y + 15.0)
+                    - frame.y)
+                    + 18.0
+            };
+            let _ = builder.text_styled(
+                format!("seq-frame-{index}-guard-{section_index}"),
+                guard_x,
+                guard_y,
+                &[format!("[{guard}]")],
+                "middle",
+                16.0,
+                style.note_text,
+                Some("trebuchet ms"),
+                false,
+            );
+        }
     }
 
     for (index, note) in notes.iter().enumerate() {

@@ -2109,6 +2109,7 @@ pub(crate) fn parse_sequence(
     lines: &[PrepLine],
 ) -> Result<(), FrontendError> {
     let mut blocks: Vec<(String, String)> = Vec::new();
+    let mut fragment_sections: BTreeMap<String, usize> = BTreeMap::new();
     let mut fragment_counter = 0usize;
     let mut box_counter = 0usize;
     let mut note_counter = 0usize;
@@ -2292,6 +2293,7 @@ pub(crate) fn parse_sequence(
                     cluster.fragment_guards.push(rest.trim().to_string());
                 }
             }
+            fragment_sections.insert(key.clone(), 0);
             blocks.push(("fragment".to_string(), key));
             continue;
         }
@@ -2310,6 +2312,7 @@ pub(crate) fn parse_sequence(
                     if let Some(cluster) = diagram.cluster_mut(&key) {
                         cluster.fragment_guards.push(guard);
                     }
+                    *fragment_sections.entry(key).or_insert(0) += 1;
                 }
                 None => {
                     return Err(line_error(
@@ -2424,6 +2427,13 @@ pub(crate) fn parse_sequence(
             if let Some(frag) = &parent {
                 edge.body
                     .insert("mermaid_scope".to_string(), Attr::str(frag.clone()));
+                let mut fragment_meta = BTreeMap::new();
+                fragment_meta.insert(
+                    "fragment_section".to_string(),
+                    Attr::int(*fragment_sections.get(frag).unwrap_or(&0) as i64),
+                );
+                edge.body
+                    .insert("mermaid_metadata".to_string(), Attr::Dict(fragment_meta));
             }
             let kind = if is_destroy {
                 "destroy"

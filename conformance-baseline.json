@@ -9,7 +9,7 @@
     "mermaid": {
       "parse_total": 1637,
       "parse_ok": 1637,
-      "pixel_ok": 35
+      "pixel_ok": 37
     },
     "d2": {
       "parse_total": 363,
@@ -104,7 +104,7 @@
       "sequence": {
         "parse_total": 170,
         "parse_ok": 170,
-        "pixel_ok": 6
+        "pixel_ok": 8
       },
       "state": {
         "parse_total": 97,
