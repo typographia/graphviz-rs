@@ -7,5 +7,7 @@
 
 #[cfg(feature = "text-d2")]
 pub mod d2;
+#[cfg(feature = "text-mermaid")]
+pub mod mermaid;
 pub mod scene;
 pub mod style;

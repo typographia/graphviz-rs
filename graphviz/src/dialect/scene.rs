@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub enum DiagramFamily {
     #[default]
     Graph,
+    Flowchart,
     Grid,
     Sequence,
     Activity,
