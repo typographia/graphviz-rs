@@ -1,0 +1,252 @@
+//! Central dialect style resolution (T-151).
+//!
+//! Layout plugins consume resolved [`SceneStyle`] tokens.  They must not read
+//! D2/Mermaid/PlantUML style attributes or hard-code colors themselves.  This
+//! resolver starts with the profile theme and applies the operation's typed
+//! style dictionary (or a simple `k=v;k=v` style string).  Dialect-specific
+//! configuration sources (D2 theme/classes, Mermaid CSS, PlantUML skinparam)
+//! feed the same token model as they are migrated in T-152..T-154.
+
+use crate::dialect_profile::{DialectProfile, DialectTheme};
+use drawing_ir::{Attr, Operation};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneStyle {
+    pub font_family: String,
+    pub font_size: f64,
+    pub font_bold: bool,
+    pub font_italic: bool,
+    pub fill: Option<String>,
+    pub stroke: Option<String>,
+    pub stroke_width: f64,
+    pub text_color: Option<String>,
+    pub opacity: Option<f64>,
+    pub dash: Option<String>,
+    pub linecap: Option<String>,
+    pub linejoin: Option<String>,
+    pub raw_style: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DialectStyleResolver {
+    profile: DialectProfile,
+}
+
+impl DialectStyleResolver {
+    pub fn new(profile: DialectProfile) -> Self {
+        Self { profile }
+    }
+
+    pub fn profile(&self) -> DialectProfile {
+        self.profile
+    }
+
+    pub fn theme(&self) -> DialectTheme {
+        self.profile.theme()
+    }
+
+    pub fn node_style(&self, op: &Operation) -> SceneStyle {
+        let theme = self.theme();
+        let mut style = SceneStyle {
+            font_family: theme.font_family.to_string(),
+            font_size: theme.font_size,
+            font_bold: theme.text_bold,
+            font_italic: false,
+            fill: Some(theme.fill.to_string()),
+            stroke: Some(theme.stroke.to_string()),
+            stroke_width: theme.stroke_width,
+            text_color: Some(theme.text_color.to_string()),
+            opacity: None,
+            dash: None,
+            linecap: theme.shape_linejoin.map(str::to_string),
+            linejoin: theme.shape_linejoin.map(str::to_string),
+            raw_style: raw_style(op),
+        };
+        apply_op_style(op, &mut style, true);
+        style
+    }
+
+    pub fn edge_style(&self, op: &Operation) -> SceneStyle {
+        let theme = self.theme();
+        let mut style = SceneStyle {
+            font_family: theme.font_family.to_string(),
+            font_size: theme.edge_label_size,
+            font_bold: theme.edge_label_bold,
+            font_italic: theme.edge_label_italic,
+            fill: None,
+            stroke: Some(theme.edge_color.to_string()),
+            stroke_width: theme.edge_width,
+            text_color: Some(theme.edge_label_color.to_string()),
+            opacity: None,
+            dash: None,
+            linecap: theme.edge_linecap.map(str::to_string),
+            linejoin: theme.edge_linejoin.map(str::to_string),
+            raw_style: raw_style(op),
+        };
+        apply_op_style(op, &mut style, false);
+        style
+    }
+
+    pub fn container_style(&self, op: &Operation) -> SceneStyle {
+        let mut style = self.node_style(op);
+        // Container fills are usually translucent; the concrete D2/Mermaid
+        // container policy remains in the family scene builder.
+        if style.fill.as_deref() == Some(self.theme().background) {
+            style.fill = None;
+        }
+        style
+    }
+}
+
+impl SceneStyle {
+    pub fn raw_style(&self) -> Option<&str> {
+        self.raw_style.as_deref()
+    }
+}
+
+fn apply_op_style(op: &Operation, style: &mut SceneStyle, node: bool) {
+    let Some(Attr::Dict(attrs)) = op.attrs.get("style") else {
+        return;
+    };
+    if let Some(value) = attr_text(attrs, "fill") {
+        style.fill = Some(value);
+    }
+    if let Some(value) = attr_text(attrs, "stroke") {
+        style.stroke = Some(value);
+    }
+    if let Some(value) = attr_number(attrs, "stroke-width") {
+        style.stroke_width = value;
+    }
+    if let Some(value) = attr_number(attrs, "font-size") {
+        style.font_size = value;
+    }
+    if let Some(value) = attr_text(attrs, "font-family") {
+        style.font_family = value;
+    }
+    if let Some(value) = attr_text(attrs, "font-color").or_else(|| attr_text(attrs, "color")) {
+        style.text_color = Some(value);
+    }
+    if let Some(value) = attr_number(attrs, "opacity") {
+        style.opacity = Some(value.clamp(0.0, 1.0));
+    }
+    if let Some(value) = attr_text(attrs, "stroke-dasharray").or_else(|| attr_text(attrs, "dash")) {
+        style.dash = Some(value);
+    }
+    if let Some(value) = attr_text(attrs, "linecap") {
+        style.linecap = Some(value);
+    }
+    if let Some(value) = attr_text(attrs, "linejoin") {
+        style.linejoin = Some(value);
+    }
+    if let Some(value) = attr_bool(attrs, "bold").or_else(|| attr_bool(attrs, "font-weight")) {
+        style.font_bold = value;
+    }
+    if let Some(value) = attr_bool(attrs, "italic").or_else(|| attr_bool(attrs, "font-style")) {
+        style.font_italic = value;
+    }
+    if node && style.fill.as_deref() == Some("none") {
+        style.fill = None;
+    }
+}
+
+fn raw_style(op: &Operation) -> Option<String> {
+    match op.attrs.get("style") {
+        Some(Attr::Str(value)) if !value.is_empty() => Some(value.clone()),
+        Some(Attr::Dict(_)) => Some("dict".to_string()),
+        _ => None,
+    }
+}
+
+fn attr_text(attrs: &std::collections::BTreeMap<String, Attr>, key: &str) -> Option<String> {
+    match attrs.get(key) {
+        Some(Attr::Str(value)) if !value.is_empty() => Some(value.clone()),
+        Some(Attr::Float(value)) if value.is_finite() => Some(format!("{value}")),
+        Some(Attr::Int(value)) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+fn attr_number(attrs: &std::collections::BTreeMap<String, Attr>, key: &str) -> Option<f64> {
+    match attrs.get(key) {
+        Some(Attr::Float(value)) if value.is_finite() => Some(*value),
+        Some(Attr::Int(value)) => Some(*value as f64),
+        Some(Attr::Str(value)) => value
+            .trim()
+            .trim_end_matches("px")
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite()),
+        _ => None,
+    }
+}
+
+fn attr_bool(attrs: &std::collections::BTreeMap<String, Attr>, key: &str) -> Option<bool> {
+    match attrs.get(key) {
+        Some(Attr::Bool(value)) => Some(*value),
+        Some(Attr::Str(value)) => match value.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Some(true),
+            "false" | "0" | "no" | "off" => Some(false),
+            _ => None,
+        },
+        Some(Attr::Int(value)) => Some(*value != 0),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_theme_is_the_single_default_source() {
+        let resolver = DialectStyleResolver::new(DialectProfile::D2);
+        let style = resolver.node_style(&Operation::new("diagram.node"));
+        let theme = DialectProfile::D2.theme();
+        assert_eq!(style.font_family, theme.font_family);
+        assert_eq!(style.fill.as_deref(), Some(theme.fill));
+        assert_eq!(style.stroke.as_deref(), Some(theme.stroke));
+        assert_eq!(style.stroke_width, theme.stroke_width);
+    }
+
+    #[test]
+    fn op_style_overrides_resolve_into_tokens() {
+        let op = Operation::new("diagram.node").with_attr(
+            "style",
+            Attr::dict([
+                ("fill", Attr::str("#112233")),
+                ("stroke", Attr::str("#445566")),
+                ("stroke-width", Attr::float(3.0)),
+                ("font-size", Attr::float(20.0)),
+                ("font-family", Attr::str("Test Sans")),
+                ("font-color", Attr::str("#778899")),
+                ("opacity", Attr::float(1.4)),
+                ("stroke-dasharray", Attr::str("4,2")),
+                ("bold", Attr::Bool(true)),
+                ("italic", Attr::Bool(true)),
+            ]),
+        );
+        let style = DialectStyleResolver::new(DialectProfile::Mermaid).node_style(&op);
+        assert_eq!(style.fill.as_deref(), Some("#112233"));
+        assert_eq!(style.stroke.as_deref(), Some("#445566"));
+        assert_eq!(style.stroke_width, 3.0);
+        assert_eq!(style.font_size, 20.0);
+        assert_eq!(style.font_family, "Test Sans");
+        assert_eq!(style.text_color.as_deref(), Some("#778899"));
+        assert_eq!(style.opacity, Some(1.0));
+        assert_eq!(style.dash.as_deref(), Some("4,2"));
+        assert!(style.font_bold && style.font_italic);
+        assert_eq!(style.raw_style.as_deref(), Some("dict"));
+    }
+
+    #[test]
+    fn edge_defaults_use_edge_theme_tokens() {
+        let resolver = DialectStyleResolver::new(DialectProfile::PlantUml);
+        let style = resolver.edge_style(&Operation::new("diagram.edge"));
+        let theme = DialectProfile::PlantUml.theme();
+        assert_eq!(style.font_size, theme.edge_label_size);
+        assert_eq!(style.stroke.as_deref(), Some(theme.edge_color));
+        assert_eq!(style.stroke_width, theme.edge_width);
+        assert_eq!(style.text_color.as_deref(), Some(theme.edge_label_color));
+    }
+}

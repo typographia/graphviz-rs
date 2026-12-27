@@ -2,7 +2,8 @@
 //! dialect-family layout plugin.  This is the T-150 migration shim: existing
 //! lowering results can be represented here without changing the output path.
 
-use crate::dialect_profile::{DialectProfile, DialectTheme};
+use crate::dialect::style::{DialectStyleResolver, SceneStyle};
+use crate::dialect_profile::DialectProfile;
 use drawing_ir::semantics::{edge_endpoint_id, value_id_map};
 use drawing_ir::{Attr, LayoutResult, Module, Operation};
 use std::collections::BTreeMap;
@@ -73,51 +74,6 @@ pub enum SceneRole {
     Dependency,
     Signal,
     Label,
-}
-
-/// Resolved style tokens.  T-150 uses the profile defaults; T-151 will move
-/// D2 classes/themes, Mermaid config/CSS and PlantUML skinparam into the
-/// resolver and fill `raw_style`.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SceneStyle {
-    pub font_family: String,
-    pub font_size: f64,
-    pub fill: Option<String>,
-    pub stroke: Option<String>,
-    pub stroke_width: f64,
-    pub text_color: Option<String>,
-    pub raw_style: Option<String>,
-}
-
-impl SceneStyle {
-    fn node(theme: &DialectTheme) -> Self {
-        Self {
-            font_family: theme.font_family.to_string(),
-            font_size: theme.font_size,
-            fill: Some(theme.fill.to_string()),
-            stroke: Some(theme.stroke.to_string()),
-            stroke_width: theme.stroke_width,
-            text_color: Some(theme.text_color.to_string()),
-            raw_style: None,
-        }
-    }
-
-    fn edge(theme: &DialectTheme) -> Self {
-        Self {
-            font_family: theme.font_family.to_string(),
-            font_size: theme.edge_label_size,
-            fill: None,
-            stroke: Some(theme.edge_color.to_string()),
-            stroke_width: theme.edge_width,
-            text_color: Some(theme.edge_label_color.to_string()),
-            raw_style: None,
-        }
-    }
-
-    fn with_raw_style(mut self, style: Option<&str>) -> Self {
-        self.raw_style = style.map(str::to_string);
-        self
-    }
 }
 
 /// A label carried by a scene element.  Measurement is optional at scene
@@ -206,7 +162,7 @@ impl DialectScene {
         let mut ops = Vec::new();
         collect_ops(&module.ops, &mut ops);
         let values = value_id_map(module);
-        let theme = profile.theme();
+        let resolver = DialectStyleResolver::new(profile);
         let family = DiagramFamily::detect(profile, &ops);
 
         let mut containers = Vec::new();
@@ -229,7 +185,7 @@ impl DialectScene {
                 },
                 parent: None,
                 label: attr_str(op, "label").map(SceneLabel::new),
-                style: SceneStyle::node(&theme),
+                style: resolver.container_style(op),
                 attrs: container_attrs(op),
             });
         }
@@ -261,7 +217,7 @@ impl DialectScene {
                     .and_then(|parent| container_index.get(parent).copied()),
                 label: attr_str(op, "label").map(SceneLabel::new),
                 declared_size: attr_size(op),
-                style: SceneStyle::node(&theme).with_raw_style(attr_str(op, "style")),
+                style: resolver.node_style(op),
             });
         }
 
@@ -290,7 +246,7 @@ impl DialectScene {
                 source,
                 target,
                 label: attr_str(op, "label").map(SceneLabel::new),
-                style: SceneStyle::edge(&theme).with_raw_style(attr_str(op, "style")),
+                style: resolver.edge_style(op),
                 route_hint: attr_str(op, "routing_kind").and_then(route_hint),
             });
         }

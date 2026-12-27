@@ -6,3 +6,4 @@
 //! output bytes.
 
 pub mod scene;
+pub mod style;
