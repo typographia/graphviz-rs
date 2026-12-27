@@ -9,5 +9,7 @@
 pub mod d2;
 #[cfg(feature = "text-mermaid")]
 pub mod mermaid;
+#[cfg(feature = "text-plantuml")]
+pub mod plantuml;
 pub mod scene;
 pub mod style;

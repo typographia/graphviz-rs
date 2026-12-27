@@ -2781,15 +2781,8 @@ pub fn render_diagram_module_svg(module: &Module) -> Result<String, FrontendErro
 pub fn render_diagram_module_svg_verified(
     module: &VerifiedModule<'_>,
 ) -> Result<String, FrontendError> {
-    let engine = plantuml_engine()?;
-    let lowered = crate::ir_lowering::lower_verified_diagram_module(
-        module,
-        engine,
-        &drawing_ir::layout_bridge::LayoutEngineOptions::default(),
-    )
-    .map_err(|err| err.into_frontend_error(FRONTEND_ID))?;
-    drawing_ir::render_svg_str_verified(&lowered.draw_module)
-        .map_err(|err| FrontendError::new(FRONTEND_ID, format!("SVG render failed: {err}")))
+    crate::ir_lowering::render_plantuml_scene_plugin_svg(module.as_module())
+        .map_err(|err| err.into_frontend_error(FRONTEND_ID))
 }
 
 /// Parse PlantUML source and render SVG via the shared DrawIR/SVG path.

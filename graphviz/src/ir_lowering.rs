@@ -7,7 +7,11 @@
 //! layout geometry.  Label sizes go through the shared `TextMetrics` service.
 
 use crate::common::text_metrics::measure_label_lines;
-#[cfg(any(feature = "text-d2", feature = "text-mermaid"))]
+#[cfg(any(
+    feature = "text-d2",
+    feature = "text-mermaid",
+    feature = "text-plantuml"
+))]
 use crate::dialect::scene::DialectLayout;
 use crate::dialect_profile::{
     DialectProfile, DialectTextMetrics, DialectTheme, mermaid_browser_line_height,
@@ -1444,6 +1448,27 @@ pub fn render_mermaid_scene_plugin_svg(module: &Module) -> Result<String, Diagra
         &verified,
         &placed.layout,
         DialectProfile::Mermaid,
+        None,
+    )?;
+    drawing_ir::render_svg_str_verified(&draw)
+        .map_err(|err| DiagramLoweringError::Render(err.to_string()))
+}
+
+/// Render a PlantUML module through the semantic scene + family layout plugin
+/// path.  Existing PlantUML bytes are preserved by the migration shim.
+#[cfg(feature = "text-plantuml")]
+pub fn render_plantuml_scene_plugin_svg(module: &Module) -> Result<String, DiagramLoweringError> {
+    let scene = crate::dialect::plantuml::scene(module);
+    let plugin = crate::dialect::plantuml::layout::PlantUmlFamilyLayout::for_family(scene.family);
+    let placed = plugin
+        .layout(&scene)
+        .map_err(|error| DiagramLoweringError::Layout(error.to_string()))?;
+    let verified =
+        VerifiedModule::verify_ref(module).map_err(|errors| layout_input_error(&errors))?;
+    let draw = materialize_diagram_draw_verified_with_profile_and_flip(
+        &verified,
+        &placed.layout,
+        DialectProfile::PlantUml,
         None,
     )?;
     drawing_ir::render_svg_str_verified(&draw)
