@@ -101,6 +101,17 @@ pub struct SceneSize {
     pub height: f64,
 }
 
+/// Typed grid-track configuration carried by a scene container.  Track sizing
+/// and placement belong to the D2 grid layout plugin; the scene layer only
+/// preserves the semantic constraints.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SceneGridTracks {
+    pub rows: Option<u32>,
+    pub columns: Option<u32>,
+    pub row_gap: Option<f64>,
+    pub column_gap: Option<f64>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteHint {
     Line,
@@ -140,6 +151,8 @@ pub struct SceneContainer {
     pub parent: Option<u32>,
     pub label: Option<SceneLabel>,
     pub style: SceneStyle,
+    /// Typed grid tracks when this container declares a grid family.
+    pub tracks: Option<SceneGridTracks>,
     /// Raw container attributes forwarded to family layout (for example grid
     /// tracks or lane configuration); typed fields arrive in T-152.
     pub attrs: BTreeMap<String, String>,
@@ -153,6 +166,8 @@ pub struct DialectScene {
     pub nodes: Vec<SceneNode>,
     pub edges: Vec<SceneEdge>,
     pub containers: Vec<SceneContainer>,
+    /// Optional synthetic document/root container (D2 grid/sequence roots).
+    pub root: Option<SceneContainer>,
 }
 
 impl DialectScene {
@@ -186,6 +201,7 @@ impl DialectScene {
                 parent: None,
                 label: attr_str(op, "label").map(SceneLabel::new),
                 style: resolver.container_style(op),
+                tracks: None,
                 attrs: container_attrs(op),
             });
         }
@@ -257,6 +273,7 @@ impl DialectScene {
             nodes,
             edges,
             containers,
+            root: None,
         }
     }
 }

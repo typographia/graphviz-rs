@@ -5,5 +5,6 @@
 //! migration shim: it represents existing lowering inputs without changing
 //! output bytes.
 
+pub mod d2;
 pub mod scene;
 pub mod style;
