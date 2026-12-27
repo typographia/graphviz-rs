@@ -2113,7 +2113,6 @@ pub(crate) fn parse_sequence(
     let mut box_counter = 0usize;
     let mut note_counter = 0usize;
     let mut message_counter = 0usize;
-    let mut activation_counter = 0usize;
     for ln in lines {
         let text = ln.text.as_str();
         if let Some(rest) = strip_keyword(text, "participant")
@@ -2200,9 +2199,8 @@ pub(crate) fn parse_sequence(
                 } else {
                     "deactivate"
                 },
-                activation_counter,
+                message_counter.saturating_sub(1),
             );
-            activation_counter += 1;
             continue;
         }
         if let Some(rest) = strip_keyword(text, "autonumber") {
@@ -2453,8 +2451,7 @@ pub(crate) fn parse_sequence(
                 destroy,
             );
             if let Some(act) = activation {
-                push_activation(diagram, &msg.right, act, activation_counter);
-                activation_counter += 1;
+                push_activation(diagram, &msg.right, act, message_counter);
                 edge.body
                     .insert("mermaid_activation".to_string(), Attr::str(act));
             }

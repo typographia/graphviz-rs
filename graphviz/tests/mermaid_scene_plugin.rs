@@ -34,3 +34,16 @@ fn mermaid_scene_plugin_matches_existing_path_for_autonumber_sequence() {
     assert!(new.contains("seq-number-0"));
     assert!(new.contains("seq-number-marker-1"));
 }
+
+#[test]
+fn mermaid_scene_plugin_matches_existing_path_for_activation_and_self_message() {
+    let source = "sequenceDiagram\n  participant A\n  participant B\n  A->>B: Hi\n  activate B\n  B-->>B: Self\n  deactivate B\n";
+    let module = graphviz::frontends::mermaid::parse_mermaid_to_module(source).expect("parse");
+    let old = graphviz::ir_lowering::render_diagram_svg_with_engine(&module, None)
+        .expect("old mermaid render");
+    let new = graphviz::ir_lowering::render_mermaid_scene_plugin_svg(&module)
+        .expect("scene plugin render");
+    assert_eq!(new, old);
+    assert!(new.contains("seq-activation-0"));
+    assert!(new.contains("seq-message-1"));
+}

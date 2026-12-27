@@ -121,8 +121,8 @@ fn mermaid_sequence_text_height(text: &str) -> f64 {
     if descender { 18.0 } else { 17.0 }
 }
 
-fn mermaid_sequence_participant_width(label: &str) -> f64 {
-    150.0f64.max(mermaid_browser_text_width(label, 16.0) + 2.0 * 10.0)
+fn mermaid_sequence_participant_width(_label: &str) -> f64 {
+    150.0
 }
 
 fn mermaid_sequence_marker_end(style: &MermaidSequenceStyle) -> Attr {
@@ -250,6 +250,7 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
     let mut participant_ids: Vec<String> = Vec::new();
     let mut participant_labels: Vec<String> = Vec::new();
     let mut participant_node_ids: Vec<String> = Vec::new();
+    let mut raw_activations: Vec<(usize, usize, String, bool)> = Vec::new();
     for op in ops.iter().copied().filter(|op| op.name == "diagram.node") {
         let is_note = notes
             .iter()
@@ -264,8 +265,20 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
         if attr_str_opt_from(seq, "participant") != Some("lifeline") {
             return None;
         }
-        if seq.contains_key("activation") {
-            return None;
+        if let Some(Attr::Array(events)) = seq.get("activation") {
+            for (order, event) in events.iter().enumerate() {
+                let Attr::Dict(event) = event else {
+                    return None;
+                };
+                let index = match event.get("index") {
+                    Some(Attr::Int(value)) if *value >= 0 => *value as usize,
+                    Some(Attr::Float(value)) if *value >= 0.0 => *value as usize,
+                    _ => return None,
+                };
+                let action = attr_str_opt_from(event, "action")?;
+                let participant = attr_str_opt(op, "id").unwrap_or("").to_string();
+                raw_activations.push((index, order, participant, action == "activate"));
+            }
         }
         if let Some(body) = attr_dict(op, "body") {
             for flag in ["created", "destroyed"] {
@@ -328,7 +341,7 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
         if kind != "message" && kind != "reply" {
             return None;
         }
-        if seq.contains_key("activation") || seq.contains_key("destroy") {
+        if seq.contains_key("destroy") {
             return None;
         }
         let mermaid = attr_dict(op, "mermaid")?;
@@ -340,9 +353,6 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
         let to_id = attr_str_opt_from(mermaid, "to")?;
         let from = participant_ids.iter().position(|id| id == from_id)?;
         let to = participant_ids.iter().position(|id| id == to_id)?;
-        if from == to {
-            return None;
-        }
         let label = attr_str_opt(op, "label").unwrap_or("").to_string();
         if label.contains('\n') {
             return None;
@@ -504,6 +514,52 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
             let height = mermaid_sequence_text_height(&msg.label);
             vertical_pos += 10.0 + 2.0 * height;
             msg.line_y = vertical_pos;
+            if msg.from == msg.to {
+                vertical_pos += 30.0;
+            }
+        }
+    }
+    let mut activation_events: Vec<(usize, usize, usize, bool)> = raw_activations
+        .into_iter()
+        .map(|(index, order, participant, activate)| {
+            let pid = participant_node_ids
+                .iter()
+                .position(|node_id| node_id == &participant)?;
+            Some((index, order, pid, activate))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    activation_events.sort_by_key(|(index, order, _, _)| (*index, *order));
+    let mut activation_stacks: Vec<Vec<(f64, usize)>> = vec![Vec::new(); count];
+    let mut activations: Vec<(usize, f64, f64, f64, usize)> = Vec::new();
+    let mut active = vec![false; count];
+    let mut message_activity = vec![(false, false); messages.len()];
+    let mut event_cursor = 0usize;
+    for (message_index, msg) in messages.iter().enumerate() {
+        let message_y = msg.line_y;
+        let source_active = active[msg.from];
+        let target_active = active[msg.to];
+        message_activity[message_index] = (source_active, target_active);
+        while event_cursor < activation_events.len()
+            && activation_events[event_cursor].0 == message_index
+        {
+            let (_, _, pid, activate) = activation_events[event_cursor];
+            event_cursor += 1;
+            if activate {
+                let top = message_y + if source_active { 2.0 } else { 0.0 };
+                let depth = activation_stacks[pid].len();
+                activation_stacks[pid].push((top, depth));
+                active[pid] = true;
+            } else if let Some((start_y, depth)) = activation_stacks[pid].pop() {
+                let height = (message_y - start_y).max(1.0);
+                activations.push((pid, start_y, height, depth as f64, message_index));
+                active[pid] = !activation_stacks[pid].is_empty();
+            }
+        }
+    }
+    for (pid, stack) in activation_stacks.iter().enumerate() {
+        for (start_y, depth) in stack {
+            let end_y = messages.last().map(|msg| msg.line_y).unwrap_or(*start_y);
+            activations.push((pid, *start_y, (end_y - *start_y).max(1.0), *depth as f64, 0));
         }
     }
     let bottom_actor_y = vertical_pos + 2.0 * 10.0;
@@ -572,6 +628,24 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
         );
     }
 
+    let activation_width = 10.0f64;
+    let activation_offset = 6.0f64;
+    for (index, (pid, start_y, height, depth, _)) in activations.iter().enumerate() {
+        let x = centers[*pid] - activation_width / 2.0 + depth * activation_offset + dx;
+        let y = dy + *start_y;
+        mermaid_emit_rect(
+            builder,
+            format!("seq-activation-{index}"),
+            x,
+            y,
+            activation_width,
+            *height,
+            style.activation_fill,
+            style.activation_border,
+            1.0,
+        );
+    }
+
     for (index, note) in notes.iter().enumerate() {
         let x = note.x + dx;
         let y = note.top + dy;
@@ -602,14 +676,34 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
     for (index, msg) in messages.iter().enumerate() {
         let from_center = centers[msg.from];
         let to_center = centers[msg.to];
+        let is_self = msg.from == msg.to;
         let dir = if to_center >= from_center { 1.0 } else { -1.0 };
-        let x1 = from_center + dir * 1.0 + dx;
-        let x2 = to_center - dir * 4.0 + dx;
         let y = dy + msg.line_y;
-        let segments = [
-            PathSegment::new('M', vec![x1, y]),
-            PathSegment::new('L', vec![x2, y]),
-        ];
+        let (x1, _x2, segments, label_x) = if is_self {
+            let cx = from_center + dx;
+            let x1 = cx + 1.0;
+            let segments = [
+                PathSegment::new('M', vec![x1, y]),
+                PathSegment::new(
+                    'C',
+                    vec![cx + 61.0, y - 10.0, cx + 61.0, y + 30.0, cx + 1.0, y + 20.0],
+                ),
+            ];
+            (x1, x1, segments, cx + 1.0)
+        } else {
+            let (source_active, target_active) = message_activity[index];
+            let x1 = from_center + dir * if source_active { 5.0 } else { 1.0 } + dx;
+            let x2 = to_center - dir * if target_active { 8.0 } else { 4.0 } + dx;
+            (
+                x1,
+                x2,
+                [
+                    PathSegment::new('M', vec![x1, y]),
+                    PathSegment::new('L', vec![x2, y]),
+                ],
+                ((x1 + x2) / 2.0).round(),
+            )
+        };
         let mut stroke_map = BTreeMap::new();
         stroke_map.insert("color".to_string(), Attr::str(style.signal));
         stroke_map.insert("width".to_string(), Attr::float(1.5));
@@ -651,7 +745,7 @@ pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Opti
             );
         }
         if !msg.label.is_empty() {
-            let text_x = ((x1 + x2) / 2.0).round();
+            let text_x = label_x;
             let _ = builder.text_styled(
                 format!("seq-message-label-{index}"),
                 text_x,

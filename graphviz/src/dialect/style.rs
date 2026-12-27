@@ -208,6 +208,8 @@ pub struct MermaidSequenceStyle {
     pub note_stroke: &'static str,
     pub note_text: &'static str,
     pub number: &'static str,
+    pub activation_fill: &'static str,
+    pub activation_border: &'static str,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -238,6 +240,8 @@ impl DialectStyleResolver {
             note_stroke: "#aaaa33",
             note_text: "#000000",
             number: "#ffffff",
+            activation_fill: "#f4f4f4",
+            activation_border: "#666",
         }
     }
 
