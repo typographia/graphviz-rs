@@ -146,13 +146,13 @@ fn d2_layout_options(module: &Module) -> LayoutEngineOptions {
     options
         .engine_specific
         .insert("d2_cluster_order".to_string(), EngineValue::Bool(true));
-    for (key, value) in crate::ir_lowering::d2_root_grid_props(module) {
+    for (key, value) in super::render::d2_root_grid_props(module) {
         options.engine_specific.insert(key, EngineValue::Str(value));
     }
-    if let Some(rankdir) = crate::ir_lowering::d2_root_rankdir(module) {
+    if let Some(rankdir) = super::render::d2_root_rankdir(module) {
         options.rankdir = rankdir;
     }
-    let (max_w, max_h) = crate::ir_lowering::max_edge_label_size(module, DialectProfile::D2);
+    let (max_w, max_h) = super::render::max_edge_label_size(module, DialectProfile::D2);
     options.ranksep = if matches!(options.rankdir, RankDir::Lr | RankDir::Rl) {
         100.0f64.max(max_w + 40.0)
     } else {
@@ -209,7 +209,7 @@ fn layout_module_with_d2_core(
     let mut result = output.result;
     let d2_flip = (!result.nodes.is_empty()).then(|| d2_flip_height(&result));
     if let Some(flip_height) = d2_flip {
-        crate::ir_lowering::d2_adjust_layout_result(
+        super::render::d2_adjust_layout_result(
             module,
             DialectProfile::D2,
             &mut result,

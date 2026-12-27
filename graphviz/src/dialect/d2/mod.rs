@@ -6,6 +6,7 @@
 //! lowering output path yet.
 
 pub mod layout;
+pub(crate) mod render;
 
 use crate::dialect::scene::{
     DiagramFamily, DialectScene, SceneContainer, SceneGridTracks, SceneLabel, SceneRole,
@@ -46,7 +47,7 @@ pub fn scene(module: &Module) -> DialectScene {
         // Mirror the layout engine selection for boards whose only child is a
         // grid panel: the synthetic root receives one grid row so the scene
         // family matches the grid engine chosen by the lowering.
-        let fallback = crate::ir_lowering::d2_root_grid_props(module);
+        let fallback = render::d2_root_grid_props(module);
         let fallback_tracks = grid_tracks(&fallback);
         if fallback_tracks.is_some() {
             root_grid = fallback_tracks;

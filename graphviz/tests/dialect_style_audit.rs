@@ -21,6 +21,7 @@ fn dialect_scene_modules_do_not_hardcode_colors() {
         "src/dialect/scene.rs",
         "src/dialect/d2/mod.rs",
         "src/dialect/d2/layout.rs",
+        "src/dialect/d2/render.rs",
         "src/dialect/mermaid/mod.rs",
         "src/dialect/mermaid/layout.rs",
         "src/dialect/mermaid/sequence.rs",

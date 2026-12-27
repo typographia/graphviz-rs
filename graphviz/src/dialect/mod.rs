@@ -5,7 +5,6 @@
 //! migration shim: it represents existing lowering inputs without changing
 //! output bytes.
 
-#[cfg(feature = "text-d2")]
 pub mod d2;
 #[cfg(feature = "text-mermaid")]
 pub mod mermaid;

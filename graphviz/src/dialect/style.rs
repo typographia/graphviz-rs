@@ -99,6 +99,62 @@ pub(crate) mod mermaid_chart_colors {
     pub(crate) const C84: &str = "hsl(180, 100%, 66.2745098039%)";
 }
 
+/// D2 geometry/theme palette tokens consumed by `dialect/d2/render.rs`.
+pub(crate) mod d2_geometry_colors {
+    pub(crate) const C0: &str = "#FFFFFF";
+    pub(crate) const C1: &str = "#000410";
+    pub(crate) const C2: &str = "#0000B8";
+    pub(crate) const C3: &str = "#9499AB";
+    pub(crate) const C4: &str = "#CFD2DD";
+    pub(crate) const C5: &str = "#C3DEF3";
+    pub(crate) const C6: &str = "#EEF1F8";
+    pub(crate) const C7: &str = "#0000E4";
+    pub(crate) const C8: &str = "#5AA4DC";
+    pub(crate) const C9: &str = "#E7E9EE";
+    pub(crate) const C10: &str = "#F5F6F9";
+    pub(crate) const C11: &str = "#008566";
+    pub(crate) const C12: &str = "#45BBA5";
+    pub(crate) const C13: &str = "#7ACCBD";
+    pub(crate) const C14: &str = "#F1C759";
+    pub(crate) const C15: &str = "#F9E088";
+    pub(crate) const C16: &str = "#6D7284";
+    pub(crate) const C17: &str = "#170206";
+    pub(crate) const C18: &str = "#6F0019";
+    pub(crate) const C19: &str = "#E07088";
+    pub(crate) const C20: &str = "#D2B098";
+    pub(crate) const C21: &str = "#A62543";
+    pub(crate) const C22: &str = "#F3E0D2";
+    pub(crate) const C23: &str = "#FAF1E6";
+    pub(crate) const C24: &str = "#FFFBF8";
+    pub(crate) const C25: &str = "#0A4EA6";
+    pub(crate) const C26: &str = "#3182CD";
+    pub(crate) const C27: &str = "#68A8E4";
+    pub(crate) const C28: &str = "#F19CAE";
+    pub(crate) const C29: &str = "#F4F6FA";
+    pub(crate) const C30: &str = "#BBBEC9";
+    pub(crate) const C31: &str = "#868A96";
+    pub(crate) const C32: &str = "#676D7D";
+    pub(crate) const C33: &str = "#3A3D49";
+    pub(crate) const C34: &str = "#191C28";
+    pub(crate) const C35: &str = "#6B8AFB";
+    pub(crate) const C36: &str = "#3733E9";
+    pub(crate) const C37: &str = "#070B67";
+    pub(crate) const C38: &str = "#0B1197";
+    pub(crate) const C39: &str = "#8B5DEE";
+    pub(crate) const C40: &str = "#4918B1";
+    pub(crate) const C41: &str = "#7240DD";
+    pub(crate) const C42: &str = "#00607C";
+    pub(crate) const C43: &str = "#01799D";
+    pub(crate) const C44: &str = "#0A0F25";
+    pub(crate) const C45: &str = "#676C7E";
+    pub(crate) const C46: &str = "#DEE1EB";
+    pub(crate) const C47: &str = "#0D32B2";
+    pub(crate) const C48: &str = "#E3E9FD";
+    pub(crate) const C49: &str = "#EDF0FD";
+    pub(crate) const C50: &str = "#F7F8FE";
+    pub(crate) const C51: &str = "#4A6FF3";
+}
+
 /// Shared color tokens for PlantUML profile primitives (wire/flow/regex/files/
 /// HCL/WBS/BPM and state/component/activity/sequence fallbacks).  The profile
 /// module consumes these constants instead of embedding literals.
