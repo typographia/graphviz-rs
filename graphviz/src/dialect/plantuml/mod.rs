@@ -5,6 +5,7 @@ use crate::dialect_profile::DialectProfile;
 use drawing_ir::{Attr, Module, Operation};
 
 pub mod layout;
+pub(crate) mod profile;
 
 pub fn scene(module: &Module) -> DialectScene {
     let mut scene = DialectScene::from_module(DialectProfile::PlantUml, module);

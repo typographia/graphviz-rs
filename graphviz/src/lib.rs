@@ -37,7 +37,6 @@ pub mod ir_pipeline;
 #[cfg(feature = "ir-stats")]
 pub mod ir_stats;
 #[cfg(feature = "text-plantuml")]
-mod plantuml_profile;
 #[cfg(feature = "text-mermaid")]
 pub use frontends::{MermaidFrontend, register_mermaid_frontend};
 #[cfg(feature = "text-paperdraw")]

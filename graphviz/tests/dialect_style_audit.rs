@@ -26,6 +26,7 @@ fn dialect_scene_modules_do_not_hardcode_colors() {
         "src/dialect/mermaid/sequence.rs",
         "src/dialect/plantuml/mod.rs",
         "src/dialect/plantuml/layout.rs",
+        "src/dialect/plantuml/profile.rs",
     ];
     for file in files {
         let source = production_source(file);

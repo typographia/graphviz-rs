@@ -10,6 +10,26 @@
 use crate::dialect_profile::{DialectProfile, DialectTheme};
 use drawing_ir::{Attr, Operation};
 
+/// Shared color tokens for PlantUML profile primitives (wire/flow/regex/files/
+/// HCL/WBS/BPM and state/component/activity/sequence fallbacks).  The profile
+/// module consumes these constants instead of embedding literals.
+pub(crate) const PLANTUML_PROFILE_INK: &str = "#181818";
+pub(crate) const PLANTUML_PROFILE_BLACK: &str = "#000000";
+pub(crate) const PLANTUML_PROFILE_PANEL: &str = "#F1F1F1";
+pub(crate) const PLANTUML_PROFILE_MAROON: &str = "#A80036";
+pub(crate) const PLANTUML_PROFILE_DARK: &str = "#222222";
+pub(crate) const PLANTUML_PROFILE_GRAY: &str = "#555555";
+pub(crate) const PLANTUML_PROFILE_BACKGROUND: &str = "#FEFECE";
+pub(crate) const PLANTUML_PROFILE_NOTE: &str = "#FEFFDD";
+pub(crate) const PLANTUML_PROFILE_FILE_FOLD: &str = "#E1E8ED";
+pub(crate) const PLANTUML_PROFILE_FILE_BODY: &str = "#CCD6DD";
+pub(crate) const PLANTUML_PROFILE_FILE_DETAIL: &str = "#99AAB5";
+pub(crate) const PLANTUML_PROFILE_FOLDER_BACK: &str = "#226699";
+pub(crate) const PLANTUML_PROFILE_FOLDER_FRONT: &str = "#55ACEE";
+pub(crate) const PLANTUML_PROFILE_RED: &str = "#FF0000";
+pub(crate) const PLANTUML_PROFILE_BLUE: &str = "#0000FF";
+pub(crate) const PLANTUML_PROFILE_LIFELINE: &str = "#E2E2F0";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneStyle {
     pub font_family: String,

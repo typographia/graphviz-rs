@@ -7482,7 +7482,7 @@ fn materialize_non_graph(
     #[cfg(feature = "text-plantuml")]
     if profile == DialectProfile::PlantUml
         && let Some((w, h)) =
-            crate::plantuml_profile::materialize_extension_profile(ops, metrics, builder)
+            crate::dialect::plantuml::profile::materialize_extension_profile(ops, metrics, builder)
     {
         return Some(ContentLayout {
             width: w,
@@ -13055,13 +13055,19 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
     let mut custom_canvas: Option<(f64, f64)> = None;
     #[cfg(feature = "text-plantuml")]
     if profile == DialectProfile::PlantUml {
-        custom_canvas =
-            crate::plantuml_profile::materialize_activity_profile(&ops, &metrics, &mut builder);
+        custom_canvas = crate::dialect::plantuml::profile::materialize_activity_profile(
+            &ops,
+            &metrics,
+            &mut builder,
+        );
     }
     #[cfg(feature = "text-plantuml")]
     if profile == DialectProfile::PlantUml && custom_canvas.is_none() {
-        custom_canvas =
-            crate::plantuml_profile::materialize_sequence_profile(&ops, &metrics, &mut builder);
+        custom_canvas = crate::dialect::plantuml::profile::materialize_sequence_profile(
+            &ops,
+            &metrics,
+            &mut builder,
+        );
     }
     #[cfg(feature = "text-plantuml")]
     if profile == DialectProfile::PlantUml && layout.clusters.is_empty() && custom_canvas.is_none()
@@ -13072,7 +13078,7 @@ fn materialize_diagram_draw_verified_with_profile_and_flip(
             .filter(|op| op.name == "diagram.node")
             .collect();
         if node_list.len() == layout.nodes.len() {
-            custom_canvas = crate::plantuml_profile::materialize_graph_profile(
+            custom_canvas = crate::dialect::plantuml::profile::materialize_graph_profile(
                 &node_list,
                 layout.edges.len(),
                 &metrics,

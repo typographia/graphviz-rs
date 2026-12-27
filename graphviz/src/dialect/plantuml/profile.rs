@@ -1,3 +1,10 @@
+use crate::dialect::style::{
+    PLANTUML_PROFILE_BACKGROUND, PLANTUML_PROFILE_BLACK, PLANTUML_PROFILE_BLUE,
+    PLANTUML_PROFILE_DARK, PLANTUML_PROFILE_FILE_BODY, PLANTUML_PROFILE_FILE_DETAIL,
+    PLANTUML_PROFILE_FILE_FOLD, PLANTUML_PROFILE_FOLDER_BACK, PLANTUML_PROFILE_FOLDER_FRONT,
+    PLANTUML_PROFILE_GRAY, PLANTUML_PROFILE_INK, PLANTUML_PROFILE_LIFELINE,
+    PLANTUML_PROFILE_MAROON, PLANTUML_PROFILE_NOTE, PLANTUML_PROFILE_PANEL, PLANTUML_PROFILE_RED,
+};
 use crate::dialect_profile::DialectTextMetrics;
 use crate::frontends::common::DrawBuilder;
 use drawing_ir::text_metrics::MemoizedMetrics;
@@ -299,7 +306,7 @@ fn draw_wire(
             bl.width,
             bl.height,
             "none",
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             1.0,
             &[],
         );
@@ -311,7 +318,7 @@ fn draw_wire(
             std::slice::from_ref(&bl.name),
             "start",
             font_size,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             Some("sans-serif"),
             false,
         );
@@ -324,7 +331,7 @@ fn draw_wire(
         &["\u{00a0}".to_string()],
         "start",
         font_size,
-        "#000000",
+        PLANTUML_PROFILE_BLACK,
         Some("sans-serif"),
         false,
     );
@@ -344,7 +351,12 @@ fn draw_wire(
                 arrow_y,
             ],
         );
-        polygon_fill_geometry(builder, format!("wire-arrow:{index}"), d, "#000000");
+        polygon_fill_geometry(
+            builder,
+            format!("wire-arrow:{index}"),
+            d,
+            PLANTUML_PROFILE_BLACK,
+        );
         line_geometry(
             builder,
             format!("wire-line:{index}"),
@@ -352,7 +364,7 @@ fn draw_wire(
             vl.line_start + margin,
             vx,
             vl.line_end + margin,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             1.0,
         );
     }
@@ -642,8 +654,8 @@ fn draw_flow(
             node.height,
             12.5,
             12.5,
-            "#FEFECE",
-            "#A80036",
+            PLANTUML_PROFILE_BACKGROUND,
+            PLANTUML_PROFILE_MAROON,
             1.5,
         );
         let _ = builder.text_styled(
@@ -653,7 +665,7 @@ fn draw_flow(
             std::slice::from_ref(&node.label),
             "start",
             font_size,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             Some("Serif"),
             false,
         );
@@ -666,7 +678,7 @@ fn draw_flow(
             path.y1,
             path.x2,
             path.y2,
-            "#A80036",
+            PLANTUML_PROFILE_MAROON,
             1.0,
         );
         builder.shape_typed_styled(
@@ -676,8 +688,8 @@ fn draw_flow(
             path.y2 + 0.5 - 3.5,
             7.0,
             7.0,
-            "#A80036",
-            "#A80036",
+            PLANTUML_PROFILE_MAROON,
+            PLANTUML_PROFILE_MAROON,
             1.0,
             &[],
         );
@@ -1069,17 +1081,35 @@ impl RegexDraw<'_> {
 
     fn hline(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, width: f64) {
         let id = self.next_id("regex-line");
-        line_geometry(self.builder, id, x1, y1, x2, y2, "#181818", width);
+        line_geometry(
+            self.builder,
+            id,
+            x1,
+            y1,
+            x2,
+            y2,
+            PLANTUML_PROFILE_INK,
+            width,
+        );
     }
 
     fn vline(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, width: f64) {
         let id = self.next_id("regex-line");
-        line_geometry(self.builder, id, x1, y1, x2, y2, "#181818", width);
+        line_geometry(
+            self.builder,
+            id,
+            x1,
+            y1,
+            x2,
+            y2,
+            PLANTUML_PROFILE_INK,
+            width,
+        );
     }
 
     fn curve(&mut self, d: String, width: f64) {
         let id = self.next_id("regex-path");
-        path_geometry(self.builder, id, d, "#181818", width);
+        path_geometry(self.builder, id, d, PLANTUML_PROFILE_INK, width);
     }
 
     fn arrow(&mut self, x: f64, y: f64, left: bool) {
@@ -1098,7 +1128,7 @@ impl RegexDraw<'_> {
             fmt4(x),
             fmt4(y)
         );
-        polygon_fill_geometry(self.builder, id, d, "#181818");
+        polygon_fill_geometry(self.builder, id, d, PLANTUML_PROFILE_INK);
     }
 
     fn boxed(&mut self, x: f64, y: f64, w: f64, h: f64, dashed: bool) {
@@ -1114,13 +1144,19 @@ impl RegexDraw<'_> {
                 id,
                 geometry,
                 "none",
-                "#181818",
+                PLANTUML_PROFILE_INK,
                 1.0,
                 &[("dash", "5,5")],
             );
         } else {
-            self.builder
-                .shape_geometry_styled(id, geometry, "none", "#181818", 0.5, &[]);
+            self.builder.shape_geometry_styled(
+                id,
+                geometry,
+                "none",
+                PLANTUML_PROFILE_INK,
+                0.5,
+                &[],
+            );
         }
     }
 
@@ -1133,7 +1169,7 @@ impl RegexDraw<'_> {
             &[text.to_string()],
             "start",
             size,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             Some("sans-serif"),
             false,
         );
@@ -1900,9 +1936,9 @@ fn draw_files(
         if item.entry.kind == FilesKind::File {
             let dy = item.y_base - 10.0;
             for (segments, fill) in [
-                (FILE_FOLD, "#E1E8ED"),
-                (FILE_BODY, "#CCD6DD"),
-                (FILE_DETAIL, "#99AAB5"),
+                (FILE_FOLD, PLANTUML_PROFILE_FILE_FOLD),
+                (FILE_BODY, PLANTUML_PROFILE_FILE_BODY),
+                (FILE_DETAIL, PLANTUML_PROFILE_FILE_DETAIL),
             ] {
                 path_index += 1;
                 polygon_fill_geometry(
@@ -1914,7 +1950,10 @@ fn draw_files(
             }
         } else {
             let dy = item.y_base - 10.0 + 1.75;
-            for (segments, fill) in [(FOLDER_BACK, "#226699"), (FOLDER_FRONT, "#55ACEE")] {
+            for (segments, fill) in [
+                (FOLDER_BACK, PLANTUML_PROFILE_FOLDER_BACK),
+                (FOLDER_FRONT, PLANTUML_PROFILE_FOLDER_FRONT),
+            ] {
                 path_index += 1;
                 polygon_fill_geometry(
                     builder,
@@ -1931,7 +1970,7 @@ fn draw_files(
             std::slice::from_ref(&item.entry.name),
             "start",
             14.0,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             Some("sans-serif"),
             false,
         );
@@ -2019,8 +2058,8 @@ fn draw_hcl(
         box_h,
         5.0,
         5.0,
-        "#F1F1F1",
-        "#F1F1F1",
+        PLANTUML_PROFILE_PANEL,
+        PLANTUML_PROFILE_PANEL,
         1.5,
     );
     for (index, (key, value)) in entries.iter().enumerate() {
@@ -2033,7 +2072,7 @@ fn draw_hcl(
             std::slice::from_ref(key),
             "start",
             14.0,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             Some("sans-serif"),
             true,
         );
@@ -2044,7 +2083,7 @@ fn draw_hcl(
             std::slice::from_ref(value),
             "start",
             14.0,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             Some("sans-serif"),
             false,
         );
@@ -2055,7 +2094,7 @@ fn draw_hcl(
             y_top,
             separator_x,
             y_top + row_height,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             1.0,
         );
         if index + 1 < entries.len() {
@@ -2067,7 +2106,7 @@ fn draw_hcl(
                 ly,
                 box_x + box_w,
                 ly,
-                "#000000",
+                PLANTUML_PROFILE_BLACK,
                 1.0,
             );
         }
@@ -2082,7 +2121,7 @@ fn draw_hcl(
         5.0,
         5.0,
         "none",
-        "#000000",
+        PLANTUML_PROFILE_BLACK,
         1.5,
     );
     Some((canvas_dim(raw_w), canvas_dim(raw_h)))
@@ -2561,8 +2600,8 @@ fn wbs_render_node(
         node.y,
         node.width,
         node.height,
-        "#F1F1F1",
-        "#181818",
+        PLANTUML_PROFILE_PANEL,
+        PLANTUML_PROFILE_INK,
         1.5,
         &[],
     );
@@ -2576,7 +2615,7 @@ fn wbs_render_node(
             &[line.to_string()],
             "start",
             WBS_FONT,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             Some("sans-serif"),
             false,
         );
@@ -2616,7 +2655,7 @@ fn wbs_render_itf(
             mid_y,
             parent_cx,
             mid_y,
-            "#181818",
+            PLANTUML_PROFILE_INK,
             1.5,
         );
         wbs_render_itf(builder, metrics, nodes, parent_children, ci);
@@ -2632,7 +2671,7 @@ fn wbs_render_itf(
             mid_y,
             child.x,
             mid_y,
-            "#181818",
+            PLANTUML_PROFILE_INK,
             1.5,
         );
         wbs_render_itf(builder, metrics, nodes, parent_children, ci);
@@ -2645,7 +2684,7 @@ fn wbs_render_itf(
         nodes[node_idx].y + nodes[node_idx].height,
         parent_cx,
         last_mid,
-        "#181818",
+        PLANTUML_PROFILE_INK,
         1.5,
     );
 }
@@ -2766,7 +2805,7 @@ fn draw_wbs(
                 connector_y,
                 edge.to_x,
                 edge.to_y,
-                "#181818",
+                PLANTUML_PROFILE_INK,
                 1.5,
             );
             wbs_render_itf(builder, metrics, &nodes, &parent_children, ci);
@@ -2791,7 +2830,7 @@ fn draw_wbs(
                 connector_y,
                 bar_right,
                 connector_y,
-                "#181818",
+                PLANTUML_PROFILE_INK,
                 1.5,
             );
         }
@@ -2803,7 +2842,7 @@ fn draw_wbs(
             root_node.y + root_node.height,
             root_cx,
             connector_y,
-            "#181818",
+            PLANTUML_PROFILE_INK,
             1.5,
         );
     } else {
@@ -2823,7 +2862,7 @@ fn draw_wbs(
             edge.from_y,
             edge.to_x,
             edge.to_y,
-            "#181818",
+            PLANTUML_PROFILE_INK,
             1.5,
         );
     }
@@ -2835,7 +2874,7 @@ fn draw_wbs(
             link.from_y,
             link.to_x,
             link.to_y,
-            "#181818",
+            PLANTUML_PROFILE_INK,
             1.0,
         );
         let dx = link.to_x - link.from_x;
@@ -2867,8 +2906,8 @@ fn draw_wbs(
             builder.shape_geometry_styled(
                 format!("wbs-arrow:{index}"),
                 geometry,
-                "#181818",
-                "#181818",
+                PLANTUML_PROFILE_INK,
+                PLANTUML_PROFILE_INK,
                 1.0,
                 &[],
             );
@@ -3604,7 +3643,7 @@ fn draw_bpm(
             line.y1 + margin,
             line.x2 + margin,
             line.y2 + margin,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
         );
     }
     let mut order: Vec<(usize, usize, bool, usize)> = Vec::new();
@@ -3632,8 +3671,8 @@ fn draw_bpm(
                         y,
                         cell.width,
                         cell.height,
-                        "#F1F1F1",
-                        "#181818",
+                        PLANTUML_PROFILE_PANEL,
+                        PLANTUML_PROFILE_INK,
                         0.5,
                         &[],
                     );
@@ -3646,8 +3685,8 @@ fn draw_bpm(
                         y,
                         cell.width,
                         cell.height,
-                        "#F1F1F1",
-                        "#181818",
+                        PLANTUML_PROFILE_PANEL,
+                        PLANTUML_PROFILE_INK,
                         1.5,
                         &[],
                     );
@@ -3666,8 +3705,8 @@ fn draw_bpm(
                     builder.shape_geometry_styled(
                         format!("bpm-merge:{index}"),
                         geometry,
-                        "#FEFECE",
-                        "#A80036",
+                        PLANTUML_PROFILE_BACKGROUND,
+                        PLANTUML_PROFILE_MAROON,
                         0.5,
                         &[],
                     );
@@ -3682,8 +3721,8 @@ fn draw_bpm(
                         cell.height,
                         12.5,
                         12.5,
-                        "#F1F1F1",
-                        "#181818",
+                        PLANTUML_PROFILE_PANEL,
+                        PLANTUML_PROFILE_INK,
                         0.5,
                     );
                     if let Some(label) = &cell.label {
@@ -3694,7 +3733,7 @@ fn draw_bpm(
                             std::slice::from_ref(label),
                             "start",
                             12.0,
-                            "#000000",
+                            PLANTUML_PROFILE_BLACK,
                             Some("sans-serif"),
                             false,
                         );
@@ -3728,7 +3767,7 @@ fn draw_bpm(
                     y1,
                     x2,
                     y2,
-                    "#FF0000",
+                    PLANTUML_PROFILE_RED,
                 );
             }
         } else {
@@ -3752,7 +3791,7 @@ fn draw_bpm(
                     y1,
                     x2,
                     y2,
-                    "#0000FF",
+                    PLANTUML_PROFILE_BLUE,
                 );
             }
         }
@@ -3871,8 +3910,8 @@ fn materialize_state_node(
         height,
         12.5,
         12.5,
-        "#F1F1F1",
-        "#181818",
+        PLANTUML_PROFILE_PANEL,
+        PLANTUML_PROFILE_INK,
         0.5,
     );
     let sep_y = y + 26.2969;
@@ -3883,7 +3922,7 @@ fn materialize_state_node(
         sep_y,
         x + width,
         sep_y,
-        "#181818",
+        PLANTUML_PROFILE_INK,
         0.5,
     );
     let name_x = x + (width - name_width) / 2.0;
@@ -3894,7 +3933,7 @@ fn materialize_state_node(
         &[name.to_string()],
         "start",
         14.0,
-        "#000000",
+        PLANTUML_PROFILE_BLACK,
         Some("sans-serif"),
         false,
     );
@@ -3913,7 +3952,7 @@ fn materialize_state_node(
             &[display],
             "start",
             12.0,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             Some("sans-serif"),
             false,
         );
@@ -3958,8 +3997,8 @@ fn materialize_component_node(
         height,
         2.5,
         2.5,
-        "#F1F1F1",
-        "#181818",
+        PLANTUML_PROFILE_PANEL,
+        PLANTUML_PROFILE_INK,
         0.5,
     );
     if kind == "component" {
@@ -3970,8 +4009,8 @@ fn materialize_component_node(
             y + 5.0,
             15.0,
             10.0,
-            "#F1F1F1",
-            "#181818",
+            PLANTUML_PROFILE_PANEL,
+            PLANTUML_PROFILE_INK,
             0.5,
             &[],
         );
@@ -3982,8 +4021,8 @@ fn materialize_component_node(
             y + 7.0,
             4.0,
             2.0,
-            "#F1F1F1",
-            "#181818",
+            PLANTUML_PROFILE_PANEL,
+            PLANTUML_PROFILE_INK,
             0.5,
             &[],
         );
@@ -3994,8 +4033,8 @@ fn materialize_component_node(
             y + 11.0,
             4.0,
             2.0,
-            "#F1F1F1",
-            "#181818",
+            PLANTUML_PROFILE_PANEL,
+            PLANTUML_PROFILE_INK,
             0.5,
             &[],
         );
@@ -4009,7 +4048,7 @@ fn materialize_component_node(
             &[(*line).to_string()],
             "start",
             14.0,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             Some("sans-serif"),
             false,
         );
@@ -4167,8 +4206,8 @@ fn materialize_activity_actions(
             *height,
             12.5,
             12.5,
-            "#F1F1F1",
-            "#181818",
+            PLANTUML_PROFILE_PANEL,
+            PLANTUML_PROFILE_INK,
             0.5,
         );
         match &bodies[index] {
@@ -4192,7 +4231,7 @@ fn materialize_activity_actions(
                         &[content.to_string()],
                         "start",
                         12.0,
-                        "#000000",
+                        PLANTUML_PROFILE_BLACK,
                         Some("sans-serif"),
                         false,
                     );
@@ -4216,7 +4255,7 @@ fn materialize_activity_actions(
                         &["\u{00a0}".to_string()],
                         "start",
                         12.0,
-                        "#000000",
+                        PLANTUML_PROFILE_BLACK,
                         Some("sans-serif"),
                         false,
                     );
@@ -4240,7 +4279,7 @@ fn materialize_activity_actions(
                                     &[trimmed.to_string()],
                                     "start",
                                     12.0,
-                                    "#000000",
+                                    PLANTUML_PROFILE_BLACK,
                                     Some("sans-serif"),
                                     false,
                                 );
@@ -4258,7 +4297,7 @@ fn materialize_activity_actions(
                     line_top,
                     left + table_width,
                     line_top,
-                    "#000000",
+                    PLANTUML_PROFILE_BLACK,
                     0.5,
                 );
                 for rh in row_heights {
@@ -4270,7 +4309,7 @@ fn materialize_activity_actions(
                         line_top,
                         left + table_width,
                         line_top,
-                        "#000000",
+                        PLANTUML_PROFILE_BLACK,
                         0.5,
                     );
                 }
@@ -4282,7 +4321,7 @@ fn materialize_activity_actions(
                     top,
                     col_x,
                     top + table_height,
-                    "#000000",
+                    PLANTUML_PROFILE_BLACK,
                     0.5,
                 );
                 for cw in col_widths {
@@ -4294,7 +4333,7 @@ fn materialize_activity_actions(
                         top,
                         col_x,
                         top + table_height,
-                        "#000000",
+                        PLANTUML_PROFILE_BLACK,
                         0.5,
                     );
                 }
@@ -4313,7 +4352,7 @@ fn materialize_activity_actions(
             bottom,
             center_x,
             next_y,
-            "#181818",
+            PLANTUML_PROFILE_INK,
             1.0,
         );
         let points = [
@@ -4328,8 +4367,8 @@ fn materialize_activity_actions(
         builder.shape_geometry_styled(
             format!("activity-arrow:{index}"),
             geometry,
-            "#181818",
-            "#181818",
+            PLANTUML_PROFILE_INK,
+            PLANTUML_PROFILE_INK,
             1.0,
             &[],
         );
@@ -4357,8 +4396,8 @@ fn materialize_rounded_node(
         height,
         rx,
         rx,
-        "#F1F1F1",
-        "#181818",
+        PLANTUML_PROFILE_PANEL,
+        PLANTUML_PROFILE_INK,
         0.5,
     );
 }
@@ -4658,7 +4697,16 @@ fn activity_layout_sequence(
 }
 
 fn activity_arrow(builder: &mut DrawBuilder, id: &str, x: f64, y1: f64, y2: f64) {
-    line_geometry(builder, format!("{id}:line"), x, y1, x, y2, "#181818", 1.0);
+    line_geometry(
+        builder,
+        format!("{id}:line"),
+        x,
+        y1,
+        x,
+        y2,
+        PLANTUML_PROFILE_INK,
+        1.0,
+    );
     let points = [
         (x - 4.0, y2 - 10.0),
         (x, y2),
@@ -4671,8 +4719,8 @@ fn activity_arrow(builder: &mut DrawBuilder, id: &str, x: f64, y1: f64, y2: f64)
     builder.shape_geometry_styled(
         format!("{id}:head"),
         geometry,
-        "#181818",
-        "#181818",
+        PLANTUML_PROFILE_INK,
+        PLANTUML_PROFILE_INK,
         1.0,
         &[],
     );
@@ -4702,8 +4750,8 @@ fn activity_render_block(
                         top,
                         20.0,
                         20.0,
-                        "#222222",
-                        "#222222",
+                        PLANTUML_PROFILE_DARK,
+                        PLANTUML_PROFILE_DARK,
                         1.0,
                     );
                 }
@@ -4716,7 +4764,7 @@ fn activity_render_block(
                         22.0,
                         22.0,
                         "none",
-                        "#222222",
+                        PLANTUML_PROFILE_DARK,
                         1.0,
                     );
                     builder.shape_typed(
@@ -4726,8 +4774,8 @@ fn activity_render_block(
                         top + 5.0,
                         12.0,
                         12.0,
-                        "#222222",
-                        "#222222",
+                        PLANTUML_PROFILE_DARK,
+                        PLANTUML_PROFILE_DARK,
                         1.0,
                     );
                 }
@@ -4747,8 +4795,8 @@ fn activity_render_block(
                         block.height,
                         12.5,
                         12.5,
-                        "#F1F1F1",
-                        "#181818",
+                        PLANTUML_PROFILE_PANEL,
+                        PLANTUML_PROFILE_INK,
                         0.5,
                     );
                     for (line_index, line) in node.label.split('\n').enumerate() {
@@ -4770,7 +4818,7 @@ fn activity_render_block(
                             &[content.to_string()],
                             "start",
                             12.0,
-                            "#000000",
+                            PLANTUML_PROFILE_BLACK,
                             Some("sans-serif"),
                             false,
                         );
@@ -4815,8 +4863,8 @@ fn activity_render_block(
                 6.0,
                 2.5,
                 2.5,
-                "#555555",
-                "#555555",
+                PLANTUML_PROFILE_GRAY,
+                PLANTUML_PROFILE_GRAY,
                 1.0,
             );
             let branch_top = top + 26.0;
@@ -4862,8 +4910,8 @@ fn activity_render_block(
                 6.0,
                 2.5,
                 2.5,
-                "#555555",
-                "#555555",
+                PLANTUML_PROFILE_GRAY,
+                PLANTUML_PROFILE_GRAY,
                 1.0,
             );
         }
@@ -4887,7 +4935,7 @@ fn activity_render_block(
                 format!("activity-partition:{id}"),
                 geometry,
                 "none",
-                "#000000",
+                PLANTUML_PROFILE_BLACK,
                 1.5,
                 &[],
             );
@@ -4901,7 +4949,7 @@ fn activity_render_block(
                 builder,
                 format!("activity-partition-fold:{id}"),
                 d,
-                "#000000",
+                PLANTUML_PROFILE_BLACK,
                 1.5,
             );
             let _ = builder.text_styled(
@@ -4911,7 +4959,7 @@ fn activity_render_block(
                 std::slice::from_ref(title),
                 "start",
                 14.0,
-                "#000000",
+                PLANTUML_PROFILE_BLACK,
                 Some("sans-serif"),
                 false,
             );
@@ -5061,7 +5109,7 @@ struct SequenceNote {
 
 fn sequence_participant_fill(color: Option<&str>) -> (String, Option<f64>) {
     let Some(color) = color else {
-        return ("#E2E2F0".to_string(), None);
+        return (PLANTUML_PROFILE_LIFELINE.to_string(), None);
     };
     if color.eq_ignore_ascii_case("#transparent") || color.eq_ignore_ascii_case("transparent") {
         return ("none".to_string(), None);
@@ -5418,7 +5466,7 @@ pub(crate) fn materialize_sequence_profile(
             format!("sequence-lifeline:{index}"),
             geometry,
             "none",
-            "#181818",
+            PLANTUML_PROFILE_INK,
             0.5,
             &[("dash", "5,5")],
         );
@@ -5433,7 +5481,7 @@ pub(crate) fn materialize_sequence_profile(
                 2.5,
                 2.5,
                 &participant.fill,
-                "#181818",
+                PLANTUML_PROFILE_INK,
                 0.5,
             );
             sequence_apply_fill(builder, &participant.fill, participant.fill_opacity);
@@ -5444,7 +5492,7 @@ pub(crate) fn materialize_sequence_profile(
                 std::slice::from_ref(&participant.label),
                 "start",
                 14.0,
-                "#000000",
+                PLANTUML_PROFILE_BLACK,
                 Some("sans-serif"),
                 false,
             );
@@ -5469,8 +5517,8 @@ pub(crate) fn materialize_sequence_profile(
         builder.shape_geometry_styled(
             format!("sequence-note:{index}"),
             body,
-            "#FEFFDD",
-            "#181818",
+            PLANTUML_PROFILE_NOTE,
+            PLANTUML_PROFILE_INK,
             0.5,
             &[],
         );
@@ -5487,8 +5535,8 @@ pub(crate) fn materialize_sequence_profile(
         builder.shape_geometry_styled(
             format!("sequence-note-fold:{index}"),
             fold,
-            "#FEFFDD",
-            "#181818",
+            PLANTUML_PROFILE_NOTE,
+            PLANTUML_PROFILE_INK,
             0.5,
             &[],
         );
@@ -5499,7 +5547,7 @@ pub(crate) fn materialize_sequence_profile(
             std::slice::from_ref(&note.text),
             "start",
             13.0,
-            "#000000",
+            PLANTUML_PROFILE_BLACK,
             Some("sans-serif"),
             false,
         );
@@ -5526,7 +5574,7 @@ pub(crate) fn materialize_sequence_profile(
                     format!("sequence-message-{suffix}:{index}"),
                     line,
                     "none",
-                    "#181818",
+                    PLANTUML_PROFILE_INK,
                     1.0,
                     &[],
                 );
@@ -5545,8 +5593,8 @@ pub(crate) fn materialize_sequence_profile(
             builder.shape_geometry_styled(
                 format!("sequence-message-head:{index}"),
                 head,
-                "#181818",
-                "#181818",
+                PLANTUML_PROFILE_INK,
+                PLANTUML_PROFILE_INK,
                 1.0,
                 &[],
             );
@@ -5579,8 +5627,8 @@ pub(crate) fn materialize_sequence_profile(
             builder.shape_geometry_styled(
                 format!("sequence-message-head:{index}"),
                 head,
-                "#181818",
-                "#181818",
+                PLANTUML_PROFILE_INK,
+                PLANTUML_PROFILE_INK,
                 1.0,
                 &[],
             );
@@ -5596,7 +5644,7 @@ pub(crate) fn materialize_sequence_profile(
                 format!("sequence-message-line:{index}"),
                 geometry,
                 "none",
-                "#181818",
+                PLANTUML_PROFILE_INK,
                 1.0,
                 extras,
             );
@@ -5615,7 +5663,7 @@ pub(crate) fn materialize_sequence_profile(
                 std::slice::from_ref(&number_text),
                 "start",
                 13.0,
-                "#000000",
+                PLANTUML_PROFILE_BLACK,
                 Some("sans-serif"),
                 true,
             );
@@ -5632,7 +5680,7 @@ pub(crate) fn materialize_sequence_profile(
                 std::slice::from_ref(line),
                 "start",
                 13.0,
-                "#000000",
+                PLANTUML_PROFILE_BLACK,
                 Some("sans-serif"),
                 false,
             );
