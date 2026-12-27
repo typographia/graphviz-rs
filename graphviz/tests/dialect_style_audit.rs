@@ -1,6 +1,7 @@
-//! T-151 guard: new dialect scene/style/plugin modules must consume style
-//! tokens instead of hard-coding colors or dimensions.  Test fixtures may use
-//! literals; production sections are scanned before `#[cfg(test)]`.
+//! T-151 guard: dialect scene/plugin modules must consume style tokens
+//! instead of hard-coding colors.  `src/dialect/style.rs` is the single token
+//! owner and is intentionally excluded; the other production sections are
+//! scanned before `#[cfg(test)]`.
 
 use std::fs;
 use std::path::PathBuf;
@@ -18,11 +19,11 @@ fn production_source(path: &str) -> String {
 fn dialect_scene_modules_do_not_hardcode_colors() {
     let files = [
         "src/dialect/scene.rs",
-        "src/dialect/style.rs",
         "src/dialect/d2/mod.rs",
         "src/dialect/d2/layout.rs",
         "src/dialect/mermaid/mod.rs",
         "src/dialect/mermaid/layout.rs",
+        "src/dialect/mermaid/sequence.rs",
         "src/dialect/plantuml/mod.rs",
         "src/dialect/plantuml/layout.rs",
     ];

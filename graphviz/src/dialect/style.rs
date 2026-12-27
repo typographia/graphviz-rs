@@ -27,6 +27,19 @@ pub struct SceneStyle {
     pub raw_style: Option<String>,
 }
 
+/// Resolved colors for Mermaid sequence primitives.  Layout/materializer code
+/// consumes these tokens instead of spelling color literals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MermaidSequenceStyle {
+    pub actor_fill: &'static str,
+    pub actor_border: &'static str,
+    pub actor_text: &'static str,
+    pub signal: &'static str,
+    pub note_fill: &'static str,
+    pub note_stroke: &'static str,
+    pub note_text: &'static str,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct DialectStyleResolver {
     profile: DialectProfile,
@@ -43,6 +56,18 @@ impl DialectStyleResolver {
 
     pub fn theme(&self) -> DialectTheme {
         self.profile.theme()
+    }
+
+    pub fn mermaid_sequence_style(&self) -> MermaidSequenceStyle {
+        MermaidSequenceStyle {
+            actor_fill: "#ECECFF",
+            actor_border: "hsl(259.6261682243, 59.7765363128%, 87.9019607843%)",
+            actor_text: "#333333",
+            signal: "#333",
+            note_fill: "#fff5ad",
+            note_stroke: "#aaaa33",
+            note_text: "#000000",
+        }
     }
 
     pub fn node_style(&self, op: &Operation) -> SceneStyle {

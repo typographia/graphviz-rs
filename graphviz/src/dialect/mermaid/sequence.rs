@@ -1,0 +1,636 @@
+//! Mermaid sequence materialization (T-153/T-155 migration slice).
+//!
+//! This module owns the legacy sequenceDiagram geometry and direct DrawIR
+//! emission extracted from `ir_lowering`; style colors come exclusively from
+//! `DialectStyleResolver`.  The scene-layout migration replaces the internal
+//! geometry incrementally without changing rendered bytes.
+
+use crate::dialect::style::{DialectStyleResolver, MermaidSequenceStyle};
+use crate::dialect_profile::{
+    DialectProfile, mermaid_browser_text_width, mermaid_calculate_text_width,
+};
+use crate::frontends::common::DrawBuilder;
+use crate::ir_lowering::ContentLayout;
+use drawing_ir::path::PathSegment;
+use drawing_ir::{Attr, Operation};
+use std::collections::BTreeMap;
+
+fn attr_str_opt<'a>(op: &'a Operation, key: &str) -> Option<&'a str> {
+    match op.attrs.get(key) {
+        Some(Attr::Str(value)) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+fn attr_dict<'a>(op: &'a Operation, key: &str) -> Option<&'a BTreeMap<String, Attr>> {
+    match op.attrs.get(key) {
+        Some(Attr::Dict(map)) => Some(map),
+        _ => None,
+    }
+}
+
+fn attr_dict_from<'a>(
+    map: &'a BTreeMap<String, Attr>,
+    key: &str,
+) -> Option<&'a BTreeMap<String, Attr>> {
+    match map.get(key) {
+        Some(Attr::Dict(inner)) => Some(inner),
+        _ => None,
+    }
+}
+
+fn attr_str_opt_from<'a>(map: &'a BTreeMap<String, Attr>, key: &str) -> Option<&'a str> {
+    match map.get(key) {
+        Some(Attr::Str(value)) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+fn mermaid_emit_line(
+    builder: &mut DrawBuilder,
+    id: String,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    stroke: &str,
+    width: f64,
+) {
+    let segments = [
+        PathSegment::new('M', vec![x1, y1]),
+        PathSegment::new('L', vec![x2, y2]),
+    ];
+    let _ = builder.path_styled(id, &segments, stroke, width, &[]);
+}
+
+fn mermaid_emit_rect(
+    builder: &mut DrawBuilder,
+    id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    fill: &str,
+    stroke: &str,
+    stroke_width: f64,
+) {
+    let _ = builder.shape_typed_styled(
+        id,
+        "rect",
+        x,
+        y,
+        width,
+        height,
+        fill,
+        stroke,
+        stroke_width,
+        &[],
+    );
+}
+
+fn mermaid_emit_round_rect(
+    builder: &mut DrawBuilder,
+    id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    fill: &str,
+    stroke: &str,
+    stroke_width: f64,
+    radius: f64,
+) {
+    let mut geometry = BTreeMap::new();
+    geometry.insert("shape".to_string(), Attr::str("rect"));
+    geometry.insert("x".to_string(), Attr::float(x));
+    geometry.insert("y".to_string(), Attr::float(y));
+    geometry.insert("width".to_string(), Attr::float(width));
+    geometry.insert("height".to_string(), Attr::float(height));
+    geometry.insert("rx".to_string(), Attr::float(radius));
+    geometry.insert("ry".to_string(), Attr::float(radius));
+    builder.shape_geometry_styled(id, geometry, fill, stroke, stroke_width, &[]);
+}
+
+fn mermaid_sequence_text_height(text: &str) -> f64 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let descender = text
+        .chars()
+        .any(|c| matches!(c, 'g' | 'j' | 'p' | 'q' | 'y' | 'Q'));
+    if descender { 18.0 } else { 17.0 }
+}
+
+fn mermaid_sequence_participant_width(label: &str) -> f64 {
+    150.0f64.max(mermaid_browser_text_width(label, 16.0) + 2.0 * 10.0)
+}
+
+fn mermaid_sequence_marker_end(style: &MermaidSequenceStyle) -> Attr {
+    Attr::dict([(
+        "end",
+        Attr::dict([
+            ("width", Attr::float(12.0)),
+            ("height", Attr::float(12.0)),
+            ("ref_x", Attr::float(7.9)),
+            ("ref_y", Attr::float(5.0)),
+            ("orient", Attr::str("auto-start-reverse")),
+            ("marker_units", Attr::str("userSpaceOnUse")),
+            (
+                "body",
+                Attr::str(format!(
+                    "<path d=\"M -1 0 L 10 5 L 0 10 z\" fill=\"{}\" stroke=\"{}\" />",
+                    style.signal, style.signal
+                )),
+            ),
+        ]),
+    )])
+}
+
+pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Option<ContentLayout> {
+    let style = DialectStyleResolver::new(DialectProfile::Mermaid).mermaid_sequence_style();
+    let document = ops
+        .iter()
+        .find(|op| op.name == "diagram.document")
+        .copied()?;
+    if attr_str_opt(document, "name") != Some("sequenceDiagram") {
+        return None;
+    }
+    if ops.iter().any(|op| op.name == "diagram.cluster") {
+        return None;
+    }
+    if let Some(meta) = attr_dict(document, "metadata")
+        && matches!(meta.get("autonumber"), Some(Attr::Bool(true)))
+    {
+        return None;
+    }
+    let autonumber = ops
+        .iter()
+        .find(|op| op.name == "mermaid.source")
+        .and_then(|op| attr_dict(op, "source"))
+        .and_then(|map| attr_dict_from(map, "metadata"))
+        .is_some_and(|meta| matches!(meta.get("autonumber"), Some(Attr::Bool(true))));
+    if autonumber {
+        return None;
+    }
+
+    let mut node_id_by_value: BTreeMap<u32, String> = BTreeMap::new();
+    for op in ops.iter().copied().filter(|op| op.name == "diagram.node") {
+        if let (Some(id), Some((value, _))) = (attr_str_opt(op, "id"), op.results.first()) {
+            node_id_by_value.insert(*value, id.to_string());
+        }
+    }
+
+    struct SeqNote {
+        node_id: String,
+        text: String,
+        position: String,
+        target_ids: Vec<String>,
+        line: u32,
+        col: u32,
+        x: f64,
+        top: f64,
+        width: f64,
+        height: f64,
+    }
+
+    let mut notes: Vec<SeqNote> = Vec::new();
+    for op in ops.iter().copied().filter(|op| op.name == "mermaid.note") {
+        let note = attr_dict(op, "note")?;
+        let node_id = op
+            .operands
+            .first()
+            .and_then(|value| node_id_by_value.get(value))?
+            .clone();
+        let target_ids: Vec<String> = op
+            .operands
+            .iter()
+            .skip(1)
+            .filter_map(|value| node_id_by_value.get(value).cloned())
+            .collect();
+        if target_ids.is_empty() {
+            return None;
+        }
+        let (line, col) = op
+            .span
+            .as_ref()
+            .map(|span| (span.line, span.column))
+            .unwrap_or((0, 0));
+        notes.push(SeqNote {
+            node_id,
+            text: attr_str_opt_from(note, "text").unwrap_or("").to_string(),
+            position: attr_str_opt_from(note, "position")
+                .unwrap_or("over")
+                .to_string(),
+            target_ids,
+            line,
+            col,
+            x: 0.0,
+            top: 0.0,
+            width: 0.0,
+            height: 0.0,
+        });
+    }
+    if notes.iter().any(|note| note.text.contains('\n')) {
+        return None;
+    }
+
+    let mut participant_ids: Vec<String> = Vec::new();
+    let mut participant_labels: Vec<String> = Vec::new();
+    let mut participant_node_ids: Vec<String> = Vec::new();
+    for op in ops.iter().copied().filter(|op| op.name == "diagram.node") {
+        let is_note = notes
+            .iter()
+            .any(|note| note.node_id == attr_str_opt(op, "id").unwrap_or(""));
+        if is_note {
+            continue;
+        }
+        let seq = attr_dict(op, "sequence")?;
+        if attr_str_opt_from(seq, "kind") != Some("participant") {
+            return None;
+        }
+        if attr_str_opt_from(seq, "participant") != Some("lifeline") {
+            return None;
+        }
+        if seq.contains_key("activation") {
+            return None;
+        }
+        if let Some(body) = attr_dict(op, "body") {
+            for flag in ["created", "destroyed"] {
+                if matches!(body.get(flag), Some(Attr::Bool(true))) {
+                    return None;
+                }
+            }
+        }
+        let mermaid = attr_dict(op, "mermaid");
+        let id = mermaid
+            .and_then(|map| attr_str_opt_from(map, "id"))
+            .or_else(|| attr_str_opt(op, "id"))?;
+        let label = attr_str_opt(op, "label").unwrap_or(id);
+        if label.contains('\n') {
+            return None;
+        }
+        participant_ids.push(id.to_string());
+        participant_labels.push(label.to_string());
+        participant_node_ids.push(attr_str_opt(op, "id").unwrap_or("").to_string());
+    }
+    if participant_ids.is_empty() {
+        return None;
+    }
+    let participant_count = ops
+        .iter()
+        .filter(|op| op.name == "diagram.node")
+        .filter(|op| {
+            let id = attr_str_opt(op, "id").unwrap_or("");
+            !notes.iter().any(|note| note.node_id == id)
+        })
+        .count();
+    if participant_ids.len() != participant_count {
+        return None;
+    }
+
+    struct SeqMessage {
+        from: usize,
+        to: usize,
+        label: String,
+        reply: bool,
+        line: u32,
+        col: u32,
+        line_y: f64,
+    }
+    let mut messages: Vec<SeqMessage> = Vec::new();
+    for op in ops.iter().copied().filter(|op| op.name == "diagram.edge") {
+        if let Some(body) = attr_dict(op, "body") {
+            for flag in [
+                "mermaid_activation",
+                "mermaid_source_circle",
+                "mermaid_target_circle",
+            ] {
+                if body.contains_key(flag) {
+                    return None;
+                }
+            }
+        }
+        let seq = attr_dict(op, "sequence")?;
+        let kind = attr_str_opt_from(seq, "kind")?;
+        if kind != "message" && kind != "reply" {
+            return None;
+        }
+        if seq.contains_key("activation") || seq.contains_key("destroy") {
+            return None;
+        }
+        let mermaid = attr_dict(op, "mermaid")?;
+        let arrow = attr_str_opt_from(mermaid, "arrow").unwrap_or("");
+        if arrow.contains(')') || arrow.contains('x') || arrow.contains('(') {
+            return None;
+        }
+        let from_id = attr_str_opt_from(mermaid, "from")?;
+        let to_id = attr_str_opt_from(mermaid, "to")?;
+        let from = participant_ids.iter().position(|id| id == from_id)?;
+        let to = participant_ids.iter().position(|id| id == to_id)?;
+        if from == to {
+            return None;
+        }
+        let label = attr_str_opt(op, "label").unwrap_or("").to_string();
+        if label.contains('\n') {
+            return None;
+        }
+        let (line, col) = op
+            .span
+            .as_ref()
+            .map(|span| (span.line, span.column))
+            .unwrap_or((0, 0));
+        messages.push(SeqMessage {
+            from,
+            to,
+            label,
+            reply: kind == "reply",
+            line,
+            col,
+            line_y: 0.0,
+        });
+    }
+
+    let count = participant_ids.len();
+    let widths: Vec<f64> = participant_labels
+        .iter()
+        .map(|label| mermaid_sequence_participant_width(label))
+        .collect();
+    let mut max_message_width = vec![0.0f64; count];
+    for msg in &messages {
+        let width = if msg.label.is_empty() {
+            0.0
+        } else {
+            mermaid_calculate_text_width(&msg.label, 16.0) + 2.0 * 10.0
+        };
+        if msg.to == msg.from + 1 {
+            max_message_width[msg.from] = max_message_width[msg.from].max(width);
+        } else if msg.from == msg.to + 1 {
+            max_message_width[msg.to] = max_message_width[msg.to].max(width);
+        }
+    }
+    let note_width = |text: &str| mermaid_browser_text_width(text, 16.0) + 2.0 * 10.0;
+    for note in &notes {
+        let first = participant_node_ids
+            .iter()
+            .position(|id| id == note.target_ids.first().unwrap())?;
+        let last = participant_node_ids
+            .iter()
+            .position(|id| id == note.target_ids.last().unwrap())?;
+        let width = note_width(&note.text);
+        match note.position.as_str() {
+            "right" => {
+                if last + 1 >= count {
+                    continue;
+                }
+                max_message_width[first] = max_message_width[first].max(width);
+            }
+            "left" => {
+                if first == 0 {
+                    continue;
+                }
+                max_message_width[first - 1] = max_message_width[first - 1].max(width);
+            }
+            _ => {
+                let actor = last;
+                if actor > 0 {
+                    max_message_width[actor - 1] = max_message_width[actor - 1].max(width / 2.0);
+                }
+                if actor + 1 < count {
+                    max_message_width[first] = max_message_width[first].max(width / 2.0);
+                }
+            }
+        }
+    }
+    let mut margins = vec![50.0f64; count];
+    for i in 0..count {
+        let message_width = max_message_width[i];
+        if message_width <= 0.0 {
+            continue;
+        }
+        let next_width = widths.get(i + 1).copied();
+        let computed = match next_width {
+            Some(next_width) => message_width + 50.0 - widths[i] / 2.0 - next_width / 2.0,
+            None => message_width + 50.0 - widths[i] / 2.0,
+        };
+        margins[i] = computed.max(50.0);
+    }
+    let mut xs = Vec::with_capacity(count);
+    let mut prev_width = 0.0f64;
+    let mut prev_margin = 0.0f64;
+    for i in 0..count {
+        xs.push(prev_width + prev_margin);
+        prev_width += widths[i] + prev_margin;
+        prev_margin = margins[i];
+    }
+    let actor_height = 65.0f64;
+    let centers: Vec<f64> = xs.iter().zip(&widths).map(|(x, w)| x + w / 2.0).collect();
+    let mut content_min_x = 0.0f64;
+    let mut content_max_x = xs
+        .iter()
+        .zip(&widths)
+        .map(|(x, w)| x + w)
+        .fold(0.0f64, f64::max);
+
+    for note in &mut notes {
+        let first = participant_node_ids
+            .iter()
+            .position(|id| id == note.target_ids.first().unwrap())?;
+        let last = participant_node_ids
+            .iter()
+            .position(|id| id == note.target_ids.last().unwrap())?;
+        let text_width = mermaid_browser_text_width(&note.text, 16.0);
+        note.height = mermaid_sequence_text_height(&note.text) + 2.0 * 10.0;
+        match note.position.as_str() {
+            "right" => {
+                note.width = widths[first].max(text_width + 2.0 * 10.0);
+                note.x = xs[first] + (widths[first] + 50.0) / 2.0;
+            }
+            "left" => {
+                note.width = widths[first].max(text_width + 2.0 * 10.0);
+                note.x = xs[first] - note.width + (widths[first] - 50.0) / 2.0;
+            }
+            _ if first == last => {
+                note.width = widths[first].max(150.0).max(text_width + 2.0 * 10.0);
+                note.x = xs[first] + (widths[first] - note.width) / 2.0;
+            }
+            _ => {
+                let from_center = centers[first];
+                let to_center = centers[last];
+                note.width = (from_center - to_center).abs() + 50.0;
+                note.x = from_center.min(to_center) - 25.0;
+            }
+        }
+        content_min_x = content_min_x.min(note.x);
+        content_max_x = content_max_x.max(note.x + note.width);
+    }
+
+    let diagram_margin_x = 50.0f64;
+    let diagram_margin_y = 10.0f64;
+    let dx = diagram_margin_x - content_min_x;
+    let dy = diagram_margin_y;
+    let width = content_max_x - content_min_x + 2.0 * diagram_margin_x;
+
+    let mut events: Vec<(u32, u32, bool, usize)> = Vec::with_capacity(messages.len() + notes.len());
+    for (index, msg) in messages.iter().enumerate() {
+        events.push((msg.line, msg.col, false, index));
+    }
+    for (index, note) in notes.iter().enumerate() {
+        events.push((note.line, note.col, true, index));
+    }
+    events.sort_by_key(|(line, col, is_note, index)| (*line, *col, *is_note, *index));
+
+    let mut vertical_pos = actor_height;
+    for (_, _, is_note, index) in &events {
+        if *is_note {
+            let note = &mut notes[*index];
+            let height = mermaid_sequence_text_height(&note.text);
+            note.top = vertical_pos + 10.0;
+            vertical_pos = note.top + height + 2.0 * 10.0;
+        } else {
+            let msg = &mut messages[*index];
+            let height = mermaid_sequence_text_height(&msg.label);
+            vertical_pos += 10.0 + 2.0 * height;
+            msg.line_y = vertical_pos;
+        }
+    }
+    let bottom_actor_y = vertical_pos + 2.0 * 10.0;
+    let box_height = vertical_pos + 2.0 * 10.0 + actor_height + 10.0;
+    let height = box_height + 11.0;
+
+    for i in 0..count {
+        let x = xs[i] + dx;
+        let y = dy;
+        mermaid_emit_round_rect(
+            builder,
+            format!("seq-actor-top-{i}"),
+            x,
+            y,
+            widths[i],
+            actor_height,
+            style.actor_fill,
+            style.actor_border,
+            1.0,
+            3.0,
+        );
+        let _ = builder.text_styled(
+            format!("seq-actor-top-label-{i}"),
+            centers[i] + dx,
+            y + actor_height / 2.0,
+            &[participant_labels[i].clone()],
+            "middle",
+            16.0,
+            style.actor_text,
+            Some("trebuchet ms"),
+            false,
+        );
+        mermaid_emit_line(
+            builder,
+            format!("seq-actor-line-{i}"),
+            centers[i] + dx,
+            dy + actor_height,
+            centers[i] + dx,
+            dy + bottom_actor_y,
+            style.actor_border,
+            2.0,
+        );
+        let bottom_y = dy + bottom_actor_y;
+        mermaid_emit_round_rect(
+            builder,
+            format!("seq-actor-bottom-{i}"),
+            x,
+            bottom_y,
+            widths[i],
+            actor_height,
+            style.actor_fill,
+            style.actor_border,
+            1.0,
+            3.0,
+        );
+        let _ = builder.text_styled(
+            format!("seq-actor-bottom-label-{i}"),
+            centers[i] + dx,
+            bottom_y + actor_height / 2.0,
+            &[participant_labels[i].clone()],
+            "middle",
+            16.0,
+            style.actor_text,
+            Some("trebuchet ms"),
+            false,
+        );
+    }
+
+    for (index, note) in notes.iter().enumerate() {
+        let x = note.x + dx;
+        let y = note.top + dy;
+        mermaid_emit_rect(
+            builder,
+            format!("seq-note-{index}"),
+            x,
+            y,
+            note.width,
+            note.height,
+            style.note_fill,
+            style.note_stroke,
+            1.0,
+        );
+        let _ = builder.text_styled(
+            format!("seq-note-label-{index}"),
+            x + note.width / 2.0,
+            y + 21.0,
+            std::slice::from_ref(&note.text),
+            "middle",
+            16.0,
+            style.note_text,
+            Some("trebuchet ms"),
+            false,
+        );
+    }
+
+    for (index, msg) in messages.iter().enumerate() {
+        let from_center = centers[msg.from];
+        let to_center = centers[msg.to];
+        let dir = if to_center >= from_center { 1.0 } else { -1.0 };
+        let x1 = from_center + dir * 1.0 + dx;
+        let x2 = to_center - dir * 4.0 + dx;
+        let y = dy + msg.line_y;
+        let segments = [
+            PathSegment::new('M', vec![x1, y]),
+            PathSegment::new('L', vec![x2, y]),
+        ];
+        let mut stroke_map = BTreeMap::new();
+        stroke_map.insert("color".to_string(), Attr::str(style.signal));
+        stroke_map.insert("width".to_string(), Attr::float(1.5));
+        if msg.reply {
+            stroke_map.insert("dash".to_string(), Attr::str("3, 3"));
+        }
+        let mut op = Operation::new("draw.path")
+            .with_attr("id", Attr::str(format!("seq-message-{index}")))
+            .with_attr("d", drawing_ir::path::encode(&segments))
+            .with_attr("stroke", Attr::Dict(stroke_map))
+            .with_attr("markers", mermaid_sequence_marker_end(&style));
+        op.span = None;
+        builder.push(op, "draw.path");
+        if !msg.label.is_empty() {
+            let text_x = ((x1 + x2) / 2.0).round();
+            let _ = builder.text_styled(
+                format!("seq-message-label-{index}"),
+                text_x,
+                y - 29.0 + 16.0,
+                std::slice::from_ref(&msg.label),
+                "middle",
+                16.0,
+                style.actor_text,
+                Some("trebuchet ms"),
+                false,
+            );
+        }
+    }
+
+    Some(ContentLayout {
+        width,
+        height,
+        exact_canvas: Some((width, height)),
+        view_box: None,
+        suppress_background: false,
+    })
+}
