@@ -1073,51 +1073,6 @@ pub fn materialize_diagram_draw(
 
 /// Materialize a verified DrawIR `draw.scene` using an explicit dialect
 /// profile (theme defaults, font metrics and profile text lowering).
-fn d2_apply_edge_masks(
-    ops: &mut [Operation],
-    cutouts: &[(String, Vec<(f64, f64, f64, f64)>)],
-    view_x: f64,
-    view_y: f64,
-    width: f64,
-    height: f64,
-) {
-    for op in ops.iter_mut() {
-        let path_id = op.attrs.get("id").and_then(|v| match v {
-            Attr::Str(id) => Some(id.as_str()),
-            _ => None,
-        });
-        if op.name == "draw.path"
-            && let Some(id) = path_id
-            && let Some((_, rects)) = cutouts.iter().find(|(key, _)| key == id)
-            && !op.attrs.contains_key("mask")
-        {
-            let rects = rects
-                .iter()
-                .map(|(x, y, w, h)| {
-                    Attr::dict([
-                        ("x", Attr::float(*x)),
-                        ("y", Attr::float(*y)),
-                        ("width", Attr::float(*w)),
-                        ("height", Attr::float(*h)),
-                    ])
-                })
-                .collect::<Vec<_>>();
-            op.attrs.insert(
-                "mask".to_string(),
-                Attr::dict([
-                    ("x", Attr::float(view_x)),
-                    ("y", Attr::float(view_y)),
-                    ("width", Attr::float(width)),
-                    ("height", Attr::float(height)),
-                    ("rects", Attr::Array(rects)),
-                ]),
-            );
-        }
-        for region in op.regions.iter_mut() {
-            d2_apply_edge_masks(&mut region.ops, cutouts, view_x, view_y, width, height);
-        }
-    }
-}
 
 pub fn materialize_diagram_draw_with_profile(
     module: &Module,
