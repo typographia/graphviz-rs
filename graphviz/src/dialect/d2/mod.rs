@@ -5,6 +5,8 @@
 //! typed scene fields those plugins need, without changing the existing
 //! lowering output path yet.
 
+pub mod layout;
+
 use crate::dialect::scene::{
     DiagramFamily, DialectScene, SceneContainer, SceneGridTracks, SceneLabel, SceneRole,
 };
