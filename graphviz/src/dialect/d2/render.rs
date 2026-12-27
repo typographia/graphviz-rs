@@ -984,6 +984,76 @@ pub(crate) fn max_edge_label_size(module: &Module, profile: DialectProfile) -> (
     (max_w, max_h)
 }
 
+pub(crate) struct D2RootStyle {
+    pub background_fill: String,
+    pub background_stroke: String,
+    pub root_stroke_width: f64,
+    pub root_stroke_dash: Option<f64>,
+    pub root_radius: f64,
+    pub root_double_border: bool,
+    pub root_fill_pattern: Option<String>,
+}
+
+impl D2RootStyle {
+    fn with_default(default_fill: &str) -> Self {
+        D2RootStyle {
+            background_fill: default_fill.to_string(),
+            background_stroke: "none".to_string(),
+            root_stroke_width: 0.0,
+            root_stroke_dash: None,
+            root_radius: 0.0,
+            root_double_border: false,
+            root_fill_pattern: None,
+        }
+    }
+}
+
+pub(crate) fn d2_root_style(ops: &[&Operation], default_fill: &str) -> D2RootStyle {
+    let mut style = D2RootStyle::with_default(default_fill);
+    let root_props = ops
+        .iter()
+        .find(|op| op.name == "d2.metadata")
+        .and_then(|op| attr_dict(op, "metadata"))
+        .and_then(|meta| attr_dict_from(meta, "root_props"));
+    let Some(root_props) = root_props else {
+        return style;
+    };
+    if let Some(fill) = attr_str_opt_from(root_props, "style.fill") {
+        style.background_fill = fill.to_string();
+    }
+    if let Some(stroke) = attr_str_opt_from(root_props, "style.stroke") {
+        style.background_stroke = stroke.to_string();
+    }
+    if let Some(sw) = attr_str_opt_from(root_props, "style.stroke-width")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+    {
+        style.root_stroke_width = sw;
+    }
+    if let Some(dash) = attr_str_opt_from(root_props, "style.stroke-dash")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+    {
+        style.root_stroke_dash = Some(dash);
+    }
+    if let Some(radius) = attr_str_opt_from(root_props, "style.border-radius")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+    {
+        style.root_radius = radius;
+    }
+    if let Some(double) = attr_str_opt_from(root_props, "style.double-border") {
+        style.root_double_border = double.eq_ignore_ascii_case("true");
+    }
+    if let Some(pattern) = attr_str_opt_from(root_props, "style.fill-pattern") {
+        let kind = pattern.trim().to_ascii_lowercase();
+        if !kind.is_empty() && kind != "none" {
+            style.root_fill_pattern = Some(kind);
+        }
+    }
+    style
+}
+
 pub(crate) fn layout_input_module(module: &Module) -> Option<Module> {
     let mut ops = module.ops.clone();
     let doc_theme = d2_doc_theme(module);

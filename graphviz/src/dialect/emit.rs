@@ -646,59 +646,18 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
     let mut builder = DrawBuilder::new(0);
     let mut max_x = 0.0f64;
     let mut max_y = 0.0f64;
-    let mut background_fill = if profile == DialectProfile::D2 {
-        d2_palette.n7.clone()
+    let d2_root_style = if profile == DialectProfile::D2 {
+        d2_root_style(&ops, &d2_palette.n7)
     } else {
-        theme.background.to_string()
+        d2_root_style(&[], &theme.background)
     };
-    let mut background_stroke = "none".to_string();
-    let mut root_stroke_width = 0.0f64;
-    let mut root_stroke_dash: Option<f64> = None;
-    let mut root_radius = 0.0f64;
-    let mut root_double_border = false;
-    let mut root_fill_pattern: Option<String> = None;
-    if profile == DialectProfile::D2 {
-        let root_props = ops
-            .iter()
-            .find(|op| op.name == "d2.metadata")
-            .and_then(|op| attr_dict(op, "metadata"))
-            .and_then(|meta| attr_dict_from(meta, "root_props"));
-        if let Some(root_props) = root_props {
-            if let Some(fill) = attr_str_opt_from(root_props, "style.fill") {
-                background_fill = fill.to_string();
-            }
-            if let Some(stroke) = attr_str_opt_from(root_props, "style.stroke") {
-                background_stroke = stroke.to_string();
-            }
-            if let Some(sw) = attr_str_opt_from(root_props, "style.stroke-width")
-                .and_then(|v| v.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v >= 0.0)
-            {
-                root_stroke_width = sw;
-            }
-            if let Some(dash) = attr_str_opt_from(root_props, "style.stroke-dash")
-                .and_then(|v| v.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v > 0.0)
-            {
-                root_stroke_dash = Some(dash);
-            }
-            if let Some(radius) = attr_str_opt_from(root_props, "style.border-radius")
-                .and_then(|v| v.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v >= 0.0)
-            {
-                root_radius = radius;
-            }
-            if let Some(double) = attr_str_opt_from(root_props, "style.double-border") {
-                root_double_border = double.eq_ignore_ascii_case("true");
-            }
-            if let Some(pattern) = attr_str_opt_from(root_props, "style.fill-pattern") {
-                let kind = pattern.trim().to_ascii_lowercase();
-                if !kind.is_empty() && kind != "none" {
-                    root_fill_pattern = Some(kind);
-                }
-            }
-        }
-    }
+    let background_fill = d2_root_style.background_fill;
+    let background_stroke = d2_root_style.background_stroke;
+    let root_stroke_width = d2_root_style.root_stroke_width;
+    let root_stroke_dash = d2_root_style.root_stroke_dash;
+    let root_radius = d2_root_style.root_radius;
+    let root_double_border = d2_root_style.root_double_border;
+    let root_fill_pattern = d2_root_style.root_fill_pattern;
     let root_half_sw = if root_stroke_width > 0.0 {
         (root_stroke_width / 2.0).ceil()
     } else {
