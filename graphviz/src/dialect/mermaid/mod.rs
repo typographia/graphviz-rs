@@ -4,6 +4,7 @@ use crate::dialect::scene::{DiagramFamily, DialectScene};
 use crate::dialect_profile::DialectProfile;
 use drawing_ir::{Attr, Module};
 
+pub(crate) mod chart;
 pub mod layout;
 pub(crate) mod sequence;
 

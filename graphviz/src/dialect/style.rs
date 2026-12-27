@@ -10,6 +10,95 @@
 use crate::dialect_profile::{DialectProfile, DialectTheme};
 use drawing_ir::{Attr, Operation};
 
+/// Mermaid chart palette tokens consumed by the chart materializers.
+pub(crate) mod mermaid_chart_colors {
+    pub(crate) const C0: &str = "#333333";
+    pub(crate) const C1: &str = "#ECECFF";
+    pub(crate) const C2: &str = "#ffffde";
+    pub(crate) const C3: &str = "hsl(304, 100%, 96.2745098039%)";
+    pub(crate) const C4: &str = "hsl(124, 100%, 93.5294117647%)";
+    pub(crate) const C5: &str = "hsl(176, 100%, 96.2745098039%)";
+    pub(crate) const C6: &str = "hsl(-4, 100%, 93.5294117647%)";
+    pub(crate) const C7: &str = "hsl(8, 100%, 96.2745098039%)";
+    pub(crate) const C8: &str = "hsl(188, 100%, 93.5294117647%)";
+    pub(crate) const C9: &str = "#8FBC8F";
+    pub(crate) const C10: &str = "#7CFC00";
+    pub(crate) const C11: &str = "#00FFFF";
+    pub(crate) const C12: &str = "#20B2AA";
+    pub(crate) const C13: &str = "#B0E0E6";
+    pub(crate) const C14: &str = "#FFFFE0";
+    pub(crate) const C15: &str = "#FFFFFF";
+    pub(crate) const C16: &str = "#666666";
+    pub(crate) const C17: &str = "#FFF8DC";
+    pub(crate) const C18: &str = "#999999";
+    pub(crate) const C19: &str = "#000000";
+    pub(crate) const C20: &str = "#EEEEEE";
+    pub(crate) const C21: &str = "rgba(102,102,255,0.49)";
+    pub(crate) const C22: &str = "#FFF400";
+    pub(crate) const C23: &str = "#bfc7ff";
+    pub(crate) const C24: &str = "#ff8888";
+    pub(crate) const C25: &str = "#534fbc";
+    pub(crate) const C26: &str = "#d3d3d3";
+    pub(crate) const C27: &str = "#808080";
+    pub(crate) const C28: &str = "#ff0000";
+    pub(crate) const C29: &str = "#8a90dd";
+    pub(crate) const C30: &str = "#ffffff";
+    pub(crate) const C31: &str = "#FFFFDE";
+    pub(crate) const C32: &str = "#000021";
+    pub(crate) const C33: &str = "#131300";
+    pub(crate) const C34: &str = "#4e79a7";
+    pub(crate) const C35: &str = "#f28e2c";
+    pub(crate) const C36: &str = "#e15759";
+    pub(crate) const C37: &str = "#76b7b2";
+    pub(crate) const C38: &str = "#59a14f";
+    pub(crate) const C39: &str = "#edc949";
+    pub(crate) const C40: &str = "#af7aa1";
+    pub(crate) const C41: &str = "#ff9da7";
+    pub(crate) const C42: &str = "#9c755f";
+    pub(crate) const C43: &str = "#bab0ab";
+    pub(crate) const C44: &str = "#9370DB";
+    pub(crate) const C45: &str = "#444444";
+    pub(crate) const C46: &str = "#08427B";
+    pub(crate) const C47: &str = "#073B6F";
+    pub(crate) const C48: &str = "#686868";
+    pub(crate) const C49: &str = "#8A8A8A";
+    pub(crate) const C50: &str = "#1168BD";
+    pub(crate) const C51: &str = "#3C7FC0";
+    pub(crate) const C52: &str = "#438DD5";
+    pub(crate) const C53: &str = "#B3B3B3";
+    pub(crate) const C54: &str = "#85BBF0";
+    pub(crate) const C55: &str = "#78A8D8";
+    pub(crate) const C56: &str = "#CCCCCC";
+    pub(crate) const C57: &str = "#BFBFBF";
+    pub(crate) const C58: &str = "#efefef";
+    pub(crate) const C59: &str = "#f1f1ff";
+    pub(crate) const C60: &str = "#0e0e00";
+    pub(crate) const C61: &str = "#f6f6ff";
+    pub(crate) const C62: &str = "#090900";
+    pub(crate) const C63: &str = "#fbfbff";
+    pub(crate) const C64: &str = "#040400";
+    pub(crate) const C65: &str = "#c7c7f1";
+    pub(crate) const C66: &str = "#8493A6";
+    pub(crate) const C67: &str = "#FFC3A0";
+    pub(crate) const C68: &str = "#DCDDE1";
+    pub(crate) const C69: &str = "#B8E994";
+    pub(crate) const C70: &str = "#D1A36F";
+    pub(crate) const C71: &str = "#C3CDE6";
+    pub(crate) const C72: &str = "#FFB6C1";
+    pub(crate) const C73: &str = "#496078";
+    pub(crate) const C74: &str = "#F8F3E3";
+    pub(crate) const C75: &str = "hsl(80, 100%, 56.2745098039%)";
+    pub(crate) const C76: &str = "hsl(240, 100%, 86.2745098039%)";
+    pub(crate) const C77: &str = "hsl(60, 100%, 63.5294117647%)";
+    pub(crate) const C78: &str = "hsl(80, 100%, 76.2745098039%)";
+    pub(crate) const C79: &str = "hsl(300, 100%, 76.2745098039%)";
+    pub(crate) const C80: &str = "hsl(180, 100%, 56.2745098039%)";
+    pub(crate) const C81: &str = "hsl(0, 100%, 56.2745098039%)";
+    pub(crate) const C82: &str = "hsl(300, 100%, 56.2745098039%)";
+    pub(crate) const C83: &str = "hsl(150, 100%, 56.2745098039%)";
+    pub(crate) const C84: &str = "hsl(180, 100%, 66.2745098039%)";
+}
+
 /// Shared color tokens for PlantUML profile primitives (wire/flow/regex/files/
 /// HCL/WBS/BPM and state/component/activity/sequence fallbacks).  The profile
 /// module consumes these constants instead of embedding literals.

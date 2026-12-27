@@ -24,6 +24,7 @@ fn dialect_scene_modules_do_not_hardcode_colors() {
         "src/dialect/mermaid/mod.rs",
         "src/dialect/mermaid/layout.rs",
         "src/dialect/mermaid/sequence.rs",
+        "src/dialect/mermaid/chart.rs",
         "src/dialect/plantuml/mod.rs",
         "src/dialect/plantuml/layout.rs",
         "src/dialect/plantuml/profile.rs",
