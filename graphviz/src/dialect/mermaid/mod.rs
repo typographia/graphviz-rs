@@ -1,8 +1,9 @@
 //! Mermaid scene extraction (T-153 migration, first slice).
 
+use crate::dialect::emit::{attr_dict, attr_str_opt_from, collect_ops};
 use crate::dialect::scene::{DiagramFamily, DialectScene};
 use crate::dialect_profile::DialectProfile;
-use drawing_ir::{Attr, Module};
+use drawing_ir::{Attr, Module, RankDir};
 
 pub(crate) mod chart;
 pub mod layout;
@@ -33,6 +34,39 @@ fn family(module: &Module) -> DiagramFamily {
         "zenuml" => DiagramFamily::Sequence,
         _ => DiagramFamily::Graph,
     }
+}
+
+pub(crate) fn mermaid_root_rankdir(module: &Module) -> Option<RankDir> {
+    let mut ops = Vec::new();
+    collect_ops(&module.ops, &mut ops);
+    for op in ops {
+        if op.name == "mermaid.source"
+            && let Some(source) = attr_dict(op, "source")
+            && let Some(dir) = attr_str_opt_from(source, "direction")
+        {
+            return Some(match dir.trim().to_ascii_uppercase().as_str() {
+                "LR" => RankDir::Lr,
+                "RL" => RankDir::Rl,
+                "BT" => RankDir::Bt,
+                _ => RankDir::Tb,
+            });
+        }
+    }
+    None
+}
+
+pub(crate) fn layout_options(
+    module: &Module,
+    base: &drawing_ir::LayoutEngineOptions,
+) -> drawing_ir::LayoutEngineOptions {
+    let mut options = base.clone();
+    options.nodesep = 50.0;
+    options.edgesep = 20.0;
+    options.ranksep = 50.0;
+    if let Some(rankdir) = mermaid_root_rankdir(module) {
+        options.rankdir = rankdir;
+    }
+    options
 }
 
 fn mermaid_kind(module: &Module) -> Option<&str> {

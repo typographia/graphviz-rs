@@ -11,7 +11,7 @@ use crate::dialect_profile::{DialectProfile, DialectTheme};
 use crate::frontends::common::DrawBuilder;
 use crate::ir_lowering::ensure_dict_entry;
 use drawing_ir::path::PathSegment;
-use drawing_ir::{Attr, LayoutResult, Module, Operation, Point, RankDir};
+use drawing_ir::{Attr, LayoutEngineOptions, LayoutResult, Module, Operation, Point, RankDir};
 use std::collections::BTreeMap;
 
 pub(crate) fn d2_font_from_style<'a>(
@@ -982,6 +982,66 @@ pub(crate) fn max_edge_label_size(module: &Module, profile: DialectProfile) -> (
         }
     }
     (max_w, max_h)
+}
+
+pub(crate) fn layout_input_module(module: &Module) -> Option<Module> {
+    let mut ops = module.ops.clone();
+    let doc_theme = d2_doc_theme(module);
+    let mut profile_changed = prepare_profile_ops(&mut ops, DialectProfile::D2, Some(&doc_theme));
+    let gaps = d2_parallel_edge_gaps(module);
+    if !gaps.is_empty() {
+        let horizontal = matches!(d2_root_rankdir(module), Some(RankDir::Lr | RankDir::Rl));
+        profile_changed |= apply_d2_parallel_edge_gaps(&mut ops, &gaps, horizontal);
+    }
+    let (ops, sanitized) = crate::dialect::sanitize_ops(&ops);
+    (profile_changed || sanitized).then(|| Module::new(ops))
+}
+
+pub(crate) fn layout_options(module: &Module, base: &LayoutEngineOptions) -> LayoutEngineOptions {
+    let mut options = base.clone();
+    options.nodesep = 60.0;
+    options.edgesep = 20.0;
+    options.engine_specific.insert(
+        "tie_keep_first".to_string(),
+        drawing_ir::EngineValue::Bool(true),
+    );
+    options.engine_specific.insert(
+        "fixed_node_sizes".to_string(),
+        drawing_ir::EngineValue::Bool(true),
+    );
+    options.engine_specific.insert(
+        "d2_cluster_order".to_string(),
+        drawing_ir::EngineValue::Bool(true),
+    );
+    for (key, value) in d2_root_grid_props(module) {
+        options
+            .engine_specific
+            .insert(key, drawing_ir::EngineValue::Str(value));
+    }
+    if let Some(rankdir) = d2_root_rankdir(module) {
+        options.rankdir = rankdir;
+    }
+    let (max_w, max_h) = max_edge_label_size(module, DialectProfile::D2);
+    options.ranksep = if matches!(options.rankdir, RankDir::Lr | RankDir::Rl) {
+        100.0f64.max(max_w + 40.0)
+    } else {
+        100.0f64.max(max_h + 40.0)
+    };
+    options
+}
+
+pub(crate) fn layout_flip(layout: &LayoutResult) -> Option<f64> {
+    if layout.nodes.is_empty() {
+        None
+    } else {
+        Some(d2_flip_height(layout))
+    }
+}
+
+pub(crate) fn adjust_layout(module: &Module, result: &mut LayoutResult, flip_height: Option<f64>) {
+    if let Some(flip_height) = flip_height {
+        d2_adjust_layout_result(module, DialectProfile::D2, result, flip_height);
+    }
 }
 
 pub(crate) fn d2_segment_intersection(u0: Point, u1: Point, v0: Point, v1: Point) -> Option<Point> {

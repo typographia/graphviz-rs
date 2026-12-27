@@ -6,11 +6,7 @@
 //! materializer emits a verified `draw.scene` from the semantic module plus
 //! layout geometry.  Label sizes go through the shared `TextMetrics` service.
 
-use crate::dialect::d2::render::*;
-use crate::dialect::emit::{
-    attr_dict, attr_str_opt, attr_str_opt_from, collect_ops,
-    materialize_diagram_draw_verified_with_profile_and_flip,
-};
+use crate::dialect::emit::{attr_str_opt, materialize_diagram_draw_verified_with_profile_and_flip};
 pub use crate::dialect::emit::{
     materialize_diagram_draw, materialize_diagram_draw_verified,
     materialize_diagram_draw_verified_with_profile, materialize_diagram_draw_with_profile,
@@ -26,7 +22,7 @@ use crate::gvc::Engine;
 use crate::layout_algorithm::GraphvizAlgorithm;
 use drawing_ir::layout_engine::{layout_diagram_module, layout_diagram_module_verified};
 use drawing_ir::{Attr, FrontendError, Module, Operation, VerifiedModule};
-use drawing_ir::{LayoutEngineOptions, LayoutResult, RankDir};
+use drawing_ir::{LayoutEngineOptions, LayoutResult};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -100,97 +96,6 @@ pub fn default_layout_engine() -> Option<Engine> {
     None
 }
 
-fn sanitize_attr(attr: &Attr) -> (Attr, bool) {
-    match attr {
-        Attr::Str(value) => {
-            if value.chars().all(|ch| ch as u32 <= 0xFF) {
-                (attr.clone(), false)
-            } else {
-                let sanitized: String = value
-                    .chars()
-                    .map(|ch| if ch as u32 <= 0xFF { ch } else { '?' })
-                    .collect();
-                (Attr::Str(sanitized), true)
-            }
-        }
-        Attr::Array(items) => {
-            let mut changed = false;
-            let out = items
-                .iter()
-                .map(|item| {
-                    let (value, did) = sanitize_attr(item);
-                    changed |= did;
-                    value
-                })
-                .collect();
-            (Attr::Array(out), changed)
-        }
-        Attr::Dict(map) => {
-            let mut changed = false;
-            let out = map
-                .iter()
-                .map(|(key, value)| {
-                    let (value, did) = sanitize_attr(value);
-                    changed |= did;
-                    (key.clone(), value)
-                })
-                .collect();
-            (Attr::Dict(out), changed)
-        }
-        other => (other.clone(), false),
-    }
-}
-
-fn sanitize_ops(ops: &[Operation]) -> (Vec<Operation>, bool) {
-    let mut changed = false;
-    let out = ops
-        .iter()
-        .map(|op| {
-            let mut next = op.clone();
-            let mut op_changed = false;
-            next.attrs = next
-                .attrs
-                .iter()
-                .map(|(key, value)| {
-                    let (value, did) = sanitize_attr(value);
-                    op_changed |= did;
-                    (key.clone(), value)
-                })
-                .collect();
-            changed |= op_changed;
-            next.regions = next
-                .regions
-                .iter()
-                .map(|region| {
-                    let (ops, did) = sanitize_ops(&region.ops);
-                    changed |= did;
-                    drawing_ir::Region { ops }
-                })
-                .collect();
-            next
-        })
-        .collect();
-    (out, changed)
-}
-
-pub(crate) fn layout_input_module(module: &Module, profile: DialectProfile) -> Option<Module> {
-    if profile == DialectProfile::D2 {
-        let mut ops = module.ops.clone();
-        let doc_theme = d2_doc_theme(module);
-        let mut profile_changed = prepare_profile_ops(&mut ops, profile, Some(&doc_theme));
-        let gaps = d2_parallel_edge_gaps(module);
-        if !gaps.is_empty() {
-            let horizontal = matches!(d2_root_rankdir(module), Some(RankDir::Lr | RankDir::Rl));
-            profile_changed |= apply_d2_parallel_edge_gaps(&mut ops, &gaps, horizontal);
-        }
-        let (ops, sanitized) = sanitize_ops(&ops);
-        return (profile_changed || sanitized).then(|| Module::new(ops));
-    }
-    let (mut ops, changed) = sanitize_ops(&module.ops);
-    let profile_changed = prepare_profile_ops(&mut ops, profile, None);
-    (changed || profile_changed).then(|| Module::new(ops))
-}
-
 pub(crate) fn ensure_dict_entry(op: &mut Operation, attr: &str, key: &str, value: Attr) -> bool {
     if let Some(Attr::Dict(map)) = op.attrs.get_mut(attr) {
         map.insert(key.to_string(), value);
@@ -203,75 +108,6 @@ pub(crate) fn ensure_dict_entry(op: &mut Operation, attr: &str, key: &str, value
     map.insert(key.to_string(), value);
     op.attrs.insert(attr.to_string(), Attr::Dict(map));
     true
-}
-
-pub(crate) fn mermaid_root_rankdir(module: &Module) -> Option<RankDir> {
-    let mut ops = Vec::new();
-    collect_ops(&module.ops, &mut ops);
-    for op in ops {
-        if op.name == "mermaid.source"
-            && let Some(source) = attr_dict(op, "source")
-            && let Some(dir) = attr_str_opt_from(source, "direction")
-        {
-            return Some(match dir.trim().to_ascii_uppercase().as_str() {
-                "LR" => RankDir::Lr,
-                "RL" => RankDir::Rl,
-                "BT" => RankDir::Bt,
-                _ => RankDir::Tb,
-            });
-        }
-    }
-    None
-}
-
-pub(crate) fn profile_layout_options(
-    module: &Module,
-    profile: DialectProfile,
-    base: &LayoutEngineOptions,
-) -> LayoutEngineOptions {
-    let mut options = base.clone();
-    match profile {
-        DialectProfile::D2 => {
-            options.nodesep = 60.0;
-            options.edgesep = 20.0;
-            options.engine_specific.insert(
-                "tie_keep_first".to_string(),
-                drawing_ir::EngineValue::Bool(true),
-            );
-            options.engine_specific.insert(
-                "fixed_node_sizes".to_string(),
-                drawing_ir::EngineValue::Bool(true),
-            );
-            options.engine_specific.insert(
-                "d2_cluster_order".to_string(),
-                drawing_ir::EngineValue::Bool(true),
-            );
-            for (key, value) in d2_root_grid_props(module) {
-                options
-                    .engine_specific
-                    .insert(key, drawing_ir::EngineValue::Str(value));
-            }
-            if let Some(rankdir) = d2_root_rankdir(module) {
-                options.rankdir = rankdir;
-            }
-            let (max_w, max_h) = max_edge_label_size(module, profile);
-            options.ranksep = if matches!(options.rankdir, RankDir::Lr | RankDir::Rl) {
-                100.0f64.max(max_w + 40.0)
-            } else {
-                100.0f64.max(max_h + 40.0)
-            };
-        }
-        DialectProfile::Mermaid => {
-            options.nodesep = 50.0;
-            options.edgesep = 20.0;
-            options.ranksep = 50.0;
-            if let Some(rankdir) = mermaid_root_rankdir(module) {
-                options.rankdir = rankdir;
-            }
-        }
-        _ => {}
-    }
-    options
 }
 
 /// Dialect rendering profile inferred from the verified document header.
@@ -292,24 +128,8 @@ pub fn layout_engine_for(profile: DialectProfile) -> Option<Engine> {
 
 /// Preferred engine for a concrete module: the dialect default unless the
 /// document declares a layout family that has its own registered engine.
-///
-/// D2 root containers with `grid-rows`/`grid-columns` are laid out by the
-/// grid engine (the shared port of `d2layouts/d2grid`); everything else keeps
-/// the profile preference.
 pub fn layout_engine_for_module(module: &Module, profile: DialectProfile) -> Option<Engine> {
-    if profile == DialectProfile::D2 {
-        if d2_root_is_sequence(module)
-            && let Some(engine) = Engine::parse("sequence")
-        {
-            return Some(engine);
-        }
-        if !d2_root_grid_props(module).is_empty()
-            && let Some(engine) = Engine::parse("grid")
-        {
-            return Some(engine);
-        }
-    }
-    layout_engine_for(profile)
+    crate::dialect::layout_engine_for_module(module, profile)
 }
 
 /// Run the shared `diagram -> layout -> draw` lowering.
@@ -352,8 +172,8 @@ pub fn lower_diagram_module_with_profile(
     profile: DialectProfile,
 ) -> Result<LoweredDiagram, DiagramLoweringError> {
     let driver = GraphvizAlgorithm::new(engine);
-    let options = profile_layout_options(module, profile, options);
-    let layout_input = layout_input_module(module, profile);
+    let options = crate::dialect::profile_layout_options(module, profile, options);
+    let layout_input = crate::dialect::layout_input_module(module, profile);
     let (output, verified) = match layout_input.as_ref() {
         Some(input) => {
             let output = layout_diagram_module(&driver, input, &options, None)
@@ -371,11 +191,8 @@ pub fn lower_diagram_module_with_profile(
         }
     };
     let mut result = output.result;
-    let d2_flip = (profile == DialectProfile::D2 && !result.nodes.is_empty())
-        .then(|| d2_flip_height(&result));
-    if let Some(flip_height) = d2_flip {
-        d2_adjust_layout_result(module, profile, &mut result, flip_height);
-    }
+    let d2_flip = crate::dialect::layout_flip(profile, &result);
+    crate::dialect::adjust_layout(module, profile, &mut result, d2_flip);
     let draw_module = materialize_diagram_draw_verified_with_profile_and_flip(
         &verified, &result, profile, d2_flip,
     )?;
@@ -411,8 +228,8 @@ pub fn lower_verified_diagram_module_with_profile(
 ) -> Result<VerifiedLoweredDiagram, DiagramLoweringError> {
     let module_ref = module.as_module();
     let driver = GraphvizAlgorithm::new(engine);
-    let options = profile_layout_options(module_ref, profile, options);
-    let layout_input = layout_input_module(module_ref, profile);
+    let options = crate::dialect::profile_layout_options(module_ref, profile, options);
+    let layout_input = crate::dialect::layout_input_module(module_ref, profile);
     let output = match layout_input.as_ref() {
         Some(input) => layout_diagram_module(&driver, input, &options, None)
             .map_err(|err| DiagramLoweringError::Layout(err.to_string()))?,
@@ -420,11 +237,8 @@ pub fn lower_verified_diagram_module_with_profile(
             .map_err(|err| DiagramLoweringError::Layout(err.to_string()))?,
     };
     let mut result = output.result;
-    let d2_flip = (profile == DialectProfile::D2 && !result.nodes.is_empty())
-        .then(|| d2_flip_height(&result));
-    if let Some(flip_height) = d2_flip {
-        d2_adjust_layout_result(module_ref, profile, &mut result, flip_height);
-    }
+    let d2_flip = crate::dialect::layout_flip(profile, &result);
+    crate::dialect::adjust_layout(module_ref, profile, &mut result, d2_flip);
     let draw_module =
         materialize_diagram_draw_verified_with_profile_and_flip(module, &result, profile, d2_flip)?;
     Ok(VerifiedLoweredDiagram {
@@ -453,11 +267,7 @@ pub fn render_d2_scene_plugin_svg(module: &Module) -> Result<String, DiagramLowe
         .map_err(|error| DiagramLoweringError::Layout(error.to_string()))?;
     let verified =
         VerifiedModule::verify_ref(module).map_err(|errors| layout_input_error(&errors))?;
-    let d2_flip = if placed.layout.nodes.is_empty() {
-        None
-    } else {
-        Some(d2_flip_height(&placed.layout))
-    };
+    let d2_flip = crate::dialect::layout_flip(DialectProfile::D2, &placed.layout);
     let draw = materialize_diagram_draw_verified_with_profile_and_flip(
         &verified,
         &placed.layout,

@@ -188,7 +188,7 @@ fn layout_module_with_d2_core(
 
     let driver = GraphvizAlgorithm::new(engine);
     let options = d2_layout_options(module);
-    let layout_input = crate::ir_lowering::layout_input_module(module, DialectProfile::D2);
+    let layout_input = crate::dialect::layout_input_module(module, DialectProfile::D2);
     let output = match layout_input.as_ref() {
         Some(input) => layout_diagram_module(&driver, input, &options, None)
             .map_err(|error| SceneLayoutError::InvalidGeometry(error.to_string()))?,

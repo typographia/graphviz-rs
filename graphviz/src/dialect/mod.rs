@@ -14,6 +14,140 @@ pub mod plantuml;
 pub mod scene;
 pub mod style;
 
+use crate::dialect_profile::DialectProfile;
+use crate::gvc::Engine;
+use drawing_ir::{Attr, LayoutEngineOptions, LayoutResult, Module, Operation};
+
+fn sanitize_attr(attr: &Attr) -> (Attr, bool) {
+    match attr {
+        Attr::Str(value) => {
+            if value.chars().all(|ch| ch as u32 <= 0xFF) {
+                (attr.clone(), false)
+            } else {
+                let sanitized: String = value
+                    .chars()
+                    .map(|ch| if ch as u32 <= 0xFF { ch } else { '?' })
+                    .collect();
+                (Attr::Str(sanitized), true)
+            }
+        }
+        Attr::Array(items) => {
+            let mut changed = false;
+            let out = items
+                .iter()
+                .map(|item| {
+                    let (value, did) = sanitize_attr(item);
+                    changed |= did;
+                    value
+                })
+                .collect();
+            (Attr::Array(out), changed)
+        }
+        Attr::Dict(map) => {
+            let mut changed = false;
+            let out = map
+                .iter()
+                .map(|(key, value)| {
+                    let (value, did) = sanitize_attr(value);
+                    changed |= did;
+                    (key.clone(), value)
+                })
+                .collect();
+            (Attr::Dict(out), changed)
+        }
+        other => (other.clone(), false),
+    }
+}
+
+pub(crate) fn sanitize_ops(ops: &[Operation]) -> (Vec<Operation>, bool) {
+    let mut changed = false;
+    let out = ops
+        .iter()
+        .map(|op| {
+            let mut next = op.clone();
+            let mut op_changed = false;
+            next.attrs = next
+                .attrs
+                .iter()
+                .map(|(key, value)| {
+                    let (value, did) = sanitize_attr(value);
+                    op_changed |= did;
+                    (key.clone(), value)
+                })
+                .collect();
+            changed |= op_changed;
+            next.regions = next
+                .regions
+                .iter()
+                .map(|region| {
+                    let (ops, did) = sanitize_ops(&region.ops);
+                    changed |= did;
+                    drawing_ir::Region { ops }
+                })
+                .collect();
+            next
+        })
+        .collect();
+    (out, changed)
+}
+
+pub(crate) fn layout_input_module(module: &Module, profile: DialectProfile) -> Option<Module> {
+    if profile == DialectProfile::D2 {
+        return d2::render::layout_input_module(module);
+    }
+    let (mut ops, changed) = sanitize_ops(&module.ops);
+    let profile_changed = d2::render::prepare_profile_ops(&mut ops, profile, None);
+    (changed || profile_changed).then(|| Module::new(ops))
+}
+
+pub(crate) fn profile_layout_options(
+    module: &Module,
+    profile: DialectProfile,
+    base: &LayoutEngineOptions,
+) -> LayoutEngineOptions {
+    match profile {
+        DialectProfile::D2 => d2::render::layout_options(module, base),
+        #[cfg(feature = "text-mermaid")]
+        DialectProfile::Mermaid => mermaid::layout_options(module, base),
+        _ => base.clone(),
+    }
+}
+
+pub(crate) fn layout_engine_for_module(module: &Module, profile: DialectProfile) -> Option<Engine> {
+    if profile == DialectProfile::D2 {
+        if d2::render::d2_root_is_sequence(module)
+            && let Some(engine) = Engine::parse("sequence")
+        {
+            return Some(engine);
+        }
+        if !d2::render::d2_root_grid_props(module).is_empty()
+            && let Some(engine) = Engine::parse("grid")
+        {
+            return Some(engine);
+        }
+    }
+    crate::ir_lowering::layout_engine_for(profile)
+}
+
+pub(crate) fn layout_flip(profile: DialectProfile, layout: &LayoutResult) -> Option<f64> {
+    if profile == DialectProfile::D2 {
+        d2::render::layout_flip(layout)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn adjust_layout(
+    module: &Module,
+    profile: DialectProfile,
+    result: &mut LayoutResult,
+    flip_height: Option<f64>,
+) {
+    if profile == DialectProfile::D2 {
+        d2::render::adjust_layout(module, result, flip_height);
+    }
+}
+
 /// All scene plugins compiled into this build.  This registry is the source
 /// of truth for the conformance capability report and scene/capability gate.
 pub fn capabilities() -> Vec<crate::dialect::scene::SceneCapability> {
