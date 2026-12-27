@@ -4758,6 +4758,7 @@ struct ActivityBlock {
     height: f64,
     entry_offset: f64,
     exit_offset: f64,
+    anchor_shift: f64,
     kind: ActivityBlockKind,
 }
 
@@ -4797,6 +4798,7 @@ fn activity_block_node(
         height,
         entry_offset: 0.0,
         exit_offset: height,
+        anchor_shift: 0.0,
         kind: ActivityBlockKind::Node { index },
     }
 }
@@ -4805,7 +4807,15 @@ fn activity_sequence(mut children: Vec<ActivityBlock>) -> ActivityBlock {
     if children.len() == 1 {
         return children.pop().unwrap();
     }
-    let width = children.iter().map(|c| c.width).fold(0.0f64, f64::max);
+    let (width, anchor_shift) = children
+        .iter()
+        .fold((0.0f64, 0.0f64), |(best_w, shift), child| {
+            if child.width > best_w {
+                (child.width, child.anchor_shift)
+            } else {
+                (best_w, shift)
+            }
+        });
     let height = children.iter().map(|c| c.height).sum::<f64>()
         + 20.0 * children.len().saturating_sub(1) as f64;
     ActivityBlock {
@@ -4813,6 +4823,7 @@ fn activity_sequence(mut children: Vec<ActivityBlock>) -> ActivityBlock {
         height,
         entry_offset: 0.0,
         exit_offset: height,
+        anchor_shift,
         kind: ActivityBlockKind::Sequence { children },
     }
 }
@@ -4837,6 +4848,7 @@ fn activity_fork(branches: Vec<ActivityBlock>, left_margin: f64) -> ActivityBloc
         height,
         entry_offset: 0.0,
         exit_offset: height,
+        anchor_shift: 0.0,
         kind: ActivityBlockKind::Fork {
             branches,
             branch_offsets: offsets,
@@ -4925,11 +4937,16 @@ fn activity_layout_sequence(
             )?;
             let (_, title) = clusters.get(parent)?;
             let title_width = text_width(metrics, title, "SansSerif", 14.0, false, false);
-            let content = if let ActivityBlockKind::Fork { branches, .. } = &content.kind {
-                activity_fork(branches.clone(), 4.0 + title_width)
-            } else {
-                content
-            };
+            let (content, anchor_shift) =
+                if let ActivityBlockKind::Fork { branches, .. } = &content.kind {
+                    let left_margin = 4.0 + title_width;
+                    (
+                        activity_fork(branches.clone(), left_margin),
+                        left_margin / 2.0 - 6.0,
+                    )
+                } else {
+                    (content, 0.0)
+                };
             let box_height = 36.296875 + content.height + 12.0;
             let width = content.width + 20.0;
             blocks.push(ActivityBlock {
@@ -4937,6 +4954,7 @@ fn activity_layout_sequence(
                 height: box_height - 10.0,
                 entry_offset: 26.296875,
                 exit_offset: box_height - 22.0,
+                anchor_shift,
                 kind: ActivityBlockKind::Partition {
                     content: Box::new(content),
                     title: title.clone(),
@@ -5219,7 +5237,8 @@ fn activity_render_block(
             let id = *ids;
             *ids += 1;
             let box_top = top - 10.0;
-            let left = cx - block.width / 2.0;
+            let inner_cx = cx - block.anchor_shift;
+            let left = inner_cx - block.width / 2.0;
             let box_height = block.height + 10.0;
             let mut geometry = BTreeMap::new();
             geometry.insert("shape".to_string(), Attr::str("rect"));
@@ -5261,7 +5280,7 @@ fn activity_render_block(
             );
             activity_render_block(
                 content,
-                cx,
+                inner_cx,
                 box_top + 36.296875,
                 nodes,
                 metrics,
@@ -5357,7 +5376,7 @@ pub(crate) fn materialize_activity_profile(
     let block = activity_layout_sequence(start, None, &nodes, &clusters, metrics, None)?;
     let left = 11.0;
     let top = 10.0;
-    let cx = left + block.width / 2.0;
+    let cx = left + block.width / 2.0 + block.anchor_shift;
     let mut ids = 0usize;
     let mut arrows = Vec::new();
     activity_render_block(
