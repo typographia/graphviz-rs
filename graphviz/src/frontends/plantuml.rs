@@ -795,6 +795,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
     let mut i = body_start;
     let mut in_block_comment = false;
     let mut in_style = false;
+    let mut in_skinparam_block = false;
     let mut skip_until: Option<String> = None;
     while i < body_end {
         let raw_stripped: Option<String> = {
@@ -876,16 +877,33 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             i += 1;
             continue;
         }
+        if in_skinparam_block {
+            if trim_all.starts_with('}') {
+                in_skinparam_block = false;
+                i += 1;
+                continue;
+            }
+            if let Some((key, value)) = trim_all.split_once(char::is_whitespace) {
+                let key = key.trim();
+                let value = value.trim();
+                if !key.is_empty() && !value.is_empty() && !key.starts_with('\'') {
+                    skinparams.insert(key.to_string(), value.to_string());
+                }
+            }
+            i += 1;
+            continue;
+        }
         if lower.starts_with("skinparam") {
             if let Some(value) = lower.strip_prefix("skinparam monochrome") {
                 let value = value.trim();
                 monochrome = value == "true";
             }
             let rest = trim_all["skinparam".len()..].trim();
-            if lower.contains('{') && !lower.contains('}') {
-                skip_until = Some("}".to_string());
+            if rest.contains('{') {
+                if !rest.contains('}') {
+                    in_skinparam_block = true;
+                }
             } else if !rest.is_empty()
-                && !rest.contains('{')
                 && let Some((key, value)) = rest.split_once(char::is_whitespace)
                 && !value.trim().is_empty()
             {
