@@ -2606,7 +2606,7 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
             for (k, v) in note_map {
                 if matches!(
                     k.as_str(),
-                    "kind" | "text" | "position" | "floating" | "line"
+                    "kind" | "text" | "position" | "floating" | "color" | "line"
                 ) {
                     note.insert(k.clone(), v.clone());
                 }
@@ -2921,6 +2921,7 @@ struct ParsedNote {
     text: String,
     alias: Option<String>,
     floating: bool,
+    color: Option<String>,
 }
 
 fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote>, FrontendError> {
@@ -2942,6 +2943,7 @@ fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote
     let mut targets: Vec<String> = Vec::new();
     let mut alias: Option<String> = None;
     let mut standalone_label: Option<String> = None;
+    let mut color: Option<String> = None;
     let mut idx = 0usize;
     let mut force_block = false;
     if idx < tokens.len() && tokens[idx].eq_ignore_ascii_case("as") && tokens.len() > idx + 1 {
@@ -2967,6 +2969,11 @@ fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote
                     break;
                 }
                 let cleaned = tok.trim_matches(',').trim();
+                if cleaned.starts_with('#') && cleaned.len() > 1 {
+                    color = Some(cleaned.to_string());
+                    idx += 1;
+                    continue;
+                }
                 if !cleaned.is_empty() {
                     targets.push(normalize_endpoint(cleaned));
                 }
@@ -2996,6 +3003,7 @@ fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote
             text,
             alias,
             floating,
+            color,
         }));
     }
     if let Some(text) = standalone_label {
@@ -3006,6 +3014,7 @@ fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote
             text,
             alias,
             floating,
+            color,
         }));
     }
     if position.is_some() || floating || force_block {
@@ -3021,6 +3030,7 @@ fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote
                     text: buf.join("\n"),
                     alias,
                     floating,
+                    color,
                 }));
             }
             buf.push(lines[j].text.trim().to_string());
@@ -3062,6 +3072,9 @@ fn add_note_node(
     }
     if note.floating {
         dict.insert("floating".to_string(), Attr::bool(true));
+    }
+    if let Some(color) = &note.color {
+        dict.insert("color".to_string(), Attr::str(color.clone()));
     }
     dict.insert("line".to_string(), Attr::int(line.no as i64));
     d.nodes[idx]
@@ -3907,6 +3920,7 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                 text: text.clone(),
                 alias: None,
                 floating: false,
+                color: None,
             };
             let parent = current_seq_frame_cluster(d, &frames);
             let key = add_note_node(d, note, parent.as_deref(), line, "sequence_ref");

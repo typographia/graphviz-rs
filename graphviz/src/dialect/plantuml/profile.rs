@@ -5433,6 +5433,7 @@ struct SequenceNote {
     self_message: bool,
     self_leftward: bool,
     self_preferred: f64,
+    color: Option<String>,
 }
 
 struct SequenceActivationEvent {
@@ -5998,6 +5999,7 @@ pub(crate) fn materialize_sequence_profile(
     }
     let mut row_max_lines = vec![0usize; messages.len()];
     let mut row_start_line = vec![0i64; messages.len()];
+    let mut row_end_line = vec![0i64; messages.len()];
     let mut row_start = 0usize;
     while row_start < messages.len() {
         let mut row_end = row_start + 1;
@@ -6007,9 +6009,11 @@ pub(crate) fn materialize_sequence_profile(
             row_end += 1;
         }
         let first_line = messages[row_start].line;
+        let last_line = messages[row_end - 1].line;
         for index in row_start..row_end {
             row_max_lines[index] = max_lines;
             row_start_line[index] = first_line;
+            row_end_line[index] = last_line;
         }
         row_start = row_end;
     }
@@ -6059,6 +6063,10 @@ pub(crate) fn materialize_sequence_profile(
             }
             _ => return None,
         };
+        let color = note.get("color").and_then(|value| match value {
+            Attr::Str(color) => Some(color.clone()),
+            _ => None,
+        });
         notes.push(SequenceNote {
             target,
             position,
@@ -6068,6 +6076,7 @@ pub(crate) fn materialize_sequence_profile(
             self_message: false,
             self_leftward: false,
             self_preferred: 0.0,
+            color,
         });
     }
     let mut refs: Vec<SequenceRef> = Vec::new();
@@ -6141,11 +6150,16 @@ pub(crate) fn materialize_sequence_profile(
     }
     let message_target_will_activate: Vec<bool> = messages
         .iter()
-        .map(|message| {
+        .enumerate()
+        .map(|(index, message)| {
             activation_events.iter().any(|event| {
-                event.line == message.line
-                    && event.action == "activate"
+                event.action == "activate"
                     && event.participant == message.to
+                    && if teoz {
+                        event.line >= row_start_line[index] && event.line <= row_end_line[index]
+                    } else {
+                        event.line == message.line
+                    }
             })
         })
         .collect();
@@ -6244,7 +6258,9 @@ pub(crate) fn materialize_sequence_profile(
         .fold(0.0_f64, f64::max);
     let life_top = head_top + head_h + 1.0;
     let message_spacing = message_text_h + 14.0;
-    let note_extra = if notes.iter().any(|note| {
+    let note_extra = if teoz {
+        0.0
+    } else if notes.iter().any(|note| {
         note.on_message
             && messages
                 .iter()
@@ -6446,7 +6462,7 @@ pub(crate) fn materialize_sequence_profile(
                     }
                 }
                 let leftward = from_center > to_center;
-                if (from_active || from_will_activate) && !from_will_deactivate {
+                if (from_active || from_will_activate) && (teoz || !from_will_deactivate) {
                     if leftward {
                         from_x -= 5.0;
                     } else {
@@ -6681,11 +6697,19 @@ pub(crate) fn materialize_sequence_profile(
                         }
                     }
                 }
-                let back_offset = message_spacing - 10.0 + last_msg_extra_height;
+                let back_offset = if teoz {
+                    message_text_h + 1.0
+                } else {
+                    message_spacing - 10.0 + last_msg_extra_height
+                };
                 let top = last_msg_y.unwrap_or(life_top) - back_offset;
                 let left = if is_right_note {
-                    let base = (target_center + look_ahead_level as f64 * 5.0).trunc();
-                    base + 5.0
+                    if teoz {
+                        target_center + look_ahead_level as f64 * 5.0 + 5.0
+                    } else {
+                        let base = (target_center + look_ahead_level as f64 * 5.0).trunc();
+                        base + 5.0
+                    }
                 } else {
                     let layout_width = text_w + 31.0;
                     (target_center - layout_width).trunc() + 5.0
@@ -6703,6 +6727,9 @@ pub(crate) fn materialize_sequence_profile(
                     }
                 }
                 content_bottom = content_bottom.max(top + note_preferred_h - 13.0);
+                if teoz {
+                    last_note_bottom = Some(top + note_heights[index]);
+                }
                 for &fi in &open_fragments {
                     let frag = &mut fragments[fi];
                     frag.msg_min_x = Some(frag.msg_min_x.map_or(left, |v| v.min(left)));
@@ -6859,7 +6886,9 @@ pub(crate) fn materialize_sequence_profile(
                 {
                     end += 1.0;
                 }
-                let end = end.max(top + 13.0);
+                let inline_deactivate = teoz && messages.iter().any(|m| m.line == event.line);
+                let min_height = if inline_deactivate { 19.0 } else { 13.0 };
+                let end = end.max(top + min_height);
                 activation_bars.push(SequenceActivationBar {
                     participant: event.participant,
                     y_start: top,
@@ -7023,8 +7052,9 @@ pub(crate) fn materialize_sequence_profile(
     for (left, _, width) in &note_boxes {
         note_right = note_right.max(left + width);
     }
+    let note_margin = if teoz { 6.0 } else { 7.0 };
     let canvas_w = (max_right + x_shift + 5.0)
-        .max(note_right + x_shift + 7.0)
+        .max(note_right + x_shift + note_margin)
         .ceil()
         .max(10.0);
     let canvas_h = (footer_top + head_h + 5.0).ceil().max(10.0);
@@ -7254,10 +7284,15 @@ pub(crate) fn materialize_sequence_profile(
                 (right - 10.0, top),
             ]),
         );
+        let note_fill = note
+            .color
+            .as_deref()
+            .map(|color| resolve_plantuml_color_token(color, PLANTUML_PROFILE_NOTE))
+            .unwrap_or_else(|| PLANTUML_PROFILE_NOTE.to_string());
         builder.shape_geometry_styled(
             format!("sequence-note:{index}"),
             body,
-            PLANTUML_PROFILE_NOTE,
+            &note_fill,
             PLANTUML_PROFILE_INK,
             0.5,
             &[],
@@ -7275,7 +7310,7 @@ pub(crate) fn materialize_sequence_profile(
         builder.shape_geometry_styled(
             format!("sequence-note-fold:{index}"),
             fold,
-            PLANTUML_PROFILE_NOTE,
+            &note_fill,
             PLANTUML_PROFILE_INK,
             0.5,
             &[],
