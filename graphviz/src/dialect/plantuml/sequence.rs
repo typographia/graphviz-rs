@@ -634,10 +634,13 @@ fn draw_sequence_rich_runs_at(
         let run_color = style
             .color
             .as_deref()
-            .map(|color| resolve_plantuml_color_token(color, fill_color))
+            .map(|color| crate::dialect::style::resolve_plantuml_color_token(color, fill_color))
             .unwrap_or_else(|| fill_color.to_string());
         let back_color = style.back.as_deref().map(|color| {
-            resolve_plantuml_color_token(color, crate::dialect::style::PLANTUML_PROFILE_HIGHLIGHT)
+            crate::dialect::style::resolve_plantuml_color_token(
+                color,
+                crate::dialect::style::PLANTUML_PROFILE_HIGHLIGHT,
+            )
         });
         if !run.text.is_empty() && run.text.trim().is_empty() {
             let n_spaces = run.text.chars().count();
@@ -728,7 +731,8 @@ fn draw_sequence_rich_runs_at(
             back_color.as_deref(),
         );
         if let Some(underline_color) = style.underline_color.as_deref() {
-            let underline_color = resolve_plantuml_color_token(underline_color, &run_color);
+            let underline_color =
+                crate::dialect::style::resolve_plantuml_color_token(underline_color, &run_color);
             let line_y = run_y + 1.0;
             sequence_line_shape(
                 builder,
@@ -1247,42 +1251,6 @@ fn sequence_skinparams(ops: &[&Operation]) -> BTreeMap<String, String> {
         }
     }
     out
-}
-
-fn skin_param_f64(map: &BTreeMap<String, String>, key: &str, default: f64) -> f64 {
-    map.get(key)
-        .and_then(|value| value.trim().parse::<f64>().ok())
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .unwrap_or(default)
-}
-
-fn skin_param_color(map: &BTreeMap<String, String>, key: &str, default: &str) -> String {
-    let Some(value) = map.get(key) else {
-        return default.to_string();
-    };
-    let trimmed = value.trim();
-    if trimmed.starts_with('#') {
-        return trimmed.to_string();
-    }
-    crate::dialect::style::plantuml_skin_color(trimmed)
-        .unwrap_or(default)
-        .to_string()
-}
-
-fn resolve_plantuml_color_token(token: &str, fallback: &str) -> String {
-    let trimmed = token.trim();
-    if let Some(hex) = trimmed.strip_prefix('#') {
-        if matches!(hex.len(), 3 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit()) {
-            return trimmed.to_string();
-        }
-        crate::dialect::style::plantuml_skin_color(hex)
-            .unwrap_or(fallback)
-            .to_string()
-    } else {
-        crate::dialect::style::plantuml_skin_color(trimmed)
-            .unwrap_or(fallback)
-            .to_string()
-    }
 }
 
 fn sequence_self_preferred_width(
@@ -2124,40 +2092,26 @@ pub(crate) fn materialize_sequence_profile(
     let hide_footbox = skinparams
         .get("__hide_footbox")
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
-    let font_family = skinparams
-        .get("defaultfontname")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "SansSerif".to_string());
+    let sequence_style = crate::dialect::style::DialectStyleResolver::new(DialectProfile::PlantUml)
+        .plantuml_sequence_style(&skinparams);
+    let font_family = sequence_style.font_family.clone();
     let svg_font_family = if font_family == "SansSerif" {
         "sans-serif".to_string()
     } else {
         font_family.clone()
     };
-    let default_font_size = skin_param_f64(&skinparams, "defaultfontsize", 13.0);
+    let default_font_size = sequence_style.font_size;
     let message_font_size = default_font_size;
-    let participant_font_size = skin_param_f64(
-        &skinparams,
-        "participantfontsize",
-        default_font_size.max(14.0),
-    );
-    let arrow_color = skin_param_color(&skinparams, "sequencearrowcolor", PLANTUML_PROFILE_INK);
-    let arrow_thickness = skin_param_f64(&skinparams, "sequencearrowthickness", 1.0);
-    let line_thickness = skin_param_f64(&skinparams, "linethickness", 0.5);
-    let stroke_color = skin_param_color(&skinparams, "linecolor", PLANTUML_PROFILE_INK);
-    let participant_background =
-        skin_param_color(&skinparams, "backgroundcolor", PLANTUML_PROFILE_LIFELINE);
-    let participant_padding = skin_param_f64(&skinparams, "participantpadding", 0.0).max(0.0);
-    let root_margin = skin_param_f64(&skinparams, "root.margin", 0.0).max(0.0);
-    let max_message_size = skinparams
-        .get("maxmessagesize")
-        .and_then(|value| value.trim().parse::<f64>().ok())
-        .filter(|value| value.is_finite() && *value > 0.0);
-    let lifeline_color = skin_param_color(
-        &skinparams,
-        "sequencelifelinebordercolor",
-        PLANTUML_PROFILE_INK,
-    );
+    let participant_font_size = sequence_style.participant_font_size;
+    let arrow_color = sequence_style.arrow_color.clone();
+    let arrow_thickness = sequence_style.arrow_thickness;
+    let line_thickness = sequence_style.line_thickness;
+    let stroke_color = sequence_style.stroke_color.clone();
+    let participant_background = sequence_style.participant_background.clone();
+    let participant_padding = sequence_style.participant_padding;
+    let root_margin = sequence_style.root_margin;
+    let max_message_size = sequence_style.max_message_size;
+    let lifeline_color = sequence_style.lifeline_color.clone();
     let mut fragments: Vec<SequenceFragment> = Vec::new();
     for op in ops {
         if op.name != "diagram.cluster" {
@@ -4926,7 +4880,12 @@ pub(crate) fn materialize_sequence_profile(
             let fill = bar
                 .color
                 .as_deref()
-                .map(|color| resolve_plantuml_color_token(color, PLANTUML_PROFILE_ACTIVATION))
+                .map(|color| {
+                    crate::dialect::style::resolve_plantuml_color_token(
+                        color,
+                        PLANTUML_PROFILE_ACTIVATION,
+                    )
+                })
                 .unwrap_or_else(|| PLANTUML_PROFILE_ACTIVATION.to_string());
             rounded_rect(
                 builder,
@@ -4964,7 +4923,8 @@ pub(crate) fn materialize_sequence_profile(
     }
     for (index, fragment) in fragments.iter().enumerate() {
         if let Some(color) = fragment.color.as_deref() {
-            let fill = resolve_plantuml_color_token(color, PLANTUML_PROFILE_GROUP);
+            let fill =
+                crate::dialect::style::resolve_plantuml_color_token(color, PLANTUML_PROFILE_GROUP);
             let mut bg = BTreeMap::new();
             bg.insert("shape".to_string(), Attr::str("rect"));
             bg.insert("x".to_string(), Attr::float(fragment.left));
@@ -5013,7 +4973,12 @@ pub(crate) fn materialize_sequence_profile(
             let fill = bar
                 .color
                 .as_deref()
-                .map(|color| resolve_plantuml_color_token(color, PLANTUML_PROFILE_ACTIVATION))
+                .map(|color| {
+                    crate::dialect::style::resolve_plantuml_color_token(
+                        color,
+                        PLANTUML_PROFILE_ACTIVATION,
+                    )
+                })
                 .unwrap_or_else(|| PLANTUML_PROFILE_ACTIVATION.to_string());
             rounded_rect(
                 builder,
@@ -5077,7 +5042,9 @@ pub(crate) fn materialize_sequence_profile(
         let note_fill = note
             .color
             .as_deref()
-            .map(|color| resolve_plantuml_color_token(color, PLANTUML_PROFILE_NOTE))
+            .map(|color| {
+                crate::dialect::style::resolve_plantuml_color_token(color, PLANTUML_PROFILE_NOTE)
+            })
             .unwrap_or_else(|| PLANTUML_PROFILE_NOTE.to_string());
         builder.shape_geometry_styled(
             format!("sequence-note:{index}"),
@@ -5263,7 +5230,7 @@ pub(crate) fn materialize_sequence_profile(
         let arrow_color = message
             .color
             .as_deref()
-            .map(|color| resolve_plantuml_color_token(color, &arrow_color))
+            .map(|color| crate::dialect::style::resolve_plantuml_color_token(color, &arrow_color))
             .unwrap_or_else(|| arrow_color.clone());
         let y = line_ys[index];
         let from_x = message_from_x[index];

@@ -9,6 +9,7 @@
 
 use crate::dialect_profile::{DialectProfile, DialectTheme};
 use drawing_ir::{Attr, Operation};
+use std::collections::BTreeMap;
 
 /// Mermaid chart palette tokens consumed by the chart materializers.
 pub(crate) mod mermaid_chart_colors {
@@ -215,6 +216,57 @@ pub struct MermaidSequenceStyle {
     pub activation_border: &'static str,
 }
 
+/// Resolved PlantUML sequence style tokens from profile defaults + skinparams.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlantUmlSequenceStyle {
+    pub font_family: String,
+    pub font_size: f64,
+    pub participant_font_size: f64,
+    pub arrow_color: String,
+    pub arrow_thickness: f64,
+    pub line_thickness: f64,
+    pub stroke_color: String,
+    pub participant_background: String,
+    pub participant_padding: f64,
+    pub root_margin: f64,
+    pub max_message_size: Option<f64>,
+    pub lifeline_color: String,
+}
+
+pub(crate) fn plantuml_skin_param_f64(
+    map: &BTreeMap<String, String>,
+    key: &str,
+    default: f64,
+) -> f64 {
+    map.get(key)
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(default)
+}
+
+pub(crate) fn plantuml_skin_param_color(
+    map: &BTreeMap<String, String>,
+    key: &str,
+    default: &str,
+) -> String {
+    let Some(value) = map.get(key) else {
+        return default.to_string();
+    };
+    resolve_plantuml_color_token(value, default)
+}
+
+pub(crate) fn resolve_plantuml_color_token(token: &str, fallback: &str) -> String {
+    let trimmed = token.trim();
+    if let Some(hex) = trimmed.strip_prefix('#') {
+        if matches!(hex.len(), 3 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return trimmed.to_string();
+        }
+        plantuml_skin_color(hex).unwrap_or(fallback).to_string()
+    } else {
+        plantuml_skin_color(trimmed).unwrap_or(fallback).to_string()
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct DialectStyleResolver {
     profile: DialectProfile,
@@ -231,6 +283,51 @@ impl DialectStyleResolver {
 
     pub fn theme(&self) -> DialectTheme {
         self.profile.theme()
+    }
+
+    pub fn plantuml_sequence_style(
+        &self,
+        skinparams: &BTreeMap<String, String>,
+    ) -> PlantUmlSequenceStyle {
+        let mid = |key: &str| skinparams.get(key).map(|value| value.trim());
+        let font_family = mid("defaultfontname")
+            .filter(|value| !value.is_empty())
+            .unwrap_or("SansSerif")
+            .to_string();
+        let default_font_size = plantuml_skin_param_f64(skinparams, "defaultfontsize", 13.0);
+        PlantUmlSequenceStyle {
+            font_family,
+            font_size: default_font_size,
+            participant_font_size: plantuml_skin_param_f64(
+                skinparams,
+                "participantfontsize",
+                default_font_size.max(14.0),
+            ),
+            arrow_color: plantuml_skin_param_color(
+                skinparams,
+                "sequencearrowcolor",
+                PLANTUML_PROFILE_INK,
+            ),
+            arrow_thickness: plantuml_skin_param_f64(skinparams, "sequencearrowthickness", 1.0),
+            line_thickness: plantuml_skin_param_f64(skinparams, "linethickness", 0.5),
+            stroke_color: plantuml_skin_param_color(skinparams, "linecolor", PLANTUML_PROFILE_INK),
+            participant_background: plantuml_skin_param_color(
+                skinparams,
+                "backgroundcolor",
+                PLANTUML_PROFILE_LIFELINE,
+            ),
+            participant_padding: plantuml_skin_param_f64(skinparams, "participantpadding", 0.0)
+                .max(0.0),
+            root_margin: plantuml_skin_param_f64(skinparams, "root.margin", 0.0).max(0.0),
+            max_message_size: mid("maxmessagesize")
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0),
+            lifeline_color: plantuml_skin_param_color(
+                skinparams,
+                "sequencelifelinebordercolor",
+                PLANTUML_PROFILE_INK,
+            ),
+        }
     }
 
     pub fn mermaid_sequence_style(&self) -> MermaidSequenceStyle {
