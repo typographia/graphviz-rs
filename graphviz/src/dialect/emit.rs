@@ -1129,8 +1129,6 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
     let mut node_boxes: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
     let mut node_stroke_widths: BTreeMap<String, f64> = BTreeMap::new();
     let mut node_shapes: BTreeMap<String, String> = BTreeMap::new();
-    let mut node_label_boxes: BTreeMap<String, ((f64, f64, f64, f64), &'static str)> =
-        BTreeMap::new();
     let D2ClusterPrepass {
         raw_boxes: cluster_raw_boxes,
         boxes: cluster_boxes,
@@ -1226,13 +1224,7 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         };
         let text_font = FontSpec::new(font_family, font_size, text_bold, text_italic)
             .map_err(|err| DiagramLoweringError::Draw(err.to_string()))?;
-        let node_opacity = if profile == DialectProfile::D2 {
-            op.and_then(|op| style_f64(op, "opacity"))
-                .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
-                .unwrap_or(1.0)
-        } else {
-            1.0
-        };
+        let node_opacity = d2_emit_node_opacity(profile, op);
         let node_text_opacity: Option<f64> = None;
 
         if raw_shape.eq_ignore_ascii_case("text") {
@@ -1819,28 +1811,14 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
     let value_ids = drawing_ir::semantics::value_id_map(module);
     let mut d2_mask_cutouts: Vec<(String, Vec<(f64, f64, f64, f64)>)> = Vec::new();
     let mut last_d2_path_ids: Vec<String> = Vec::new();
-    if profile == DialectProfile::D2 {
-        for (id, bbox) in &node_boxes {
-            let Some(op) = node_ops.get(id).copied() else {
-                continue;
-            };
-            let shape = node_shapes.get(id).map(String::as_str).unwrap_or("rect");
-            let level = d2_node_level(Some(op), &d2_cluster_parent_map);
-            if let Some(label) = d2_node_label_info(
-                Some(op),
-                shape,
-                bbox.2,
-                bbox.3,
-                theme.font_size,
-                &theme,
-                false,
-                level,
-            ) && let Some(box_) = d2_outside_label_box(*bbox, label)
-            {
-                node_label_boxes.insert((*id).clone(), box_);
-            }
-        }
-    }
+    let node_label_boxes = d2_node_label_prepass(
+        profile,
+        &node_boxes,
+        &node_ops,
+        &node_shapes,
+        &d2_cluster_parent_map,
+        &theme,
+    );
     for edge in &layout.edges {
         if custom_canvas.is_some() {
             continue;

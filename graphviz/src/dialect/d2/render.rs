@@ -1060,6 +1060,51 @@ pub(crate) fn d2_emit_theme(
     (doc, theme, style)
 }
 
+pub(crate) fn d2_emit_node_opacity(profile: DialectProfile, op: Option<&Operation>) -> f64 {
+    if profile == DialectProfile::D2 {
+        op.and_then(|op| style_f64(op, "opacity"))
+            .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+            .unwrap_or(1.0)
+    } else {
+        1.0
+    }
+}
+
+pub(crate) fn d2_node_label_prepass(
+    profile: DialectProfile,
+    node_boxes: &BTreeMap<String, (f64, f64, f64, f64)>,
+    node_ops: &BTreeMap<String, &Operation>,
+    node_shapes: &BTreeMap<String, String>,
+    cluster_parent_map: &BTreeMap<String, String>,
+    theme: &DialectTheme,
+) -> BTreeMap<String, ((f64, f64, f64, f64), &'static str)> {
+    let mut out = BTreeMap::new();
+    if profile != DialectProfile::D2 {
+        return out;
+    }
+    for (id, bbox) in node_boxes {
+        let Some(op) = node_ops.get(id).copied() else {
+            continue;
+        };
+        let shape = node_shapes.get(id).map(String::as_str).unwrap_or("rect");
+        let level = d2_node_level(Some(op), cluster_parent_map);
+        if let Some(label) = d2_node_label_info(
+            Some(op),
+            shape,
+            bbox.2,
+            bbox.3,
+            theme.font_size,
+            theme,
+            false,
+            level,
+        ) && let Some(box_) = d2_outside_label_box(*bbox, label)
+        {
+            out.insert(id.clone(), box_);
+        }
+    }
+    out
+}
+
 pub(crate) struct D2ClusterPrepass {
     pub raw_boxes: BTreeMap<String, (f64, f64, f64, f64)>,
     pub boxes: BTreeMap<String, (f64, f64, f64, f64)>,
