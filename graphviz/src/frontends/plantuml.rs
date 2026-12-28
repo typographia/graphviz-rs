@@ -167,6 +167,7 @@ fn parse_source(
     diagram.direction = src.direction.clone();
     diagram.name = src.start_name.clone();
     diagram.monochrome = src.monochrome;
+    diagram.skinparams = src.skinparams.clone();
     match src.kind {
         Kind::Class => parse_class(&src, &mut diagram)?,
         Kind::Sequence => parse_sequence(&src, &mut diagram)?,
@@ -380,6 +381,7 @@ struct Source {
     kind: Kind,
     start_line: u32,
     monochrome: bool,
+    skinparams: BTreeMap<String, String>,
 }
 
 fn line_err(line: &Line, message: impl Into<String>) -> FrontendError {
@@ -789,6 +791,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
     let mut title: Option<String> = None;
     let mut direction: Option<String> = None;
     let mut monochrome = false;
+    let mut skinparams: BTreeMap<String, String> = BTreeMap::new();
     let mut i = body_start;
     let mut in_block_comment = false;
     let mut in_style = false;
@@ -878,8 +881,15 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
                 let value = value.trim();
                 monochrome = value == "true";
             }
+            let rest = trim_all["skinparam".len()..].trim();
             if lower.contains('{') && !lower.contains('}') {
                 skip_until = Some("}".to_string());
+            } else if !rest.is_empty()
+                && !rest.contains('{')
+                && let Some((key, value)) = rest.split_once(char::is_whitespace)
+                && !value.trim().is_empty()
+            {
+                skinparams.insert(key.trim().to_string(), value.trim().to_string());
             }
             i += 1;
             continue;
@@ -1049,6 +1059,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
         kind: final_kind,
         start_line,
         monochrome,
+        skinparams,
     })
 }
 
@@ -2153,6 +2164,7 @@ struct Diagram {
     texts: Vec<TextRec>,
     extensions: Vec<ExtensionRec>,
     monochrome: bool,
+    skinparams: BTreeMap<String, String>,
 }
 
 impl Diagram {
@@ -2173,6 +2185,7 @@ impl Diagram {
             texts: Vec::new(),
             extensions: Vec::new(),
             monochrome: false,
+            skinparams: BTreeMap::new(),
         }
     }
 
@@ -2702,7 +2715,7 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
         .or_else(|| d.title.clone())
         .or_else(|| Some(d.kind.clone()))
         .unwrap_or_else(|| "plantuml".to_string());
-    let document = Operation::new("diagram.document")
+    let mut document = Operation::new("diagram.document")
         .with_attr("kind", Attr::str("plantuml"))
         .with_attr("name", Attr::str(doc_name))
         .with_attr("source_frontend", Attr::str(FRONTEND_ID))
@@ -2710,6 +2723,16 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
         .with_attr("provenance", provenance(page_line, 1))
         .with_region(em.ops)
         .with_result(doc_result, Type::new("diagram.document"));
+    if !d.skinparams.is_empty() {
+        let mut metadata = BTreeMap::new();
+        let skinparams = d
+            .skinparams
+            .iter()
+            .map(|(key, value)| (key.clone(), Attr::str(value.clone())))
+            .collect();
+        metadata.insert("skinparams".to_string(), Attr::Dict(skinparams));
+        document = document.with_attr("metadata", Attr::Dict(metadata));
+    }
     Module::new(vec![document])
 }
 

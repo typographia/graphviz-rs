@@ -5501,6 +5501,63 @@ fn sequence_text_height(
         .height
 }
 
+fn sequence_skinparams(ops: &[&Operation]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for op in ops {
+        if op.name != "diagram.document" {
+            continue;
+        }
+        let Some(metadata) = op_dict(op, "metadata") else {
+            continue;
+        };
+        let Some(Attr::Dict(skinparams)) = metadata.get("skinparams") else {
+            continue;
+        };
+        for (key, value) in skinparams {
+            if let Attr::Str(value) = value {
+                out.insert(key.to_ascii_lowercase(), value.clone());
+            }
+        }
+    }
+    out
+}
+
+fn skin_param_f64(map: &BTreeMap<String, String>, key: &str, default: f64) -> f64 {
+    map.get(key)
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(default)
+}
+
+fn skin_param_color(map: &BTreeMap<String, String>, key: &str, default: &str) -> String {
+    let Some(value) = map.get(key) else {
+        return default.to_string();
+    };
+    let trimmed = value.trim();
+    if trimmed.starts_with('#') {
+        return trimmed.to_string();
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "black" => "#000000",
+        "white" => "#FFFFFF",
+        "red" => "#FF0000",
+        "green" => "#008000",
+        "blue" => "#0000FF",
+        "darkblue" => "#00008B",
+        "navy" => "#000080",
+        "gray" | "grey" => "#808080",
+        "silver" => "#C0C0C0",
+        "maroon" => "#800000",
+        "purple" => "#800080",
+        "orange" => "#FFA500",
+        "yellow" => "#FFFF00",
+        "cyan" => "#00FFFF",
+        "magenta" => "#FF00FF",
+        _ => default,
+    }
+    .to_string()
+}
+
 pub(crate) fn materialize_sequence_profile(
     ops: &[&Operation],
     metrics: &MemoizedMetrics<DialectTextMetrics>,
@@ -5513,6 +5570,31 @@ pub(crate) fn materialize_sequence_profile(
     if !is_sequence {
         return None;
     }
+    let skinparams = sequence_skinparams(ops);
+    let font_family = skinparams
+        .get("defaultfontname")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "SansSerif".to_string());
+    let svg_font_family = if font_family == "SansSerif" {
+        "sans-serif".to_string()
+    } else {
+        font_family.clone()
+    };
+    let default_font_size = skin_param_f64(&skinparams, "defaultfontsize", 13.0);
+    let message_font_size = default_font_size;
+    let participant_font_size = skin_param_f64(
+        &skinparams,
+        "participantfontsize",
+        default_font_size.max(14.0),
+    );
+    let arrow_color = skin_param_color(&skinparams, "sequencearrowcolor", PLANTUML_PROFILE_INK);
+    let arrow_thickness = skin_param_f64(&skinparams, "sequencearrowthickness", 1.0);
+    let lifeline_color = skin_param_color(
+        &skinparams,
+        "sequencelifelinebordercolor",
+        PLANTUML_PROFILE_INK,
+    );
     let mut fragments: Vec<SequenceFragment> = Vec::new();
     for op in ops {
         if op.name != "diagram.cluster" {
@@ -5628,14 +5710,21 @@ pub(crate) fn materialize_sequence_profile(
     let mut participants: Vec<SequenceParticipant> = Vec::with_capacity(participant_ops.len());
     for (index, op) in participant_ops.iter().enumerate() {
         let label = op_str(op, "label").unwrap_or("").to_string();
-        let text_h = sequence_text_height(metrics, "SansSerif", 14.0);
-        let width = text_width(metrics, &label, "SansSerif", 14.0, false, false) + 14.0;
+        let participant_text_h = sequence_text_height(metrics, &font_family, participant_font_size);
+        let width = text_width(
+            metrics,
+            &label,
+            &font_family,
+            participant_font_size,
+            false,
+            false,
+        ) + 14.0;
         let color = op_dict(op, "body").and_then(|body| dict_str(body, "color"));
         let (fill, fill_opacity) = sequence_participant_fill(color);
         participants.push(SequenceParticipant {
             label,
             width,
-            height: text_h + 14.0,
+            height: participant_text_h + 14.0,
             fill,
             fill_opacity,
         });
@@ -5765,12 +5854,14 @@ pub(crate) fn materialize_sequence_profile(
             line,
         });
     }
-    let message_text_h = sequence_text_height(metrics, "SansSerif", 13.0);
-    let participant_text_h = sequence_text_height(metrics, "SansSerif", 14.0);
+    let message_text_h = sequence_text_height(metrics, &font_family, message_font_size);
+    let participant_text_h = sequence_text_height(metrics, &font_family, participant_font_size);
     let ref_height = message_text_h + participant_text_h + 5.0 + 2.0 + 0.671875;
     let ref_line_height = sequence_text_height(metrics, "SansSerif", 12.0);
     let ref_ascent = font_ascent(metrics, "SansSerif", 12.0, false, false);
-    let participant_ascent = font_ascent(metrics, "SansSerif", 14.0, false, false);
+    let participant_ascent =
+        font_ascent(metrics, &font_family, participant_font_size, false, false);
+    let message_ascent = font_ascent(metrics, &font_family, message_font_size, false, false);
     let count = participants.len();
     let mut req = vec![vec![0.0f64; count]; count];
     for message in &messages {
@@ -5778,11 +5869,18 @@ pub(crate) fn materialize_sequence_profile(
             continue;
         }
         let prefix = message.number.map_or(0.0, |number| {
-            text_width(metrics, &number.to_string(), "SansSerif", 13.0, true, false) + 4.0
+            text_width(
+                metrics,
+                &number.to_string(),
+                &font_family,
+                message_font_size,
+                true,
+                false,
+            ) + 4.0
         });
         let mut text_w = 0.0f64;
         for (line_index, line) in message.lines.iter().enumerate() {
-            let line_w = text_width(metrics, line, "SansSerif", 13.0, false, false)
+            let line_w = text_width(metrics, line, &font_family, message_font_size, false, false)
                 + if line_index == 0 { prefix } else { 0.0 };
             text_w = text_w.max(line_w);
         }
@@ -6125,7 +6223,7 @@ pub(crate) fn materialize_sequence_profile(
             format!("sequence-lifeline:{index}"),
             geometry,
             "none",
-            PLANTUML_PROFILE_INK,
+            &lifeline_color,
             0.5,
             &[("dash", "5,5")],
         );
@@ -6150,9 +6248,9 @@ pub(crate) fn materialize_sequence_profile(
                 top + 7.0 + participant_ascent,
                 std::slice::from_ref(&participant.label),
                 "start",
-                14.0,
+                participant_font_size,
                 PLANTUML_PROFILE_BLACK,
-                Some("sans-serif"),
+                Some(&svg_font_family),
                 false,
             );
         }
@@ -6430,8 +6528,8 @@ pub(crate) fn materialize_sequence_profile(
                     format!("sequence-message-{suffix}:{index}"),
                     line,
                     "none",
-                    PLANTUML_PROFILE_INK,
-                    1.0,
+                    &arrow_color,
+                    arrow_thickness,
                     &[],
                 );
             }
@@ -6449,8 +6547,8 @@ pub(crate) fn materialize_sequence_profile(
             builder.shape_geometry_styled(
                 format!("sequence-message-head:{index}"),
                 head,
-                PLANTUML_PROFILE_INK,
-                PLANTUML_PROFILE_INK,
+                &arrow_color,
+                &arrow_color,
                 1.0,
                 &[],
             );
@@ -6483,8 +6581,8 @@ pub(crate) fn materialize_sequence_profile(
             builder.shape_geometry_styled(
                 format!("sequence-message-head:{index}"),
                 head,
-                PLANTUML_PROFILE_INK,
-                PLANTUML_PROFILE_INK,
+                &arrow_color,
+                &arrow_color,
                 1.0,
                 &[],
             );
@@ -6500,17 +6598,25 @@ pub(crate) fn materialize_sequence_profile(
                 format!("sequence-message-line:{index}"),
                 geometry,
                 "none",
-                PLANTUML_PROFILE_INK,
-                1.0,
+                &arrow_color,
+                arrow_thickness,
                 extras,
             );
             label_x = lbl;
         }
         let last = message.lines.len() - 1;
-        let last_baseline = y - 5.06591796875;
+        let message_descent = message_text_h - message_ascent;
+        let last_baseline = y - (message_descent + 2.0);
         let number_prefix = if let Some(number) = message.number {
             let number_text = number.to_string();
-            let number_w = text_width(metrics, &number_text, "SansSerif", 13.0, true, false);
+            let number_w = text_width(
+                metrics,
+                &number_text,
+                &font_family,
+                message_font_size,
+                true,
+                false,
+            );
             let baseline = last_baseline - last as f64 * message_text_h;
             let _ = builder.text_styled(
                 format!("sequence-message-number:{index}"),
@@ -6518,9 +6624,9 @@ pub(crate) fn materialize_sequence_profile(
                 baseline,
                 std::slice::from_ref(&number_text),
                 "start",
-                13.0,
+                message_font_size,
                 PLANTUML_PROFILE_BLACK,
-                Some("sans-serif"),
+                Some(&svg_font_family),
                 true,
             );
             number_w + 4.0
@@ -6535,9 +6641,9 @@ pub(crate) fn materialize_sequence_profile(
                 baseline,
                 std::slice::from_ref(line),
                 "start",
-                13.0,
+                message_font_size,
                 PLANTUML_PROFILE_BLACK,
-                Some("sans-serif"),
+                Some(&svg_font_family),
                 false,
             );
         }
