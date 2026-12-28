@@ -3676,14 +3676,15 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             i += 1;
             continue;
         }
-        if let Some(rest) = strip_keyword(t, "participant")
-            .or_else(|| strip_keyword(t, "actor"))
-            .or_else(|| strip_keyword(t, "boundary"))
-            .or_else(|| strip_keyword(t, "control"))
-            .or_else(|| strip_keyword(t, "entity"))
-            .or_else(|| strip_keyword(t, "database"))
-            .or_else(|| strip_keyword(t, "collections"))
-            .or_else(|| strip_keyword(t, "queue"))
+        if find_sequence_arrow(t).is_none()
+            && let Some(rest) = strip_keyword(t, "participant")
+                .or_else(|| strip_keyword(t, "actor"))
+                .or_else(|| strip_keyword(t, "boundary"))
+                .or_else(|| strip_keyword(t, "control"))
+                .or_else(|| strip_keyword(t, "entity"))
+                .or_else(|| strip_keyword(t, "database"))
+                .or_else(|| strip_keyword(t, "collections"))
+                .or_else(|| strip_keyword(t, "queue"))
         {
             let kw = first;
             let parent = current_seq_frame_cluster(d, &frames);
