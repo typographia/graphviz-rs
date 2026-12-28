@@ -335,7 +335,10 @@ pub(crate) fn draw_converted_svg(
                 let font_size = tag_attr(tag, "font-size")
                     .and_then(|v| v.trim_end_matches("px").parse::<f64>().ok())
                     .unwrap_or(14.0);
-                let _ = builder.text_styled_full(
+                let length_adjust = tag_attr(tag, "lengthAdjust");
+                let text_length = tag_attr(tag, "textLength")
+                    .and_then(|v| v.parse::<f64>().ok());
+                let _ = builder.text_styled_measured(
                     format!("{id_prefix}:text:{index}"),
                     x,
                     y,
@@ -346,9 +349,8 @@ pub(crate) fn draw_converted_svg(
                     Some(font_family),
                     false,
                     false,
-                    false,
-                    None,
-                    None,
+                    length_adjust,
+                    text_length,
                 );
                 index += 1;
                 pos = tag_end + end_tag + "</text>".len();

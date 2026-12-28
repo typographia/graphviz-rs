@@ -3678,6 +3678,8 @@ struct TextStyle {
     letter_spacing: Option<f64>,
     line_height: Option<f64>,
     baseline_shift: Option<String>,
+    text_length: Option<f64>,
+    length_adjust: Option<String>,
 }
 
 impl TextStyle {
@@ -3732,6 +3734,12 @@ impl TextStyle {
         }
         if other.baseline_shift.is_some() {
             self.baseline_shift = other.baseline_shift.clone();
+        }
+        if other.text_length.is_some() {
+            self.text_length = other.text_length;
+        }
+        if other.length_adjust.is_some() {
+            self.length_adjust = other.length_adjust.clone();
         }
     }
 }
@@ -3800,6 +3808,8 @@ fn first_key<'a>(
                 "value" => "value",
                 "content" => "content",
                 "label" => "label",
+                "text_length" => "text_length",
+                "length_adjust" => "length_adjust",
                 _ => "other",
             };
             return Some((static_key, v));
@@ -4045,6 +4055,21 @@ fn apply_style_map(
         };
         style.baseline_shift = Some(s.clone());
     }
+    if let Some((k, v)) = first_key(map, &["text_length"]) {
+        let n = style_number_value(v, op, id, &format!("{attr_name}.{k}"))?;
+        style.text_length = Some(n);
+    }
+    if let Some((k, v)) = first_key(map, &["length_adjust"]) {
+        let Attr::Str(s) = v else {
+            return Err(err_attr(
+                op,
+                id,
+                &format!("{attr_name}.{k}"),
+                "expected string",
+            ));
+        };
+        style.length_adjust = Some(s.clone());
+    }
     Ok(())
 }
 
@@ -4161,6 +4186,16 @@ fn full_text_attrs(style: &TextStyle, precision: NumberPrecision) -> Vec<(String
     if let Some(bs) = &style.baseline_shift {
         push_attr(&mut attrs, "baseline-shift", bs.clone());
     }
+    if let Some(la) = &style.length_adjust {
+        push_attr(&mut attrs, "lengthAdjust", la.clone());
+    }
+    if let Some(tl) = style.text_length {
+        push_attr(
+            &mut attrs,
+            "textLength",
+            format_finite_unchecked(precision, tl),
+        );
+    }
     attrs
 }
 
@@ -4239,6 +4274,20 @@ fn diff_text_attrs(
         && let Some(bs) = &child.baseline_shift
     {
         push_attr(&mut attrs, "baseline-shift", bs.clone());
+    }
+    if child.length_adjust != parent.length_adjust
+        && let Some(la) = &child.length_adjust
+    {
+        push_attr(&mut attrs, "lengthAdjust", la.clone());
+    }
+    if child.text_length != parent.text_length
+        && let Some(tl) = child.text_length
+    {
+        push_attr(
+            &mut attrs,
+            "textLength",
+            format_finite_unchecked(precision, tl),
+        );
     }
     attrs
 }

@@ -514,6 +514,38 @@ impl DrawBuilder {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn text_styled_measured(
+        &mut self,
+        id: String,
+        x: f64,
+        y: f64,
+        lines: &[String],
+        anchor: &str,
+        size: f64,
+        color: &str,
+        family: Option<&str>,
+        bold: bool,
+        italic: bool,
+        length_adjust: Option<&str>,
+        text_length: Option<f64>,
+    ) -> Option<ValueId> {
+        let result = self.text_styled_full(
+            id, x, y, lines, anchor, size, color, family, bold, italic, false, None, None,
+        )?;
+        if let Some(op) = self.children.last_mut()
+            && let Some(Attr::Dict(layout)) = op.attrs.get_mut("text_layout")
+        {
+            if let Some(length_adjust) = length_adjust {
+                layout.insert("length_adjust".to_string(), Attr::str(length_adjust));
+            }
+            if let Some(text_length) = text_length {
+                layout.insert("text_length".to_string(), Attr::float(text_length));
+            }
+        }
+        Some(result)
+    }
+
     pub(crate) fn text_styled_full(
         &mut self,
         id: String,
