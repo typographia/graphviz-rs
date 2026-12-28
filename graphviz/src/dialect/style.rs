@@ -182,6 +182,8 @@ pub(crate) const PLANTUML_PROFILE_LIFELINE: &str = "#E2E2F0";
 pub(crate) const PLANTUML_PROFILE_GROUP: &str = "#EEEEEE";
 pub(crate) const PLANTUML_PROFILE_ACTIVATION: &str = "#FFFFFF";
 pub(crate) const PLANTUML_PROFILE_HIGHLIGHT: &str = "#FFFF00";
+pub(crate) const PLANTUML_PROFILE_DIVIDER: &str = "#888888";
+pub(crate) const PLANTUML_PROFILE_LEGEND_BG: &str = "#DDDDDD";
 
 pub(crate) fn plantuml_sprite_default_fill() -> &'static str {
     PLANTUML_PROFILE_BLACK
@@ -263,6 +265,10 @@ pub struct PlantUmlSequenceStyle {
     pub font_family: String,
     pub font_size: f64,
     pub participant_font_size: f64,
+    pub participant_font_family: String,
+    pub participant_font_color: String,
+    pub participant_font_italic: bool,
+    pub participant_line_color: String,
     pub arrow_color: String,
     pub arrow_thickness: f64,
     pub line_thickness: f64,
@@ -308,6 +314,27 @@ pub(crate) fn resolve_plantuml_color_token(token: &str, fallback: &str) -> Strin
     }
 }
 
+pub(crate) fn plantuml_style_lookup<'a>(
+    skinparams: &'a BTreeMap<String, String>,
+    path: &str,
+    prop: &str,
+) -> Option<&'a str> {
+    skinparams
+        .get(&format!("__style:{path}:{prop}"))
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+}
+
+pub(crate) fn plantuml_meta_style_lookup<'a>(
+    skinparams: &'a BTreeMap<String, String>,
+    section: &str,
+    prop: &str,
+) -> Option<&'a str> {
+    let nested = format!("document/{section}");
+    plantuml_style_lookup(skinparams, &nested, prop)
+        .or_else(|| plantuml_style_lookup(skinparams, section, prop))
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct DialectStyleResolver {
     profile: DialectProfile,
@@ -336,14 +363,59 @@ impl DialectStyleResolver {
             .unwrap_or("SansSerif")
             .to_string();
         let default_font_size = plantuml_skin_param_f64(skinparams, "defaultfontsize", 13.0);
-        PlantUmlSequenceStyle {
-            font_family,
-            font_size: default_font_size,
-            participant_font_size: plantuml_skin_param_f64(
+        let style_participant_font_size = plantuml_style_lookup(
+            skinparams,
+            "sequencediagram/participant",
+            "fontsize",
+        )
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0);
+        let participant_font_size = style_participant_font_size.unwrap_or_else(|| {
+            plantuml_skin_param_f64(
                 skinparams,
                 "participantfontsize",
                 default_font_size.max(14.0),
-            ),
+            )
+        });
+        let participant_font_family = plantuml_style_lookup(
+            skinparams,
+            "sequencediagram/participant",
+            "fontname",
+        )
+        .or_else(|| plantuml_style_lookup(skinparams, "sequencediagram", "fontname"))
+        .unwrap_or(font_family.as_str())
+        .to_string();
+        let participant_font_color = plantuml_style_lookup(
+            skinparams,
+            "sequencediagram/participant",
+            "fontcolor",
+        )
+        .map(|value| resolve_plantuml_color_token(value, PLANTUML_PROFILE_BLACK))
+        .unwrap_or_else(|| PLANTUML_PROFILE_BLACK.to_string());
+        let participant_font_italic = plantuml_style_lookup(
+            skinparams,
+            "sequencediagram/participant",
+            "fontstyle",
+        )
+        .or_else(|| plantuml_style_lookup(skinparams, "sequencediagram", "fontstyle"))
+        .is_some_and(|value| value.to_ascii_lowercase().contains("italic"));
+        let stroke_color =
+            plantuml_skin_param_color(skinparams, "linecolor", PLANTUML_PROFILE_INK);
+        let participant_line_color = plantuml_style_lookup(
+            skinparams,
+            "sequencediagram/participant",
+            "linecolor",
+        )
+        .map(|value| resolve_plantuml_color_token(value, stroke_color.as_str()))
+        .unwrap_or_else(|| stroke_color.clone());
+        PlantUmlSequenceStyle {
+            font_family,
+            font_size: default_font_size,
+            participant_font_size,
+            participant_font_family,
+            participant_font_color,
+            participant_font_italic,
+            participant_line_color,
             arrow_color: plantuml_skin_param_color(
                 skinparams,
                 "sequencearrowcolor",
@@ -351,7 +423,7 @@ impl DialectStyleResolver {
             ),
             arrow_thickness: plantuml_skin_param_f64(skinparams, "sequencearrowthickness", 1.0),
             line_thickness: plantuml_skin_param_f64(skinparams, "linethickness", 0.5),
-            stroke_color: plantuml_skin_param_color(skinparams, "linecolor", PLANTUML_PROFILE_INK),
+            stroke_color,
             participant_background: plantuml_skin_param_color(
                 skinparams,
                 "backgroundcolor",

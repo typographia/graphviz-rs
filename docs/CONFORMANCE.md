@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 156/274 PlantUML, 37/78 Mermaid, 164/306 D2
+### 2. Pixel-level identical — 158/274 PlantUML, 37/78 Mermaid, 164/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -189,8 +189,14 @@ to **155/274** (sequence **108/115**, activity **17/32**; parse 286/286).
 Shared DrawIR text attributes `text_length`/`length_adjust` now emit SVG
 `textLength`/`lengthAdjust` so sprite text spacing matches the reference,
 raising PlantUML to **156/274** (sequence **109/115**; schema hash
-`0x24a42eab`).  Mermaid parse remains 1637/1637 and PlantUML parse remains
-286/286.  No fixture exceptions or hard-coded reference dimensions were added.
+`0x24a42eab`).  A PlantUML `<style>` block parser (nested selector rules into
+style tokens) and document chrome wrapper (title/header/footer/caption/legend
+with document/background/color/font style hooks) followed, plus plain-arrow
+sequence inference and participant font/line-color styling, making
+`styleFontWeightRoboto` and `a0006` pixel-identical and raising PlantUML to
+**158/274** (sequence **111/116**; zero pixel_diff cases).  Mermaid parse
+remains 1637/1637 and PlantUML parse remains 286/286.  No fixture exceptions
+or hard-coded reference dimensions were added.
 
 Next milestones (must stay general, shared-pipeline based):
 
@@ -203,7 +209,7 @@ Next milestones (must stay general, shared-pipeline based):
 3. **PlantUML render parity**: extend the profile from text/title/Creole and
    simple shared profiles to Java PlantUML-equivalent layout, style, sprite
    rendering and font metrics for the remaining reference SVGs (currently
-   156/274).
+   158/274).
 4. Keep the harness as the only acceptance gate; empty/skipped results are
    not counted as passes.
 

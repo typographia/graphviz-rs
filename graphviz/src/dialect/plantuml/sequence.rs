@@ -1,6 +1,7 @@
 //! PlantUML sequence diagram materializer (T-154 family split).
 
 use super::*;
+use crate::dialect::style::{PLANTUML_PROFILE_DIVIDER, PLANTUML_PROFILE_LEGEND_BG};
 
 struct SequenceParticipant {
     lines: Vec<String>,
@@ -1444,6 +1445,8 @@ fn draw_sequence_participant_at(
     font_size: f64,
     ascent: f64,
     line_h: f64,
+    text_color: &str,
+    italic: bool,
     stroke: &str,
     line_thickness: f64,
 ) {
@@ -1451,7 +1454,7 @@ fn draw_sequence_participant_at(
     let text_color = if participant.link {
         PLANTUML_PROFILE_BLUE
     } else {
-        PLANTUML_PROFILE_BLACK
+        text_color
     };
     let label = participant.lines.first().map(String::as_str).unwrap_or("");
     let tl = text_width(metrics, label, font_family, font_size, false, false);
@@ -1466,7 +1469,7 @@ fn draw_sequence_participant_at(
             text_color,
             Some(svg_font_family),
             false,
-            false,
+            italic,
             participant.link,
             None,
             None,
@@ -1809,7 +1812,7 @@ fn draw_sequence_participant_at(
                     text_color,
                     Some(svg_font_family),
                     false,
-                    false,
+                    italic,
                     participant.link,
                     None,
                     None,
@@ -2157,8 +2160,12 @@ pub(crate) fn materialize_sequence_profile(
     builder: &mut DrawBuilder,
 ) -> Option<(f64, f64)> {
     let is_sequence = ops.iter().any(|op| {
-        op.name == "diagram.document"
-            && op_str(op, "name").is_some_and(|name| name.eq_ignore_ascii_case("sequence"))
+        (op.name == "diagram.document"
+            && op_str(op, "name").is_some_and(|name| name.eq_ignore_ascii_case("sequence")))
+            || (op.name == "plantuml.metadata"
+                && op_dict(op, "metadata")
+                    .and_then(|metadata| dict_str(metadata, "diagram_kind"))
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("sequence")))
     });
     if !is_sequence {
         return None;
@@ -2183,10 +2190,18 @@ pub(crate) fn materialize_sequence_profile(
     let default_font_size = sequence_style.font_size;
     let message_font_size = default_font_size;
     let participant_font_size = sequence_style.participant_font_size;
+    let participant_font_family = sequence_style.participant_font_family.clone();
+    let participant_svg_font_family = if participant_font_family == "SansSerif" {
+        "sans-serif".to_string()
+    } else {
+        participant_font_family.clone()
+    };
+    let participant_font_color = sequence_style.participant_font_color.clone();
+    let participant_font_italic = sequence_style.participant_font_italic;
+    let participant_line_color = sequence_style.participant_line_color.clone();
     let arrow_color = sequence_style.arrow_color.clone();
     let arrow_thickness = sequence_style.arrow_thickness;
     let line_thickness = sequence_style.line_thickness;
-    let stroke_color = sequence_style.stroke_color.clone();
     let participant_background = sequence_style.participant_background.clone();
     let participant_padding = sequence_style.participant_padding;
     let root_margin = sequence_style.root_margin;
@@ -2316,14 +2331,15 @@ pub(crate) fn materialize_sequence_profile(
         let link = op_dict(op, "sequence")
             .and_then(|seq| seq.get("link"))
             .is_some_and(|value| matches!(value, Attr::Bool(true)));
-        let participant_text_h = sequence_text_height(metrics, &font_family, participant_font_size);
+        let participant_text_h =
+            sequence_text_height(metrics, &participant_font_family, participant_font_size);
         let max_line_w = lines
             .iter()
             .map(|line| {
                 text_width(
                     metrics,
                     line,
-                    &font_family,
+                    &participant_font_family,
                     participant_font_size,
                     false,
                     false,
@@ -2645,12 +2661,18 @@ pub(crate) fn materialize_sequence_profile(
         });
     }
     let message_text_h = sequence_text_height(metrics, &font_family, message_font_size);
-    let participant_text_h = sequence_text_height(metrics, &font_family, participant_font_size);
+    let participant_text_h =
+            sequence_text_height(metrics, &participant_font_family, participant_font_size);
     let ref_height = message_text_h + participant_text_h + 5.0 + 2.0 + 0.671875;
     let ref_line_height = sequence_text_height(metrics, "SansSerif", 12.0);
     let ref_ascent = font_ascent(metrics, "SansSerif", 12.0, false, false);
-    let participant_ascent =
-        font_ascent(metrics, &font_family, participant_font_size, false, false);
+    let participant_ascent = font_ascent(
+        metrics,
+        &participant_font_family,
+        participant_font_size,
+        false,
+        false,
+    );
     let message_ascent = font_ascent(metrics, &font_family, message_font_size, false, false);
     let note_line_h = sequence_text_height(metrics, "SansSerif", 13.0);
     let note_texts: Vec<String> = notes.iter().map(|note| note.lines.join("\n")).collect();
@@ -4793,7 +4815,7 @@ pub(crate) fn materialize_sequence_profile(
                 text_width(
                     metrics,
                     line,
-                    &font_family,
+                    &participant_font_family,
                     participant_font_size,
                     false,
                     false,
@@ -4851,16 +4873,19 @@ pub(crate) fn materialize_sequence_profile(
         note_extent_right = note_extent_right.max(left + extent_width);
     }
     let note_margin = if teoz { 6.0 } else { 7.0 };
-    let mut canvas_w = (max_right + x_shift + 5.0)
-        .max(note_right + x_shift + note_margin)
-        .ceil()
-        .max(10.0);
+    let mut body_width_raw = (max_right + x_shift + 5.0)
+        .max(note_right + x_shift + note_margin);
+    let mut canvas_w = body_width_raw.ceil().max(10.0);
     let divider_right = max_right.max(note_extent_right) + x_shift;
     if teoz && !dividers.is_empty() {
         let divider_canvas = (divider_right + 7.0).floor().max(10.0);
-        canvas_w = canvas_w.max(divider_canvas);
+        if divider_canvas > canvas_w {
+            canvas_w = divider_canvas;
+            body_width_raw = body_width_raw.max(divider_canvas - 1.0);
+        }
     }
-    let canvas_h = (footer_bottom + 5.0).ceil().max(10.0);
+    let body_height_raw = footer_bottom + 5.0;
+    let canvas_h = body_height_raw.ceil().max(10.0);
     for center in centers.iter_mut() {
         *center += x_shift;
     }
@@ -5092,12 +5117,14 @@ pub(crate) fn materialize_sequence_profile(
                 top,
                 is_head || teoz,
                 metrics,
-                &font_family,
-                &svg_font_family,
+                &participant_font_family,
+                &participant_svg_font_family,
                 participant_font_size,
                 participant_ascent,
                 participant_text_h,
-                stroke_color.as_str(),
+                &participant_font_color,
+                participant_font_italic,
+                participant_line_color.as_str(),
                 line_thickness,
             );
         }
@@ -6262,7 +6289,478 @@ pub(crate) fn materialize_sequence_profile(
     }
     if polygon_max_x.is_finite() {
         let polygon_w = ((polygon_max_x + 17.0) as i32).max(10) as f64;
-        canvas_w = canvas_w.max(polygon_w);
+        if polygon_w > canvas_w {
+            canvas_w = polygon_w;
+            body_width_raw = body_width_raw.max(polygon_w - 1.0);
+        }
     }
+    if let Some((meta_w, meta_h)) = sequence_meta_wrap(
+        builder,
+        draw_start,
+        ops,
+        &skinparams,
+        metrics,
+        body_width_raw,
+        body_height_raw,
+    ) {
+        return Some((meta_w, meta_h));
+    }
+    Some((canvas_w, canvas_h))
+}
+
+fn meta_text_box_height(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    size: f64,
+    bold: bool,
+) -> f64 {
+    metrics
+        .inner()
+        .measure_with_family("", "SansSerif", size, bold, false)
+        .height
+}
+
+fn meta_text_lines_width(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    text: &str,
+    size: f64,
+    bold: bool,
+) -> f64 {
+    text.split('\n')
+        .map(|line| text_width(metrics, line, "SansSerif", size, bold, false))
+        .fold(0.0_f64, f64::max)
+}
+
+fn meta_block_dim(text_w: f64, text_h: f64, padding: f64, margin: f64) -> (f64, f64) {
+    (
+        text_w + 2.0 * padding + 1.0 + 2.0 * margin,
+        text_h + 2.0 * padding + 1.0 + 2.0 * margin,
+    )
+}
+
+fn meta_style_color(
+    skinparams: &BTreeMap<String, String>,
+    section: &str,
+    prop: &str,
+    fallback: &str,
+) -> Option<String> {
+    crate::dialect::style::plantuml_meta_style_lookup(skinparams, section, prop)
+        .map(|value| crate::dialect::style::resolve_plantuml_color_token(value, fallback))
+}
+
+fn meta_style_f64(
+    skinparams: &BTreeMap<String, String>,
+    section: &str,
+    prop: &str,
+) -> Option<f64> {
+    crate::dialect::style::plantuml_meta_style_lookup(skinparams, section, prop)
+        .and_then(|value| value.trim_end_matches("px").parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sequence_meta_wrap(
+    builder: &mut DrawBuilder,
+    draw_start: usize,
+    ops: &[&Operation],
+    skinparams: &BTreeMap<String, String>,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    raw_body_w: f64,
+    raw_body_h: f64,
+) -> Option<(f64, f64)> {
+    const TITLE_PADDING: f64 = 5.0;
+    const TITLE_MARGIN: f64 = 5.0;
+    const CAPTION_PADDING: f64 = 0.0;
+    const CAPTION_MARGIN: f64 = 1.0;
+    const LEGEND_PADDING: f64 = 5.0;
+    const LEGEND_MARGIN: f64 = 12.0;
+    const DOC_MARGIN_TOP: f64 = 5.0;
+    const DOC_MARGIN_RIGHT: f64 = 5.0;
+    const DOC_MARGIN_BOTTOM: f64 = 5.0;
+
+    let meta_text = |key: &str| skinparams.get(key).map(String::as_str);
+    let title = ops
+        .iter()
+        .find(|op| op.name == "plantuml.metadata")
+        .and_then(|op| op_dict(op, "metadata"))
+        .and_then(|metadata| dict_str(metadata, "title"))
+        .filter(|title| !title.is_empty())
+        .map(str::to_string);
+    let header = meta_text("__meta:header").map(str::to_string);
+    let footer = meta_text("__meta:footer").map(str::to_string);
+    let caption = meta_text("__meta:caption").map(str::to_string);
+    let legend = meta_text("__meta:legend").map(str::to_string);
+    let document_bg = meta_style_color(
+        skinparams,
+        "document",
+        "backgroundcolor",
+        PLANTUML_PROFILE_ACTIVATION,
+    );
+    if title.is_none()
+        && header.is_none()
+        && footer.is_none()
+        && caption.is_none()
+        && legend.is_none()
+        && document_bg.is_none()
+    {
+        return None;
+    }
+
+    let hdr_font_size = meta_style_f64(skinparams, "header", "fontsize").unwrap_or(10.0);
+    let hdr_font_color = meta_style_color(
+        skinparams,
+        "header",
+        "fontcolor",
+        PLANTUML_PROFILE_DIVIDER,
+    )
+    .unwrap_or_else(|| PLANTUML_PROFILE_DIVIDER.to_string());
+    let hdr_bg_color = meta_style_color(skinparams, "header", "backgroundcolor", "none");
+
+    let ftr_font_size = meta_style_f64(skinparams, "footer", "fontsize").unwrap_or(10.0);
+    let ftr_font_color = meta_style_color(
+        skinparams,
+        "footer",
+        "fontcolor",
+        PLANTUML_PROFILE_DIVIDER,
+    )
+    .unwrap_or_else(|| PLANTUML_PROFILE_DIVIDER.to_string());
+    let ftr_bg_color = meta_style_color(skinparams, "footer", "backgroundcolor", "none");
+
+    let title_font_size = meta_style_f64(skinparams, "title", "fontsize").unwrap_or(14.0);
+    let title_font_color = meta_style_color(
+        skinparams,
+        "title",
+        "fontcolor",
+        PLANTUML_PROFILE_BLACK,
+    )
+    .unwrap_or_else(|| PLANTUML_PROFILE_BLACK.to_string());
+    let title_bg_color = meta_style_color(skinparams, "title", "backgroundcolor", "none");
+    let title_bold = (title_font_size - 14.0).abs() < f64::EPSILON;
+
+    let leg_font_size = meta_style_f64(skinparams, "legend", "fontsize").unwrap_or(14.0);
+    let leg_font_color = meta_style_color(
+        skinparams,
+        "legend",
+        "fontcolor",
+        PLANTUML_PROFILE_BLACK,
+    )
+    .unwrap_or_else(|| PLANTUML_PROFILE_BLACK.to_string());
+    let leg_bg_color = meta_style_color(skinparams, "legend", "backgroundcolor", "none");
+
+    let cap_font_size = meta_style_f64(skinparams, "caption", "fontsize").unwrap_or(14.0);
+    let cap_font_color = meta_style_color(
+        skinparams,
+        "caption",
+        "fontcolor",
+        PLANTUML_PROFILE_BLACK,
+    )
+    .unwrap_or_else(|| PLANTUML_PROFILE_BLACK.to_string());
+    let cap_bg_color = meta_style_color(skinparams, "caption", "backgroundcolor", "none");
+
+    let hdr_text_w = header
+        .as_deref()
+        .map(|text| meta_text_lines_width(metrics, text, hdr_font_size, false))
+        .unwrap_or(0.0);
+    let hdr_text_h = if header.is_some() {
+        meta_text_box_height(metrics, hdr_font_size, false)
+    } else {
+        0.0
+    };
+    let hdr_dim = if header.is_some() {
+        meta_block_dim(hdr_text_w, hdr_text_h, 0.0, 0.0)
+    } else {
+        (0.0, 0.0)
+    };
+
+    let ftr_text_w = footer
+        .as_deref()
+        .map(|text| meta_text_lines_width(metrics, text, ftr_font_size, false))
+        .unwrap_or(0.0);
+    let ftr_text_h = if footer.is_some() {
+        meta_text_box_height(metrics, ftr_font_size, false)
+    } else {
+        0.0
+    };
+    let ftr_dim = if footer.is_some() {
+        meta_block_dim(ftr_text_w, ftr_text_h, 0.0, 0.0)
+    } else {
+        (0.0, 0.0)
+    };
+
+    let title_text_w = title
+        .as_deref()
+        .map(|text| meta_text_lines_width(metrics, text, title_font_size, title_bold))
+        .unwrap_or(0.0);
+    let title_text_h = if let Some(title) = title.as_deref() {
+        let lh = meta_text_box_height(metrics, title_font_size, title_bold);
+        let line_count = title.split('\n').count().max(1);
+        lh * line_count as f64
+    } else {
+        0.0
+    };
+    let title_dim = if title.is_some() {
+        meta_block_dim(title_text_w, title_text_h, TITLE_PADDING, TITLE_MARGIN)
+    } else {
+        (0.0, 0.0)
+    };
+
+    let cap_text_w = caption
+        .as_deref()
+        .map(|text| meta_text_lines_width(metrics, text, cap_font_size, false))
+        .unwrap_or(0.0);
+    let cap_text_h = if caption.is_some() {
+        meta_text_box_height(metrics, cap_font_size, false)
+    } else {
+        0.0
+    };
+    let cap_dim = if caption.is_some() {
+        meta_block_dim(cap_text_w, cap_text_h, CAPTION_PADDING, CAPTION_MARGIN)
+    } else {
+        (0.0, 0.0)
+    };
+
+    let leg_text_w = legend
+        .as_deref()
+        .map(|text| meta_text_lines_width(metrics, text, leg_font_size, false))
+        .unwrap_or(0.0);
+    let leg_text_h = if let Some(legend) = legend.as_deref() {
+        let lh = meta_text_box_height(metrics, leg_font_size, false);
+        let line_count = legend.split('\n').count().max(1);
+        lh * line_count as f64
+    } else {
+        0.0
+    };
+    let leg_dim = if legend.is_some() {
+        meta_block_dim(leg_text_w, leg_text_h, LEGEND_PADDING, LEGEND_MARGIN)
+    } else {
+        (0.0, 0.0)
+    };
+
+    let sequence_width = raw_body_w;
+    let sequence_height = raw_body_h - 8.0;
+    let area_width = sequence_width
+        .max(hdr_dim.0)
+        .max(title_dim.0)
+        .max(ftr_dim.0)
+        .max(cap_dim.0);
+    let title_y_area = hdr_dim.1;
+    let sequence_area_y = title_y_area + title_dim.1;
+    let legend_y_area = sequence_height + hdr_dim.1 + title_dim.1;
+    let caption_y_area = legend_y_area + leg_dim.1;
+    let footer_y_area = sequence_height + hdr_dim.1 + title_dim.1 + cap_dim.1 + leg_dim.1;
+    let body_end_y =
+        sequence_height + hdr_dim.1 + title_dim.1 + leg_dim.1 + cap_dim.1 + ftr_dim.1;
+    let final_w = area_width + 1.0 + DOC_MARGIN_RIGHT;
+    let final_h = body_end_y + 1.0 + DOC_MARGIN_TOP + DOC_MARGIN_BOTTOM;
+    let canvas_w = canvas_dim(final_w);
+    let canvas_h = canvas_dim(final_h);
+
+    let body_ops = builder.children.split_off(draw_start);
+    if let Some(bg) = document_bg.as_deref() {
+        let _ = builder.shape_typed(
+            "meta-background".to_string(),
+            "rect",
+            0.0,
+            0.0,
+            canvas_w,
+            canvas_h,
+            bg,
+            "none",
+            1.0,
+        );
+    }
+
+    if let Some(title) = title.as_deref() {
+        let rect_x = ((area_width - title_dim.0) / 2.0).max(0.0) + TITLE_MARGIN;
+        let rect_y = DOC_MARGIN_TOP + title_y_area + TITLE_MARGIN;
+        let rect_w = title_text_w + 2.0 * TITLE_PADDING;
+        let rect_h = title_text_h + 2.0 * TITLE_PADDING;
+        if let Some(fill) = title_bg_color.as_deref() {
+            let _ = builder.shape_typed(
+                "meta-title-bg".to_string(),
+                "rect",
+                rect_x,
+                rect_y,
+                rect_w,
+                rect_h,
+                fill,
+                "none",
+                1.0,
+            );
+        }
+        let text_x = rect_x + TITLE_PADDING;
+        let text_y = rect_y
+            + TITLE_PADDING
+            + font_ascent(metrics, "SansSerif", title_font_size, title_bold, false);
+        let lines: Vec<String> = title.split('\n').map(str::to_string).collect();
+        let _ = builder.text_styled(
+            "meta-title-text".to_string(),
+            text_x,
+            text_y,
+            &lines,
+            "start",
+            title_font_size,
+            &title_font_color,
+            Some("sans-serif"),
+            title_bold,
+        );
+    }
+
+    if let Some(caption) = caption.as_deref() {
+        let rect_x = ((area_width - cap_dim.0) / 2.0).max(0.0) + CAPTION_MARGIN;
+        let rect_y = DOC_MARGIN_TOP + caption_y_area + CAPTION_MARGIN;
+        let rect_w = cap_text_w + 2.0 * CAPTION_PADDING;
+        let rect_h = cap_text_h + 2.0 * CAPTION_PADDING;
+        if let Some(fill) = cap_bg_color.as_deref() {
+            let _ = builder.shape_typed(
+                "meta-caption-bg".to_string(),
+                "rect",
+                rect_x,
+                rect_y,
+                rect_w,
+                rect_h,
+                fill,
+                "none",
+                1.0,
+            );
+        }
+        let text_x = rect_x + CAPTION_PADDING;
+        let text_y = rect_y
+            + CAPTION_PADDING
+            + font_ascent(metrics, "SansSerif", cap_font_size, false, false);
+        let lines: Vec<String> = caption.split('\n').map(str::to_string).collect();
+        let _ = builder.text_styled(
+            "meta-caption-text".to_string(),
+            text_x,
+            text_y,
+            &lines,
+            "start",
+            cap_font_size,
+            &cap_font_color,
+            Some("sans-serif"),
+            false,
+        );
+    }
+
+    let delta1 = (leg_dim.0 - area_width).max(0.0);
+    let sequence_area_x = ((area_width - sequence_width) / 2.0).max(0.0);
+    let body_abs_x = sequence_area_x + delta1 / 2.0;
+    let body_abs_y = sequence_area_y;
+    if !body_ops.is_empty() {
+        let group = Operation::new("draw.group")
+            .with_attr("id", Attr::str("sequence-body"))
+            .with_attr(
+                "transform",
+                Attr::dict([
+                    ("translate_x", Attr::float(body_abs_x)),
+                    ("translate_y", Attr::float(body_abs_y)),
+                ]),
+            )
+            .with_region(body_ops);
+        builder.push(group, "draw.group");
+    }
+
+    if let Some(header) = header.as_deref() {
+        let rect_x = area_width - hdr_dim.0;
+        let rect_y = DOC_MARGIN_TOP;
+        if let Some(fill) = hdr_bg_color.as_deref() {
+            let _ = builder.shape_typed(
+                "meta-header-bg".to_string(),
+                "rect",
+                rect_x,
+                rect_y,
+                hdr_text_w,
+                hdr_text_h,
+                fill,
+                "none",
+                1.0,
+            );
+        }
+        let text_y =
+            rect_y + font_ascent(metrics, "SansSerif", hdr_font_size, false, false);
+        let lines: Vec<String> = header.split('\n').map(str::to_string).collect();
+        let _ = builder.text_styled(
+            "meta-header-text".to_string(),
+            rect_x,
+            text_y,
+            &lines,
+            "start",
+            hdr_font_size,
+            &hdr_font_color,
+            Some("sans-serif"),
+            false,
+        );
+    }
+
+    if let Some(footer) = footer.as_deref() {
+        let rect_x = ((area_width - ftr_dim.0) / 2.0).max(0.0);
+        let rect_y = DOC_MARGIN_TOP + footer_y_area;
+        if let Some(fill) = ftr_bg_color.as_deref() {
+            let _ = builder.shape_typed(
+                "meta-footer-bg".to_string(),
+                "rect",
+                rect_x,
+                rect_y,
+                ftr_text_w,
+                ftr_text_h,
+                fill,
+                "none",
+                1.0,
+            );
+        }
+        let text_y =
+            rect_y + font_ascent(metrics, "SansSerif", ftr_font_size, false, false);
+        let lines: Vec<String> = footer.split('\n').map(str::to_string).collect();
+        let _ = builder.text_styled(
+            "meta-footer-text".to_string(),
+            rect_x,
+            text_y,
+            &lines,
+            "start",
+            ftr_font_size,
+            &ftr_font_color,
+            Some("sans-serif"),
+            false,
+        );
+    }
+
+    if let Some(legend) = legend.as_deref() {
+        let rect_x = ((area_width - leg_dim.0) / 2.0).max(0.0) + LEGEND_MARGIN;
+        let rect_y = DOC_MARGIN_TOP + legend_y_area + LEGEND_MARGIN;
+        let draw_w = leg_text_w + 2.0 * LEGEND_PADDING;
+        let draw_h = leg_text_h + 2.0 * LEGEND_PADDING;
+        let legend_fill = leg_bg_color
+            .as_deref()
+            .unwrap_or(PLANTUML_PROFILE_LEGEND_BG);
+        rounded_rect(
+            builder,
+            "meta-legend-bg".to_string(),
+            rect_x,
+            rect_y,
+            draw_w,
+            draw_h,
+            7.5,
+            7.5,
+            legend_fill,
+            PLANTUML_PROFILE_BLACK,
+            1.0,
+        );
+        let text_x = rect_x + LEGEND_PADDING;
+        let text_y = rect_y
+            + LEGEND_PADDING
+            + font_ascent(metrics, "SansSerif", leg_font_size, false, false);
+        let lines: Vec<String> = legend.split('\n').map(str::to_string).collect();
+        let _ = builder.text_styled(
+            "meta-legend-text".to_string(),
+            text_x,
+            text_y,
+            &lines,
+            "start",
+            leg_font_size,
+            &leg_font_color,
+            Some("sans-serif"),
+            false,
+        );
+    }
+
     Some((canvas_w, canvas_h))
 }

@@ -385,6 +385,80 @@ struct Source {
     skinparams: BTreeMap<String, String>,
 }
 
+fn strip_css_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let chars: Vec<char> = css.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if i + 1 < chars.len() && chars[i] == '/' && chars[i + 1] == '*' {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                if chars[i] == '\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn flush_style_declaration(
+    buf: &str,
+    stack: &[String],
+    skinparams: &mut BTreeMap<String, String>,
+) {
+    let decl = buf.trim();
+    if decl.is_empty() || stack.is_empty() {
+        return;
+    }
+    let (key, value) = if let Some((key, value)) = decl.split_once(':') {
+        (key.trim(), value.trim())
+    } else if let Some((key, value)) = decl.split_once(char::is_whitespace) {
+        (key.trim(), value.trim())
+    } else {
+        return;
+    };
+    if key.is_empty() || value.is_empty() {
+        return;
+    }
+    let path = stack.join("/");
+    skinparams.insert(
+        format!("__style:{path}:{}", key.to_ascii_lowercase()),
+        value.to_string(),
+    );
+}
+
+fn parse_style_block(css: &str, skinparams: &mut BTreeMap<String, String>) {
+    let cleaned = strip_css_comments(css);
+    let mut stack: Vec<String> = Vec::new();
+    let mut buf = String::new();
+    for ch in cleaned.chars() {
+        match ch {
+            '{' => {
+                let selector = buf.trim().to_ascii_lowercase();
+                buf.clear();
+                stack.push(selector);
+            }
+            '}' => {
+                flush_style_declaration(&buf, &stack, skinparams);
+                buf.clear();
+                stack.pop();
+            }
+            ';' | '\n' | '\r' => {
+                flush_style_declaration(&buf, &stack, skinparams);
+                buf.clear();
+            }
+            _ => buf.push(ch),
+        }
+    }
+    flush_style_declaration(&buf, &stack, skinparams);
+}
+
 fn line_err(line: &Line, message: impl Into<String>) -> FrontendError {
     FrontendError::at(
         FRONTEND_ID,
@@ -903,6 +977,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
     let mut i = body_start;
     let mut in_block_comment = false;
     let mut in_style = false;
+    let mut style_css = String::new();
     let mut in_skinparam_block = false;
     let mut skinparam_block_prefix = String::new();
     let mut skip_until: Option<String> = None;
@@ -950,14 +1025,30 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             continue;
         }
         if in_style {
-            if lower.contains("</style>") {
+            if let Some(close) = lower.find("</style>") {
+                style_css.push_str(&raw[..close.min(raw.len())]);
+                parse_style_block(&style_css, &mut skinparams);
+                style_css.clear();
                 in_style = false;
+            } else {
+                style_css.push_str(raw);
+                style_css.push('\n');
             }
             i += 1;
             continue;
         }
-        if lower.contains("<style") {
-            if !lower.contains("</style>") {
+        if let Some(open) = lower.find("<style") {
+            let after_open = lower[open..]
+                .find('>')
+                .map(|offset| open + offset + 1)
+                .unwrap_or(raw.len());
+            if let Some(close) = lower[after_open..].find("</style>") {
+                style_css.push_str(&raw[after_open..after_open + close]);
+                parse_style_block(&style_css, &mut skinparams);
+                style_css.clear();
+            } else {
+                style_css.push_str(&raw[after_open..]);
+                style_css.push('\n');
                 in_style = true;
             }
             i += 1;
@@ -1152,6 +1243,26 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
         }
         if lower.starts_with("caption") && (lower == "caption" || trim_all.starts_with("caption "))
         {
+            let rest = trim_all["caption".len()..].trim();
+            if !rest.is_empty() {
+                skinparams.insert(
+                    "__meta:caption".to_string(),
+                    rest.trim_matches('"').to_string(),
+                );
+            } else if let Some(end_idx) =
+                find_end_directive(&raw_lines, i + 1, body_end, &["end caption", "endcaption"])
+            {
+                let content = raw_lines[i + 1..end_idx]
+                    .iter()
+                    .map(|line| line.trim())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if !content.is_empty() {
+                    skinparams.insert("__meta:caption".to_string(), content);
+                }
+                i = end_idx + 1;
+                continue;
+            }
             i += 1;
             continue;
         }
@@ -1168,7 +1279,8 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             } else {
                 "footer"
             };
-            let rest = trim_all[kw.len()..].trim().to_ascii_lowercase();
+            let rest_trim = trim_all[kw.len()..].trim();
+            let rest = rest_trim.to_ascii_lowercase();
             let positional = rest.is_empty()
                 || matches!(
                     rest.as_str(),
@@ -1178,6 +1290,14 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             if positional {
                 if rest == "{" {
                     if let Some(end_idx) = find_matching_brace_line(&raw_lines, i + 1, body_end) {
+                        let content = raw_lines[i + 1..end_idx]
+                            .iter()
+                            .map(|line| line.trim())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        if !content.is_empty() {
+                            skinparams.insert(format!("__meta:{kw}"), content);
+                        }
                         i = end_idx + 1;
                         continue;
                     }
@@ -1185,10 +1305,23 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
                     let ends = [format!("end{kw}"), format!("end {kw}")];
                     let refs: Vec<&str> = ends.iter().map(String::as_str).collect();
                     if let Some(end_idx) = find_end_directive(&raw_lines, i + 1, body_end, &refs) {
+                        let content = raw_lines[i + 1..end_idx]
+                            .iter()
+                            .map(|line| line.trim())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        if !content.is_empty() {
+                            skinparams.insert(format!("__meta:{kw}"), content);
+                        }
                         i = end_idx + 1;
                         continue;
                     }
                 }
+            } else {
+                skinparams.insert(
+                    format!("__meta:{kw}"),
+                    rest_trim.trim_matches('"').to_string(),
+                );
             }
             i += 1;
             continue;
@@ -1482,7 +1615,7 @@ fn infer_uml_kind(lines: &[Line]) -> Kind {
         {
             has_sequence_decl = true;
         }
-        if split_label_quoted(t).1.is_some() && find_arrow_span(t).is_some() {
+        if find_arrow_span(t).is_some() {
             has_sequence_message = true;
         }
         if lower.starts_with("entity ") && t.ends_with('{') {
