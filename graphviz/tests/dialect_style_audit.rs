@@ -6,33 +6,40 @@
 use std::fs;
 use std::path::PathBuf;
 
-fn production_source(path: &str) -> String {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let text = fs::read_to_string(root.join(path)).expect("read dialect source");
+fn production_source(path: &std::path::Path) -> String {
+    let text = fs::read_to_string(path).expect("read dialect source");
     match text.find("#[cfg(test)]") {
         Some(index) => text[..index].to_string(),
         None => text,
     }
 }
 
+fn collect_rust_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).expect("read dialect dir") {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rust_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
 #[test]
 fn dialect_scene_modules_do_not_hardcode_colors() {
-    let files = [
-        "src/dialect/scene.rs",
-        "src/dialect/emit.rs",
-        "src/dialect/d2/mod.rs",
-        "src/dialect/d2/layout.rs",
-        "src/dialect/d2/render.rs",
-        "src/dialect/mermaid/mod.rs",
-        "src/dialect/mermaid/layout.rs",
-        "src/dialect/mermaid/sequence.rs",
-        "src/dialect/mermaid/chart.rs",
-        "src/dialect/plantuml/mod.rs",
-        "src/dialect/plantuml/layout.rs",
-        "src/dialect/plantuml/profile.rs",
-    ];
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let dialect_dir = root.join("src/dialect");
+    let mut files = Vec::new();
+    collect_rust_files(&dialect_dir, &mut files);
+    files.sort();
+    let style_file = dialect_dir.join("style.rs");
     for file in files {
-        let source = production_source(file);
+        if file == style_file {
+            continue;
+        }
+        let source = production_source(&file);
+        let relative = file.strip_prefix(&root).unwrap_or(&file).display();
         for (line_number, line) in source.lines().enumerate() {
             let trimmed = line.trim();
             if let Some(hash) = trimmed.find('#') {
@@ -43,7 +50,7 @@ fn dialect_scene_modules_do_not_hardcode_colors() {
                     .collect();
                 assert!(
                     digits.len() < 3,
-                    "{file}:{} hard-codes color #{digits} outside the style resolver",
+                    "{relative}:{} hard-codes color #{digits} outside the style resolver",
                     line_number + 1
                 );
             }

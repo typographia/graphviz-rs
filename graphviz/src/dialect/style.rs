@@ -666,4 +666,28 @@ mod tests {
         assert_eq!(style.font_size, 22.0);
         assert!(style.font_bold);
     }
+
+    #[test]
+    fn plantuml_sequence_skinparams_resolve_into_tokens() {
+        let mut skinparams = BTreeMap::new();
+        skinparams.insert("defaultfontname".to_string(), "Verdana".to_string());
+        skinparams.insert("defaultfontsize".to_string(), "15".to_string());
+        skinparams.insert("participantpadding".to_string(), "10".to_string());
+        skinparams.insert("root.margin".to_string(), "5".to_string());
+        skinparams.insert("backgroundcolor".to_string(), "white".to_string());
+        skinparams.insert("linecolor".to_string(), "black".to_string());
+        skinparams.insert("linethickness".to_string(), "1".to_string());
+        skinparams.insert("sequencearrowcolor".to_string(), "green".to_string());
+        let style = DialectStyleResolver::new(DialectProfile::PlantUml)
+            .plantuml_sequence_style(&skinparams);
+        assert_eq!(style.font_family, "Verdana");
+        assert_eq!(style.font_size, 15.0);
+        assert_eq!(style.participant_font_size, 15.0);
+        assert_eq!(style.participant_padding, 10.0);
+        assert_eq!(style.root_margin, 5.0);
+        assert_eq!(style.participant_background, "#FFFFFF");
+        assert_eq!(style.stroke_color, "#000000");
+        assert_eq!(style.line_thickness, 1.0);
+        assert_eq!(style.arrow_color, "#008000");
+    }
 }
