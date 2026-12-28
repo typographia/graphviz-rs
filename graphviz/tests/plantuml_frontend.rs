@@ -1173,3 +1173,51 @@ fn plantuml_activity_creole_table_profiles() {
     assert_eq!(svg.matches("activity-node").count(), 3, "{svg}");
     assert_eq!(svg.matches("activity-table-line").count(), 18, "{svg}");
 }
+#[test]
+fn plantuml_sequence_arrow_precedes_keyword_participant_names() {
+    let module = parse_ok("@startuml\nAlice -> Database : write\nDatabase -> Bob : ack\n@enduml");
+    let nodes = named(&module, "diagram.node");
+    assert_eq!(nodes.len(), 3, "all endpoints are sequence participants");
+    for node in nodes {
+        assert_eq!(op_str(node, "element_kind"), Some("lifeline"), "{node:?}");
+    }
+    let edges = named(&module, "diagram.edge");
+    assert_eq!(
+        edges.len(),
+        2,
+        "Database -> Bob must parse as a message edge"
+    );
+    for edge in edges {
+        assert_eq!(op_str(edge, "edge_kind"), Some("message"));
+    }
+}
+
+#[test]
+fn plantuml_sequence_fragment_tracks_end_line_and_separators() {
+    let module = parse_ok(
+        "@startuml\nAlice -> Bob : request\nalt ok\nBob -> Alice : yes\nelse error\nBob -> Alice : no\nend\n@enduml",
+    );
+    let clusters = named(&module, "diagram.cluster");
+    assert_eq!(clusters.len(), 1);
+    let cluster = clusters[0];
+    let body = match cluster.attrs.get("body") {
+        Some(Attr::Dict(body)) => body,
+        other => panic!("cluster body: {other:?}"),
+    };
+    assert_eq!(body.get("end_line"), Some(&Attr::int(7)));
+    let fragment = match cluster.attrs.get("fragment") {
+        Some(Attr::Dict(fragment)) => fragment,
+        other => panic!("fragment: {other:?}"),
+    };
+    let sep = match fragment.get("separators") {
+        Some(Attr::Array(items)) => items,
+        other => panic!("separators: {other:?}"),
+    };
+    assert_eq!(sep.len(), 1);
+    let first = match &sep[0] {
+        Attr::Dict(map) => map,
+        other => panic!("separator: {other:?}"),
+    };
+    assert_eq!(first.get("line"), Some(&Attr::int(5)));
+    assert_eq!(first.get("label"), Some(&Attr::str("error")));
+}

@@ -1216,7 +1216,7 @@ fn infer_uml_kind(lines: &[Line]) -> Kind {
         {
             has_class = true;
         }
-        if matches!(
+        if (matches!(
             first,
             "component"
                 | "node"
@@ -1234,7 +1234,8 @@ fn infer_uml_kind(lines: &[Line]) -> Kind {
                 | "card"
                 | "port"
                 | "collections"
-        ) || lower.starts_with("() ")
+        ) || lower.starts_with("() "))
+            && find_arrow_span(t).is_none()
         {
             has_component = true;
         }
