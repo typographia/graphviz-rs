@@ -1219,8 +1219,7 @@ fn activity_repeat_block(
     let backward = node
         .backward
         .map(|backward_idx| Box::new(activity_block_node(backward_idx, nodes, metrics)));
-    if let Some(backward_block) = &backward
-        && let Some(body_block) = body.as_deref_mut()
+    if let Some(body_block) = body.as_deref_mut()
         && let ActivityBlockKind::Sequence { children } = &mut body_block.kind
         && children.len() >= 2
     {
@@ -1231,8 +1230,17 @@ fn activity_repeat_block(
                     if matches!(nodes[*index].kind.as_str(), "action" | "backward")
             )
         };
-        if is_action(&children[0]) && is_action(&children[1]) {
-            children[0].gap_after = (backward_block.height.ceil() + 1.0 - 20.0).max(0.0);
+        let extra = if is_action(&children[0]) && is_action(&children[1]) {
+            if let Some(backward_block) = &backward {
+                Some((backward_block.height.ceil() + 1.0 - 20.0).max(0.0))
+            } else {
+                Some(7.5)
+            }
+        } else {
+            None
+        };
+        if let Some(extra) = extra {
+            children[0].gap_after = extra;
             body_block.height = children
                 .iter()
                 .enumerate()
@@ -1278,10 +1286,28 @@ fn activity_repeat_block(
     } else {
         0.0
     };
+    let east_lines: Vec<String> = hex_node
+        .is_label
+        .as_deref()
+        .filter(|label| !label.is_empty())
+        .map(|label| {
+            label
+                .replace("\\n", "\n")
+                .split('\n')
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let east_h = cond_h * east_lines.len() as f64;
+    let east_extra_gap = if !east_lines.is_empty() && (east_h - hex_height) / 2.0 > 6.0 {
+        28.0
+    } else {
+        0.0
+    };
     let body_top = 44.0;
     let hex_top_offset = match &body {
-        Some(body) => body_top + body.height + 20.0,
-        None => 44.0,
+        Some(body) => body_top + body.height + 20.0 + east_extra_gap,
+        None => 44.0 + east_extra_gap,
     };
     let backward_top_offset = backward
         .as_ref()
@@ -1328,7 +1354,7 @@ fn activity_repeat_block(
         .map(|b| (b.width / 2.0 - b.anchor_shift).max(0.0))
         .unwrap_or(0.0)
         .max(hex_width / 2.0);
-    let (width, anchor_shift) = if let Some(backward_block) = &backward {
+    let (mut width, mut anchor_shift) = if let Some(backward_block) = &backward {
         let right_extent = body_right_rel + 10.0 + backward_block.width;
         let width = left_extent + right_extent;
         (width, left_extent - width / 2.0)
@@ -1338,6 +1364,18 @@ fn activity_repeat_block(
         let width = cx_rel + body_right_rel + 27.0 + extra;
         (width, cx_rel - width / 2.0)
     };
+    if !east_lines.is_empty() {
+        let max_east_w = east_lines
+            .iter()
+            .map(|line| text_width(metrics, line, "SansSerif", 11.0, false, false))
+            .fold(0.0f64, f64::max);
+        let cx_rel = width / 2.0 + anchor_shift;
+        let required = cx_rel + hex_width / 2.0 + max_east_w + 1.0;
+        if required > width {
+            width = required;
+            anchor_shift = cx_rel - width / 2.0;
+        }
+    }
     let (height, exit_offset) = if has_break {
         (exit_top_offset + 24.0, exit_top_offset + 24.0)
     } else {
@@ -2880,17 +2918,18 @@ fn activity_render_block(
             if let Some(label) = is_label
                 && !label.is_empty()
             {
-                let lines: Vec<&str> = label.split('\n').collect();
+                let normalized = label.replace("\\n", "\n");
+                let lines: Vec<&str> = normalized.split('\n').collect();
                 let total_h = label_m.height * lines.len() as f64;
+                let east_top = hex_mid - total_h;
                 for (li, line) in lines.iter().enumerate() {
-                    let line_mid = hex_mid - total_h / 2.0
-                        + label_m.height * (li as f64 + 0.5);
-                    let baseline = line_mid - (label_m.height - label_m.ascent);
+                    let baseline = east_top + label_m.ascent + label_m.height * li as f64;
+                    let display = if line.is_empty() { "\u{00a0}" } else { *line };
                     let _ = builder.text_styled(
                         format!("activity-repeat-east:{}:{li}", *ids),
                         cx + half,
                         baseline,
-                        &[(*line).to_string()],
+                        &[display.to_string()],
                         "start",
                         11.0,
                         PLANTUML_PROFILE_BLACK,
@@ -3495,10 +3534,25 @@ pub(crate) fn materialize_activity_profile(
             starts.push(*from);
         }
     }
+    let mut has_incoming = vec![false; nodes.len()];
+    for node in &nodes {
+        for &child in &node.children {
+            if let Some(slot) = has_incoming.get_mut(child) {
+                *slot = true;
+            }
+        }
+    }
     let start = nodes
         .iter()
         .position(|n| n.kind == "start")
-        .or_else(|| starts.first().copied())?;
+        .or_else(|| starts.first().copied())
+        .or_else(|| {
+            if nodes.iter().all(|n| n.kind == "action") {
+                None
+            } else {
+                (0..nodes.len()).find(|&i| !has_incoming[i])
+            }
+        })?;
     let skinparams = activity_skinparams(ops);
     let _sprite_guard = crate::dialect::plantuml::sprite::activate_sprites(&skinparams);
     let mut swimlanes: Vec<(String, String)> = Vec::new();

@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 174/274 PlantUML, 37/78 Mermaid, 164/306 D2
+### 2. Pixel-level identical — 176/274 PlantUML, 37/78 Mermaid, 164/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -208,7 +208,11 @@ hash `0xb618a999`).  Activity control-flow materialization followed: hexagon
 hexagons with East/South labels, backward boxes, break exit diamonds/edges,
 and goto/label loop-back lines, making `if_else_endif`, `while_loop`,
 `switch_webhook`, `switch_nested`, `backward`, `break` and `goto_label`
-pixel-identical and raising PlantUML to **174/274** (activity **25/32**).
+pixel-identical and raising PlantUML to **174/274** (activity **25/32**);
+repeat East/South label layout (multi-line labels, extra vertical clearance,
+east-label canvas widening) and start-less repeat roots then made
+`preprocessor/jaws8` and `preprocessor/jaws9` pixel-identical, raising PlantUML
+to **176/274** (activity **27/32**).
 Mermaid parse remains 1637/1637 and PlantUML parse remains 286/286.  No
 fixture exceptions or hard-coded reference dimensions were added.
 
@@ -223,7 +227,7 @@ Next milestones (must stay general, shared-pipeline based):
 3. **PlantUML render parity**: extend the profile from text/title/Creole and
    simple shared profiles to Java PlantUML-equivalent layout, style, sprite
    rendering and font metrics for the remaining reference SVGs (currently
-   174/274).
+   176/274).
 4. Keep the harness as the only acceptance gate; empty/skipped results are
    not counted as passes.
 
