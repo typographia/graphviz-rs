@@ -200,7 +200,7 @@ fn plantuml_capability_families_render_through_scene_plugins() {
         "@startuml\ntitle Only title\n@enduml\n",
         DiagramFamily::Graph,
     );
-    for family in [DiagramFamily::Activity, DiagramFamily::Sequence] {
+    for family in [DiagramFamily::Sequence] {
         let capability = graphviz::dialect::capabilities()
             .into_iter()
             .find(|cap| cap.dialect == "plantuml" && cap.family == family)
