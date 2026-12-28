@@ -1283,3 +1283,20 @@ fn plantuml_sequence_multiline_link_participant_label() {
     };
     assert_eq!(seq.get("link"), Some(&Attr::bool(true)));
 }
+
+#[test]
+fn plantuml_sequence_preprocessor_vars_and_message_color() {
+    let module = parse_ok(
+        "@startuml\n!WORD=hello\nparticipant A\nparticipant B\nA[#red]->B : WORD\nnote right of A : WORD\n@enduml",
+    );
+    let edges = named(&module, "diagram.edge");
+    assert_eq!(edges.len(), 1);
+    assert_eq!(op_str(edges[0], "label"), Some("hello"));
+    let body = match edges[0].attrs.get("body") {
+        Some(Attr::Dict(body)) => body,
+        other => panic!("edge body: {other:?}"),
+    };
+    assert_eq!(body.get("color"), Some(&Attr::str("#red")));
+    let note = find_label(&module, "hello");
+    assert_eq!(op_str(note, "element_kind"), Some("note"));
+}

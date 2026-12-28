@@ -656,6 +656,53 @@ fn expand_macro_call(
     Some((next, expanded))
 }
 
+fn parse_bare_preproc_var(line: &str) -> Option<(String, String)> {
+    let rest = line.strip_prefix('!')?.trim_start();
+    let (name, value) = rest.split_once('=')?;
+    let name = name.trim();
+    if name.is_empty()
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        || name.chars().next().is_some_and(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let value = value.trim();
+    let value = if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
+        &value[1..value.len() - 1]
+    } else {
+        value
+    };
+    Some((name.to_string(), value.to_string()))
+}
+
+fn substitute_bare_preproc_vars(line: &str, vars: &BTreeMap<String, String>) -> String {
+    if vars.is_empty() {
+        return line.to_string();
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_ascii_alphanumeric() || c == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            let ident: String = chars[start..i].iter().collect();
+            if let Some(value) = vars.get(&ident) {
+                out.push_str(value);
+            } else {
+                out.push_str(&ident);
+            }
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
 fn expand_simple_macros(raw_lines: &[String], body_start: usize, body_end: usize) -> Vec<String> {
     let mut macros: BTreeMap<String, SimpleMacro> = BTreeMap::new();
     let mut out = Vec::with_capacity(raw_lines.len());
@@ -663,8 +710,17 @@ fn expand_simple_macros(raw_lines: &[String], body_start: usize, body_end: usize
     out.extend_from_slice(&raw_lines[..start]);
     let end = body_end.min(raw_lines.len());
     let mut i = start;
+    let mut vars: BTreeMap<String, String> = BTreeMap::new();
     while i < end {
         let trimmed = raw_lines[i].trim();
+        if trimmed.starts_with('!')
+            && let Some((name, value)) = parse_bare_preproc_var(trimmed)
+        {
+            vars.insert(name, value);
+            out.push(raw_lines[i].clone());
+            i += 1;
+            continue;
+        }
         if let Some((name, params)) = macro_definition_header(trimmed) {
             let mut j = i + 1;
             let mut body = Vec::new();
@@ -683,7 +739,7 @@ fn expand_simple_macros(raw_lines: &[String], body_start: usize, body_end: usize
             i = consumed;
             continue;
         }
-        out.push(raw_lines[i].clone());
+        out.push(substitute_bare_preproc_vars(&raw_lines[i], &vars));
         i += 1;
     }
     out.extend_from_slice(&raw_lines[end..]);
@@ -796,6 +852,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
     let mut in_block_comment = false;
     let mut in_style = false;
     let mut in_skinparam_block = false;
+    let mut skinparam_block_prefix = String::new();
     let mut skip_until: Option<String> = None;
     while i < body_end {
         let raw_stripped: Option<String> = {
@@ -880,6 +937,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
         if in_skinparam_block {
             if trim_all.starts_with('}') {
                 in_skinparam_block = false;
+                skinparam_block_prefix.clear();
                 i += 1;
                 continue;
             }
@@ -887,7 +945,12 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
                 let key = key.trim();
                 let value = value.trim();
                 if !key.is_empty() && !value.is_empty() && !key.starts_with('\'') {
-                    skinparams.insert(key.to_string(), value.to_string());
+                    let full_key = if skinparam_block_prefix.is_empty() {
+                        key.to_string()
+                    } else {
+                        format!("{}{}", skinparam_block_prefix, key)
+                    };
+                    skinparams.insert(full_key, value.to_string());
                 }
             }
             i += 1;
@@ -901,6 +964,12 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             let rest = trim_all["skinparam".len()..].trim();
             if rest.contains('{') {
                 if !rest.contains('}') {
+                    skinparam_block_prefix = rest
+                        .split('{')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
                     in_skinparam_block = true;
                 }
             } else if !rest.is_empty()
@@ -3866,6 +3935,25 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                 activation_suffix = Some("deactivate");
                 right_raw.truncate(right_raw.len() - 2);
             }
+            let mut message_color: Option<String> = None;
+            let trimmed_right = right_raw.trim_end();
+            if let Some(space) = trimmed_right.rfind(char::is_whitespace) {
+                let token = trimmed_right[space..].trim();
+                if token.starts_with('#') && token.len() > 1 {
+                    message_color = Some(token.to_string());
+                    right_raw = trimmed_right[..space].trim_end().to_string();
+                }
+            }
+            if message_color.is_none()
+                && let Some(open) = arrow.find('[')
+            {
+                let rest = &arrow[open + 1..];
+                let end = rest.find(']').unwrap_or(rest.len());
+                let token = &rest[..end];
+                if token.starts_with('#') && token.len() > 1 {
+                    message_color = Some(token.to_string());
+                }
+            }
             let mut from_raw = if left_raw.is_empty() {
                 "__outside__".to_string()
             } else {
@@ -3908,6 +3996,9 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             let mut body = BTreeMap::new();
             if reversed {
                 body.insert("reversed".to_string(), Attr::bool(true));
+            }
+            if let Some(color) = message_color {
+                body.insert("color".to_string(), Attr::str(color));
             }
             body.insert("arrow".to_string(), Attr::str(arrow));
             if let Some(action) = activation_suffix {

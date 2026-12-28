@@ -5417,6 +5417,7 @@ struct SequenceMessage {
     circle_return: bool,
     circle_top: bool,
     head_style: u8,
+    color: Option<String>,
     number: Option<i64>,
     line: i64,
 }
@@ -5424,7 +5425,7 @@ struct SequenceMessage {
 struct SequenceNote {
     target: usize,
     position: String,
-    text: String,
+    lines: Vec<String>,
     line: i64,
     on_message: bool,
     self_message: bool,
@@ -5914,6 +5915,9 @@ pub(crate) fn materialize_sequence_profile(
         if let Some(stripped) = arrow_core.strip_suffix(['o', 'x']) {
             arrow_core = stripped;
         }
+        let color = op_dict(op, "body")
+            .and_then(|body| dict_str(body, "color"))
+            .map(str::to_string);
         let head_style = if arrow_core.starts_with("<<") {
             1
         } else if arrow_core.starts_with("//") {
@@ -5942,6 +5946,7 @@ pub(crate) fn materialize_sequence_profile(
             circle_return,
             circle_top,
             head_style,
+            color,
             number,
             line,
         });
@@ -5972,8 +5977,14 @@ pub(crate) fn materialize_sequence_profile(
         if dict_str(note, "kind") != Some("sequence_note") {
             continue;
         }
-        let text = dict_str(note, "text").unwrap_or("");
-        if text.contains('\n') || sequence_has_markup(text) {
+        let raw_text = dict_str(note, "text").unwrap_or("");
+        let expanded = raw_text
+            .replace("\\n", "\n")
+            .replace("%newline()", "\n")
+            .replace("%chr(10)", "\n")
+            .replace("%n()", "\n");
+        let lines: Vec<String> = expanded.split('\n').map(str::to_string).collect();
+        if lines.iter().any(|line| sequence_has_markup(line)) {
             return None;
         }
         let position = dict_str(note, "position").unwrap_or("over").to_string();
@@ -5985,22 +5996,26 @@ pub(crate) fn materialize_sequence_profile(
         let target = match op.operands.len() {
             2 => *value_to_index.get(op.operands.get(1)?)?,
             1 => {
-                let mut best: Option<(i64, usize)> = None;
+                let mut best: Option<(i64, usize, usize)> = None;
                 for message in &messages {
                     if message.line < line
-                        && best.is_none_or(|(best_line, _)| message.line >= best_line)
+                        && best.is_none_or(|(best_line, _, _)| message.line >= best_line)
                     {
-                        best = Some((message.line, message.to));
+                        best = Some((message.line, message.from, message.to));
                     }
                 }
-                best.map(|(_, target)| target)?
+                if let Some((_, from, to)) = best {
+                    if position == "left" { from } else { to }
+                } else {
+                    return None;
+                }
             }
             _ => return None,
         };
         notes.push(SequenceNote {
             target,
             position,
-            text: text.to_string(),
+            lines,
             line,
             on_message,
             self_message: false,
@@ -6048,6 +6063,15 @@ pub(crate) fn materialize_sequence_profile(
     let participant_ascent =
         font_ascent(metrics, &font_family, participant_font_size, false, false);
     let message_ascent = font_ascent(metrics, &font_family, message_font_size, false, false);
+    let note_line_h = sequence_text_height(metrics, "SansSerif", 13.0);
+    let note_heights: Vec<f64> = notes
+        .iter()
+        .map(|note| {
+            (note.lines.len() as f64 * note_line_h + 10.0)
+                .trunc()
+                .max(25.0)
+        })
+        .collect();
     let count = participants.len();
     let mut req = vec![vec![0.0f64; count]; count];
     let mut self_gap_after = vec![0.0f64; count];
@@ -6210,6 +6234,8 @@ pub(crate) fn materialize_sequence_profile(
     let mut last_self_return_y: Option<f64> = None;
     let mut last_msg_self_participant: Option<usize> = None;
     let mut last_msg_self_deactivate = false;
+    let mut last_msg_extra_height = 0.0f64;
+    let mut note_push_extra = 0.0f64;
     let mut self_from: Vec<Option<f64>> = vec![None; messages.len()];
     let mut self_to: Vec<Option<f64>> = vec![None; messages.len()];
     let mut self_return: Vec<Option<f64>> = vec![None; messages.len()];
@@ -6290,7 +6316,10 @@ pub(crate) fn materialize_sequence_profile(
                     + note_extra
                     + last_msg_extra
                     + extra_lines
+                    + note_push_extra
             };
+            note_push_extra = 0.0;
+            last_msg_extra_height = extra_lines;
             line_ys[index] = y;
             let from_center = centers[message.from];
             let to_center = centers[message.to];
@@ -6515,17 +6544,21 @@ pub(crate) fn materialize_sequence_profile(
             let target = &participants[note.target];
             let target_center = centers[note.target];
             let lifeline = target_center - target.width / 2.0 + (target.width / 2.0).floor();
-            let text_w = text_width(metrics, &note.text, "SansSerif", 13.0, false, false);
+            let text_w = note
+                .lines
+                .iter()
+                .map(|line| text_width(metrics, line, "SansSerif", 13.0, false, false))
+                .fold(0.0f64, f64::max);
             let width = (text_w + 20.0).ceil();
+            let height = note_heights[index];
+            let note_preferred_h = note.lines.len() as f64 * note_line_h + 20.0;
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
             let is_right_note = note.position == "right";
             if note.on_message && last_msg_self && last_msg_y.is_some() {
                 let layout_width = text_w + 31.0;
-                let note_line_h = sequence_text_height(metrics, "SansSerif", 13.0);
                 let self_text_h = last_msg_text_lines.max(1) as f64 * message_text_h + 2.0;
                 let self_starting_y = last_msg_y.unwrap() - self_text_h - 4.0;
                 let self_preferred_h = self_text_h + 4.0 + 13.0 + 8.0;
-                let note_preferred_h = note_line_h + 20.0;
                 let push = (self_preferred_h.max(note_preferred_h) - note_preferred_h) / 2.0;
                 let top = self_starting_y + push + 5.0;
                 let base_right = target_center.trunc();
@@ -6568,7 +6601,7 @@ pub(crate) fn materialize_sequence_profile(
                 forced_next_y = None;
                 continue;
             }
-            if note.on_message && note.position == "right" {
+            if note.on_message {
                 let active_level = active_stacks[note.target].len();
                 let mut look_ahead_level = active_level;
                 if last_msg_y.is_some() {
@@ -6585,10 +6618,28 @@ pub(crate) fn materialize_sequence_profile(
                         }
                     }
                 }
-                let base = (target_center + look_ahead_level as f64 * 5.0).trunc();
-                let left = base + 5.0;
-                let top = last_msg_y.unwrap_or(life_top) - (message_spacing - 10.0) + self_extra;
+                let back_offset = message_spacing - 10.0 + last_msg_extra_height;
+                let top = last_msg_y.unwrap_or(life_top) - back_offset;
+                let left = if is_right_note {
+                    let base = (target_center + look_ahead_level as f64 * 5.0).trunc();
+                    base + 5.0
+                } else {
+                    let layout_width = text_w + 31.0;
+                    (target_center - layout_width).trunc() + 5.0
+                };
                 note_boxes[index] = (left, top, width);
+                let arrow_ph = if last_msg_extra_height > 0.0 {
+                    message_spacing + last_msg_extra_height
+                } else {
+                    2.0 * message_spacing - 10.0
+                };
+                if note_preferred_h > arrow_ph {
+                    let push = note_preferred_h - arrow_ph - note_extra;
+                    if push > 0.0 {
+                        note_push_extra = note_push_extra.max(push);
+                    }
+                }
+                content_bottom = content_bottom.max(top + note_preferred_h - 13.0);
                 for &fi in &open_fragments {
                     let frag = &mut fragments[fi];
                     frag.msg_min_x = Some(frag.msg_min_x.map_or(left, |v| v.min(left)));
@@ -6616,10 +6667,10 @@ pub(crate) fn materialize_sequence_profile(
                         .map_or(left + width + 5.0, |v| v.max(left + width + 5.0)),
                 );
             }
-            last_note_bottom = Some(top + 25.0);
+            last_note_bottom = Some(top + height);
             last_ref_bottom = None;
             forced_next_y = None;
-            content_bottom = top + 25.0;
+            content_bottom = top + height;
         } else if kind == 2 {
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
             let top = last_msg_y.unwrap_or(life_top) + 8.0 + self_extra;
@@ -6851,7 +6902,11 @@ pub(crate) fn materialize_sequence_profile(
         .map(|(index, (left, _, _))| {
             let note = &notes[index];
             if note.self_message && note.position != "right" {
-                let text_w = text_width(metrics, &note.text, "SansSerif", 13.0, false, false);
+                let text_w = note
+                    .lines
+                    .iter()
+                    .map(|line| text_width(metrics, line, "SansSerif", 13.0, false, false))
+                    .fold(0.0f64, f64::max);
                 let layout_width = (text_w + 21.0).trunc() + 10.0;
                 let center = centers[note.target];
                 let raw_left = if note.self_leftward {
@@ -6930,7 +6985,11 @@ pub(crate) fn materialize_sequence_profile(
             continue;
         }
         let target_center = centers[note.target];
-        let text_w = text_width(metrics, &note.text, "SansSerif", 13.0, false, false);
+        let text_w = note
+            .lines
+            .iter()
+            .map(|line| text_width(metrics, line, "SansSerif", 13.0, false, false))
+            .fold(0.0f64, f64::max);
         let layout_width = text_w + 31.0;
         let new_left = if note.position == "right" {
             if note.self_leftward {
@@ -7074,7 +7133,7 @@ pub(crate) fn materialize_sequence_profile(
     for (index, note) in notes.iter().enumerate() {
         let (left, top, width) = note_boxes[index];
         let right = left + width;
-        let bottom = top + 25.0;
+        let bottom = top + note_heights[index];
         let mut body = BTreeMap::new();
         body.insert("shape".to_string(), Attr::str("polygon"));
         body.insert(
@@ -7113,17 +7172,19 @@ pub(crate) fn materialize_sequence_profile(
             0.5,
             &[],
         );
-        let _ = builder.text_styled(
-            format!("sequence-note-label:{index}"),
-            left + 6.0,
-            top + 17.0669,
-            std::slice::from_ref(&note.text),
-            "start",
-            13.0,
-            PLANTUML_PROFILE_BLACK,
-            Some("sans-serif"),
-            false,
-        );
+        for (line_index, line) in note.lines.iter().enumerate() {
+            let _ = builder.text_styled(
+                format!("sequence-note-label:{index}:{line_index}"),
+                left + 6.0,
+                top + 17.0669 + line_index as f64 * note_line_h,
+                std::slice::from_ref(line),
+                "start",
+                13.0,
+                PLANTUML_PROFILE_BLACK,
+                Some("sans-serif"),
+                false,
+            );
+        }
     }
     for (index, reference) in refs.iter().enumerate() {
         let lo = reference.targets.iter().copied().min().unwrap_or(0);
@@ -7339,6 +7400,26 @@ pub(crate) fn materialize_sequence_profile(
         }
     }
     for (index, message) in messages.iter().enumerate() {
+        let arrow_color = message
+            .color
+            .as_deref()
+            .map(|color| {
+                let trimmed = color.trim();
+                if let Some(hex) = trimmed.strip_prefix('#') {
+                    if matches!(hex.len(), 3 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit())
+                    {
+                        return trimmed.to_string();
+                    }
+                    crate::dialect::style::plantuml_skin_color(hex)
+                        .unwrap_or(arrow_color.as_str())
+                        .to_string()
+                } else {
+                    crate::dialect::style::plantuml_skin_color(trimmed)
+                        .unwrap_or(arrow_color.as_str())
+                        .to_string()
+                }
+            })
+            .unwrap_or_else(|| arrow_color.clone());
         let y = line_ys[index];
         let from_x = message_from_x[index];
         let to_x = message_to_x[index];
