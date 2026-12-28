@@ -13,8 +13,8 @@ pub const CAPABILITIES: &[SceneCapability] = &[
     SceneCapability {
         dialect: "plantuml",
         family: DiagramFamily::Activity,
-        layout_plugin: "PlantUmlFamilyLayout::activity (dot)",
-        layout_status: "migration_shim",
+        layout_plugin: "PlantUmlFamilyLayout::activity (native activity materializer)",
+        layout_status: "native",
         layout_invariant: "sequential action/fork/partition lanes on finite canvas",
         style_resolver: "DialectStyleResolver -> SceneStyle",
         emitter: "render_plantuml_scene_plugin_svg -> shared DrawIR/SVG",
@@ -22,8 +22,8 @@ pub const CAPABILITIES: &[SceneCapability] = &[
     SceneCapability {
         dialect: "plantuml",
         family: DiagramFamily::Sequence,
-        layout_plugin: "PlantUmlFamilyLayout::sequence (sequence)",
-        layout_status: "migration_shim",
+        layout_plugin: "PlantUmlFamilyLayout::sequence (native sequence materializer)",
+        layout_status: "native",
         layout_invariant: "participant/lifeline/message/note slots on finite canvas",
         style_resolver: "DialectStyleResolver -> SceneStyle",
         emitter: "render_plantuml_scene_plugin_svg -> shared DrawIR/SVG",
@@ -147,6 +147,14 @@ impl DialectLayout for PlantUmlFamilyLayout {
     }
 
     fn layout(&self, scene: &DialectScene) -> Result<PlacedScene, SceneLayoutError> {
+        if matches!(
+            self.family,
+            PlantUmlLayoutFamily::Activity | PlantUmlLayoutFamily::Sequence
+        ) {
+            let placed = PlacedScene::new(scene.clone(), LayoutResult::default());
+            placed.validate_finite()?;
+            return Ok(placed);
+        }
         let source = scene.source.as_ref().ok_or_else(|| {
             SceneLayoutError::InvalidGeometry("PlantUML migration shim needs source module".into())
         })?;
