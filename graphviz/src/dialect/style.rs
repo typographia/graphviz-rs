@@ -470,6 +470,27 @@ fn attr_bool(attrs: &std::collections::BTreeMap<String, Attr>, key: &str) -> Opt
     }
 }
 
+pub(crate) fn plantuml_skin_color(name: &str) -> Option<&'static str> {
+    match name.to_ascii_lowercase().as_str() {
+        "black" => Some("#000000"),
+        "white" => Some("#FFFFFF"),
+        "red" => Some("#FF0000"),
+        "green" => Some("#008000"),
+        "blue" => Some("#0000FF"),
+        "darkblue" => Some("#00008B"),
+        "navy" => Some("#000080"),
+        "gray" | "grey" => Some("#808080"),
+        "silver" => Some("#C0C0C0"),
+        "maroon" => Some("#800000"),
+        "purple" => Some("#800080"),
+        "orange" => Some("#FFA500"),
+        "yellow" => Some("#FFFF00"),
+        "cyan" => Some("#00FFFF"),
+        "magenta" => Some("#FF00FF"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -545,25 +566,5 @@ mod tests {
         assert_eq!(style.stroke.as_deref(), Some("#123456"));
         assert_eq!(style.font_size, 22.0);
         assert!(style.font_bold);
-    }
-}
-pub(crate) fn plantuml_skin_color(name: &str) -> Option<&'static str> {
-    match name.to_ascii_lowercase().as_str() {
-        "black" => Some("#000000"),
-        "white" => Some("#FFFFFF"),
-        "red" => Some("#FF0000"),
-        "green" => Some("#008000"),
-        "blue" => Some("#0000FF"),
-        "darkblue" => Some("#00008B"),
-        "navy" => Some("#000080"),
-        "gray" | "grey" => Some("#808080"),
-        "silver" => Some("#C0C0C0"),
-        "maroon" => Some("#800000"),
-        "purple" => Some("#800080"),
-        "orange" => Some("#FFA500"),
-        "yellow" => Some("#FFFF00"),
-        "cyan" => Some("#00FFFF"),
-        "magenta" => Some("#FF00FF"),
-        _ => None,
     }
 }
