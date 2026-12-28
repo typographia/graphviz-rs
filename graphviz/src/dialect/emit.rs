@@ -634,23 +634,14 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
 
     let document = ops.iter().find(|op| op.name == "diagram.document").copied();
     let doc_metadata = document.and_then(|op| attr_dict(op, "metadata")).cloned();
-    let d2_doc = d2_doc_theme(module);
+    let (d2_doc, theme, d2_root_style) = d2_emit_theme(profile, module, &ops, profile.theme());
     let d2_palette = &d2_doc.palette;
-    let mut theme = profile.theme();
-    if profile == DialectProfile::D2 {
-        d2_doc.apply_to_theme(&mut theme);
-    }
     let metrics = MemoizedMetrics::new(profile.metrics());
     let font = FontSpec::new(theme.font_family, theme.font_size, theme.text_bold, false)
         .map_err(|err| DiagramLoweringError::Draw(err.to_string()))?;
     let mut builder = DrawBuilder::new(0);
     let mut max_x = 0.0f64;
     let mut max_y = 0.0f64;
-    let d2_root_style = if profile == DialectProfile::D2 {
-        d2_root_style(&ops, &d2_palette.n7)
-    } else {
-        d2_root_style(&[], &theme.background)
-    };
     let background_fill = d2_root_style.background_fill;
     let background_stroke = d2_root_style.background_stroke;
     let root_stroke_width = d2_root_style.root_stroke_width;
@@ -681,20 +672,7 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
 
     let has_graph =
         !layout.nodes.is_empty() || !layout.clusters.is_empty() || !layout.edges.is_empty();
-    let has_non_graph = ops.iter().any(|op| {
-        if profile == DialectProfile::D2 {
-            matches!(op.name.as_str(), "plantuml.extension" | "plantuml.metadata")
-        } else {
-            matches!(
-                op.name.as_str(),
-                "diagram.table"
-                    | "diagram.chart"
-                    | "diagram.text"
-                    | "plantuml.extension"
-                    | "plantuml.metadata"
-            )
-        }
-    });
+    let has_non_graph = d2_has_non_graph_ops(profile, &ops);
     let has_content = has_graph || has_non_graph;
     let D2EmitContext {
         cluster_parent_map: d2_cluster_parent_map,

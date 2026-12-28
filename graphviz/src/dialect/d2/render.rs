@@ -1008,6 +1008,42 @@ impl D2RootStyle {
     }
 }
 
+pub(crate) fn d2_emit_theme(
+    profile: DialectProfile,
+    module: &Module,
+    ops: &[&Operation],
+    base_theme: DialectTheme,
+) -> (D2DocTheme, DialectTheme, D2RootStyle) {
+    let doc = d2_doc_theme(module);
+    let mut theme = base_theme;
+    if profile == DialectProfile::D2 {
+        doc.apply_to_theme(&mut theme);
+    }
+    let style = if profile == DialectProfile::D2 {
+        d2_root_style(ops, &doc.palette.n7)
+    } else {
+        d2_root_style(&[], &theme.background)
+    };
+    (doc, theme, style)
+}
+
+pub(crate) fn d2_has_non_graph_ops(profile: DialectProfile, ops: &[&Operation]) -> bool {
+    ops.iter().any(|op| {
+        if profile == DialectProfile::D2 {
+            matches!(op.name.as_str(), "plantuml.extension" | "plantuml.metadata")
+        } else {
+            matches!(
+                op.name.as_str(),
+                "diagram.table"
+                    | "diagram.chart"
+                    | "diagram.text"
+                    | "plantuml.extension"
+                    | "plantuml.metadata"
+            )
+        }
+    })
+}
+
 pub(crate) fn d2_root_style(ops: &[&Operation], default_fill: &str) -> D2RootStyle {
     let mut style = D2RootStyle::with_default(default_fill);
     let root_props = ops
