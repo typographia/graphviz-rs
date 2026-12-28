@@ -179,6 +179,7 @@ pub(crate) const PLANTUML_PROFILE_RED: &str = "#FF0000";
 pub(crate) const PLANTUML_PROFILE_BLUE: &str = "#0000FF";
 pub(crate) const PLANTUML_PROFILE_LIFELINE: &str = "#E2E2F0";
 pub(crate) const PLANTUML_PROFILE_GROUP: &str = "#EEEEEE";
+pub(crate) const PLANTUML_PROFILE_ACTIVATION: &str = "#FFFFFF";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneStyle {

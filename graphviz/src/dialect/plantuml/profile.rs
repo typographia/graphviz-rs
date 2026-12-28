@@ -1,9 +1,10 @@
 use crate::dialect::style::{
-    PLANTUML_PROFILE_BACKGROUND, PLANTUML_PROFILE_BLACK, PLANTUML_PROFILE_BLUE,
-    PLANTUML_PROFILE_DARK, PLANTUML_PROFILE_FILE_BODY, PLANTUML_PROFILE_FILE_DETAIL,
-    PLANTUML_PROFILE_FILE_FOLD, PLANTUML_PROFILE_FOLDER_BACK, PLANTUML_PROFILE_FOLDER_FRONT,
-    PLANTUML_PROFILE_GRAY, PLANTUML_PROFILE_GROUP, PLANTUML_PROFILE_INK, PLANTUML_PROFILE_LIFELINE,
-    PLANTUML_PROFILE_MAROON, PLANTUML_PROFILE_NOTE, PLANTUML_PROFILE_PANEL, PLANTUML_PROFILE_RED,
+    PLANTUML_PROFILE_ACTIVATION, PLANTUML_PROFILE_BACKGROUND, PLANTUML_PROFILE_BLACK,
+    PLANTUML_PROFILE_BLUE, PLANTUML_PROFILE_DARK, PLANTUML_PROFILE_FILE_BODY,
+    PLANTUML_PROFILE_FILE_DETAIL, PLANTUML_PROFILE_FILE_FOLD, PLANTUML_PROFILE_FOLDER_BACK,
+    PLANTUML_PROFILE_FOLDER_FRONT, PLANTUML_PROFILE_GRAY, PLANTUML_PROFILE_GROUP,
+    PLANTUML_PROFILE_INK, PLANTUML_PROFILE_LIFELINE, PLANTUML_PROFILE_MAROON,
+    PLANTUML_PROFILE_NOTE, PLANTUML_PROFILE_PANEL, PLANTUML_PROFILE_RED,
 };
 use crate::dialect_profile::{DialectProfile, DialectTextMetrics};
 use crate::frontends::common::DrawBuilder;
@@ -5420,6 +5421,20 @@ struct SequenceNote {
     position: String,
     text: String,
     line: i64,
+    on_message: bool,
+}
+
+struct SequenceActivationEvent {
+    line: i64,
+    participant: usize,
+    action: String,
+}
+
+struct SequenceActivationBar {
+    participant: usize,
+    y_start: f64,
+    y_end: f64,
+    level: usize,
 }
 
 struct SequenceRef {
@@ -5669,13 +5684,11 @@ pub(crate) fn materialize_sequence_profile(
         if label.contains('\n') || sequence_has_markup(label) {
             return None;
         }
-        if let Some(seq) = op_dict(op, "sequence") {
-            if dict_str(seq, "kind") != Some("participant") {
-                return None;
-            }
-            if seq.contains_key("activation") {
-                return None;
-            }
+        if let Some(seq) = op_dict(op, "sequence")
+            && let Some(kind) = dict_str(seq, "kind")
+            && kind != "participant"
+        {
+            return None;
         }
         if let Some(body) = op_dict(op, "body") {
             if body.contains_key("created")
@@ -5692,6 +5705,7 @@ pub(crate) fn materialize_sequence_profile(
     }
     let mut value_to_index: BTreeMap<drawing_ir::ValueId, usize> = BTreeMap::new();
     let mut participants: Vec<SequenceParticipant> = Vec::with_capacity(participant_ops.len());
+    let mut activation_events: Vec<SequenceActivationEvent> = Vec::new();
     for (index, op) in participant_ops.iter().enumerate() {
         let label = op_str(op, "label").unwrap_or("").to_string();
         let participant_text_h = sequence_text_height(metrics, &font_family, participant_font_size);
@@ -5714,6 +5728,27 @@ pub(crate) fn materialize_sequence_profile(
         });
         if let Some((value, _)) = op.results.first() {
             value_to_index.insert(*value, index);
+        }
+        if let Some(seq) = op_dict(op, "sequence")
+            && let Some(Attr::Array(events)) = seq.get("activation")
+        {
+            for event in events {
+                let Attr::Dict(event) = event else {
+                    continue;
+                };
+                let Some(action) = dict_str(event, "action") else {
+                    continue;
+                };
+                let line = match event.get("line") {
+                    Some(Attr::Int(value)) => *value,
+                    _ => i64::MAX,
+                };
+                activation_events.push(SequenceActivationEvent {
+                    line,
+                    participant: index,
+                    action: action.to_string(),
+                });
+            }
         }
     }
     let mut messages: Vec<SequenceMessage> = Vec::new();
@@ -5784,6 +5819,7 @@ pub(crate) fn materialize_sequence_profile(
             Some(Attr::Int(value)) => *value,
             _ => i64::MAX,
         };
+        let on_message = op.operands.len() == 1;
         let target = match op.operands.len() {
             2 => *value_to_index.get(op.operands.get(1)?)?,
             1 => {
@@ -5792,7 +5828,7 @@ pub(crate) fn materialize_sequence_profile(
                     if message.line < line
                         && best.is_none_or(|(best_line, _)| message.line >= best_line)
                     {
-                        best = Some((message.line, message.from));
+                        best = Some((message.line, message.to));
                     }
                 }
                 best.map(|(_, target)| target)?
@@ -5804,6 +5840,7 @@ pub(crate) fn materialize_sequence_profile(
             position,
             text: text.to_string(),
             line,
+            on_message,
         });
     }
     let mut refs: Vec<SequenceRef> = Vec::new();
@@ -5848,7 +5885,22 @@ pub(crate) fn materialize_sequence_profile(
     let message_ascent = font_ascent(metrics, &font_family, message_font_size, false, false);
     let count = participants.len();
     let mut req = vec![vec![0.0f64; count]; count];
-    for message in &messages {
+    let mut message_active_levels: Vec<(usize, usize)> = vec![(0, 0); messages.len()];
+    for (message_index, message) in messages.iter().enumerate() {
+        let mut levels = vec![0usize; count];
+        for event in &activation_events {
+            if event.line >= message.line {
+                break;
+            }
+            if event.action == "activate" {
+                levels[event.participant] += 1;
+            } else if event.action == "deactivate" {
+                levels[event.participant] = levels[event.participant].saturating_sub(1);
+            }
+        }
+        message_active_levels[message_index] = (levels[message.from], levels[message.to]);
+    }
+    for (message_index, message) in messages.iter().enumerate() {
         if message.from == message.to {
             continue;
         }
@@ -5868,7 +5920,12 @@ pub(crate) fn materialize_sequence_profile(
                 + if line_index == 0 { prefix } else { 0.0 };
             text_w = text_w.max(line_w);
         }
-        let width = text_w + 24.0;
+        let (from_level, to_level) = message_active_levels[message_index];
+        let mut width = text_w + 24.0;
+        width += from_level as f64 * 5.0;
+        if to_level > 0 {
+            width += 5.0;
+        }
         let (a, b) = (message.from, message.to);
         if width > req[a][b] {
             req[a][b] = width;
@@ -5893,6 +5950,11 @@ pub(crate) fn materialize_sequence_profile(
     let head_h = participants[0].height;
     let life_top = head_top + head_h + 1.0;
     let message_spacing = message_text_h + 14.0;
+    let note_extra = if notes.iter().any(|note| note.on_message) {
+        3.0
+    } else {
+        0.0
+    };
     let frag_y_backoff = message_text_h - 1.0;
     let frag_after_header = 2.0 * message_text_h + 8.0;
     let frag_sep_backoff = message_text_h + 5.0;
@@ -5900,8 +5962,9 @@ pub(crate) fn materialize_sequence_profile(
     let frag_after_sep = message_text_h + frag_line_h11 + 7.0;
     let frag_end_backoff = message_text_h + 6.0;
     let frag_after_end = message_spacing - 1.0;
-    let mut events: Vec<(i64, u8, usize)> =
-        Vec::with_capacity(messages.len() + notes.len() + refs.len() + fragments.len() * 3);
+    let mut events: Vec<(i64, u8, usize)> = Vec::with_capacity(
+        messages.len() + notes.len() + refs.len() + fragments.len() * 3 + activation_events.len(),
+    );
     for (index, message) in messages.iter().enumerate() {
         events.push((message.line, 0, index));
     }
@@ -5918,10 +5981,17 @@ pub(crate) fn materialize_sequence_profile(
         }
         events.push((fragment.end_line, 5, index));
     }
+    for (index, event) in activation_events.iter().enumerate() {
+        events.push((event.line, 6, index));
+    }
     events.sort_by_key(|event| (event.0, event.1));
     let mut line_ys: Vec<f64> = vec![0.0; messages.len()];
+    let mut message_from_x: Vec<f64> = vec![0.0; messages.len()];
+    let mut message_to_x: Vec<f64> = vec![0.0; messages.len()];
     let mut note_boxes: Vec<(f64, f64, f64)> = vec![(0.0, 0.0, 0.0); notes.len()];
     let mut ref_tops: Vec<f64> = vec![0.0; refs.len()];
+    let mut active_stacks: Vec<Vec<(f64, usize)>> = vec![Vec::new(); participants.len()];
+    let mut activation_bars: Vec<SequenceActivationBar> = Vec::new();
     let mut last_msg_y: Option<f64> = None;
     let mut last_msg_lines = 0usize;
     let mut last_msg_self = false;
@@ -5940,10 +6010,11 @@ pub(crate) fn materialize_sequence_profile(
         last_msg_self: bool,
         last_note_bottom: Option<f64>,
         last_ref_bottom: Option<f64>,
+        note_extra: f64,
     ) -> f64 {
         let self_extra = if last_msg_self { 13.0 } else { 0.0 };
         if first_message {
-            life_top + message_text_h + 16.0
+            life_top + message_text_h + 16.0 + note_extra
         } else if let Some(note_bottom) = last_note_bottom {
             note_bottom + 26.2656
         } else if let Some(ref_bottom) = last_ref_bottom {
@@ -5953,16 +6024,18 @@ pub(crate) fn materialize_sequence_profile(
                 + last_msg_lines as f64 * message_text_h
                 + 14.0
                 + self_extra
+                + note_extra
         }
     }
-    for (_, kind, index) in events {
+    for event_pos in 0..events.len() {
+        let (_, kind, index) = events[event_pos];
         if kind == 0 {
             let message = &messages[index];
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
             let y = if let Some(y) = forced_next_y.take() {
                 y
             } else if first_message {
-                life_top + message.lines.len() as f64 * message_text_h + 16.0
+                life_top + message.lines.len() as f64 * message_text_h + 16.0 + note_extra
             } else if let Some(note_bottom) = last_note_bottom.take() {
                 note_bottom + 26.2656
             } else if let Some(ref_bottom) = last_ref_bottom.take() {
@@ -5972,8 +6045,61 @@ pub(crate) fn materialize_sequence_profile(
                     + last_msg_lines as f64 * message_text_h
                     + 14.0
                     + self_extra
+                    + note_extra
             };
             line_ys[index] = y;
+            let from_center = centers[message.from];
+            let to_center = centers[message.to];
+            let mut from_x = from_center;
+            let mut to_x = to_center;
+            if message.from != message.to {
+                let from_active = !active_stacks[message.from].is_empty();
+                let to_active = !active_stacks[message.to].is_empty();
+                let mut to_will_activate = false;
+                let mut from_will_activate = false;
+                let mut from_will_deactivate = false;
+                let mut to_will_deactivate = false;
+                for &(_, future_kind, future_index) in &events[event_pos + 1..] {
+                    if future_kind == 0 {
+                        break;
+                    }
+                    if future_kind != 6 {
+                        continue;
+                    }
+                    let future = &activation_events[future_index];
+                    if future.participant == message.to {
+                        if future.action == "activate" {
+                            to_will_activate = true;
+                        } else if future.action == "deactivate" {
+                            to_will_deactivate = true;
+                        }
+                    }
+                    if future.participant == message.from {
+                        if future.action == "activate" {
+                            from_will_activate = true;
+                        } else if future.action == "deactivate" {
+                            from_will_deactivate = true;
+                        }
+                    }
+                }
+                let leftward = from_center > to_center;
+                if (from_active || from_will_activate) && !from_will_deactivate {
+                    if leftward {
+                        from_x -= 5.0;
+                    } else {
+                        from_x += 5.0;
+                    }
+                }
+                if (to_active || to_will_activate) && !to_will_deactivate {
+                    if leftward {
+                        to_x += 5.0;
+                    } else {
+                        to_x -= 5.0;
+                    }
+                }
+            }
+            message_from_x[index] = from_x;
+            message_to_x[index] = to_x;
             last_msg_y = Some(y);
             last_msg_lines = message.lines.len();
             last_msg_self = message.from == message.to;
@@ -6001,12 +6127,37 @@ pub(crate) fn materialize_sequence_profile(
             let lifeline = target_center - target.width / 2.0 + (target.width / 2.0).floor();
             let text_w = text_width(metrics, &note.text, "SansSerif", 13.0, false, false);
             let width = (text_w + 20.0).ceil();
+            let self_extra = if last_msg_self { 13.0 } else { 0.0 };
+            if note.on_message && note.position == "right" {
+                let active_level = active_stacks[note.target].len();
+                let mut look_ahead_level = active_level;
+                if last_msg_y.is_some() {
+                    for &(_, future_kind, future_index) in &events[event_pos + 1..] {
+                        if future_kind == 0 {
+                            break;
+                        }
+                        if future_kind == 6 {
+                            let future = &activation_events[future_index];
+                            if future.participant == note.target && future.action == "activate" {
+                                look_ahead_level = active_level + 1;
+                                break;
+                            }
+                        }
+                    }
+                }
+                let base = (target_center + look_ahead_level as f64 * 5.0).trunc();
+                let left = base + 5.0;
+                let top = last_msg_y.unwrap_or(life_top) - (message_spacing - 10.0) + self_extra;
+                note_boxes[index] = (left, top, width);
+                last_ref_bottom = None;
+                forced_next_y = None;
+                continue;
+            }
             let left = match note.position.as_str() {
                 "left" => (lifeline - 4.5).floor() - width,
                 "right" => (lifeline + 4.5).round(),
                 _ => target_center.round() - (width / 2.0).round(),
             };
-            let self_extra = if last_msg_self { 13.0 } else { 0.0 };
             let top = last_msg_y.unwrap_or(life_top) + 13.0 + self_extra;
             note_boxes[index] = (left, top, width);
             last_note_bottom = Some(top + 25.0);
@@ -6033,6 +6184,7 @@ pub(crate) fn materialize_sequence_profile(
                     last_msg_self,
                     last_note_bottom,
                     last_ref_bottom,
+                    note_extra,
                 )
             });
             let frag_y = base_y - frag_y_backoff;
@@ -6053,12 +6205,13 @@ pub(crate) fn materialize_sequence_profile(
                     last_msg_self,
                     last_note_bottom,
                     last_ref_bottom,
+                    note_extra,
                 )
             });
             let sep_y = base_y - frag_sep_backoff;
             fragments[frag_index].separator_ys[sep_index] = sep_y;
             forced_next_y = Some(sep_y + frag_after_sep);
-        } else {
+        } else if kind == 5 {
             let base_y = forced_next_y.take().unwrap_or_else(|| {
                 sequence_default_next_y(
                     first_message,
@@ -6069,6 +6222,7 @@ pub(crate) fn materialize_sequence_profile(
                     last_msg_self,
                     last_note_bottom,
                     last_ref_bottom,
+                    note_extra,
                 )
             });
             let end_y = base_y - frag_end_backoff;
@@ -6076,6 +6230,33 @@ pub(crate) fn materialize_sequence_profile(
             fragments[fi].height = end_y - fragments[fi].top;
             forced_next_y = Some(end_y + frag_after_end);
             content_bottom = end_y - 1.0;
+        } else {
+            let event = &activation_events[index];
+            if event.action == "activate" {
+                let level = active_stacks[event.participant].len() + 1;
+                let top = last_msg_y.unwrap_or(life_top);
+                active_stacks[event.participant].push((top, level));
+            } else if event.action == "deactivate"
+                && let Some((top, level)) = active_stacks[event.participant].pop()
+            {
+                let end = last_msg_y.unwrap_or(top).max(top);
+                activation_bars.push(SequenceActivationBar {
+                    participant: event.participant,
+                    y_start: top,
+                    y_end: end,
+                    level,
+                });
+            }
+        }
+    }
+    for (participant, stack) in active_stacks.iter_mut().enumerate() {
+        while let Some((top, level)) = stack.pop() {
+            activation_bars.push(SequenceActivationBar {
+                participant,
+                y_start: top,
+                y_end: content_bottom.max(top),
+                level,
+            });
         }
     }
     let fragment_depths: Vec<usize> = fragments
@@ -6171,11 +6352,34 @@ pub(crate) fn materialize_sequence_profile(
     for center in centers.iter_mut() {
         *center += x_shift;
     }
+    for value in message_from_x.iter_mut() {
+        *value += x_shift;
+    }
+    for value in message_to_x.iter_mut() {
+        *value += x_shift;
+    }
     for (left, _, _) in note_boxes.iter_mut() {
         *left += x_shift;
     }
     for fragment in &mut fragments {
         fragment.left += x_shift;
+    }
+
+    for (index, bar) in activation_bars.iter().enumerate() {
+        let x = centers[bar.participant] - 5.0 + (bar.level.saturating_sub(1)) as f64 * 5.0;
+        rounded_rect(
+            builder,
+            format!("sequence-activation:{index}"),
+            x,
+            bar.y_start,
+            10.0,
+            (bar.y_end - bar.y_start).max(0.0),
+            0.0,
+            0.0,
+            PLANTUML_PROFILE_ACTIVATION,
+            PLANTUML_PROFILE_INK,
+            1.0,
+        );
     }
 
     for (index, fragment) in fragments.iter().enumerate() {
@@ -6373,6 +6577,22 @@ pub(crate) fn materialize_sequence_profile(
             false,
         );
     }
+    for (index, bar) in activation_bars.iter().enumerate() {
+        let x = centers[bar.participant] - 5.0 + (bar.level.saturating_sub(1)) as f64 * 5.0;
+        rounded_rect(
+            builder,
+            format!("sequence-activation-front:{index}"),
+            x,
+            bar.y_start,
+            10.0,
+            (bar.y_end - bar.y_start).max(0.0),
+            0.0,
+            0.0,
+            PLANTUML_PROFILE_ACTIVATION,
+            PLANTUML_PROFILE_INK,
+            1.0,
+        );
+    }
     for (index, fragment) in fragments.iter().enumerate() {
         let left = fragment.left;
         let top = fragment.top;
@@ -6492,8 +6712,8 @@ pub(crate) fn materialize_sequence_profile(
     }
     for (index, message) in messages.iter().enumerate() {
         let y = line_ys[index];
-        let from_x = centers[message.from];
-        let to_x = centers[message.to];
+        let from_x = message_from_x[index];
+        let to_x = message_to_x[index];
         let self_message = message.from == message.to;
         let label_x;
         if self_message {
