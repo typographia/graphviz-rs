@@ -929,6 +929,32 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             if lower.starts_with("!pragma teoz") && lower.contains("true") {
                 skinparams.insert("__teoz".to_string(), "true".to_string());
             }
+            if lower.starts_with("!theme") {
+                let name = trim_all["!theme".len()..]
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if name == "plain" {
+                    for (key, value) in [
+                        ("backgroundcolor", "white"),
+                        ("defaultfontname", "Verdana"),
+                        ("defaultmonospacedfontname", "Courier"),
+                        ("linethickness", "1"),
+                        ("linecolor", "black"),
+                        ("root.margin", "5"),
+                        ("participantpadding", "10"),
+                        ("sequencelifelinebordercolor", "black"),
+                        ("sequencearrowcolor", "black"),
+                        ("shadowing", "false"),
+                        ("useBetaStyle", "true"),
+                    ] {
+                        skinparams
+                            .entry(key.to_string())
+                            .or_insert_with(|| value.to_string());
+                    }
+                }
+            }
             if lower.starts_with("!function") {
                 skip_until = Some("!endfunction".to_string());
             } else if lower.starts_with("!procedure") {

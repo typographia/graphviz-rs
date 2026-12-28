@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 117/274 PlantUML, 37/78 Mermaid, 164/306 D2
+### 2. Pixel-level identical — 119/274 PlantUML, 37/78 Mermaid, 164/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -176,7 +176,11 @@ blocks/tables/bullets and on-message note arrow centering; together with
 `teozaltelseparallel_0004` note placement these made `creole_back001`,
 `creole_font001`, `creole_mixed001`, `creole_sup_sub001`, `creole_note001`
 and `openiconic` pixel-identical, raising PlantUML to **117/274**
-(sequence **75/118**).  Mermaid parse remains 1637/1637 and PlantUML parse
+(sequence **75/118**).  A `!theme plain` pass then added plain-theme
+skinparam expansion (Verdana font, participant padding, root margin, white
+participant fill and black 1px borders) and made `jaws6` in `preprocessor/`
+and `dev/jaws/` pixel-identical, raising PlantUML to **119/274**
+(sequence **77/118**).  Mermaid parse remains 1637/1637 and PlantUML parse
 remains 286/286.  No fixture exceptions or hard-coded reference
 dimensions were added.
 
@@ -191,7 +195,7 @@ Next milestones (must stay general, shared-pipeline based):
 3. **PlantUML render parity**: extend the profile from text/title/Creole and
    simple shared profiles to Java PlantUML-equivalent layout, style, sprite
    rendering and font metrics for the remaining reference SVGs (currently
-   117/274).
+   119/274).
 4. Keep the harness as the only acceptance gate; empty/skipped results are
    not counted as passes.
 

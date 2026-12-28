@@ -1488,3 +1488,25 @@ fn plantuml_sequence_arrow_decorations_creole_gates_and_footbox() {
     };
     assert_eq!(skinparams.get("__hide_footbox"), Some(&Attr::str("true")));
 }
+
+#[test]
+fn plantuml_theme_plain_sets_sequence_style_tokens() {
+    let module = parse_ok("@startuml\n!theme plain\nAlice -> Bob : hello\n@enduml");
+    let doc = document(&module);
+    let metadata = match doc.attrs.get("metadata") {
+        Some(Attr::Dict(metadata)) => metadata,
+        other => panic!("metadata: {other:?}"),
+    };
+    let skinparams = match metadata.get("skinparams") {
+        Some(Attr::Dict(skinparams)) => skinparams,
+        other => panic!("skinparams: {other:?}"),
+    };
+    assert_eq!(
+        skinparams.get("defaultfontname"),
+        Some(&Attr::str("Verdana"))
+    );
+    assert_eq!(skinparams.get("participantpadding"), Some(&Attr::str("10")));
+    let svg = render_diagram_module_svg(&module).expect("render theme plain sequence");
+    assert!(svg.contains("font-family=\"Verdana\""));
+    assert!(svg.contains("stroke-width=\"1\""));
+}
