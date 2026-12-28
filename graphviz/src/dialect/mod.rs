@@ -109,6 +109,12 @@ pub(crate) fn profile_layout_options(
         DialectProfile::D2 => d2::render::layout_options(module, base),
         #[cfg(feature = "text-mermaid")]
         DialectProfile::Mermaid => mermaid::layout_options(module, base),
+        DialectProfile::PlantUml => {
+            let mut options = base.clone();
+            options.nodesep = 35.0;
+            options.ranksep = 60.0;
+            options
+        }
         _ => base.clone(),
     }
 }
