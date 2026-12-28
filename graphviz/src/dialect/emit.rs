@@ -1131,68 +1131,23 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
     let mut node_shapes: BTreeMap<String, String> = BTreeMap::new();
     let mut node_label_boxes: BTreeMap<String, ((f64, f64, f64, f64), &'static str)> =
         BTreeMap::new();
-    let mut cluster_boxes: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
-    let mut cluster_raw_boxes: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
-    let mut cluster_stroke_widths: BTreeMap<String, f64> = BTreeMap::new();
-    let mut cluster_shapes: BTreeMap<String, String> = BTreeMap::new();
-    let mut cluster_label_boxes: BTreeMap<String, ((f64, f64, f64, f64), &'static str)> =
-        BTreeMap::new();
-    if profile == DialectProfile::D2 {
-        for cluster in &layout.clusters {
-            cluster_raw_boxes.insert(
-                cluster.id.clone(),
-                (
-                    cluster.x + ox,
-                    flip_y(cluster.y + cluster.height) + oy,
-                    cluster.width.max(1.0),
-                    cluster.height.max(1.0),
-                ),
-            );
-        }
-        if let Some(plan) = &d2_plan {
-            for (id, box_) in &plan.clusters {
-                cluster_boxes.insert(
-                    id.clone(),
-                    (box_.x + ox, box_.y + oy, box_.w.max(1.0), box_.h.max(1.0)),
-                );
-            }
-        }
-        for (id, op) in &cluster_ops {
-            let stroke_width = op
-                .attrs
-                .get("style")
-                .and_then(|style| match style {
-                    Attr::Dict(map) => match map.get("stroke-width") {
-                        Some(Attr::Float(v)) => Some(*v),
-                        Some(Attr::Int(v)) => Some(*v as f64),
-                        Some(Attr::Str(s)) => s.trim().parse::<f64>().ok(),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .filter(|v| v.is_finite() && *v >= 0.0)
-                .unwrap_or(theme.stroke_width);
-            cluster_stroke_widths.insert((*id).clone(), stroke_width);
-            let shape = d2_cluster_shape(Some(op));
-            cluster_shapes.insert((*id).clone(), shape.clone());
-            if let Some(bbox) = cluster_boxes.get(id.as_str()).copied() {
-                let level = d2_cluster_level(id, &d2_cluster_parent_map);
-                if let Some(label) = d2_node_label_info(
-                    Some(op),
-                    &shape,
-                    bbox.2,
-                    bbox.3,
-                    theme.font_size,
-                    &theme,
-                    true,
-                    level,
-                ) && let Some(box_) = d2_outside_label_box(bbox, label)
-                {
-                    cluster_label_boxes.insert((*id).clone(), box_);
-                }
-            }
-        }
-    }
+    let D2ClusterPrepass {
+        raw_boxes: cluster_raw_boxes,
+        boxes: cluster_boxes,
+        stroke_widths: cluster_stroke_widths,
+        shapes: cluster_shapes,
+        label_boxes: cluster_label_boxes,
+    } = d2_cluster_prepass(
+        profile,
+        layout,
+        &cluster_ops,
+        d2_plan.as_ref(),
+        &d2_cluster_parent_map,
+        &theme,
+        ox,
+        oy,
+        flip_height,
+    );
     for node in &layout.nodes {
         if custom_canvas.is_some() {
             continue;

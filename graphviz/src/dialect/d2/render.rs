@@ -1060,6 +1060,99 @@ pub(crate) fn d2_emit_theme(
     (doc, theme, style)
 }
 
+pub(crate) struct D2ClusterPrepass {
+    pub raw_boxes: BTreeMap<String, (f64, f64, f64, f64)>,
+    pub boxes: BTreeMap<String, (f64, f64, f64, f64)>,
+    pub stroke_widths: BTreeMap<String, f64>,
+    pub shapes: BTreeMap<String, String>,
+    pub label_boxes: BTreeMap<String, ((f64, f64, f64, f64), &'static str)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn d2_cluster_prepass(
+    profile: DialectProfile,
+    layout: &LayoutResult,
+    cluster_ops: &BTreeMap<String, &Operation>,
+    plan: Option<&D2Plan>,
+    cluster_parent_map: &BTreeMap<String, String>,
+    theme: &DialectTheme,
+    ox: f64,
+    oy: f64,
+    flip_height: f64,
+) -> D2ClusterPrepass {
+    let mut out = D2ClusterPrepass {
+        raw_boxes: BTreeMap::new(),
+        boxes: BTreeMap::new(),
+        stroke_widths: BTreeMap::new(),
+        shapes: BTreeMap::new(),
+        label_boxes: BTreeMap::new(),
+    };
+    if profile != DialectProfile::D2 {
+        return out;
+    }
+    for cluster in &layout.clusters {
+        let y = cluster.y + cluster.height;
+        let top = if flip_height > 0.0 {
+            flip_height - y + oy
+        } else {
+            y + oy
+        };
+        out.raw_boxes.insert(
+            cluster.id.clone(),
+            (
+                cluster.x + ox,
+                top,
+                cluster.width.max(1.0),
+                cluster.height.max(1.0),
+            ),
+        );
+    }
+    if let Some(plan) = plan {
+        for (id, box_) in &plan.clusters {
+            out.boxes.insert(
+                id.clone(),
+                (box_.x + ox, box_.y + oy, box_.w.max(1.0), box_.h.max(1.0)),
+            );
+        }
+    }
+    for (id, op) in cluster_ops {
+        let stroke_width = op
+            .attrs
+            .get("style")
+            .and_then(|style| match style {
+                Attr::Dict(map) => match map.get("stroke-width") {
+                    Some(Attr::Float(v)) => Some(*v),
+                    Some(Attr::Int(v)) => Some(*v as f64),
+                    Some(Attr::Str(s)) => s.trim().parse::<f64>().ok(),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(theme.stroke_width);
+        out.stroke_widths.insert((*id).clone(), stroke_width);
+        let shape = d2_cluster_shape(Some(op));
+        out.shapes.insert((*id).clone(), shape.clone());
+        if let Some(bbox) = out.boxes.get(id.as_str()).copied() {
+            let level = d2_cluster_level(id, cluster_parent_map);
+            if let Some(label) = d2_node_label_info(
+                Some(op),
+                &shape,
+                bbox.2,
+                bbox.3,
+                theme.font_size,
+                theme,
+                true,
+                level,
+            ) && let Some(box_) = d2_outside_label_box(bbox, label)
+            {
+                out.label_boxes.insert((*id).clone(), box_);
+            }
+        }
+    }
+    out
+}
+
 pub(crate) struct D2EmitEdgeStyle {
     pub stroke: String,
     pub width: f64,
