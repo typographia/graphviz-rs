@@ -5802,14 +5802,6 @@ pub(crate) fn materialize_sequence_profile(
         {
             return None;
         }
-        if let Some(body) = op_dict(op, "body") {
-            if body.contains_key("created")
-                || body.contains_key("destroyed")
-                || body.contains_key("destroy")
-            {
-                return None;
-            }
-        }
         participant_ops.push(op);
     }
     if participant_ops.is_empty() {
@@ -6029,6 +6021,9 @@ pub(crate) fn materialize_sequence_profile(
     let message_ascent = font_ascent(metrics, &font_family, message_font_size, false, false);
     let count = participants.len();
     let mut req = vec![vec![0.0f64; count]; count];
+    let mut self_gap_after = vec![0.0f64; count];
+    let mut self_gap_before = vec![0.0f64; count];
+    let mut first_min_center = 0.0f64;
     let mut message_active_levels: Vec<(usize, usize)> = vec![(0, 0); messages.len()];
     for (message_index, message) in messages.iter().enumerate() {
         let mut levels = vec![0usize; count];
@@ -6038,7 +6033,7 @@ pub(crate) fn materialize_sequence_profile(
             }
             if event.action == "activate" {
                 levels[event.participant] += 1;
-            } else if event.action == "deactivate" {
+            } else if event.action == "deactivate" || event.action == "destroy" {
                 levels[event.participant] = levels[event.participant].saturating_sub(1);
             }
         }
@@ -6046,6 +6041,29 @@ pub(crate) fn materialize_sequence_profile(
     }
     for (message_index, message) in messages.iter().enumerate() {
         if message.from == message.to {
+            let preferred = sequence_self_preferred_width(
+                metrics,
+                &message.lines,
+                &font_family,
+                message_font_size,
+            );
+            let level = message_active_levels[message_index].0;
+            let live_thick = if level > 0 {
+                5.0 + level as f64 * 5.0
+            } else {
+                0.0
+            };
+            let needed = preferred + live_thick + live_thick;
+            let idx = message.from;
+            if message.leftward {
+                if idx > 0 {
+                    self_gap_before[idx] = self_gap_before[idx].max(needed);
+                } else {
+                    first_min_center = first_min_center.max(needed);
+                }
+            } else if idx < count - 1 {
+                self_gap_after[idx] = self_gap_after[idx].max(needed);
+            }
             continue;
         }
         let prefix = message.number.map_or(0.0, |number| {
@@ -6066,6 +6084,17 @@ pub(crate) fn materialize_sequence_profile(
         }
         let (from_level, to_level) = message_active_levels[message_index];
         let mut width = text_w + 24.0;
+        let create_event = activation_events.iter().any(|event| {
+            event.action == "create"
+                && event.participant == message.to
+                && event.line < message.line
+                && !messages.iter().any(|other| {
+                    other.line > event.line && other.line < message.line && other.to == message.to
+                })
+        });
+        if create_event {
+            width += participants[message.to].width / 2.0;
+        }
         width += from_level as f64 * 5.0;
         if to_level > 0 {
             width += 5.0;
@@ -6079,9 +6108,11 @@ pub(crate) fn materialize_sequence_profile(
         }
     }
     let mut centers = vec![0.0f64; count];
-    centers[0] = 5.0 + participants[0].width / 2.0;
+    centers[0] = (5.0 + participants[0].width / 2.0).max(first_min_center);
     for j in 1..count {
-        let min_gap = participants[j - 1].width / 2.0 + participants[j].width / 2.0 + 10.0;
+        let min_gap = (participants[j - 1].width / 2.0 + participants[j].width / 2.0 + 10.0)
+            .max(self_gap_before[j])
+            .max(self_gap_after[j - 1]);
         let mut best = centers[j - 1] + min_gap;
         for i in 0..j {
             if req[i][j] > 0.0 {
@@ -6142,6 +6173,17 @@ pub(crate) fn materialize_sequence_profile(
     let mut line_ys: Vec<f64> = vec![0.0; messages.len()];
     let mut message_from_x: Vec<f64> = vec![0.0; messages.len()];
     let mut message_to_x: Vec<f64> = vec![0.0; messages.len()];
+    let mut created_at: Vec<Option<(f64, f64)>> = vec![None; count];
+    let mut destroy_marks: Vec<(usize, f64)> = Vec::new();
+    let mut pending_create: Option<usize> = None;
+    let mut last_msg_extra = 0.0f64;
+    let mut last_msg_advance_y: Option<f64> = None;
+    let mut last_self_return_y: Option<f64> = None;
+    let mut last_msg_self_participant: Option<usize> = None;
+    let mut self_from: Vec<Option<f64>> = vec![None; messages.len()];
+    let mut self_to: Vec<Option<f64>> = vec![None; messages.len()];
+    let mut self_return: Vec<Option<f64>> = vec![None; messages.len()];
+    let mut self_leftward_flags: Vec<bool> = vec![false; messages.len()];
     let mut note_boxes: Vec<(f64, f64, f64)> = vec![(0.0, 0.0, 0.0); notes.len()];
     let mut ref_tops: Vec<f64> = vec![0.0; refs.len()];
     let mut active_stacks: Vec<Vec<(f64, usize)>> = vec![Vec::new(); participants.len()];
@@ -6168,6 +6210,7 @@ pub(crate) fn materialize_sequence_profile(
         last_note_bottom: Option<f64>,
         last_ref_bottom: Option<f64>,
         note_extra: f64,
+        last_msg_extra: f64,
     ) -> f64 {
         let self_extra = if last_msg_self { 13.0 } else { 0.0 };
         if first_message {
@@ -6182,6 +6225,7 @@ pub(crate) fn materialize_sequence_profile(
                 + 14.0
                 + self_extra
                 + note_extra
+                + last_msg_extra
         }
     }
     for event_pos in 0..events.len() {
@@ -6189,26 +6233,56 @@ pub(crate) fn materialize_sequence_profile(
         if kind == 0 {
             let message = &messages[index];
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
+            let extra_lines = (message.lines.len().saturating_sub(1)) as f64 * message_text_h;
             let y = if let Some(y) = forced_next_y.take() {
-                y + (message.lines.len().saturating_sub(1)) as f64 * message_text_h
+                y + extra_lines
             } else if first_message {
                 life_top + message.lines.len() as f64 * message_text_h + 16.0 + note_extra
             } else if let Some(note_bottom) = last_note_bottom.take() {
-                note_bottom + 26.2656
+                note_bottom + 26.2656 + extra_lines
             } else if let Some(ref_bottom) = last_ref_bottom.take() {
-                ref_bottom + message_text_h + 11.0
+                ref_bottom + message_text_h + 11.0 + extra_lines
             } else {
-                last_msg_y.unwrap_or(life_top)
+                last_msg_advance_y.or(last_msg_y).unwrap_or(life_top)
                     + last_msg_lines as f64 * message_text_h
                     + 14.0
                     + self_extra
                     + note_extra
+                    + last_msg_extra
+                    + extra_lines
             };
             line_ys[index] = y;
             let from_center = centers[message.from];
             let to_center = centers[message.to];
             let mut from_x = from_center;
             let mut to_x = to_center;
+            let layout_y = y;
+            let mut self_delta_y = 0.0f64;
+            let mut self_is_activated = false;
+            let mut self_will_activate = false;
+            let mut self_will_deactivate = false;
+            if message.from == message.to {
+                self_is_activated = !active_stacks[message.from].is_empty();
+                self_will_activate = events.get(event_pos + 1).is_some_and(|&(_, kind, idx)| {
+                    kind == 6
+                        && activation_events[idx].action == "activate"
+                        && activation_events[idx].participant == message.from
+                });
+                self_will_deactivate = events[event_pos + 1..]
+                    .iter()
+                    .take_while(|&&(_, kind, _)| kind != 0)
+                    .any(|&(_, kind, idx)| {
+                        kind == 6
+                            && activation_events[idx].action == "deactivate"
+                            && activation_events[idx].participant == message.from
+                    });
+                if self_will_activate && !self_is_activated {
+                    self_delta_y -= 5.0;
+                }
+                if self_will_deactivate {
+                    self_delta_y += 5.0;
+                }
+            }
             if message.from != message.to {
                 let from_active = !active_stacks[message.from].is_empty();
                 let to_active = !active_stacks[message.to].is_empty();
@@ -6255,8 +6329,87 @@ pub(crate) fn materialize_sequence_profile(
                     }
                 }
             }
+            let is_create = pending_create == Some(message.to);
+            pending_create = None;
+            let mut extra_advance = 0.0f64;
+            if is_create {
+                let target = &participants[message.to];
+                to_x = if from_center > to_center {
+                    to_center + target.width / 2.0
+                } else {
+                    to_center - target.width / 2.0
+                };
+                let line_half = 10.0f64;
+                let line_ph = 20.0f64;
+                let create_tile_height =
+                    (message_text_h + 14.0).max(target.height + line_half + 1.0);
+                let arrow_y_point = message_text_h + 6.0;
+                let create_tile_start = y - arrow_y_point - line_half;
+                let create_head_y = create_tile_start + line_half;
+                let create_lifeline_start = create_tile_start + create_tile_height / 2.0 + line_ph;
+                created_at[message.to] = Some((create_head_y, create_lifeline_start));
+                extra_advance = create_tile_height - (message_text_h + 14.0);
+            }
+            last_msg_extra = extra_advance;
+            let rendered_y = layout_y + self_delta_y;
+            if message.from == message.to {
+                let has_bar = self_is_activated || self_will_activate;
+                let has_bar_at_return = has_bar && !self_will_deactivate;
+                let (sf, st, sr) = if message.leftward {
+                    let act_left = if has_bar {
+                        from_center - 5.0
+                    } else {
+                        from_center
+                    };
+                    let ret_edge = if has_bar_at_return {
+                        act_left
+                    } else {
+                        from_center
+                    };
+                    let outgoing = if self_is_activated {
+                        act_left
+                    } else {
+                        from_center
+                    };
+                    let ret_x = ret_edge - 1.0;
+                    let to = act_left - 42.0;
+                    (outgoing, to, ret_x)
+                } else {
+                    let act_right = if has_bar {
+                        from_center + 5.0
+                    } else {
+                        from_center
+                    };
+                    let ret_edge = if has_bar_at_return {
+                        act_right
+                    } else {
+                        from_center
+                    };
+                    let outgoing = if self_is_activated {
+                        act_right
+                    } else {
+                        from_center
+                    };
+                    let ret_x = ret_edge + 1.0;
+                    let to = act_right + 42.0;
+                    (outgoing, to, ret_x)
+                };
+                self_from[index] = Some(sf);
+                self_to[index] = Some(st);
+                self_return[index] = Some(sr);
+                self_leftward_flags[index] = message.leftward;
+                from_x = sf;
+                to_x = st;
+                last_self_return_y = Some(rendered_y + 13.0);
+                last_msg_self_participant = Some(message.from);
+            } else {
+                last_self_return_y = None;
+                last_msg_self_participant = None;
+            }
             message_from_x[index] = from_x;
             message_to_x[index] = to_x;
+            line_ys[index] = rendered_y;
+            last_msg_advance_y = Some(layout_y);
             if message.from == message.to {
                 let preferred = sequence_self_preferred_width(
                     metrics,
@@ -6275,7 +6428,7 @@ pub(crate) fn materialize_sequence_profile(
                     frag.msg_max_x = Some(frag.msg_max_x.map_or(max_x, |v| v.max(max_x)));
                 }
             }
-            last_msg_y = Some(y);
+            last_msg_y = Some(rendered_y);
             last_msg_lines = if message.from == message.to {
                 1
             } else {
@@ -6440,12 +6593,13 @@ pub(crate) fn materialize_sequence_profile(
                     first_message,
                     life_top,
                     message_text_h,
-                    last_msg_y,
+                    last_msg_advance_y.or(last_msg_y),
                     last_msg_lines,
                     last_msg_self,
                     last_note_bottom,
                     last_ref_bottom,
                     note_extra,
+                    last_msg_extra,
                 )
             });
             let frag_y = base_y - frag_y_backoff;
@@ -6461,12 +6615,13 @@ pub(crate) fn materialize_sequence_profile(
                     first_message,
                     life_top,
                     message_text_h,
-                    last_msg_y,
+                    last_msg_advance_y.or(last_msg_y),
                     last_msg_lines,
                     last_msg_self,
                     last_note_bottom,
                     last_ref_bottom,
                     note_extra,
+                    last_msg_extra,
                 )
             });
             let sep_y = base_y - frag_sep_backoff;
@@ -6478,12 +6633,13 @@ pub(crate) fn materialize_sequence_profile(
                     first_message,
                     life_top,
                     message_text_h,
-                    last_msg_y,
-                    last_msg_lines,
+                    last_msg_advance_y.or(last_msg_y),
+                    if last_msg_self { 1 } else { last_msg_lines },
                     last_msg_self,
                     last_note_bottom,
                     last_ref_bottom,
                     note_extra,
+                    last_msg_extra,
                 )
             });
             let end_y = base_y - frag_end_backoff;
@@ -6493,9 +6649,44 @@ pub(crate) fn materialize_sequence_profile(
             content_bottom = end_y - 1.0;
         } else {
             let event = &activation_events[index];
-            if event.action == "activate" {
+            if event.action == "create" {
+                pending_create = Some(event.participant);
+            } else if event.action == "destroy" {
+                let destroy_y = if last_msg_self_participant == Some(event.participant) {
+                    last_self_return_y
+                        .take()
+                        .unwrap_or(last_msg_y.unwrap_or(life_top))
+                } else {
+                    last_msg_y.unwrap_or(life_top)
+                };
+                destroy_marks.push((event.participant, destroy_y));
+                if let Some((top, level)) = active_stacks[event.participant].pop() {
+                    let end = (destroy_y - 7.0).max(top);
+                    activation_bars.push(SequenceActivationBar {
+                        participant: event.participant,
+                        y_start: top,
+                        y_end: end,
+                        level,
+                    });
+                }
+                forced_next_y = Some(destroy_y + message_text_h + 14.0);
+                last_msg_y = None;
+                last_msg_advance_y = None;
+                last_msg_lines = 0;
+                last_msg_self = false;
+                last_msg_self_participant = None;
+                last_msg_extra = 0.0;
+                last_note_bottom = None;
+                last_ref_bottom = None;
+            } else if event.action == "activate" {
                 let level = active_stacks[event.participant].len() + 1;
-                let top = last_msg_y.unwrap_or(life_top);
+                let top = if last_msg_self_participant == Some(event.participant) {
+                    last_self_return_y
+                        .take()
+                        .unwrap_or(last_msg_y.unwrap_or(life_top))
+                } else {
+                    last_msg_y.unwrap_or(life_top)
+                };
                 active_stacks[event.participant].push((top, level));
             } else if event.action == "deactivate"
                 && let Some((top, level)) = active_stacks[event.participant].pop()
@@ -6666,6 +6857,14 @@ pub(crate) fn materialize_sequence_profile(
     for value in message_to_x.iter_mut() {
         *value += x_shift;
     }
+    for value in self_from
+        .iter_mut()
+        .chain(self_to.iter_mut())
+        .chain(self_return.iter_mut())
+        .flatten()
+    {
+        *value += x_shift;
+    }
     for (left, _, _) in note_boxes.iter_mut() {
         *left += x_shift;
     }
@@ -6760,11 +6959,12 @@ pub(crate) fn materialize_sequence_profile(
     for (index, participant) in participants.iter().enumerate() {
         let left = centers[index] - participant.width / 2.0;
         let life_x = left + (participant.width / 2.0).floor();
+        let life_start = created_at[index].map_or(life_top, |(_, start)| start);
         let mut geometry = BTreeMap::new();
         geometry.insert("shape".to_string(), Attr::str("line"));
         geometry.insert(
             "points".to_string(),
-            points_attr(&[(life_x, life_top), (life_x, footer_top + 1.0)]),
+            points_attr(&[(life_x, life_start), (life_x, footer_top + 1.0)]),
         );
         builder.shape_geometry_styled(
             format!("sequence-lifeline:{index}"),
@@ -6774,10 +6974,10 @@ pub(crate) fn materialize_sequence_profile(
             0.5,
             &[("dash", "5,5")],
         );
-        for (suffix, top) in [
-            ("head", head_top + (head_h - participant.height)),
-            ("tail", footer_top),
-        ] {
+        let head_y = created_at[index]
+            .map(|(head_y, _)| head_y)
+            .unwrap_or(head_top + (head_h - participant.height));
+        for (suffix, top) in [("head", head_y), ("tail", footer_top)] {
             rounded_rect(
                 builder,
                 format!("sequence-{suffix}:{index}"),
@@ -7091,25 +7291,26 @@ pub(crate) fn materialize_sequence_profile(
         let self_message = message.from == message.to;
         let label_x;
         if self_message {
-            let c = from_x;
+            let c = self_from[index].unwrap_or(from_x);
+            let far = self_to[index].unwrap_or(to_x);
+            let ret = self_return[index].unwrap_or(c);
             let bottom = y + 13.0;
             let self_line_extras: &[(&str, &str)] = if message.dashed {
                 &[("dash", "2,2")]
             } else {
                 &[]
             };
-            if message.leftward {
+            if self_leftward_flags[index] {
                 let preferred = sequence_self_preferred_width(
                     metrics,
                     &message.lines,
                     &font_family,
                     message_font_size,
                 );
-                let far = c - 42.0;
                 for (suffix, points) in [
                     ("top", vec![(far, y), (c - 1.0, y)]),
                     ("side", vec![(far, y), (far, bottom)]),
-                    ("return", vec![(far, bottom), (c - 2.0, bottom)]),
+                    ("return", vec![(far, bottom), (ret - 1.0, bottom)]),
                 ] {
                     let mut line = BTreeMap::new();
                     line.insert("shape".to_string(), Attr::str("line"));
@@ -7123,15 +7324,16 @@ pub(crate) fn materialize_sequence_profile(
                         self_line_extras,
                     );
                 }
+                let tip = ret - 1.0;
                 let mut head = BTreeMap::new();
                 head.insert("shape".to_string(), Attr::str("polygon"));
                 head.insert(
                     "points".to_string(),
                     points_attr(&[
-                        (c - 12.0, bottom - 4.0),
-                        (c - 2.0, bottom),
-                        (c - 12.0, bottom + 4.0),
-                        (c - 8.0, bottom),
+                        (tip - 10.0, bottom - 4.0),
+                        (tip, bottom),
+                        (tip - 10.0, bottom + 4.0),
+                        (tip - 6.0, bottom),
                     ]),
                 );
                 builder.shape_geometry_styled(
@@ -7144,11 +7346,10 @@ pub(crate) fn materialize_sequence_profile(
                 );
                 label_x = c - preferred + 7.0;
             } else {
-                let x2 = c + 42.0;
                 for (suffix, points) in [
-                    ("top", vec![(c, y), (x2, y)]),
-                    ("side", vec![(x2, y), (x2, bottom)]),
-                    ("return", vec![(c + 1.0, bottom), (x2, bottom)]),
+                    ("top", vec![(c, y), (far, y)]),
+                    ("side", vec![(far, y), (far, bottom)]),
+                    ("return", vec![(ret, bottom), (far, bottom)]),
                 ] {
                     let mut line = BTreeMap::new();
                     line.insert("shape".to_string(), Attr::str("line"));
@@ -7167,10 +7368,10 @@ pub(crate) fn materialize_sequence_profile(
                 head.insert(
                     "points".to_string(),
                     points_attr(&[
-                        (c + 11.0, bottom - 4.0),
-                        (c + 1.0, bottom),
-                        (c + 11.0, bottom + 4.0),
-                        (c + 7.0, bottom),
+                        (ret + 10.0, bottom - 4.0),
+                        (ret, bottom),
+                        (ret + 10.0, bottom + 4.0),
+                        (ret + 6.0, bottom),
                     ]),
                 );
                 builder.shape_geometry_styled(
@@ -7181,7 +7382,7 @@ pub(crate) fn materialize_sequence_profile(
                     1.0,
                     &[],
                 );
-                label_x = c + 7.0;
+                label_x = ret + 6.0;
             }
         } else {
             let rightward = to_x > from_x;
@@ -7290,6 +7491,25 @@ pub(crate) fn materialize_sequence_profile(
                     false,
                 );
             }
+        }
+    }
+    for (mark_index, &(participant, cy)) in destroy_marks.iter().enumerate() {
+        let cx = centers[participant];
+        for (suffix, points) in [
+            ("a", vec![(cx - 9.0, cy - 9.0), (cx + 9.0, cy + 9.0)]),
+            ("b", vec![(cx - 9.0, cy + 9.0), (cx + 9.0, cy - 9.0)]),
+        ] {
+            let mut line = BTreeMap::new();
+            line.insert("shape".to_string(), Attr::str("line"));
+            line.insert("points".to_string(), points_attr(&points));
+            builder.shape_geometry_styled(
+                format!("sequence-destroy:{mark_index}:{suffix}"),
+                line,
+                "none",
+                PLANTUML_PROFILE_MAROON,
+                2.0,
+                &[],
+            );
         }
     }
     Some((canvas_w, canvas_h))
