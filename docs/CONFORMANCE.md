@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 81/274 PlantUML, 37/78 Mermaid, 164/306 D2
+### 2. Pixel-level identical — 117/274 PlantUML, 37/78 Mermaid, 164/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -169,8 +169,15 @@ polygon-HACK canvas widths, making `sequencearrows_0001/0002`,
 0005/0005b` and additional `teoztimelineissues_*` fixtures pixel-identical
 (sequence 68/118).  A teoz colored-group/parallel-note/divider and activation-bar
 state-machine pass then made `teoztimelineissues_0002/0004/0009` pixel-identical
-(sequence 68/118).  Mermaid parse remains 1637/1637 and PlantUML parse remains
-286/286.  No fixture exceptions or hard-coded reference
+(sequence 68/118).  A Creole rich-text pass next added the PlantUML inline
+markup parser/measurement, OpenIconic icon rendering, colored background
+flood filters, classic message size/subscript line heights, rich note
+blocks/tables/bullets and on-message note arrow centering; together with
+`teozaltelseparallel_0004` note placement these made `creole_back001`,
+`creole_font001`, `creole_mixed001`, `creole_sup_sub001`, `creole_note001`
+and `openiconic` pixel-identical, raising PlantUML to **117/274**
+(sequence **75/118**).  Mermaid parse remains 1637/1637 and PlantUML parse
+remains 286/286.  No fixture exceptions or hard-coded reference
 dimensions were added.
 
 Next milestones (must stay general, shared-pipeline based):
@@ -184,7 +191,7 @@ Next milestones (must stay general, shared-pipeline based):
 3. **PlantUML render parity**: extend the profile from text/title/Creole and
    simple shared profiles to Java PlantUML-equivalent layout, style, sprite
    rendering and font metrics for the remaining reference SVGs (currently
-   110/274).
+   117/274).
 4. Keep the harness as the only acceptance gate; empty/skipped results are
    not counted as passes.
 

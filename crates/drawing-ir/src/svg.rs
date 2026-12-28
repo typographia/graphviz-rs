@@ -2408,6 +2408,28 @@ impl Renderer {
         }
         if let Some(Attr::Dict(eff)) = op.attrs.get("effect")
             && let Some(Attr::Str(shadow)) = eff.get("shadow")
+            && let Some(color) = shadow.trim().strip_prefix("flood:")
+        {
+            let hex = if color.starts_with('#') {
+                color.to_ascii_uppercase()
+            } else {
+                format!("#{}", color.to_ascii_uppercase())
+            };
+            let id = format!("flood-filter-{}", hex.trim_start_matches('#'));
+            let def = format!(
+                r##"<filter height="1" id="{id}" width="1" x="0" y="0"><feFlood flood-color="{hex}" result="flood"/><feComposite in="SourceGraphic" in2="flood" operator="over"/></filter>"##
+            );
+            if !self
+                .defs
+                .iter()
+                .any(|d| d.contains(&format!("id=\"{id}\"")))
+            {
+                self.defs.push(def);
+            }
+            push_attr(attrs, "filter", format!("url(#{id})"));
+        }
+        if let Some(Attr::Dict(eff)) = op.attrs.get("effect")
+            && let Some(Attr::Str(shadow)) = eff.get("shadow")
             && matches!(
                 shadow.trim().to_ascii_lowercase().as_str(),
                 "true" | "1" | "yes" | "on"

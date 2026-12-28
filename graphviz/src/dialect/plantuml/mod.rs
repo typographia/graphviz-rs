@@ -4,7 +4,9 @@ use crate::dialect::scene::{DiagramFamily, DialectScene};
 use crate::dialect_profile::DialectProfile;
 use drawing_ir::{Attr, Module, Operation};
 
+pub(crate) mod creole;
 pub mod layout;
+pub(crate) mod openiconic;
 pub(crate) mod profile;
 
 pub fn scene(module: &Module) -> DialectScene {

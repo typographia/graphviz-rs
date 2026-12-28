@@ -1,3 +1,4 @@
+use crate::dialect::plantuml::creole::{self, CreoleSize, CreoleSpan};
 use crate::dialect::style::{
     PLANTUML_PROFILE_ACTIVATION, PLANTUML_PROFILE_BACKGROUND, PLANTUML_PROFILE_BLACK,
     PLANTUML_PROFILE_BLUE, PLANTUML_PROFILE_DARK, PLANTUML_PROFILE_FILE_BODY,
@@ -5626,38 +5627,6 @@ fn sequence_has_markup(text: &str) -> bool {
     .any(|needle| text.contains(needle))
 }
 
-fn sequence_creole_runs(text: &str) -> Vec<(String, bool)> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut runs: Vec<(String, bool)> = Vec::new();
-    let mut plain = String::new();
-    let mut i = 0usize;
-    while i < chars.len() {
-        if chars.get(i) == Some(&'"') && chars.get(i + 1) == Some(&'"') {
-            if let Some(rel) = (i + 2..chars.len().saturating_sub(1))
-                .find(|&j| chars[j] == '"' && chars[j + 1] == '"')
-            {
-                if !plain.is_empty() {
-                    runs.push((std::mem::take(&mut plain), false));
-                }
-                let mono: String = chars[i + 2..rel].iter().collect();
-                runs.push((mono, true));
-                i = rel + 2;
-                continue;
-            }
-            plain.push('"');
-            plain.push('"');
-            i += 2;
-            continue;
-        }
-        plain.push(chars[i]);
-        i += 1;
-    }
-    if !plain.is_empty() {
-        runs.push((plain, false));
-    }
-    runs
-}
-
 fn unescape_sequence_backslash(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -5687,8 +5656,8 @@ fn unescape_sequence_backslash(text: &str) -> String {
     out
 }
 
-fn has_sequence_creole(text: &str) -> bool {
-    text.contains("\"\"")
+fn sequence_line_has_creole(text: &str) -> bool {
+    creole::line_has_markup_or_styled(text)
 }
 
 fn sequence_line_width(
@@ -5697,21 +5666,72 @@ fn sequence_line_width(
     family: &str,
     size: f64,
 ) -> f64 {
-    if !has_sequence_creole(text) {
+    if !sequence_line_has_creole(text) {
         return text_width(metrics, text, family, size, false, false);
     }
-    sequence_creole_runs(text)
-        .into_iter()
-        .map(|(run, mono)| {
-            if mono {
-                text_width(metrics, &run, "Monospaced", size, false, false)
-            } else {
-                text_width(metrics, &run, family, size, false, false)
-            }
-        })
-        .sum()
+    let spans = creole::parse_inline(text);
+    creole::measure_line_width(metrics, &spans, family, size, false, false)
 }
 
+fn sequence_font_descent(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    family: &str,
+    size: f64,
+) -> f64 {
+    creole::font_descent(metrics, family, size, false, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_sequence_rich_text(
+    builder: &mut DrawBuilder,
+    id: String,
+    x: f64,
+    y: f64,
+    text: &str,
+    svg_family: &str,
+    size: f64,
+    color: &str,
+    bold: bool,
+    italic: bool,
+    decoration: Option<&str>,
+    back_color: Option<&str>,
+) {
+    let before = builder.children.len();
+    let _ = builder.text_styled_full(
+        id,
+        x,
+        y,
+        &[text.to_string()],
+        "start",
+        size,
+        color,
+        Some(svg_family),
+        bold,
+        italic,
+        false,
+        None,
+        None,
+    );
+    let Some(op) = builder.children.get_mut(before) else {
+        return;
+    };
+    if let Some(decoration) = decoration
+        && let Some(Attr::Dict(layout)) = op.attrs.get_mut("text_layout")
+    {
+        layout.insert("decoration".to_string(), Attr::str(decoration));
+    }
+    if let Some(back_color) = back_color {
+        op.attrs.insert(
+            "effect".to_string(),
+            Attr::Dict(BTreeMap::from([(
+                "shadow".to_string(),
+                Attr::str(format!("flood:{back_color}")),
+            )])),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_sequence_rich_line(
     builder: &mut DrawBuilder,
     id_prefix: String,
@@ -5723,39 +5743,821 @@ fn draw_sequence_rich_line(
     metrics: &MemoizedMetrics<DialectTextMetrics>,
     size: f64,
 ) {
-    let mut cursor = x;
-    for (run_index, (run, mono)) in sequence_creole_runs(text).into_iter().enumerate() {
-        if run.is_empty() {
+    let spans = creole::parse_inline(text);
+    draw_sequence_rich_spans(
+        builder,
+        id_prefix,
+        &spans,
+        x,
+        baseline,
+        svg_font,
+        family,
+        metrics,
+        size,
+        false,
+        false,
+        PLANTUML_PROFILE_BLACK,
+    );
+}
+
+#[derive(Clone)]
+struct NoteTableCell {
+    lines: Vec<Vec<CreoleSpan>>,
+    is_header: bool,
+    leading_spaces: usize,
+    trailing_spaces: usize,
+}
+
+struct NoteTableRow {
+    cells: Vec<NoteTableCell>,
+}
+
+struct NoteTableLayout {
+    col_widths: Vec<f64>,
+    row_heights: Vec<f64>,
+    width: f64,
+    total_height: f64,
+}
+
+enum NoteBlock {
+    Text(Vec<String>),
+    Bullets(Vec<String>),
+    Table(Vec<String>),
+}
+
+fn creole_note_raw_lines(text: &str) -> Vec<&str> {
+    text.split('\u{E100}')
+        .flat_map(|s| s.split('\n'))
+        .flat_map(|s| s.split("\\n"))
+        .collect()
+}
+
+fn is_note_block_separator(line: &str) -> bool {
+    (line.starts_with("--") && line.ends_with("--"))
+        || (line.starts_with("==") && line.ends_with("=="))
+        || (line.starts_with("..") && line.ends_with("..") && line != "...")
+        || (line.starts_with("__") && line.ends_with("__"))
+}
+
+fn parse_note_segment(lines: &[String]) -> Vec<NoteBlock> {
+    let mut blocks = Vec::new();
+    let mut text_lines: Vec<String> = Vec::new();
+    let mut bullet_items: Vec<String> = Vec::new();
+    let mut table_rows: Vec<String> = Vec::new();
+    let flush_text = |blocks: &mut Vec<NoteBlock>, text_lines: &mut Vec<String>| {
+        if !text_lines.is_empty() {
+            blocks.push(NoteBlock::Text(std::mem::take(text_lines)));
+        }
+    };
+    let flush_bullets = |blocks: &mut Vec<NoteBlock>, bullet_items: &mut Vec<String>| {
+        if !bullet_items.is_empty() {
+            blocks.push(NoteBlock::Bullets(std::mem::take(bullet_items)));
+        }
+    };
+    let flush_table = |blocks: &mut Vec<NoteBlock>, table_rows: &mut Vec<String>| {
+        if !table_rows.is_empty() {
+            blocks.push(NoteBlock::Table(std::mem::take(table_rows)));
+        }
+    };
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.starts_with('|') && trimmed.ends_with('|') && trimmed.len() > 2 {
+            flush_text(&mut blocks, &mut text_lines);
+            flush_bullets(&mut blocks, &mut bullet_items);
+            table_rows.push(line.clone());
             continue;
         }
-        let run_svg = if mono { "monospace" } else { svg_font };
-        let run_family = if mono { "Monospaced" } else { family };
-        let trimmed_start = run.trim_start();
-        let leading = run.chars().count() - trimmed_start.chars().count();
-        if leading > 0 {
-            cursor += text_width(metrics, " ", run_family, size, false, false) * leading as f64;
-        }
-        let visible = trimmed_start.trim_end();
-        if visible.is_empty() {
+        flush_table(&mut blocks, &mut table_rows);
+        if let Some(stripped) = trimmed.strip_prefix("* ") {
+            flush_text(&mut blocks, &mut text_lines);
+            bullet_items.push(stripped.to_string());
             continue;
         }
-        let id = if run_index == 0 {
-            id_prefix.clone()
+        flush_bullets(&mut blocks, &mut bullet_items);
+        text_lines.push(line.trim_end().to_string());
+    }
+    flush_text(&mut blocks, &mut text_lines);
+    flush_bullets(&mut blocks, &mut bullet_items);
+    flush_table(&mut blocks, &mut table_rows);
+    blocks
+}
+
+fn creole_note_text_height(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    text: &str,
+    font_size: f64,
+) -> f64 {
+    let lh = sequence_text_height(metrics, "SansSerif", font_size);
+    let raw_lines = creole_note_raw_lines(text);
+    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut n_separators = 0usize;
+    let mut current: Vec<String> = Vec::new();
+    for line in &raw_lines {
+        if is_note_block_separator(line.trim()) {
+            segments.push(std::mem::take(&mut current));
+            n_separators += 1;
         } else {
-            format!("{id_prefix}-run:{run_index}")
+            current.push((*line).to_string());
+        }
+    }
+    segments.push(current);
+    let mut total = 0.0f64;
+    for segment in &segments {
+        for block in parse_note_segment(segment) {
+            match block {
+                NoteBlock::Text(lines) => total += lines.len() as f64 * lh,
+                NoteBlock::Bullets(items) => total += items.len() as f64 * lh,
+                NoteBlock::Table(rows) => total += rows.len() as f64 * lh + 4.0,
+            }
+        }
+    }
+    total + n_separators as f64 * 8.0
+}
+
+fn creole_note_width_estimate(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    text: &str,
+    teoz: bool,
+) -> f64 {
+    let mut max_line_w = 0.0f64;
+    for line in creole_note_raw_lines(text) {
+        let trimmed = line.trim();
+        if trimmed == "----"
+            || trimmed == "===="
+            || trimmed.starts_with("----")
+            || trimmed.starts_with("====")
+        {
+            continue;
+        }
+        if trimmed.starts_with('|') && trimmed.ends_with('|') && trimmed.len() > 2 {
+            let cells: Vec<&str> = trimmed[1..trimmed.len() - 1].split('|').collect();
+            let mut row_w = 0.0f64;
+            for cell in &cells {
+                let cell_trimmed = cell.trim();
+                let bold = cell_trimmed.starts_with('=');
+                let cell_text = cell_trimmed.trim_start_matches('=').trim();
+                let cw = text_width(metrics, cell_text, "SansSerif", 13.0, bold, false);
+                if teoz {
+                    row_w += cw + 10.0;
+                } else {
+                    let space_w = text_width(metrics, " ", "SansSerif", 13.0, bold, false);
+                    row_w += cw + 2.0 * space_w;
+                }
+            }
+            if teoz {
+                row_w += (cells.len() as f64 + 1.0) * 1.0;
+            }
+            max_line_w = max_line_w.max(row_w);
+        } else if trimmed.starts_with("* ") || trimmed.starts_with("# ") {
+            let text_part = &trimmed[2..];
+            let w = text_width(metrics, text_part, "SansSerif", 13.0, false, false);
+            max_line_w = max_line_w.max(w + 12.0);
+        } else if line.contains("<&") || line.contains("<img") || line.contains("<$") {
+            let spans = creole::parse_inline(line.trim_end_matches('\r'));
+            let w = creole::measure_line_width(metrics, &spans, "SansSerif", 13.0, false, false);
+            max_line_w = max_line_w.max(w);
+        } else {
+            let plain = creole::plain_text(trimmed);
+            let w = text_width(metrics, &plain, "SansSerif", 13.0, false, false);
+            max_line_w = max_line_w.max(w);
+        }
+    }
+    (max_line_w + 21.0).max(30.0)
+}
+
+fn parse_note_table_rows(lines: &[String]) -> Vec<NoteTableRow> {
+    let mut rows = Vec::new();
+    for line in lines {
+        let trimmed = line.trim();
+        let inner = trimmed
+            .strip_prefix('|')
+            .unwrap_or(trimmed)
+            .strip_suffix('|')
+            .unwrap_or(trimmed);
+        let mut cells = Vec::new();
+        for part in inner.split('|') {
+            let leading = part.len() - part.trim_start().len();
+            let trailing = part.len() - part.trim_end().len();
+            let mut cell_text = part.trim();
+            let is_header = cell_text.starts_with('=');
+            let mut effective_leading = leading;
+            if is_header {
+                let stripped = cell_text.trim_start_matches('=');
+                effective_leading += stripped.len() - stripped.trim_start().len();
+                cell_text = stripped.trim();
+            }
+            let spans = creole::parse_inline(cell_text);
+            cells.push(NoteTableCell {
+                lines: vec![spans],
+                is_header,
+                leading_spaces: effective_leading,
+                trailing_spaces: trailing,
+            });
+        }
+        rows.push(NoteTableRow { cells });
+    }
+    rows
+}
+
+fn layout_note_table(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    rows: &[NoteTableRow],
+    font_size: f64,
+) -> NoteTableLayout {
+    let col_count = rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
+    let mut col_widths = vec![0.0f64; col_count];
+    let mut row_heights = vec![0.0f64; rows.len()];
+    for (row_idx, row) in rows.iter().enumerate() {
+        let mut row_height = 0.0f64;
+        for (col_idx, cell) in row.cells.iter().enumerate() {
+            let bold = cell.is_header;
+            let cell_line_h = sequence_text_height(metrics, "SansSerif", font_size);
+            let lines = cell.lines.len().max(1) as f64;
+            row_height = row_height.max(cell_line_h * lines);
+            let nbsp_w = text_width(metrics, "\u{00a0}", "SansSerif", font_size, bold, false);
+            let pad_left = cell.leading_spaces.max(1) as f64 * nbsp_w;
+            let pad_right = cell.trailing_spaces.max(1) as f64 * nbsp_w;
+            let mut cell_w = 0.0f64;
+            for line in &cell.lines {
+                let candidate = if creole::spans_plain_text(line).is_empty() {
+                    nbsp_w
+                } else {
+                    creole::measure_line_width(metrics, line, "SansSerif", font_size, bold, false)
+                        + pad_left
+                        + pad_right
+                };
+                cell_w = cell_w.max(candidate);
+            }
+            col_widths[col_idx] = col_widths[col_idx].max(cell_w);
+        }
+        row_heights[row_idx] = row_height;
+    }
+    let width = col_widths.iter().sum();
+    let total_height = row_heights.iter().sum::<f64>() + 4.0;
+    NoteTableLayout {
+        col_widths,
+        row_heights,
+        width,
+        total_height,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_sequence_rich_runs_at(
+    builder: &mut DrawBuilder,
+    id_prefix: String,
+    spans: &[CreoleSpan],
+    x: f64,
+    baseline: f64,
+    svg_font: &str,
+    family: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    size: f64,
+    base_bold: bool,
+    base_italic: bool,
+    fill_color: &str,
+) -> f64 {
+    let runs = creole::flatten_runs(spans);
+    let mut cursor = x;
+    for (run_index, run) in runs.iter().enumerate() {
+        let style = &run.style;
+        let run_family = style.font_family.as_deref().unwrap_or(family);
+        let run_svg_family = match style.font_family.as_deref() {
+            Some(value) => value,
+            None => svg_font,
         };
-        let _ = builder.text_styled(
-            id,
+        let run_bold = style.bold || base_bold;
+        let run_italic = style.italic || base_italic;
+        let run_size = creole::resolve_size(style.size, size);
+        let run_color = style
+            .color
+            .as_deref()
+            .map(|color| resolve_plantuml_color_token(color, fill_color))
+            .unwrap_or_else(|| fill_color.to_string());
+        let back_color = style.back.as_deref().map(|color| {
+            resolve_plantuml_color_token(color, crate::dialect::style::PLANTUML_PROFILE_HIGHLIGHT)
+        });
+        if !run.text.is_empty() && run.text.trim().is_empty() {
+            let n_spaces = run.text.chars().count();
+            let space_w = text_width(metrics, " ", run_family, run_size, run_bold, run_italic);
+            let nbsp = "\u{00a0}".repeat(n_spaces);
+            emit_sequence_rich_text(
+                builder,
+                format!("{id_prefix}-run:{run_index}"),
+                cursor,
+                baseline,
+                &nbsp,
+                run_svg_family,
+                run_size,
+                fill_color,
+                run_bold,
+                run_italic,
+                None,
+                None,
+            );
+            cursor += space_w * n_spaces as f64;
+            continue;
+        }
+        let trimmed_start = run.text.trim_start();
+        let n_leading = run.text.chars().count() - trimmed_start.chars().count();
+        if n_leading > 0 {
+            let space_w = text_width(metrics, " ", run_family, run_size, run_bold, run_italic);
+            if run_index == 0 && run_family != "monospace" {
+                let nbsp = "\u{00a0}".repeat(n_leading);
+                emit_sequence_rich_text(
+                    builder,
+                    format!("{id_prefix}-space"),
+                    cursor,
+                    baseline,
+                    &nbsp,
+                    run_svg_family,
+                    run_size,
+                    fill_color,
+                    run_bold,
+                    run_italic,
+                    None,
+                    None,
+                );
+            }
+            cursor += space_w * n_leading as f64;
+        }
+        let trimmed_both = trimmed_start.trim_end();
+        let n_trailing = trimmed_start.chars().count() - trimmed_both.chars().count();
+        if trimmed_both.is_empty() {
+            continue;
+        }
+        let run_y = match style.size {
+            Some(CreoleSize::Sub) => baseline + size * 0.2852,
+            Some(CreoleSize::Sup) => baseline - size * 0.4071,
+            Some(CreoleSize::Absolute(absolute)) if absolute > size => {
+                let base_desc = sequence_font_descent(metrics, family, size);
+                let large_desc = sequence_font_descent(metrics, family, absolute);
+                baseline - (large_desc - base_desc)
+            }
+            _ => baseline,
+        };
+        let text_w = text_width(
+            metrics,
+            trimmed_both,
+            run_family,
+            run_size,
+            run_bold,
+            run_italic,
+        );
+        let decoration = if style.strike {
+            Some("wavy underline")
+        } else if style.underline && style.underline_color.is_none() {
+            Some("underline")
+        } else {
+            None
+        };
+        emit_sequence_rich_text(
+            builder,
+            format!("{id_prefix}-run:{run_index}"),
+            cursor,
+            run_y,
+            trimmed_both,
+            run_svg_family,
+            run_size,
+            &run_color,
+            run_bold,
+            run_italic,
+            decoration,
+            back_color.as_deref(),
+        );
+        if let Some(underline_color) = style.underline_color.as_deref() {
+            let underline_color = resolve_plantuml_color_token(underline_color, &run_color);
+            let line_y = run_y + 1.0;
+            sequence_line_shape(
+                builder,
+                format!("{id_prefix}-underline:{run_index}"),
+                cursor,
+                line_y,
+                cursor + text_w,
+                line_y,
+                &underline_color,
+                0.5,
+                false,
+            );
+        }
+        cursor += text_w;
+        if n_trailing > 0 {
+            let space_w = text_width(metrics, " ", run_family, run_size, run_bold, run_italic);
+            cursor += space_w * n_trailing as f64;
+        }
+    }
+    cursor
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_sequence_rich_spans(
+    builder: &mut DrawBuilder,
+    id_prefix: String,
+    spans: &[CreoleSpan],
+    x: f64,
+    baseline: f64,
+    svg_font: &str,
+    family: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    size: f64,
+    base_bold: bool,
+    base_italic: bool,
+    fill_color: &str,
+) {
+    let gap = text_width(metrics, " ", family, size, base_bold, base_italic);
+    let ascent = font_ascent(metrics, family, size, base_bold, base_italic);
+    let descent = sequence_font_descent(metrics, family, size);
+    let mut cursor = x;
+    let mut pending_gap = false;
+    let mut text_buf: Vec<CreoleSpan> = Vec::new();
+    let mut flush_index = 0usize;
+    for span in spans {
+        let is_inline = matches!(
+            span,
+            CreoleSpan::Icon { .. } | CreoleSpan::Image { .. } | CreoleSpan::Sprite { .. }
+        );
+        if is_inline {
+            if let Some(CreoleSpan::Text { text, .. }) = text_buf.last_mut() {
+                *text = text.trim_end().to_string();
+            }
+            let text_w = creole::measure_line_width(
+                metrics,
+                &text_buf,
+                family,
+                size,
+                base_bold,
+                base_italic,
+            );
+            if text_w > 0.0 {
+                cursor = draw_sequence_rich_runs_at(
+                    builder,
+                    format!("{id_prefix}:f{flush_index}"),
+                    &text_buf,
+                    cursor,
+                    baseline,
+                    svg_font,
+                    family,
+                    metrics,
+                    size,
+                    base_bold,
+                    base_italic,
+                    fill_color,
+                );
+                pending_gap = true;
+                flush_index += 1;
+            }
+            text_buf.clear();
+        }
+        match span {
+            CreoleSpan::Icon {
+                name, scale, color, ..
+            } => {
+                if let Some(icon) = crate::dialect::plantuml::openiconic::find_icon(name) {
+                    let factor = *scale * size / 12.0;
+                    if pending_gap {
+                        cursor += gap;
+                    }
+                    let icon_x = cursor + 1.0;
+                    let icon_h = icon.height as f64 * factor;
+                    let text_h = (ascent + descent).max(10.0);
+                    let icon_block_h = icon_h + 3.0 * factor;
+                    let line_h = text_h.max(icon_block_h);
+                    let icon_y = baseline - ascent + (line_h - icon_block_h);
+                    let icon_fill = color.as_deref().unwrap_or(fill_color);
+                    let path_svg = crate::dialect::plantuml::openiconic::render_icon_svg(
+                        icon, icon_x, icon_y, factor, icon_fill,
+                    );
+                    if let Some(d_start) = path_svg.find("d=\"") {
+                        let rest = &path_svg[d_start + 3..];
+                        if let Some(d_end) = rest.find('"') {
+                            let d = &rest[..d_end];
+                            let mut geometry = BTreeMap::new();
+                            geometry.insert("shape".to_string(), Attr::str("path"));
+                            geometry.insert("d".to_string(), Attr::str(d));
+                            builder.shape_geometry_styled(
+                                format!("{id_prefix}:icon:{flush_index}"),
+                                geometry,
+                                icon_fill,
+                                "none",
+                                0.0,
+                                &[],
+                            );
+                        }
+                    }
+                    let (w, _h) =
+                        crate::dialect::plantuml::openiconic::icon_dimensions(icon, factor);
+                    cursor += w;
+                    pending_gap = true;
+                    flush_index += 1;
+                }
+            }
+            CreoleSpan::Text { text, style } => {
+                if pending_gap && text_buf.is_empty() {
+                    let trimmed = text.trim_start();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    cursor += gap;
+                    pending_gap = false;
+                    text_buf.push(CreoleSpan::Text {
+                        text: trimmed.to_string(),
+                        style: style.clone(),
+                    });
+                } else {
+                    text_buf.push(CreoleSpan::Text {
+                        text: text.clone(),
+                        style: style.clone(),
+                    });
+                }
+            }
+            CreoleSpan::Image { .. } | CreoleSpan::Sprite { .. } => {}
+        }
+    }
+    if !text_buf.is_empty() {
+        draw_sequence_rich_runs_at(
+            builder,
+            format!("{id_prefix}:f{flush_index}"),
+            &text_buf,
             cursor,
             baseline,
-            &[visible.to_string()],
-            "start",
+            svg_font,
+            family,
+            metrics,
             size,
-            PLANTUML_PROFILE_BLACK,
-            Some(run_svg),
-            false,
+            base_bold,
+            base_italic,
+            fill_color,
         );
-        cursor += text_width(metrics, visible, run_family, size, false, false);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_sequence_note_rich_text(
+    builder: &mut DrawBuilder,
+    id_prefix: String,
+    text: &str,
+    x: f64,
+    baseline: f64,
+    svg_font: &str,
+    family: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    size: f64,
+    base_bold: bool,
+    base_italic: bool,
+    fill_color: &str,
+) {
+    let spans = creole::parse_inline(text);
+    draw_sequence_rich_spans(
+        builder,
+        id_prefix,
+        &spans,
+        x,
+        baseline,
+        svg_font,
+        family,
+        metrics,
+        size,
+        base_bold,
+        base_italic,
+        fill_color,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_sequence_note_content(
+    builder: &mut DrawBuilder,
+    index: usize,
+    text: &str,
+    note_x: f64,
+    note_y: f64,
+    note_width: f64,
+    border_color: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    svg_font: &str,
+) {
+    let margin_x = 6.0;
+    let margin_y = 5.0;
+    let text_x = note_x + margin_x;
+    let font_size = 13.0;
+    let lh = sequence_text_height(metrics, "SansSerif", font_size);
+    let ascent = font_ascent(metrics, "SansSerif", font_size, false, false);
+    let descent = sequence_font_descent(metrics, "SansSerif", font_size);
+    let raw_lines = creole_note_raw_lines(text);
+    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut separator_positions: Vec<usize> = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    for line in raw_lines {
+        let trimmed = line.trim();
+        if is_note_block_separator(trimmed) {
+            segments.push(std::mem::take(&mut current));
+            separator_positions.push(segments.len());
+        } else {
+            current.push(line.to_string());
+        }
+    }
+    segments.push(current);
+    let mut cursor_y = note_y + margin_y;
+    for (seg_idx, segment) in segments.iter().enumerate() {
+        if separator_positions.contains(&seg_idx) {
+            sequence_line_shape(
+                builder,
+                format!("sequence-note-hr:{index}:{seg_idx}"),
+                note_x + 1.0,
+                cursor_y,
+                note_x + note_width - 1.0,
+                cursor_y,
+                border_color,
+                1.0,
+                false,
+            );
+            cursor_y += 4.0;
+        }
+        let blocks = parse_note_segment(segment);
+        for block in blocks {
+            match block {
+                NoteBlock::Text(lines) => {
+                    for (sub_idx, line_text) in lines.iter().enumerate() {
+                        let baseline = cursor_y + lh - descent;
+                        draw_sequence_note_rich_text(
+                            builder,
+                            format!("sequence-note-label:{index}:t:{seg_idx}:{sub_idx}"),
+                            line_text,
+                            text_x,
+                            baseline,
+                            svg_font,
+                            "SansSerif",
+                            metrics,
+                            font_size,
+                            false,
+                            false,
+                            PLANTUML_PROFILE_BLACK,
+                        );
+                        cursor_y += lh;
+                    }
+                }
+                NoteBlock::Bullets(items) => {
+                    for (sub_idx, item_text) in items.iter().enumerate() {
+                        let baseline = cursor_y + ascent;
+                        sequence_ellipse_shape(
+                            builder,
+                            format!("sequence-note-bullet:{index}:{seg_idx}:{sub_idx}"),
+                            text_x + 5.5,
+                            cursor_y + lh - 7.5,
+                            2.5,
+                            2.5,
+                            PLANTUML_PROFILE_BLACK,
+                            "none",
+                            0.0,
+                        );
+                        draw_sequence_note_rich_text(
+                            builder,
+                            format!("sequence-note-label:{index}:b:{seg_idx}:{sub_idx}"),
+                            item_text,
+                            text_x + 12.0,
+                            baseline,
+                            svg_font,
+                            "SansSerif",
+                            metrics,
+                            font_size,
+                            false,
+                            false,
+                            PLANTUML_PROFILE_BLACK,
+                        );
+                        cursor_y += lh;
+                    }
+                }
+                NoteBlock::Table(rows) => {
+                    cursor_y += 2.0;
+                    let parsed_rows = parse_note_table_rows(&rows);
+                    let layout = layout_note_table(metrics, &parsed_rows, font_size);
+                    let grid_top = cursor_y;
+                    let grid_x = text_x;
+                    let mut row_top = grid_top;
+                    for (row_idx, row) in parsed_rows.iter().enumerate() {
+                        let row_height = layout.row_heights[row_idx];
+                        let mut col_x = grid_x;
+                        for (col_idx, col_width) in layout.col_widths.iter().enumerate() {
+                            if let Some(cell) = row.cells.get(col_idx) {
+                                let cell_bold = cell.is_header;
+                                let cell_line_h =
+                                    sequence_text_height(metrics, "SansSerif", font_size);
+                                let cell_ascent =
+                                    font_ascent(metrics, "SansSerif", font_size, cell_bold, false);
+                                let nbsp_w = text_width(
+                                    metrics,
+                                    "\u{00a0}",
+                                    "SansSerif",
+                                    font_size,
+                                    cell_bold,
+                                    false,
+                                );
+                                let lead_count = cell.leading_spaces.max(1);
+                                let cell_pad_left = lead_count as f64 * nbsp_w;
+                                for (line_idx, line) in cell.lines.iter().enumerate() {
+                                    let baseline =
+                                        row_top + cell_ascent + line_idx as f64 * cell_line_h;
+                                    if creole::spans_plain_text(line).is_empty() {
+                                        let _ = builder.text_styled_full(
+                                            format!(
+                                                "sequence-note-table-cell:{index}:{row_idx}:{col_idx}:{line_idx}"
+                                            ),
+                                            col_x,
+                                            baseline,
+                                            &["\u{00a0}".to_string()],
+                                            "start",
+                                            font_size,
+                                            PLANTUML_PROFILE_BLACK,
+                                            Some(svg_font),
+                                            cell_bold,
+                                            false,
+                                            false,
+                                            None,
+                                            None,
+                                        );
+                                    } else {
+                                        draw_sequence_rich_spans(
+                                            builder,
+                                            format!(
+                                                "sequence-note-table-cell:{index}:{row_idx}:{col_idx}:{line_idx}"
+                                            ),
+                                            line,
+                                            col_x + cell_pad_left,
+                                            baseline,
+                                            svg_font,
+                                            "SansSerif",
+                                            metrics,
+                                            font_size,
+                                            cell_bold,
+                                            false,
+                                            PLANTUML_PROFILE_BLACK,
+                                        );
+                                    }
+                                }
+                            }
+                            col_x += col_width;
+                        }
+                        row_top += row_height;
+                    }
+                    let grid_bottom = grid_top + layout.row_heights.iter().sum::<f64>();
+                    let mut y = grid_top;
+                    sequence_line_shape(
+                        builder,
+                        format!("sequence-note-table-h:{index}:0"),
+                        grid_x,
+                        y,
+                        grid_x + layout.width,
+                        y,
+                        PLANTUML_PROFILE_BLACK,
+                        0.5,
+                        false,
+                    );
+                    for (row_idx, row_height) in layout.row_heights.iter().enumerate() {
+                        y += row_height;
+                        sequence_line_shape(
+                            builder,
+                            format!("sequence-note-table-h:{index}:{}", row_idx + 1),
+                            grid_x,
+                            y,
+                            grid_x + layout.width,
+                            y,
+                            PLANTUML_PROFILE_BLACK,
+                            0.5,
+                            false,
+                        );
+                    }
+                    let mut vx = grid_x;
+                    sequence_line_shape(
+                        builder,
+                        format!("sequence-note-table-v:{index}:0"),
+                        vx,
+                        grid_top,
+                        vx,
+                        grid_bottom,
+                        PLANTUML_PROFILE_BLACK,
+                        0.5,
+                        false,
+                    );
+                    for (col_idx, col_width) in layout.col_widths.iter().enumerate() {
+                        vx += col_width;
+                        sequence_line_shape(
+                            builder,
+                            format!("sequence-note-table-v:{index}:{}", col_idx + 1),
+                            vx,
+                            grid_top,
+                            vx,
+                            grid_bottom,
+                            PLANTUML_PROFILE_BLACK,
+                            0.5,
+                            false,
+                        );
+                    }
+                    cursor_y += layout.total_height;
+                }
+            }
+        }
+        if separator_positions.contains(&seg_idx) {
+            cursor_y += 4.0;
+        }
     }
 }
 
@@ -6957,9 +7759,6 @@ pub(crate) fn materialize_sequence_profile(
         let from = value_to_index.get(op.operands.first()?)?;
         let to = value_to_index.get(op.operands.get(1)?)?;
         let label = op_str(op, "label").unwrap_or("");
-        if sequence_has_markup(label) {
-            return None;
-        }
         let mut lines = split_activity_cell_lines(label);
         if lines.is_empty() || lines.iter().any(|line| line.contains('\n')) {
             return None;
@@ -7091,9 +7890,6 @@ pub(crate) fn materialize_sequence_profile(
             .replace("%chr(10)", "\n")
             .replace("%n()", "\n");
         let lines: Vec<String> = expanded.split('\n').map(str::to_string).collect();
-        if lines.iter().any(|line| sequence_has_markup(line)) {
-            return None;
-        }
         let position = dict_str(note, "position").unwrap_or("over").to_string();
         let line = match note.get("line") {
             Some(Attr::Int(value)) => *value,
@@ -7209,13 +8005,18 @@ pub(crate) fn materialize_sequence_profile(
         font_ascent(metrics, &font_family, participant_font_size, false, false);
     let message_ascent = font_ascent(metrics, &font_family, message_font_size, false, false);
     let note_line_h = sequence_text_height(metrics, "SansSerif", 13.0);
-    let note_heights: Vec<f64> = notes
+    let note_texts: Vec<String> = notes.iter().map(|note| note.lines.join("\n")).collect();
+    let note_heights: Vec<f64> = note_texts
         .iter()
-        .map(|note| {
-            (note.lines.len() as f64 * note_line_h + 10.0)
+        .map(|text| {
+            (creole_note_text_height(metrics, text, 13.0) + 10.0)
                 .trunc()
                 .max(25.0)
         })
+        .collect();
+    let note_preferred_heights: Vec<f64> = note_texts
+        .iter()
+        .map(|text| creole_note_text_height(metrics, text, 13.0) + 20.0)
         .collect();
     let count = participants.len();
     let mut req = vec![vec![0.0f64; count]; count];
@@ -7342,6 +8143,21 @@ pub(crate) fn materialize_sequence_profile(
                     max_activation_levels[event.participant].max(levels[event.participant]);
             } else if event.action == "deactivate" || event.action == "destroy" {
                 levels[event.participant] = levels[event.participant].saturating_sub(1);
+            }
+        }
+    }
+    let mut message_size_extras = vec![0.0f64; messages.len()];
+    let mut message_sub_extras = vec![0.0f64; messages.len()];
+    if !teoz {
+        for (message_index, message) in messages.iter().enumerate() {
+            if let Some(first) = message.lines.first()
+                && sequence_line_has_creole(first)
+            {
+                let spans = creole::parse_inline(first);
+                let line_h = creole::line_height(metrics, &spans, &font_family, message_font_size);
+                message_size_extras[message_index] = (line_h - message_text_h).max(0.0);
+                message_sub_extras[message_index] =
+                    creole::sub_extra_height(metrics, &spans, &font_family, message_font_size);
             }
         }
     }
@@ -7563,6 +8379,7 @@ pub(crate) fn materialize_sequence_profile(
     let mut last_msg_line: Option<i64> = None;
     let mut activation_bars: Vec<SequenceActivationBar> = Vec::new();
     let mut last_msg_y: Option<f64> = None;
+    let mut last_message_index: Option<usize> = None;
     let mut last_msg_lines = 0usize;
     let mut last_msg_self = false;
     let mut last_note_bottom: Option<f64> = None;
@@ -7625,7 +8442,7 @@ pub(crate) fn materialize_sequence_profile(
                 0.0
             };
             let mut teoz_post_cursor: Option<f64> = None;
-            let y = if teoz && message.parallel && teoz_frag_shift_block.is_some() {
+            let mut y = if teoz && message.parallel && teoz_frag_shift_block.is_some() {
                 forced_next_y = None;
                 let (bs_y, block_max_h, start_line, end_line) =
                     teoz_frag_shift_block.take().unwrap();
@@ -7713,6 +8530,9 @@ pub(crate) fn materialize_sequence_profile(
                     + note_push_extra
             };
             note_push_extra = 0.0;
+            if !teoz {
+                y += message_size_extras[index];
+            }
             last_msg_extra_height = extra_lines;
             line_ys[index] = y;
             let from_center = centers[message.from];
@@ -8024,6 +8844,7 @@ pub(crate) fn materialize_sequence_profile(
                 }
             }
             last_msg_y = Some(rendered_y);
+            last_message_index = Some(index);
             last_msg_lines = if is_self_message {
                 usize::from(message_has_text)
             } else {
@@ -8186,6 +9007,7 @@ pub(crate) fn materialize_sequence_profile(
             }
             let note = &notes[index];
             let note_line = note.line;
+            let note_message_index = last_message_index.take();
             let target = &participants[note.target];
             let target_center = centers[note.target];
             let lifeline = target_center - target.width / 2.0 + (target.width / 2.0).floor();
@@ -8194,13 +9016,9 @@ pub(crate) fn materialize_sequence_profile(
                 .iter()
                 .map(|line| text_width(metrics, line, "SansSerif", 13.0, false, false))
                 .fold(0.0f64, f64::max);
-            let width = if teoz {
-                text_w + 21.0
-            } else {
-                (text_w + 20.0).ceil()
-            };
+            let width = creole_note_width_estimate(metrics, &note_texts[index], teoz);
             let height = note_heights[index];
-            let note_preferred_h = note.lines.len() as f64 * note_line_h + 20.0;
+            let note_preferred_h = note_preferred_heights[index];
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
             let is_right_note = note.position == "right";
             if teoz
@@ -8396,6 +9214,18 @@ pub(crate) fn materialize_sequence_profile(
                         note_push_extra = note_push_extra.max(push);
                     }
                 }
+                if !teoz && let Some(message_index) = note_message_index {
+                    let center_arrow_ph = message_spacing + last_msg_extra_height;
+                    if note_preferred_h > center_arrow_ph {
+                        let arrow_push = (note_preferred_h - center_arrow_ph) / 2.0 - note_extra;
+                        if arrow_push > 0.0 {
+                            line_ys[message_index] += arrow_push;
+                            if let Some(y) = last_msg_y.as_mut() {
+                                *y += arrow_push;
+                            }
+                        }
+                    }
+                }
                 content_bottom = content_bottom.max(top + note_preferred_h - 13.0);
                 if teoz {
                     last_note_bottom = Some(top + note_heights[index]);
@@ -8452,7 +9282,7 @@ pub(crate) fn materialize_sequence_profile(
                 }
             } else {
                 match note.position.as_str() {
-                    "left" => (lifeline - 4.5).floor() - width,
+                    "left" => (lifeline - 4.5).floor() - width.trunc(),
                     "right" => (lifeline + 4.5).round(),
                     _ => target_center.round() - (width / 2.0).round(),
                 }
@@ -8605,7 +9435,8 @@ pub(crate) fn materialize_sequence_profile(
                         fragments[fi].end_line,
                     ));
                 }
-                forced_next_y = Some(teoz_cursor + message_text_h + 6.0);
+                teoz_pending_cursor = Some(teoz_cursor);
+                forced_next_y = None;
             } else {
                 let base_y = forced_next_y.take().unwrap_or_else(|| {
                     sequence_default_next_y(
@@ -9355,7 +10186,7 @@ pub(crate) fn materialize_sequence_profile(
         if teoz && note.position == "left" {
             continue;
         }
-        let drawn_width = if teoz { width.trunc() } else { *width };
+        let drawn_width = width.trunc();
         note_right = note_right.max(left + drawn_width);
         let extent_width = if teoz { width + 5.0 } else { *width };
         note_extent_right = note_extent_right.max(left + extent_width);
@@ -9600,8 +10431,8 @@ pub(crate) fn materialize_sequence_profile(
         }
     }
     for (index, note) in notes.iter().enumerate() {
-        let (left, top, width) = note_boxes[index];
-        let width = if teoz { width.trunc() } else { width };
+        let (left, top, layout_width) = note_boxes[index];
+        let width = layout_width.trunc();
         let right = left + width;
         let bottom = top + note_heights[index];
         let mut body = BTreeMap::new();
@@ -9647,18 +10478,41 @@ pub(crate) fn materialize_sequence_profile(
             0.5,
             &[],
         );
-        for (line_index, line) in note.lines.iter().enumerate() {
-            let _ = builder.text_styled(
-                format!("sequence-note-label:{index}:{line_index}"),
-                left + 6.0,
-                top + 17.0669 + line_index as f64 * note_line_h,
-                std::slice::from_ref(line),
-                "start",
-                13.0,
-                PLANTUML_PROFILE_BLACK,
-                Some("sans-serif"),
-                false,
+        let rich = note_texts[index].lines().any(|line| {
+            sequence_line_has_creole(line)
+                || line.trim().starts_with('|')
+                || line.trim().starts_with("* ")
+                || is_note_block_separator(line.trim())
+                || line.contains("<&")
+                || line.contains("<img")
+                || line.contains("<$")
+        });
+        if rich {
+            render_sequence_note_content(
+                builder,
+                index,
+                &note_texts[index],
+                left,
+                top,
+                layout_width,
+                PLANTUML_PROFILE_INK,
+                metrics,
+                &svg_font_family,
             );
+        } else {
+            for (line_index, line) in note.lines.iter().enumerate() {
+                let _ = builder.text_styled(
+                    format!("sequence-note-label:{index}:{line_index}"),
+                    left + 6.0,
+                    top + 17.0669 + line_index as f64 * note_line_h,
+                    std::slice::from_ref(line),
+                    "start",
+                    13.0,
+                    PLANTUML_PROFILE_BLACK,
+                    Some("sans-serif"),
+                    false,
+                );
+            }
         }
     }
     for (index, reference) in refs.iter().enumerate() {
@@ -10547,7 +11401,7 @@ pub(crate) fn materialize_sequence_profile(
         }
         let last = message.lines.len() - 1;
         let message_descent = message_text_h - message_ascent;
-        let last_baseline = y - (message_descent + 2.0);
+        let last_baseline = y - (message_descent + 2.0) - message_sub_extras[index];
         let number_prefix = if let Some(number) = message.number {
             let number_text = number.to_string();
             let number_w = text_width(
@@ -10579,7 +11433,7 @@ pub(crate) fn materialize_sequence_profile(
                 continue;
             }
             let baseline = last_baseline - (last - line_index) as f64 * message_text_h;
-            if has_sequence_creole(line) {
+            if sequence_line_has_creole(line) {
                 draw_sequence_rich_line(
                     builder,
                     format!("sequence-message-label:{index}:{line_index}"),
