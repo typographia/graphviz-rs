@@ -5537,25 +5537,9 @@ fn skin_param_color(map: &BTreeMap<String, String>, key: &str, default: &str) ->
     if trimmed.starts_with('#') {
         return trimmed.to_string();
     }
-    match trimmed.to_ascii_lowercase().as_str() {
-        "black" => "#000000",
-        "white" => "#FFFFFF",
-        "red" => "#FF0000",
-        "green" => "#008000",
-        "blue" => "#0000FF",
-        "darkblue" => "#00008B",
-        "navy" => "#000080",
-        "gray" | "grey" => "#808080",
-        "silver" => "#C0C0C0",
-        "maroon" => "#800000",
-        "purple" => "#800080",
-        "orange" => "#FFA500",
-        "yellow" => "#FFFF00",
-        "cyan" => "#00FFFF",
-        "magenta" => "#FF00FF",
-        _ => default,
-    }
-    .to_string()
+    crate::dialect::style::plantuml_skin_color(trimmed)
+        .unwrap_or(default)
+        .to_string()
 }
 
 pub(crate) fn materialize_sequence_profile(
