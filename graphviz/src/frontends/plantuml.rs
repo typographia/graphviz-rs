@@ -4572,6 +4572,7 @@ enum ActFrame {
     },
     Repeat {
         loop_key: String,
+        backward_idx: Option<usize>,
         open_line: u32,
         open_col: u32,
     },
@@ -4692,6 +4693,46 @@ fn parse_activity_if_header(rest: &str) -> (String, Option<String>) {
         }
     }
     (cond, None)
+}
+
+fn parse_activity_trailing_label(after: &str, keyword: &str) -> Option<String> {
+    let lower = after.to_ascii_lowercase();
+    let keyword_lower = keyword.to_ascii_lowercase();
+    let mut offset = 0usize;
+    while let Some(pos) = lower[offset..].find(&keyword_lower) {
+        let start = offset + pos;
+        let before_ok = start == 0
+            || after[..start]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        let end = start + keyword_lower.len();
+        let rest = &after[end..];
+        let after_ok = rest
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace() || c == '(');
+        if before_ok && after_ok {
+            let trimmed = rest.trim_start();
+            if let Some((label, _)) = extract_parenthesized(trimmed)
+                && !label.is_empty()
+            {
+                return Some(label);
+            }
+        }
+        offset = end;
+    }
+    None
+}
+
+fn parse_activity_loop_header(rest: &str) -> (String, Option<String>) {
+    let (cond, after) = extract_parenthesized(rest).unwrap_or((rest.trim().to_string(), ""));
+    let is_label = parse_activity_trailing_label(after, "is");
+    (cond, is_label)
+}
+
+fn parse_activity_endwhile_label(rest: &str) -> Option<String> {
+    extract_parenthesized(rest).map(|(label, _)| label)
 }
 
 fn legacy_activity_node(
@@ -4914,20 +4955,58 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
         }
         if lower.starts_with("repeat while") {
             let rest = t["repeat while".len()..].trim();
-            let (cond, _) = parse_activity_if_header(rest);
-            let Some(ActFrame::Repeat { loop_key, .. }) = frames.pop() else {
+            let (cond, after) =
+                extract_parenthesized(rest).unwrap_or((rest.trim().to_string(), ""));
+            let is_label = parse_activity_trailing_label(after, "is");
+            let not_label = parse_activity_trailing_label(after, "not");
+            let Some(ActFrame::Repeat {
+                loop_key,
+                backward_idx,
+                ..
+            }) = frames.pop()
+            else {
                 return Err(line_err(line, "repeat while without matching repeat"));
             };
+            let hex_key = format!("__loop_{}", d.nodes.len());
+            let parent = current_activity_parent(d, &frames, &swimlane);
+            let hex_idx = add_activity_node(
+                d,
+                &hex_key,
+                &cond,
+                "loop",
+                line,
+                parent.as_deref(),
+            );
+            let start_idx = d.node_index.get(&loop_key).copied();
+            {
+                let act = ensure_dict_attr(&mut d.nodes[hex_idx].semantic, "activity");
+                act.insert("condition".to_string(), Attr::str(cond.clone()));
+                act.insert("loop_kind".to_string(), Attr::str("repeat_end"));
+                if let Some(label) = &is_label {
+                    act.insert("is_label".to_string(), Attr::str(label.clone()));
+                }
+                if let Some(label) = &not_label {
+                    act.insert("not_label".to_string(), Attr::str(label.clone()));
+                }
+                if let Some(start_idx) = start_idx {
+                    act.insert("repeat_start".to_string(), Attr::int(start_idx as i64));
+                }
+            }
             if let Some(&idx) = d.node_index.get(&loop_key) {
                 let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
                 act.insert("condition".to_string(), Attr::str(cond.clone()));
+                act.insert("loop_kind".to_string(), Attr::str("repeat_start"));
+                act.insert("repeat_end".to_string(), Attr::int(hex_idx as i64));
+                if let Some(backward_idx) = backward_idx {
+                    act.insert("backward".to_string(), Attr::int(backward_idx as i64));
+                }
             }
             if let Some(tail) = current.take()
-                && tail != loop_key
+                && tail != hex_key
             {
-                add_activity_edge(d, &tail, &loop_key, Some(&cond), line);
+                add_activity_edge(d, &tail, &hex_key, Some(&cond), line);
             }
-            current = Some(loop_key);
+            current = Some(hex_key);
             pending = None;
             i += 1;
             continue;
@@ -4937,10 +5016,15 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             let key = format!("__loop_{}", d.nodes.len());
             let parent = current_activity_parent(d, &frames, &swimlane);
             let label = if label.is_empty() { "repeat" } else { label };
-            add_activity_node(d, &key, label, "loop", line, parent.as_deref());
+            let idx = add_activity_node(d, &key, label, "loop", line, parent.as_deref());
+            {
+                let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
+                act.insert("loop_kind".to_string(), Attr::str("repeat_start"));
+            }
             activity_connect(d, &mut current, &mut pending, &key, line);
             frames.push(ActFrame::Repeat {
                 loop_key: key,
+                backward_idx: None,
                 open_line: line.no,
                 open_col: line.col(),
             });
@@ -4948,50 +5032,62 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             continue;
         }
         if let Some(rest) = strip_keyword(t, "backward") {
-            let label = rest.trim().trim_start_matches(':').trim();
-            let key = format!("__action_{}", d.nodes.len());
-            let parent = current_activity_parent(d, &frames, &swimlane);
+            let label = rest
+                .trim()
+                .trim_start_matches(':')
+                .trim()
+                .trim_end_matches(';')
+                .trim();
             let label = if label.is_empty() { "backward" } else { label };
-            add_activity_node(d, &key, label, "action", line, parent.as_deref());
-            activity_connect(d, &mut current, &mut pending, &key, line);
+            let repeat_pos = frames
+                .iter()
+                .rposition(|frame| matches!(frame, ActFrame::Repeat { .. }));
+            if let Some(pos) = repeat_pos {
+                let key = format!("__backward_{}", d.nodes.len());
+                let parent = current_activity_parent(d, &frames, &swimlane);
+                let idx =
+                    add_activity_node(d, &key, label, "backward", line, parent.as_deref());
+                if let Some(ActFrame::Repeat { backward_idx, .. }) = frames.get_mut(pos) {
+                    *backward_idx = Some(idx);
+                }
+            } else {
+                let key = format!("__action_{}", d.nodes.len());
+                let parent = current_activity_parent(d, &frames, &swimlane);
+                add_activity_node(d, &key, label, "action", line, parent.as_deref());
+                activity_connect(d, &mut current, &mut pending, &key, line);
+            }
             i += 1;
             continue;
         }
         if let Some(rest) = strip_keyword(t, "label") {
             let name = unquote(rest.trim());
-            let key = format!("__label_{name}");
-            if !d.node_index.contains_key(&key) {
-                let parent = current_activity_parent(d, &frames, &swimlane);
-                add_activity_node(d, &key, &name, "action", line, parent.as_deref());
+            if let Some(from) = current.as_deref()
+                && let Some(&idx) = d.node_index.get(from)
+            {
+                let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
+                act.insert("label_after".to_string(), Attr::str(name));
             }
-            activity_connect(d, &mut current, &mut pending, &key, line);
-            current = Some(key);
-            pending = None;
             i += 1;
             continue;
         }
         if let Some(rest) = strip_keyword(t, "goto") {
             let name = unquote(rest.trim());
-            let key = format!("__label_{name}");
-            if !d.node_index.contains_key(&key) {
-                let parent = current_activity_parent(d, &frames, &swimlane);
-                add_activity_node(d, &key, &name, "action", line, parent.as_deref());
+            if let Some(from) = current.as_deref()
+                && let Some(&idx) = d.node_index.get(from)
+            {
+                let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
+                act.insert("goto_target".to_string(), Attr::str(name));
             }
-            if let Some(from) = current.clone() {
-                add_activity_edge(d, &from, &key, None, line);
-            }
-            current = Some(key);
-            pending = None;
             i += 1;
             continue;
         }
         if lower == "break" || lower.starts_with("break ") {
-            let key = format!("__break_{}", d.nodes.len());
-            let parent = current_activity_parent(d, &frames, &swimlane);
-            add_activity_node(d, &key, "break", "stop", line, parent.as_deref());
-            activity_connect(d, &mut current, &mut pending, &key, line);
-            current = Some(key);
-            pending = None;
+            if let Some(from) = current.as_deref()
+                && let Some(&idx) = d.node_index.get(from)
+            {
+                let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
+                act.insert("break_target".to_string(), Attr::Bool(true));
+            }
             i += 1;
             continue;
         }
@@ -5006,6 +5102,7 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                 let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
                 act.insert("condition".to_string(), Attr::str(cond));
                 act.insert("branches".to_string(), Attr::Array(Vec::new()));
+                act.insert("decision_kind".to_string(), Attr::str("switch"));
             }
             frames.push(ActFrame::Switch {
                 decision_idx: idx,
@@ -5075,7 +5172,11 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             }
             let merge_key = format!("__merge_{}", d.nodes.len());
             let parent = current_activity_parent(d, &frames, &swimlane);
-            add_activity_node(d, &merge_key, "merge", "merge", line, parent.as_deref());
+            let merge_idx = add_activity_node(d, &merge_key, "merge", "merge", line, parent.as_deref());
+            {
+                let act = ensure_dict_attr(&mut d.nodes[decision_idx].semantic, "activity");
+                act.insert("switch_merge".to_string(), Attr::int(merge_idx as i64));
+            }
             for tail in &tails {
                 add_activity_edge(d, tail, &merge_key, None, line);
             }
@@ -5086,15 +5187,20 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
         }
         if lower == "while" || lower.starts_with("while ") || lower.starts_with("while(") {
             let rest = t["while".len()..].trim();
-            let (cond, _) = parse_activity_if_header(rest);
+            let (cond, is_label) = parse_activity_loop_header(rest);
             let key = format!("__loop_{}", d.nodes.len());
             let parent = current_activity_parent(d, &frames, &swimlane);
             let idx = add_activity_node(d, &key, &cond, "loop", line, parent.as_deref());
             {
                 let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
                 act.insert("condition".to_string(), Attr::str(cond.clone()));
+                act.insert("loop_kind".to_string(), Attr::str("while"));
+                if let Some(label) = &is_label {
+                    act.insert("is_label".to_string(), Attr::str(label.clone()));
+                }
             }
             activity_connect(d, &mut current, &mut pending, &key, line);
+            pending = is_label;
             frames.push(ActFrame::While {
                 loop_key: key,
                 condition: cond,
@@ -5105,6 +5211,8 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             continue;
         }
         if lower == "endwhile" || lower.starts_with("endwhile ") {
+            let rest = t["endwhile".len()..].trim();
+            let end_label = parse_activity_endwhile_label(rest);
             let Some(ActFrame::While {
                 loop_key,
                 condition,
@@ -5113,13 +5221,30 @@ fn parse_activity(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             else {
                 return Err(line_err(line, "unmatched 'endwhile' in activity diagram"));
             };
+            let body_start = d
+                .edges
+                .iter()
+                .find(|e| e.from == loop_key && e.to != loop_key)
+                .map(|e| e.to.clone());
+            if let Some(&idx) = d.node_index.get(&loop_key) {
+                let act = ensure_dict_attr(&mut d.nodes[idx].semantic, "activity");
+                if let Some(label) = &end_label {
+                    act.insert("endwhile_label".to_string(), Attr::str(label.clone()));
+                }
+                if let Some(body_idx) = body_start
+                    .as_ref()
+                    .and_then(|key| d.node_index.get(key).copied())
+                {
+                    act.insert("body_start".to_string(), Attr::int(body_idx as i64));
+                }
+            }
             if let Some(tail) = current.take()
                 && tail != loop_key
             {
                 add_activity_edge(d, &tail, &loop_key, Some(&condition), line);
             }
             current = Some(loop_key);
-            pending = Some("done".to_string());
+            pending = end_label;
             i += 1;
             continue;
         }
