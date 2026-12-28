@@ -266,12 +266,12 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 
 | Dialect | Family | Pixel | Remaining focus |
 |---|---|---|---|
-| PlantUML | activity | 12/32 | decision/merge/loop routing, swimlane lanes |
-| PlantUML | sequence | 49/116 | notes/fragments/activation and message variants |
+| PlantUML | activity | 18/32 | decision/merge/loop routing, swimlane lanes |
+| PlantUML | sequence | 114/116 | 2 blocked (remote creole image, Java-crash reference) |
 | PlantUML | graph | 23/39 | component/usecase/deployment graph geometry |
 | PlantUML | chart | 4/16 | salt/mindmap/wbs/gantt/chart profiles |
-| PlantUML | class | 0/28 | compartment/relation geometry and markers |
-| PlantUML | component | 1/17 | component/object/deployment symbols |
+| PlantUML | class | 5/25 | compartment/relation geometry and markers |
+| PlantUML | component | 1/20 | component/object/deployment symbols |
 | PlantUML | er | 0/9 | entity compartments/cardinality markers |
 | PlantUML | state | 2/17 | composite/parallel state routing |
 | Mermaid | chart | 29/32 | 3 official error-SVG references plus chart styling |

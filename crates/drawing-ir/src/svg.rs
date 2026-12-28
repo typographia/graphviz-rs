@@ -2430,6 +2430,32 @@ impl Renderer {
         }
         if let Some(Attr::Dict(eff)) = op.attrs.get("effect")
             && let Some(Attr::Str(shadow)) = eff.get("shadow")
+            && let Some(delta) = shadow.trim().strip_prefix("delta:")
+            && let Ok(delta) = delta.trim().parse::<f64>()
+            && delta.is_finite()
+            && delta > 0.0
+        {
+            let ds = format_finite_unchecked(self.precision, delta);
+            let id = format!("delta-shadow-filter-{}", ds.replace('.', "_"));
+            if !self.defs.iter().any(|d| d.contains(&format!("id=\"{id}\""))) {
+                let def = format!(
+                    concat!(
+                        "<filter height=\"300%\" id=\"{id}\" width=\"300%\" x=\"-1\" y=\"-1\">",
+                        "<feGaussianBlur result=\"blurOut\" stdDeviation=\"2\"/>",
+                        "<feColorMatrix in=\"blurOut\" result=\"blurOut2\" type=\"matrix\" values=\"0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .4 0\"/>",
+                        "<feOffset dx=\"{ds}\" dy=\"{ds}\" in=\"blurOut2\" result=\"blurOut3\"/>",
+                        "<feBlend in=\"SourceGraphic\" in2=\"blurOut3\" mode=\"normal\"/>",
+                        "</filter>"
+                    ),
+                    id = id,
+                    ds = ds
+                );
+                self.defs.push(def);
+            }
+            push_attr(attrs, "filter", format!("url(#{id})"));
+        }
+        if let Some(Attr::Dict(eff)) = op.attrs.get("effect")
+            && let Some(Attr::Str(shadow)) = eff.get("shadow")
             && matches!(
                 shadow.trim().to_ascii_lowercase().as_str(),
                 "true" | "1" | "yes" | "on"

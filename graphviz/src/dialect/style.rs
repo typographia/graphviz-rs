@@ -186,6 +186,17 @@ pub(crate) const PLANTUML_PROFILE_DIVIDER: &str = "#888888";
 pub(crate) const PLANTUML_PROFILE_LEGEND_BG: &str = "#DDDDDD";
 pub(crate) const PLANTUML_PROFILE_HANDWRITTEN_BG: &str = "#FFFFCC";
 pub(crate) const PLANTUML_PROFILE_HANDWRITTEN_BORDER: &str = "#FFDD88";
+pub(crate) const PLANTUML_PROFILE_CLASS_CIRCLE: &str = "#ADD1B2";
+pub(crate) const PLANTUML_PROFILE_INTERFACE_CIRCLE: &str = "#B4A7E5";
+pub(crate) const PLANTUML_PROFILE_ENUM_CIRCLE: &str = "#EB937F";
+pub(crate) const PLANTUML_PROFILE_ABSTRACT_CIRCLE: &str = "#A9DCDF";
+pub(crate) const PLANTUML_PROFILE_VIS_PUBLIC_FILL: &str = "#84BE84";
+pub(crate) const PLANTUML_PROFILE_VIS_PUBLIC_STROKE: &str = "#038048";
+pub(crate) const PLANTUML_PROFILE_VIS_PRIVATE_FILL: &str = "#F24D5C";
+pub(crate) const PLANTUML_PROFILE_VIS_PRIVATE_STROKE: &str = "#C82930";
+pub(crate) const PLANTUML_PROFILE_VIS_PROTECTED: &str = "#B38D22";
+pub(crate) const PLANTUML_PROFILE_VIS_PACKAGE_FILL: &str = "#4177AF";
+pub(crate) const PLANTUML_PROFILE_VIS_PACKAGE_STROKE: &str = "#1963A0";
 
 pub(crate) fn plantuml_sprite_default_fill() -> &'static str {
     PLANTUML_PROFILE_BLACK
@@ -271,6 +282,14 @@ pub struct PlantUmlSequenceStyle {
     pub participant_font_color: String,
     pub participant_font_italic: bool,
     pub participant_line_color: String,
+    pub participant_line_thickness: f64,
+    pub participant_rounded: bool,
+    pub note_background: String,
+    pub note_line_color: String,
+    pub note_line_thickness: f64,
+    pub activation_background: String,
+    pub activation_line_color: String,
+    pub shadow_delta: f64,
     pub arrow_color: String,
     pub arrow_thickness: f64,
     pub line_thickness: f64,
@@ -292,6 +311,15 @@ pub(crate) fn plantuml_skin_param_f64(
         .and_then(|value| value.trim().parse::<f64>().ok())
         .filter(|value| value.is_finite() && *value > 0.0)
         .unwrap_or(default)
+}
+
+pub(crate) fn plantuml_skin_param_f64_opt(
+    map: &BTreeMap<String, String>,
+    key: &str,
+) -> Option<f64> {
+    map.get(key)
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|value| value.is_finite())
 }
 
 pub(crate) fn plantuml_skin_param_color(
@@ -410,7 +438,62 @@ impl DialectStyleResolver {
             "linecolor",
         )
         .map(|value| resolve_plantuml_color_token(value, stroke_color.as_str()))
+        .or_else(|| {
+            mid("participant.bordercolor")
+                .or_else(|| mid("participantbordercolor"))
+                .or_else(|| mid("sequence.bordercolor"))
+                .map(|value| resolve_plantuml_color_token(value, stroke_color.as_str()))
+        })
         .unwrap_or_else(|| stroke_color.clone());
+        let participant_background = mid("participantbackgroundcolor")
+            .or_else(|| mid("participant.backgroundcolor"))
+            .or_else(|| mid("backgroundcolor"))
+            .map(|value| resolve_plantuml_color_token(value, PLANTUML_PROFILE_LIFELINE))
+            .unwrap_or_else(|| PLANTUML_PROFILE_LIFELINE.to_string());
+        let participant_line_thickness = plantuml_style_lookup(
+            skinparams,
+            "sequencediagram/participant",
+            "linethickness",
+        )
+        .and_then(|value| value.parse::<f64>().ok())
+        .or_else(|| plantuml_skin_param_f64_opt(skinparams, "participant.linethickness"))
+        .or_else(|| plantuml_skin_param_f64_opt(skinparams, "root.linethickness"))
+        .or_else(|| plantuml_skin_param_f64_opt(skinparams, "linethickness"))
+        .unwrap_or(0.5);
+        let line_thickness = plantuml_skin_param_f64(skinparams, "linethickness", 0.5)
+            .max(0.0)
+            .max(
+                mid("root.linethickness")
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .filter(|value| value.is_finite() && *value > 0.0)
+                    .unwrap_or(0.5),
+            );
+        let note_background = mid("notebackgroundcolor")
+            .or_else(|| mid("note.backgroundcolor"))
+            .map(|value| resolve_plantuml_color_token(value, PLANTUML_PROFILE_NOTE))
+            .unwrap_or_else(|| PLANTUML_PROFILE_NOTE.to_string());
+        let note_line_color = mid("notebordercolor")
+            .or_else(|| mid("note.bordercolor"))
+            .map(|value| resolve_plantuml_color_token(value, stroke_color.as_str()))
+            .unwrap_or_else(|| stroke_color.clone());
+        let note_line_thickness = plantuml_skin_param_f64_opt(skinparams, "note.linethickness")
+            .or_else(|| plantuml_skin_param_f64_opt(skinparams, "root.linethickness"))
+            .unwrap_or(0.5);
+        let lifeline_color = plantuml_skin_param_color(
+            skinparams,
+            "sequencelifelinebordercolor",
+            PLANTUML_PROFILE_INK,
+        );
+        let activation_background = mid("activationbackgroundcolor")
+            .map(|value| resolve_plantuml_color_token(value, PLANTUML_PROFILE_ACTIVATION))
+            .unwrap_or_else(|| PLANTUML_PROFILE_ACTIVATION.to_string());
+        let activation_line_color = mid("activationbordercolor")
+            .map(|value| resolve_plantuml_color_token(value, lifeline_color.as_str()))
+            .unwrap_or_else(|| lifeline_color.clone());
+        let shadow_delta = plantuml_skin_param_f64_opt(skinparams, "__delta_shadow")
+            .filter(|value| *value > 0.0)
+            .unwrap_or(0.0);
+        let participant_rounded = !mid("_skin_rose").is_some_and(|value| value.eq_ignore_ascii_case("true"));
         PlantUmlSequenceStyle {
             font_family,
             font_size: default_font_size,
@@ -419,30 +502,30 @@ impl DialectStyleResolver {
             participant_font_color,
             participant_font_italic,
             participant_line_color,
+            participant_line_thickness,
+            participant_rounded,
+            note_background,
+            note_line_color,
+            note_line_thickness,
+            activation_background,
+            activation_line_color,
+            shadow_delta,
             arrow_color: plantuml_skin_param_color(
                 skinparams,
                 "sequencearrowcolor",
                 PLANTUML_PROFILE_INK,
             ),
             arrow_thickness: plantuml_skin_param_f64(skinparams, "sequencearrowthickness", 1.0),
-            line_thickness: plantuml_skin_param_f64(skinparams, "linethickness", 0.5),
+            line_thickness,
             stroke_color,
-            participant_background: plantuml_skin_param_color(
-                skinparams,
-                "backgroundcolor",
-                PLANTUML_PROFILE_LIFELINE,
-            ),
+            participant_background,
             participant_padding: plantuml_skin_param_f64(skinparams, "participantpadding", 0.0)
                 .max(0.0),
             root_margin: plantuml_skin_param_f64(skinparams, "root.margin", 0.0).max(0.0),
             max_message_size: mid("maxmessagesize")
                 .and_then(|value| value.parse::<f64>().ok())
                 .filter(|value| value.is_finite() && *value > 0.0),
-            lifeline_color: plantuml_skin_param_color(
-                skinparams,
-                "sequencelifelinebordercolor",
-                PLANTUML_PROFILE_INK,
-            ),
+            lifeline_color,
             handwritten: mid("handwritten")
                 .is_some_and(|value| value.eq_ignore_ascii_case("true")),
         }

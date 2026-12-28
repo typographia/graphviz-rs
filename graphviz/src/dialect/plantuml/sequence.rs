@@ -135,6 +135,7 @@ struct SequenceNote {
     self_message: bool,
     self_leftward: bool,
     self_preferred: f64,
+    self_live_adj: f64,
     parallel: bool,
     color: Option<String>,
 }
@@ -222,6 +223,21 @@ fn sequence_apply_fill(builder: &mut DrawBuilder, fill: &str, opacity: Option<f6
     map.insert("color".to_string(), Attr::str(fill));
     if let Some(opacity) = opacity {
         map.insert("opacity".to_string(), Attr::float(opacity));
+    }
+}
+
+fn sequence_apply_delta_shadow(builder: &mut DrawBuilder, delta: f64) {
+    if delta <= 0.0 {
+        return;
+    }
+    if let Some(op) = builder.children.last_mut() {
+        op.attrs.insert(
+            "effect".to_string(),
+            Attr::Dict(BTreeMap::from([(
+                "shadow".to_string(),
+                Attr::str(format!("delta:{delta}")),
+            )])),
+        );
     }
 }
 
@@ -1452,6 +1468,9 @@ fn draw_sequence_participant_at(
     italic: bool,
     stroke: &str,
     line_thickness: f64,
+    participant_line_thickness: f64,
+    participant_rounded: bool,
+    delta_shadow: f64,
 ) {
     let fill = participant.fill.as_str();
     let text_color = if participant.link {
@@ -1789,7 +1808,8 @@ fn draw_sequence_participant_at(
             draw_text(builder, component_x + dx, y0 + (h - line_h) / 2.0 + ascent);
         }
         _ => {
-            let left = center - participant.width / 2.0;
+            let left = center - (participant.width + delta_shadow) / 2.0;
+            let rx = if participant_rounded { 2.5 } else { 0.0 };
             rounded_rect(
                 builder,
                 format!("sequence-{suffix}:{index}"),
@@ -1797,13 +1817,14 @@ fn draw_sequence_participant_at(
                 top,
                 participant.width,
                 participant.height,
-                2.5,
-                2.5,
+                rx,
+                rx,
                 fill,
                 stroke,
-                line_thickness,
+                participant_line_thickness,
             );
             sequence_apply_fill(builder, &participant.fill, participant.fill_opacity);
+            sequence_apply_delta_shadow(builder, delta_shadow);
             for (line_index, line) in participant.lines.iter().enumerate() {
                 let _ = builder.text_styled_full(
                     format!("sequence-{suffix}-label:{index}:{line_index}"),
@@ -1862,6 +1883,7 @@ fn teoz_fragment_extent(
     metrics: &MemoizedMetrics<DialectTextMetrics>,
     font_family: &str,
     message_font_size: f64,
+    delta_shadow: f64,
 ) -> (f64, f64) {
     let mut fmin = f64::MAX;
     let mut fmax = f64::MIN;
@@ -1925,7 +1947,7 @@ fn teoz_fragment_extent(
             .map(|line| text_width(metrics, line, "SansSerif", 13.0, false, false))
             .fold(0.0_f64, f64::max);
         let note_width = (max_line_w + 21.0).max(30.0);
-        let extent_w = note_width + 10.0;
+        let extent_w = note_width + 10.0 + delta_shadow;
         let is_right = note.position == "right";
         let preceding_self = messages
             .iter()
@@ -1977,6 +1999,7 @@ fn teoz_fragment_extent(
             metrics,
             font_family,
             message_font_size,
+            delta_shadow,
         );
         fmin = fmin.min(child_min - 3.0);
         fmax = fmax.max(child_max + 9.0);
@@ -2211,6 +2234,14 @@ pub(crate) fn materialize_sequence_profile(
     let root_margin = sequence_style.root_margin;
     let max_message_size = sequence_style.max_message_size;
     let lifeline_color = sequence_style.lifeline_color.clone();
+    let participant_line_thickness = sequence_style.participant_line_thickness;
+    let participant_rounded = sequence_style.participant_rounded;
+    let note_background = sequence_style.note_background.clone();
+    let note_line_color = sequence_style.note_line_color.clone();
+    let note_line_thickness = sequence_style.note_line_thickness;
+    let activation_background = sequence_style.activation_background.clone();
+    let activation_line_color = sequence_style.activation_line_color.clone();
+    let shadow_delta = sequence_style.shadow_delta;
     let mut fragments: Vec<SequenceFragment> = Vec::new();
     for op in ops {
         if op.name != "diagram.cluster" {
@@ -2599,6 +2630,7 @@ pub(crate) fn materialize_sequence_profile(
             self_message: false,
             self_leftward: false,
             self_preferred: 0.0,
+            self_live_adj: 0.0,
             parallel,
             color,
         });
@@ -2688,9 +2720,10 @@ pub(crate) fn materialize_sequence_profile(
                 .max(25.0)
         })
         .collect();
+    let layout_delta_shadow = if teoz { shadow_delta } else { 0.0 };
     let note_preferred_heights: Vec<f64> = note_texts
         .iter()
-        .map(|text| creole_note_text_height(metrics, text, 13.0) + 20.0)
+        .map(|text| creole_note_text_height(metrics, text, 13.0) + 20.0 + layout_delta_shadow)
         .collect();
     let count = participants.len();
     let mut req = vec![vec![0.0f64; count]; count];
@@ -2950,11 +2983,12 @@ pub(crate) fn materialize_sequence_profile(
     let effective_widths: Vec<f64> = participants
         .iter()
         .map(|participant| {
-            if participant.kind == "actor" {
+            let base = if participant.kind == "actor" {
                 participant.width
             } else {
                 participant.width + 2.0 * participant_padding
-            }
+            };
+            base + layout_delta_shadow
         })
         .collect();
     let mut centers = vec![0.0f64; count];
@@ -3000,7 +3034,7 @@ pub(crate) fn materialize_sequence_profile(
         .iter()
         .map(|participant| participant.height)
         .fold(0.0_f64, f64::max);
-    let life_top = head_top + head_h + 1.0;
+    let life_top = head_top + head_h + 1.0 + layout_delta_shadow;
     let message_spacing = message_text_h + 14.0;
     let note_extra = if teoz {
         0.0
@@ -3245,11 +3279,13 @@ pub(crate) fn materialize_sequence_profile(
                             && activation_events[idx].action == "deactivate"
                             && activation_events[idx].participant == message.from
                     });
-                if self_will_activate && !self_is_activated {
-                    self_delta_y -= 5.0;
-                }
-                if self_will_deactivate {
-                    self_delta_y += 5.0;
+                if !teoz {
+                    if self_will_activate && !self_is_activated {
+                        self_delta_y -= 5.0;
+                    }
+                    if self_will_deactivate {
+                        self_delta_y += 5.0;
+                    }
                 }
             }
             message_is_left[index] = if is_self_message {
@@ -3769,7 +3805,7 @@ pub(crate) fn materialize_sequence_profile(
                 continue;
             }
             if note.on_message && last_msg_self && last_msg_y.is_some() {
-                let layout_width = text_w + 31.0;
+                let layout_width = text_w + 31.0 + layout_delta_shadow;
                 let self_text_h = last_msg_text_lines.max(1) as f64 * message_text_h + 2.0;
                 let self_starting_y = last_msg_y.unwrap() - self_text_h - 4.0;
                 let self_preferred_h = self_text_h + 4.0 + 13.0 + 8.0;
@@ -3779,13 +3815,18 @@ pub(crate) fn materialize_sequence_profile(
                 } else {
                     self_starting_y + push + 5.0
                 };
+                let active_shift = max_activation_levels[note.target] as f64 * 5.0;
+                let self_active_level = active_stacks[note.target].len();
                 let left = if is_right_note {
                     if teoz {
-                        if last_msg_leftward {
-                            target_center + 5.0
-                        } else {
-                            target_center + last_msg_preferred + 5.0
-                        }
+                        target_center
+                            + active_shift
+                            + if last_msg_leftward {
+                                0.0
+                            } else {
+                                last_msg_preferred
+                            }
+                            + 5.0
                     } else {
                         let base_right = target_center.trunc();
                         if last_msg_leftward {
@@ -3796,8 +3837,13 @@ pub(crate) fn materialize_sequence_profile(
                     }
                 } else if teoz {
                     let base = target_center - layout_width;
+                    let live_adj = if last_msg_leftward && self_active_level > 0 {
+                        5.0
+                    } else {
+                        0.0
+                    };
                     let starting_x = if last_msg_leftward {
-                        base - last_msg_preferred
+                        base - last_msg_preferred - live_adj
                     } else {
                         base
                     };
@@ -3815,6 +3861,11 @@ pub(crate) fn materialize_sequence_profile(
                 notes[index].self_message = true;
                 notes[index].self_leftward = last_msg_leftward;
                 notes[index].self_preferred = last_msg_preferred;
+                notes[index].self_live_adj = if teoz && last_msg_leftward && self_active_level > 0 {
+                    5.0
+                } else {
+                    0.0
+                };
                 let starting_x = left - 5.0;
                 for &fi in &open_fragments {
                     let frag = &mut fragments[fi];
@@ -4655,6 +4706,7 @@ pub(crate) fn materialize_sequence_profile(
                 metrics,
                 &font_family,
                 message_font_size,
+                shadow_delta,
             );
         }
         for (index, fragment) in fragments.iter_mut().enumerate() {
@@ -4764,12 +4816,21 @@ pub(crate) fn materialize_sequence_profile(
                     .iter()
                     .map(|line| text_width(metrics, line, "SansSerif", 13.0, false, false))
                     .fold(0.0f64, f64::max);
-                let layout_width = (text_w + 21.0).trunc() + 10.0;
                 let center = centers[note.target];
-                let raw_left = if note.self_leftward {
-                    center - layout_width - note.self_preferred + 5.0
+                let raw_left = if teoz {
+                    let layout_width = text_w + 31.0 + layout_delta_shadow;
+                    if note.self_leftward {
+                        center - layout_width - note.self_preferred - note.self_live_adj
+                    } else {
+                        center - layout_width
+                    }
                 } else {
-                    center - layout_width + 5.0
+                    let layout_width = (text_w + 21.0).trunc() + 10.0;
+                    if note.self_leftward {
+                        center - layout_width - note.self_preferred + 5.0
+                    } else {
+                        center - layout_width + 5.0
+                    }
                 };
                 raw_left.min(*left)
             } else if teoz && note.position != "right" {
@@ -4850,6 +4911,7 @@ pub(crate) fn materialize_sequence_profile(
         }
     }
     max_right = max_right.max(path_right);
+    let max_right = max_right + 2.0 * shadow_delta;
     let footer_bottom = if hide_footbox {
         path_bottom.max(if teoz {
             footer_top
@@ -4873,10 +4935,10 @@ pub(crate) fn materialize_sequence_profile(
         }
         let drawn_width = width.trunc();
         note_right = note_right.max(left + drawn_width);
-        let extent_width = if teoz { width + 5.0 } else { *width };
+        let extent_width = if teoz { width + 5.0 + shadow_delta } else { *width };
         note_extent_right = note_extent_right.max(left + extent_width);
     }
-    let note_margin = if teoz { 6.0 } else { 7.0 };
+    let note_margin = (if teoz { 6.0f64 } else { 7.0f64 }).max(2.0 * shadow_delta);
     let mut body_width_raw = (max_right + x_shift + 5.0)
         .max(note_right + x_shift + note_margin);
     let mut canvas_w = body_width_raw.ceil().max(10.0);
@@ -4888,7 +4950,7 @@ pub(crate) fn materialize_sequence_profile(
             body_width_raw = body_width_raw.max(divider_canvas - 1.0);
         }
     }
-    let body_height_raw = footer_bottom + 5.0;
+    let body_height_raw = footer_bottom + 2.0 * shadow_delta + 5.0;
     let canvas_h = body_height_raw.ceil().max(10.0);
     for center in centers.iter_mut() {
         *center += x_shift;
@@ -4923,14 +4985,18 @@ pub(crate) fn materialize_sequence_profile(
             .iter()
             .map(|line| text_width(metrics, line, "SansSerif", 13.0, false, false))
             .fold(0.0f64, f64::max);
-        let layout_width = text_w + 31.0;
+        let layout_width = text_w + 31.0 + layout_delta_shadow;
+        let active_shift = max_activation_levels[note.target] as f64 * 5.0;
         let new_left = if note.position == "right" {
             if teoz {
-                if note.self_leftward {
-                    target_center + 5.0
-                } else {
-                    target_center + note.self_preferred + 5.0
-                }
+                target_center
+                    + active_shift
+                    + if note.self_leftward {
+                        0.0
+                    } else {
+                        note.self_preferred
+                    }
+                    + 5.0
             } else if note.self_leftward {
                 target_center.trunc() + 5.0
             } else {
@@ -4939,7 +5005,7 @@ pub(crate) fn materialize_sequence_profile(
         } else if teoz {
             let base = target_center - layout_width;
             let starting_x = if note.self_leftward {
-                base - note.self_preferred
+                base - note.self_preferred - note.self_live_adj
             } else {
                 base
             };
@@ -4992,10 +5058,10 @@ pub(crate) fn materialize_sequence_profile(
                 .map(|color| {
                     crate::dialect::style::resolve_plantuml_color_token(
                         color,
-                        PLANTUML_PROFILE_ACTIVATION,
+                        &activation_background,
                     )
                 })
-                .unwrap_or_else(|| PLANTUML_PROFILE_ACTIVATION.to_string());
+                .unwrap_or_else(|| activation_background.clone());
             rounded_rect(
                 builder,
                 format!("sequence-activation:{index}"),
@@ -5006,9 +5072,10 @@ pub(crate) fn materialize_sequence_profile(
                 0.0,
                 0.0,
                 &fill,
-                PLANTUML_PROFILE_INK,
+                &activation_line_color,
                 1.0,
             );
+            sequence_apply_delta_shadow(builder, shadow_delta);
         }
     }
 
@@ -5085,10 +5152,10 @@ pub(crate) fn materialize_sequence_profile(
                 .map(|color| {
                     crate::dialect::style::resolve_plantuml_color_token(
                         color,
-                        PLANTUML_PROFILE_ACTIVATION,
+                        &activation_background,
                     )
                 })
-                .unwrap_or_else(|| PLANTUML_PROFILE_ACTIVATION.to_string());
+                .unwrap_or_else(|| activation_background.clone());
             rounded_rect(
                 builder,
                 format!("sequence-activation-front:{index}"),
@@ -5099,9 +5166,10 @@ pub(crate) fn materialize_sequence_profile(
                 0.0,
                 0.0,
                 &fill,
-                PLANTUML_PROFILE_INK,
+                &activation_line_color,
                 1.0,
             );
+            sequence_apply_delta_shadow(builder, shadow_delta);
         }
     }
     for (index, participant) in participants.iter().enumerate() {
@@ -5130,6 +5198,9 @@ pub(crate) fn materialize_sequence_profile(
                 participant_font_italic,
                 participant_line_color.as_str(),
                 line_thickness,
+                participant_line_thickness,
+                participant_rounded,
+                shadow_delta,
             );
         }
     }
@@ -5154,17 +5225,18 @@ pub(crate) fn materialize_sequence_profile(
             .color
             .as_deref()
             .map(|color| {
-                crate::dialect::style::resolve_plantuml_color_token(color, PLANTUML_PROFILE_NOTE)
+                crate::dialect::style::resolve_plantuml_color_token(color, &note_background)
             })
-            .unwrap_or_else(|| PLANTUML_PROFILE_NOTE.to_string());
+            .unwrap_or_else(|| note_background.clone());
         builder.shape_geometry_styled(
             format!("sequence-note:{index}"),
             body,
             &note_fill,
-            PLANTUML_PROFILE_INK,
-            0.5,
+            &note_line_color,
+            note_line_thickness,
             &[],
         );
+        sequence_apply_delta_shadow(builder, shadow_delta);
         let mut fold = BTreeMap::new();
         fold.insert("shape".to_string(), Attr::str("polygon"));
         fold.insert(
@@ -5179,8 +5251,8 @@ pub(crate) fn materialize_sequence_profile(
             format!("sequence-note-fold:{index}"),
             fold,
             &note_fill,
-            PLANTUML_PROFILE_INK,
-            0.5,
+            &note_line_color,
+            note_line_thickness,
             &[],
         );
         let rich = note_texts[index].lines().any(|line| {
@@ -5312,10 +5384,11 @@ pub(crate) fn materialize_sequence_profile(
                 (bar.y_end - bar.y_start).max(0.0),
                 0.0,
                 0.0,
-                PLANTUML_PROFILE_ACTIVATION,
-                PLANTUML_PROFILE_INK,
+                &activation_background,
+                &activation_line_color,
                 1.0,
             );
+            sequence_apply_delta_shadow(builder, shadow_delta);
         }
     }
     if !teoz {

@@ -1173,6 +1173,29 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             i += 1;
             continue;
         }
+        if let Some(rest) = lower.strip_prefix("skin ") {
+            if rest.trim() == "rose" {
+                for (key, value) in [
+                    ("sequencelifelinebordercolor", "#A80036"),
+                    ("participant.bordercolor", "#A80036"),
+                    ("participantbordercolor", "#A80036"),
+                    ("sequence.bordercolor", "#A80036"),
+                    ("notebordercolor", "#A80036"),
+                    ("sequencegroupbordercolor", "#A80036"),
+                    ("participantbackgroundcolor", "#FEFECE"),
+                    ("participant.backgroundcolor", "#FEFECE"),
+                    ("notebackgroundcolor", "#FBFB77"),
+                    ("root.linethickness", "1"),
+                    ("participant.linethickness", "1.5"),
+                    ("_skin_rose", "true"),
+                    ("__delta_shadow", "4"),
+                ] {
+                    skinparams.insert(key.to_string(), value.to_string());
+                }
+            }
+            i += 1;
+            continue;
+        }
         if lower == "hide"
             || lower.starts_with("hide ")
             || lower == "show"
@@ -1977,6 +2000,7 @@ struct Decl {
     label: String,
     key: String,
     stereotype: Option<String>,
+    stereotypes: Vec<String>,
     color: Option<String>,
 }
 
@@ -1985,6 +2009,7 @@ fn parse_decl(rest: &str, line: &Line) -> Result<Decl, FrontendError> {
     let mut label_tokens: Vec<String> = Vec::new();
     let mut alias: Option<String> = None;
     let mut stereo: Option<String> = None;
+    let mut stereotypes: Vec<String> = Vec::new();
     let mut color: Option<String> = None;
     let mut i = 0usize;
     while i < tokens.len() {
@@ -2004,11 +2029,15 @@ fn parse_decl(rest: &str, line: &Line) -> Result<Decl, FrontendError> {
                 combined.push(' ');
                 combined.push_str(&tokens[i]);
             }
-            if combined.ends_with(">>") && combined.len() >= 4 {
-                stereo = Some(combined[2..combined.len() - 2].trim().to_string());
+            let parsed = if combined.ends_with(">>") && combined.len() >= 4 {
+                combined[2..combined.len() - 2].trim().to_string()
             } else {
-                stereo = Some(combined);
+                combined
+            };
+            if stereo.is_none() {
+                stereo = Some(parsed.clone());
             }
+            stereotypes.push(parsed);
             i += 1;
             continue;
         }
@@ -2038,6 +2067,7 @@ fn parse_decl(rest: &str, line: &Line) -> Result<Decl, FrontendError> {
         label,
         key,
         stereotype: stereo,
+        stereotypes,
         color,
     })
 }
@@ -3441,6 +3471,7 @@ fn push_class_member(d: &mut Diagram, node_idx: usize, text: &str) {
     if is_abstract {
         dict.insert("abstract".to_string(), Attr::bool(true));
     }
+    dict.insert("display".to_string(), Attr::str(rest.trim().to_string()));
     if let Some(vis) = visibility {
         dict.insert("visibility".to_string(), Attr::str(vis));
     }
@@ -3450,7 +3481,7 @@ fn push_class_member(d: &mut Diagram, node_idx: usize, text: &str) {
             .map(|rel| {
                 let close = open + 1 + rel;
                 let tail = rest[close + 1..].trim();
-                tail.is_empty() || tail.starts_with(':')
+                tail.is_empty() || tail.starts_with(':') || tail.trim_end_matches(';').is_empty()
             })
             .unwrap_or(false)
     });
@@ -3576,6 +3607,8 @@ fn class_keyword_rest(header: &str) -> Option<(&'static str, &str)> {
 
 fn parse_class(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
     let mut stack: Vec<ClassFrame> = Vec::new();
+    let mut hide_all_stereotypes = false;
+    let mut hidden_stereotypes: Vec<String> = Vec::new();
     let mut i = 0usize;
     while i < src.lines.len() {
         let line = &src.lines[i];
@@ -3597,7 +3630,33 @@ fn parse_class(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
         }) = stack.last()
         {
             let idx = *node_idx;
-            push_class_member(d, idx, t);
+            let mut joined = t.to_string();
+            while joined.ends_with('\\') {
+                joined.pop();
+                i += 1;
+                if i >= src.lines.len() {
+                    break;
+                }
+                joined.push_str(&src.lines[i].text);
+            }
+            push_class_member(d, idx, &joined);
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = strip_keyword(t, "hide") {
+            if rest.contains("stereotype") {
+                if let Some(start) = rest.find("<<") {
+                    if let Some(end_rel) = rest[start + 2..].find(">>") {
+                        hidden_stereotypes.push(rest[start + 2..start + 2 + end_rel].trim().to_string());
+                    }
+                } else {
+                    hide_all_stereotypes = true;
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if strip_keyword(t, "show").is_some() {
             i += 1;
             continue;
         }
@@ -3649,6 +3708,13 @@ fn parse_class(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             continue;
         }
         if let Some((uml_kind, rest)) = class_keyword_rest(header) {
+            let class_visibility = match header.trim_start().chars().next() {
+                Some('+') => Some("public"),
+                Some('-') => Some("private"),
+                Some('#') => Some("protected"),
+                Some('~') => Some("package"),
+                _ => None,
+            };
             let decl = parse_decl(rest, line)?;
             let idx = d.declare_node(&decl.key, &decl.label, "class", Some("rect"), line);
             d.node_parent(idx, parent_group.as_deref());
@@ -3658,10 +3724,23 @@ fn parse_class(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             d.nodes[idx]
                 .body
                 .insert("uml_kind".to_string(), Attr::str(uml_kind));
-            if let Some(stereo) = &decl.stereotype {
+            if let Some(vis) = class_visibility {
                 d.nodes[idx]
                     .body
-                    .insert("stereotype".to_string(), Attr::str(stereo.clone()));
+                    .insert("visibility".to_string(), Attr::str(vis));
+            }
+            let visible_stereo = if hide_all_stereotypes {
+                None
+            } else {
+                decl.stereotypes
+                    .iter()
+                    .find(|st| !hidden_stereotypes.contains(st))
+                    .cloned()
+            };
+            if let Some(stereo) = visible_stereo {
+                d.nodes[idx]
+                    .body
+                    .insert("stereotype".to_string(), Attr::str(stereo));
             }
             if let Some(color) = &decl.color {
                 d.nodes[idx]
