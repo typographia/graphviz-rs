@@ -5401,6 +5401,7 @@ pub(crate) fn materialize_activity_profile(
 
 struct SequenceParticipant {
     lines: Vec<String>,
+    kind: String,
     link: bool,
     width: f64,
     height: f64,
@@ -5686,6 +5687,395 @@ fn draw_sequence_word_by_word(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draw_sequence_participant_at(
+    builder: &mut DrawBuilder,
+    suffix: &str,
+    index: usize,
+    center: f64,
+    participant: &SequenceParticipant,
+    top: f64,
+    is_head: bool,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    font_family: &str,
+    svg_font_family: &str,
+    font_size: f64,
+    ascent: f64,
+    line_h: f64,
+) {
+    let fill = participant.fill.as_str();
+    let stroke = PLANTUML_PROFILE_INK;
+    let text_color = if participant.link {
+        PLANTUML_PROFILE_BLUE
+    } else {
+        PLANTUML_PROFILE_BLACK
+    };
+    let label = participant.lines.first().map(String::as_str).unwrap_or("");
+    let tl = text_width(metrics, label, font_family, font_size, false, false);
+    let draw_text = |builder: &mut DrawBuilder, x: f64, y: f64| {
+        let _ = builder.text_styled_full(
+            format!("sequence-{suffix}-label:{index}:0"),
+            x,
+            y,
+            std::slice::from_ref(&label.to_string()),
+            "start",
+            font_size,
+            text_color,
+            Some(svg_font_family),
+            false,
+            false,
+            participant.link,
+            None,
+            None,
+        );
+    };
+    match participant.kind.as_str() {
+        "actor" => {
+            let thickness = 0.5_f64;
+            let head_diam = 16.0_f64;
+            let head_r = head_diam / 2.0;
+            let body_length = 27.0_f64;
+            let arms_y = 8.0_f64;
+            let arms_length = 13.0_f64;
+            let legs_x = 13.0_f64;
+            let legs_y = 15.0_f64;
+            let stick_w = arms_length.max(legs_x) * 2.0 + 2.0 * thickness;
+            let stick_h = head_diam + body_length + legs_y + 2.0 * thickness + 1.0;
+            let start_x = arms_length.max(legs_x) - head_diam / 2.0 + thickness;
+            let stick_center_x = start_x + head_r;
+            let text_w = tl + 6.0;
+            let pref_w = stick_w.max(text_w);
+            let text_middle = (pref_w - text_w) / 2.0;
+            let component_x = center - pref_w / 2.0;
+            let text_x = component_x + text_middle;
+            let text_y = if is_head {
+                top + stick_h + ascent
+            } else {
+                top + ascent
+            };
+            draw_text(builder, text_x, text_y);
+            let stick_y = if is_head { top } else { top + line_h };
+            let delta = (pref_w - stick_w) / 2.0;
+            let head_cx = component_x + delta + start_x + head_r;
+            let head_cy = stick_y + thickness + head_r;
+            builder.shape_typed_styled(
+                format!("sequence-{suffix}-actor-head:{index}"),
+                "ellipse",
+                head_cx - head_r,
+                head_cy - head_r,
+                head_diam,
+                head_diam,
+                fill,
+                stroke,
+                thickness,
+                &[],
+            );
+            let path_ox = component_x + delta + stick_center_x;
+            let path_oy = stick_y + head_diam + thickness;
+            let d = format!(
+                "M{},{} L{},{} M{},{} L{},{} M{},{} L{},{} M{},{} L{},{}",
+                fmt4(path_ox),
+                fmt4(path_oy),
+                fmt4(path_ox),
+                fmt4(path_oy + body_length),
+                fmt4(path_ox - arms_length),
+                fmt4(path_oy + arms_y),
+                fmt4(path_ox + arms_length),
+                fmt4(path_oy + arms_y),
+                fmt4(path_ox),
+                fmt4(path_oy + body_length),
+                fmt4(path_ox - legs_x),
+                fmt4(path_oy + body_length + legs_y),
+                fmt4(path_ox),
+                fmt4(path_oy + body_length),
+                fmt4(path_ox + legs_x),
+                fmt4(path_oy + body_length + legs_y),
+            );
+            path_geometry(
+                builder,
+                format!("sequence-{suffix}-actor-body:{index}"),
+                d,
+                stroke,
+                thickness,
+            );
+        }
+        "boundary" | "control" | "entity" => {
+            let margin = 4.0_f64;
+            let radius = 12.0_f64;
+            let (icon_w, icon_h, left) = if participant.kind == "boundary" {
+                (49.0_f64, 32.0_f64, 17.0_f64)
+            } else {
+                (32.0_f64, 32.0_f64, 0.0_f64)
+            };
+            let text_w = tl + 6.0;
+            let pref_w = icon_w.max(text_w);
+            let text_middle = (pref_w - text_w) / 2.0;
+            let component_x = center - pref_w / 2.0;
+            let delta = (pref_w - icon_w) / 2.0;
+            let text_x = component_x + text_middle;
+            let text_y = if is_head {
+                top + icon_h + ascent
+            } else {
+                top + ascent
+            };
+            draw_text(builder, text_x, text_y);
+            let px = component_x + delta + margin;
+            let py = if is_head {
+                top + margin
+            } else {
+                top + line_h + margin
+            };
+            if participant.kind == "boundary" {
+                let d = format!(
+                    "M{},{} L{},{} M{},{} L{},{}",
+                    fmt4(px),
+                    fmt4(py),
+                    fmt4(px),
+                    fmt4(py + radius * 2.0),
+                    fmt4(px),
+                    fmt4(py + radius),
+                    fmt4(px + left),
+                    fmt4(py + radius),
+                );
+                path_geometry(
+                    builder,
+                    format!("sequence-{suffix}-boundary-path:{index}"),
+                    d,
+                    stroke,
+                    0.5,
+                );
+                let ecx = px + left + radius;
+                let ecy = py + radius;
+                builder.shape_typed_styled(
+                    format!("sequence-{suffix}-boundary-icon:{index}"),
+                    "ellipse",
+                    ecx - radius,
+                    ecy - radius,
+                    radius * 2.0,
+                    radius * 2.0,
+                    fill,
+                    stroke,
+                    0.5,
+                    &[],
+                );
+            } else {
+                let ecx = px + radius;
+                let ecy = py + radius;
+                builder.shape_typed_styled(
+                    format!("sequence-{suffix}-icon:{index}"),
+                    "ellipse",
+                    ecx - radius,
+                    ecy - radius,
+                    radius * 2.0,
+                    radius * 2.0,
+                    fill,
+                    stroke,
+                    0.5,
+                    &[],
+                );
+                if participant.kind == "entity" {
+                    let line_y = py + 2.0 * radius + 2.0;
+                    line_geometry(
+                        builder,
+                        format!("sequence-{suffix}-entity-line:{index}"),
+                        px,
+                        line_y,
+                        px + 2.0 * radius,
+                        line_y,
+                        stroke,
+                        0.5,
+                    );
+                } else {
+                    let x_contact = 4.0_f64;
+                    let x_wing = 6.0_f64;
+                    let y_aperture = 5.0_f64;
+                    let ax = px + radius - x_contact;
+                    let points = [
+                        (ax, py),
+                        (ax + x_wing, py - y_aperture),
+                        (ax + x_contact, py),
+                        (ax + x_wing, py + y_aperture),
+                        (ax, py),
+                    ];
+                    let mut geometry = BTreeMap::new();
+                    geometry.insert("shape".to_string(), Attr::str("polygon"));
+                    geometry.insert("points".to_string(), points_attr(&points));
+                    builder.shape_geometry_styled(
+                        format!("sequence-{suffix}-control-arrow:{index}"),
+                        geometry,
+                        stroke,
+                        stroke,
+                        1.0,
+                        &[],
+                    );
+                }
+            }
+        }
+        "database" => {
+            let icon_w = 36.0_f64;
+            let icon_h = 46.0_f64;
+            let curve_h = 10.0_f64;
+            let text_w = tl + 6.0;
+            let pref_w = icon_w.max(text_w);
+            let text_middle = (pref_w - text_w) / 2.0;
+            let component_x = center - pref_w / 2.0;
+            let delta = (pref_w - icon_w) / 2.0;
+            let text_x = component_x + text_middle;
+            let text_y = if is_head {
+                top + icon_h + ascent
+            } else {
+                top + ascent
+            };
+            draw_text(builder, text_x, text_y);
+            let x = component_x + delta;
+            let y = if is_head { top } else { top + line_h };
+            let mid = icon_w / 2.0;
+            let x0 = fmt4(x);
+            let xm = fmt4(x + mid);
+            let xw = fmt4(x + icon_w);
+            let yt = fmt4(y);
+            let yc = fmt4(y + curve_h);
+            let yb = fmt4(y + icon_h - curve_h);
+            let yh = fmt4(y + icon_h);
+            let body = format!(
+                "M{x0},{yc} C{x0},{yt} {xm},{yt} {xm},{yt} C{xm},{yt} {xw},{yt} {xw},{yc} L{xw},{yb} C{xw},{yh} {xm},{yh} {xm},{yh} C{xm},{yh} {x0},{yh} {x0},{yb} L{x0},{yc}"
+            );
+            let mut geometry = BTreeMap::new();
+            geometry.insert("shape".to_string(), Attr::str("path"));
+            geometry.insert("d".to_string(), Attr::str(body));
+            builder.shape_geometry_styled(
+                format!("sequence-{suffix}-database-body:{index}"),
+                geometry,
+                fill,
+                stroke,
+                0.5,
+                &[],
+            );
+            let yc2 = fmt4(y + curve_h * 2.0);
+            let top_path = format!(
+                "M{x0},{yc} C{x0},{yc2} {xm},{yc2} {xm},{yc2} C{xm},{yc2} {xw},{yc2} {xw},{yc}"
+            );
+            path_geometry(
+                builder,
+                format!("sequence-{suffix}-database-top:{index}"),
+                top_path,
+                stroke,
+                0.5,
+            );
+        }
+        "collections" => {
+            let delta = 4.0_f64;
+            let rect_w = tl + 14.0;
+            let rect_h = participant.height - delta;
+            let pref_w = rect_w + delta;
+            let component_x = center - pref_w / 2.0;
+            rounded_rect(
+                builder,
+                format!("sequence-{suffix}-collections-shadow:{index}"),
+                component_x + delta,
+                top,
+                rect_w,
+                rect_h,
+                0.0,
+                0.0,
+                fill,
+                stroke,
+                0.5,
+            );
+            let main_y = top + delta;
+            rounded_rect(
+                builder,
+                format!("sequence-{suffix}-collections-main:{index}"),
+                component_x,
+                main_y,
+                rect_w,
+                rect_h,
+                0.0,
+                0.0,
+                fill,
+                stroke,
+                0.5,
+            );
+            draw_text(builder, component_x + 7.0, main_y + 7.0 + ascent);
+        }
+        "queue" => {
+            let dx = 5.0_f64;
+            let w = tl + 20.0;
+            let h = line_h + 10.0;
+            let component_x = center - w / 2.0;
+            let y0 = top;
+            let mid_y = h / 2.0;
+            let x0s = fmt4(component_x + dx);
+            let x1s = fmt4(component_x + w - dx);
+            let xws = fmt4(component_x + w);
+            let x0f = fmt4(component_x);
+            let y0s = fmt4(y0);
+            let yms = fmt4(y0 + mid_y);
+            let yhs = fmt4(y0 + h);
+            let body = format!(
+                "M{x0s},{y0s} L{x1s},{y0s} C{xws},{y0s} {xws},{yms} {xws},{yms} C{xws},{yms} {xws},{yhs} {x1s},{yhs} L{x0s},{yhs} C{x0f},{yhs} {x0f},{yms} {x0f},{yms} C{x0f},{yms} {x0f},{y0s} {x0s},{y0s}"
+            );
+            let mut geometry = BTreeMap::new();
+            geometry.insert("shape".to_string(), Attr::str("path"));
+            geometry.insert("d".to_string(), Attr::str(body));
+            builder.shape_geometry_styled(
+                format!("sequence-{suffix}-queue-body:{index}"),
+                geometry,
+                fill,
+                stroke,
+                0.5,
+                &[],
+            );
+            let x2s = fmt4(component_x + w - dx * 2.0);
+            let closing = format!(
+                "M{x1s},{y0s} C{x2s},{y0s} {x2s},{yms} {x2s},{yms} C{x2s},{yhs} {x1s},{yhs} {x1s},{yhs}"
+            );
+            path_geometry(
+                builder,
+                format!("sequence-{suffix}-queue-close:{index}"),
+                closing,
+                stroke,
+                0.5,
+            );
+            draw_text(builder, component_x + dx, y0 + (h - line_h) / 2.0 + ascent);
+        }
+        _ => {
+            let left = center - participant.width / 2.0;
+            rounded_rect(
+                builder,
+                format!("sequence-{suffix}:{index}"),
+                left,
+                top,
+                participant.width,
+                participant.height,
+                2.5,
+                2.5,
+                fill,
+                stroke,
+                0.5,
+            );
+            sequence_apply_fill(builder, &participant.fill, participant.fill_opacity);
+            for (line_index, line) in participant.lines.iter().enumerate() {
+                let _ = builder.text_styled_full(
+                    format!("sequence-{suffix}-label:{index}:{line_index}"),
+                    left + 7.0,
+                    top + 7.0 + ascent + line_index as f64 * line_h,
+                    std::slice::from_ref(line),
+                    "start",
+                    font_size,
+                    text_color,
+                    Some(svg_font_family),
+                    false,
+                    false,
+                    participant.link,
+                    None,
+                    None,
+                );
+            }
+        }
+    }
+}
+
 pub(crate) fn materialize_sequence_profile(
     ops: &[&Operation],
     metrics: &MemoizedMetrics<DialectTextMetrics>,
@@ -5815,7 +6205,10 @@ pub(crate) fn materialize_sequence_profile(
         }
         match op_str(op, "element_kind") {
             Some("note") => continue,
-            Some("lifeline") => {}
+            Some(
+                "lifeline" | "actor" | "boundary" | "control" | "entity" | "database"
+                | "collections" | "queue",
+            ) => {}
             _ => return None,
         }
         let label = op_str(op, "label").unwrap_or("");
@@ -5858,14 +6251,35 @@ pub(crate) fn materialize_sequence_profile(
                 )
             })
             .fold(0.0_f64, f64::max);
-        let width = max_line_w + 14.0;
+        let kind = op_dict(op, "body")
+            .and_then(|body| dict_str(body, "participant_kind"))
+            .unwrap_or("participant")
+            .to_string();
+        let width = match kind.as_str() {
+            "actor" => (max_line_w + 6.0).max(29.0),
+            "boundary" => (max_line_w + 6.0).max(49.0),
+            "control" | "entity" => (max_line_w + 6.0).max(32.0),
+            "database" => (max_line_w + 6.0).max(36.0),
+            "collections" => max_line_w + 14.0 + 4.0,
+            "queue" => max_line_w + 5.0 + 15.0,
+            _ => max_line_w + 14.0,
+        };
+        let base_height =
+            participant_text_h + 14.0 + (lines.len().saturating_sub(1)) as f64 * participant_text_h;
+        let height = match kind.as_str() {
+            "actor" => base_height + 45.0,
+            "boundary" | "control" | "entity" => base_height + 17.0,
+            "database" => base_height + 31.0,
+            "collections" => base_height + 4.0,
+            "queue" => base_height - 5.0,
+            _ => base_height,
+        };
         let color = op_dict(op, "body").and_then(|body| dict_str(body, "color"));
         let (fill, fill_opacity) = sequence_participant_fill(color);
         participants.push(SequenceParticipant {
-            height: participant_text_h
-                + 14.0
-                + (lines.len().saturating_sub(1)) as f64 * participant_text_h,
+            height,
             lines,
+            kind,
             link,
             width,
             fill,
@@ -6442,6 +6856,7 @@ pub(crate) fn materialize_sequence_profile(
                 let mut to_will_activate = false;
                 let mut from_will_activate = false;
                 let mut from_will_deactivate = false;
+                let mut to_will_deactivate = false;
                 for &(_, future_kind, future_index) in &events[event_pos + 1..] {
                     if future_kind == 0 {
                         break;
@@ -6450,13 +6865,23 @@ pub(crate) fn materialize_sequence_profile(
                         continue;
                     }
                     let future = &activation_events[future_index];
-                    if future.participant == message.to && future.action == "activate" {
-                        to_will_activate = true;
+                    if future.participant == message.to {
+                        if future.action == "activate" {
+                            to_will_activate = true;
+                        } else if to_active
+                            && future.action == "deactivate"
+                            && future.line > message.line
+                        {
+                            to_will_deactivate = true;
+                        }
                     }
                     if future.participant == message.from {
                         if future.action == "activate" {
                             from_will_activate = true;
-                        } else if future.action == "deactivate" && future.line > message.line {
+                        } else if from_active
+                            && future.action == "deactivate"
+                            && future.line > message.line
+                        {
                             from_will_deactivate = true;
                         }
                     }
@@ -6469,7 +6894,7 @@ pub(crate) fn materialize_sequence_profile(
                         from_x += 5.0;
                     }
                 }
-                if to_active || to_will_activate {
+                if (to_active || to_will_activate) && (teoz || !to_will_deactivate) {
                     if leftward {
                         to_x += 5.0;
                     } else {
@@ -7048,6 +7473,28 @@ pub(crate) fn materialize_sequence_profile(
     if min_self_left.is_finite() {
         x_shift = x_shift.max(5.0 - min_self_left);
     }
+    let mut path_right = 0.0f64;
+    let mut path_bottom = 0.0f64;
+    for (index, participant) in participants.iter().enumerate() {
+        let center = centers[index];
+        match participant.kind.as_str() {
+            "actor" => {
+                path_right = path_right.max(center + 14.0);
+                path_bottom = path_bottom.max(footer_top + participant_text_h + 59.5);
+            }
+            "database" => {
+                path_right = path_right.max(center + 19.0);
+                path_bottom = path_bottom.max(footer_top + participant_text_h + 47.0);
+            }
+            "queue" => {
+                path_right = path_right.max(center + participant.width / 2.0 + 1.0);
+                path_bottom = path_bottom.max(footer_top + participant_text_h + 11.0);
+            }
+            _ => {}
+        }
+    }
+    max_right = max_right.max(path_right);
+    let footer_bottom = (footer_top + head_h).max(path_bottom);
     let mut note_right = 0.0f64;
     for (left, _, width) in &note_boxes {
         note_right = note_right.max(left + width);
@@ -7057,7 +7504,7 @@ pub(crate) fn materialize_sequence_profile(
         .max(note_right + x_shift + note_margin)
         .ceil()
         .max(10.0);
-    let canvas_h = (footer_top + head_h + 5.0).ceil().max(10.0);
+    let canvas_h = (footer_bottom + 5.0).ceil().max(10.0);
     for center in centers.iter_mut() {
         *center += x_shift;
     }
@@ -7224,48 +7671,25 @@ pub(crate) fn materialize_sequence_profile(
         }
     }
     for (index, participant) in participants.iter().enumerate() {
-        let left = centers[index] - participant.width / 2.0;
         let head_y = created_at[index]
             .map(|(head_y, _)| head_y)
             .unwrap_or(head_top + (head_h - participant.height));
-        for (suffix, top) in [("head", head_y), ("tail", footer_top)] {
-            rounded_rect(
+        for (suffix, top, is_head) in [("head", head_y, true), ("tail", footer_top, false)] {
+            draw_sequence_participant_at(
                 builder,
-                format!("sequence-{suffix}:{index}"),
-                left,
+                suffix,
+                index,
+                centers[index],
+                participant,
                 top,
-                participant.width,
-                participant.height,
-                2.5,
-                2.5,
-                &participant.fill,
-                PLANTUML_PROFILE_INK,
-                0.5,
+                is_head,
+                metrics,
+                &font_family,
+                &svg_font_family,
+                participant_font_size,
+                participant_ascent,
+                participant_text_h,
             );
-            sequence_apply_fill(builder, &participant.fill, participant.fill_opacity);
-            for (line_index, line) in participant.lines.iter().enumerate() {
-                let baseline =
-                    top + 7.0 + participant_ascent + line_index as f64 * participant_text_h;
-                let _ = builder.text_styled_full(
-                    format!("sequence-{suffix}-label:{index}:{line_index}"),
-                    left + 7.0,
-                    baseline,
-                    std::slice::from_ref(line),
-                    "start",
-                    participant_font_size,
-                    if participant.link {
-                        PLANTUML_PROFILE_BLUE
-                    } else {
-                        PLANTUML_PROFILE_BLACK
-                    },
-                    Some(&svg_font_family),
-                    false,
-                    false,
-                    participant.link,
-                    None,
-                    None,
-                );
-            }
         }
     }
     for (index, note) in notes.iter().enumerate() {

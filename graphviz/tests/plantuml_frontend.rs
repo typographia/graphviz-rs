@@ -1374,3 +1374,37 @@ fn plantuml_sequence_parallel_message_flag() {
     assert!(!parallel(edges[0]));
     assert!(parallel(edges[1]));
 }
+
+#[test]
+fn plantuml_sequence_participant_shapes_emit_kind_accessors() {
+    let module = parse_ok(
+        "@startuml\nactor A\nboundary B\ncontrol C\nentity E\ndatabase D\ncollections K\nqueue Q\nparticipant P\nA -> P : hello\n@enduml",
+    );
+    let nodes = named(&module, "diagram.node");
+    let kind = |label: &str| {
+        let node = nodes
+            .iter()
+            .find(|node| op_str(node, "label") == Some(label))
+            .unwrap_or_else(|| panic!("node {label}"));
+        body_ops(&module);
+        let body = op_body(node);
+        dict_str(body, "participant_kind")
+            .unwrap_or("participant")
+            .to_string()
+    };
+    assert_eq!(kind("A"), "actor");
+    assert_eq!(kind("B"), "boundary");
+    assert_eq!(kind("C"), "control");
+    assert_eq!(kind("E"), "entity");
+    assert_eq!(kind("D"), "database");
+    assert_eq!(kind("K"), "collections");
+    assert_eq!(kind("Q"), "queue");
+    assert_eq!(kind("P"), "participant");
+    let svg = render_diagram_module_svg(&module).expect("render sequence shapes");
+    assert!(svg.contains("sequence-head-actor-body"));
+    assert!(svg.contains("sequence-head-boundary-path"));
+    assert!(svg.contains("sequence-head-icon"));
+    assert!(svg.contains("sequence-head-database"));
+    assert!(svg.contains("sequence-head-collections-shadow"));
+    assert!(svg.contains("sequence-head-queue"));
+}

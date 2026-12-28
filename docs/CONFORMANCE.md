@@ -156,8 +156,11 @@ remaining 41 are 3 official error-SVG references (pie_basic/radar_basic/
 treemap_basic) plus 38 graph references: flowchart 15, state 7, class 6,
 er 4, mindmap 4, architecture 1, requirement 1.  These need the corresponding
 Mermaid layout/shape geometry and CSS-resolved emission.
-PlantUML (88/274) was re-measured after the shared changes with no
-regression.  Mermaid parse remains 1637/1637 and PlantUML parse remains
+PlantUML (91/274) was re-measured after the shared changes with no
+regression; sequence participant shape layout (actor/boundary/control/entity/
+database/collections/queue) with path-aware canvas bounds made
+`seq_participants001`, `component/svg0001` and `preprocessor/svg0002`
+pixel-identical.  Mermaid parse remains 1637/1637 and PlantUML parse remains
 286/286.  No fixture exceptions or hard-coded reference
 dimensions were added.
 
@@ -172,7 +175,7 @@ Next milestones (must stay general, shared-pipeline based):
 3. **PlantUML render parity**: extend the profile from text/title/Creole and
    simple shared profiles to Java PlantUML-equivalent layout, style, sprite
    rendering and font metrics for the remaining reference SVGs (currently
-   88/274).
+   91/274).
 4. Keep the harness as the only acceptance gate; empty/skipped results are
    not counted as passes.
 
@@ -225,7 +228,7 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 | Dialect | Family | Pixel | Remaining focus |
 |---|---|---|---|
 | PlantUML | activity | 12/32 | decision/merge/loop routing, swimlane lanes |
-| PlantUML | sequence | 46/116 | notes/fragments/activation and message variants |
+| PlantUML | sequence | 49/116 | notes/fragments/activation and message variants |
 | PlantUML | graph | 23/39 | component/usecase/deployment graph geometry |
 | PlantUML | chart | 4/16 | salt/mindmap/wbs/gantt/chart profiles |
 | PlantUML | class | 0/28 | compartment/relation geometry and markers |
