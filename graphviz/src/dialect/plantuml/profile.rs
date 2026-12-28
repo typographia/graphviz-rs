@@ -5414,7 +5414,9 @@ struct SequenceMessage {
     lines: Vec<String>,
     dashed: bool,
     leftward: bool,
-    open_head: bool,
+    circle_return: bool,
+    circle_top: bool,
+    head_style: u8,
     number: Option<i64>,
     line: i64,
 }
@@ -5869,6 +5871,7 @@ pub(crate) fn materialize_sequence_profile(
             }
         }
     }
+    activation_events.sort_by_key(|event| event.line);
     let mut messages: Vec<SequenceMessage> = Vec::new();
     for op in ops {
         if op.name != "diagram.edge" {
@@ -5902,7 +5905,28 @@ pub(crate) fn materialize_sequence_profile(
         let leftward = op_dict(op, "body")
             .and_then(|body| body.get("reversed"))
             .is_some_and(|value| matches!(value, Attr::Bool(true)));
-        let open_head = arrow.contains("<<") || arrow.contains(">>");
+        let circle_return = arrow.starts_with('o') || arrow.starts_with('x');
+        let circle_top = arrow.ends_with('o') || arrow.ends_with('x');
+        let mut arrow_core: &str = &arrow;
+        if let Some(stripped) = arrow_core.strip_prefix(['o', 'x']) {
+            arrow_core = stripped;
+        }
+        if let Some(stripped) = arrow_core.strip_suffix(['o', 'x']) {
+            arrow_core = stripped;
+        }
+        let head_style = if arrow_core.starts_with("<<") {
+            1
+        } else if arrow_core.starts_with("//") {
+            3
+        } else if arrow_core.starts_with('/') {
+            2
+        } else if arrow_core.starts_with("\\\\") {
+            5
+        } else if arrow_core.starts_with('\\') {
+            4
+        } else {
+            0
+        };
         let line = op_dict(op, "plantuml")
             .and_then(|plantuml| match plantuml.get("line") {
                 Some(Attr::Int(value)) => Some(*value),
@@ -5915,7 +5939,9 @@ pub(crate) fn materialize_sequence_profile(
             lines,
             dashed,
             leftward,
-            open_head,
+            circle_return,
+            circle_top,
+            head_style,
             number,
             line,
         });
@@ -6237,11 +6263,21 @@ pub(crate) fn materialize_sequence_profile(
         if kind == 0 {
             let message = &messages[index];
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
-            let extra_lines = (message.lines.len().saturating_sub(1)) as f64 * message_text_h;
+            let message_has_text = message.lines.iter().any(|line| !line.is_empty());
+            let extra_lines = if message_has_text {
+                (message.lines.len().saturating_sub(1)) as f64 * message_text_h
+            } else {
+                0.0
+            };
             let y = if let Some(y) = forced_next_y.take() {
                 y + extra_lines
             } else if first_message {
-                life_top + message.lines.len() as f64 * message_text_h + 16.0 + note_extra
+                let lines_h = if message_has_text {
+                    message.lines.len() as f64 * message_text_h
+                } else {
+                    0.0
+                };
+                life_top + lines_h + 16.0 + note_extra
             } else if let Some(note_bottom) = last_note_bottom.take() {
                 note_bottom + 26.2656 + extra_lines
             } else if let Some(ref_bottom) = last_ref_bottom.take() {
@@ -6436,9 +6472,9 @@ pub(crate) fn materialize_sequence_profile(
             }
             last_msg_y = Some(rendered_y);
             last_msg_lines = if message.from == message.to {
-                1
+                usize::from(message_has_text)
             } else {
-                message.lines.len()
+                1
             };
             last_msg_self = message.from == message.to;
             last_msg_leftward = message.leftward;
@@ -6691,7 +6727,11 @@ pub(crate) fn materialize_sequence_profile(
                         .take()
                         .unwrap_or(last_msg_y.unwrap_or(life_top))
                 } else if let Some(message_y) = last_msg_y {
-                    message_y
+                    if last_msg_self {
+                        message_y + 8.0
+                    } else {
+                        message_y
+                    }
                 } else {
                     life_top + 10.0
                 };
@@ -6715,14 +6755,15 @@ pub(crate) fn materialize_sequence_profile(
         }
     }
     for (participant, stack) in active_stacks.iter_mut().enumerate() {
-        while let Some((top, level)) = stack.pop() {
+        for &(top, level) in stack.iter() {
             activation_bars.push(SequenceActivationBar {
                 participant,
                 y_start: top,
-                y_end: content_bottom.max(top),
+                y_end: (content_bottom + 9.0).max(top),
                 level,
             });
         }
+        stack.clear();
     }
     let fragment_depths: Vec<usize> = fragments
         .iter()
@@ -7320,11 +7361,49 @@ pub(crate) fn materialize_sequence_profile(
                     &font_family,
                     message_font_size,
                 );
-                let return_end = if message.open_head { ret } else { ret - 1.0 };
+                if message.circle_top {
+                    builder.shape_typed_styled(
+                        format!("sequence-message-circle-top:{index}"),
+                        "ellipse",
+                        c - 0.5 - 4.0,
+                        y - 0.75 - 4.0,
+                        8.0,
+                        8.0,
+                        PLANTUML_PROFILE_BLACK,
+                        PLANTUML_PROFILE_INK,
+                        1.5,
+                        &[],
+                    );
+                }
+                if message.circle_return {
+                    builder.shape_typed_styled(
+                        format!("sequence-message-circle-return:{index}"),
+                        "ellipse",
+                        c - 0.5 - 4.0,
+                        bottom - 0.75 - 4.0,
+                        8.0,
+                        8.0,
+                        PLANTUML_PROFILE_BLACK,
+                        PLANTUML_PROFILE_INK,
+                        1.5,
+                        &[],
+                    );
+                }
+                let top_end = if message.circle_top { c - 5.0 } else { c - 1.0 };
+                let base_line_end = if message.head_style == 0 {
+                    ret - 1.0
+                } else {
+                    ret
+                };
+                let line_end = if message.circle_return {
+                    base_line_end - 5.5
+                } else {
+                    base_line_end
+                };
                 for (suffix, points) in [
-                    ("top", vec![(far, y), (c - 1.0, y)]),
+                    ("top", vec![(far, y), (top_end, y)]),
                     ("side", vec![(far, y), (far, bottom)]),
-                    ("return", vec![(far, bottom), (return_end, bottom)]),
+                    ("return", vec![(far, bottom), (line_end, bottom)]),
                 ] {
                     let mut line = BTreeMap::new();
                     line.insert("shape".to_string(), Attr::str("line"));
@@ -7338,15 +7417,89 @@ pub(crate) fn materialize_sequence_profile(
                         self_line_extras,
                     );
                 }
-                if message.open_head {
-                    let tip = return_end - 1.0;
-                    for (suffix, points) in [
-                        ("arm-top", vec![(tip, bottom), (tip - 10.0, bottom - 4.0)]),
-                        (
-                            "arm-bottom",
-                            vec![(tip, bottom), (tip - 10.0, bottom + 4.0)],
-                        ),
-                    ] {
+                let tip = if message.head_style == 0 {
+                    line_end
+                } else {
+                    line_end - 1.0
+                };
+                match message.head_style {
+                    0 => {
+                        let mut head = BTreeMap::new();
+                        head.insert("shape".to_string(), Attr::str("polygon"));
+                        head.insert(
+                            "points".to_string(),
+                            points_attr(&[
+                                (tip - 10.0, bottom - 4.0),
+                                (tip, bottom),
+                                (tip - 10.0, bottom + 4.0),
+                                (tip - 6.0, bottom),
+                            ]),
+                        );
+                        builder.shape_geometry_styled(
+                            format!("sequence-message-head:{index}"),
+                            head,
+                            &arrow_color,
+                            &arrow_color,
+                            1.0,
+                            &[],
+                        );
+                    }
+                    1 => {
+                        for (suffix, points) in [
+                            ("arm-top", vec![(tip, bottom), (tip - 10.0, bottom - 4.0)]),
+                            (
+                                "arm-bottom",
+                                vec![(tip, bottom), (tip - 10.0, bottom + 4.0)],
+                            ),
+                        ] {
+                            let mut line = BTreeMap::new();
+                            line.insert("shape".to_string(), Attr::str("line"));
+                            line.insert("points".to_string(), points_attr(&points));
+                            builder.shape_geometry_styled(
+                                format!("sequence-message-{suffix}:{index}"),
+                                line,
+                                "none",
+                                &arrow_color,
+                                arrow_thickness,
+                                &[],
+                            );
+                        }
+                    }
+                    2 | 4 => {
+                        let points = if message.head_style == 2 {
+                            vec![
+                                (tip - 10.0, bottom - 4.0),
+                                (tip, bottom),
+                                (tip - 10.0, bottom),
+                            ]
+                        } else {
+                            vec![
+                                (tip - 10.0, bottom),
+                                (tip, bottom),
+                                (tip - 10.0, bottom + 4.0),
+                            ]
+                        };
+                        let mut head = BTreeMap::new();
+                        head.insert("shape".to_string(), Attr::str("polygon"));
+                        head.insert("points".to_string(), points_attr(&points));
+                        builder.shape_geometry_styled(
+                            format!("sequence-message-head:{index}"),
+                            head,
+                            &arrow_color,
+                            &arrow_color,
+                            1.0,
+                            &[],
+                        );
+                    }
+                    3 | 5 => {
+                        let (suffix, points) = if message.head_style == 3 {
+                            ("arm-top", vec![(tip, bottom), (tip - 10.0, bottom - 4.0)])
+                        } else {
+                            (
+                                "arm-bottom",
+                                vec![(tip, bottom), (tip - 10.0, bottom + 4.0)],
+                            )
+                        };
                         let mut line = BTreeMap::new();
                         line.insert("shape".to_string(), Attr::str("line"));
                         line.insert("points".to_string(), points_attr(&points));
@@ -7359,27 +7512,7 @@ pub(crate) fn materialize_sequence_profile(
                             &[],
                         );
                     }
-                } else {
-                    let tip = return_end;
-                    let mut head = BTreeMap::new();
-                    head.insert("shape".to_string(), Attr::str("polygon"));
-                    head.insert(
-                        "points".to_string(),
-                        points_attr(&[
-                            (tip - 10.0, bottom - 4.0),
-                            (tip, bottom),
-                            (tip - 10.0, bottom + 4.0),
-                            (tip - 6.0, bottom),
-                        ]),
-                    );
-                    builder.shape_geometry_styled(
-                        format!("sequence-message-head:{index}"),
-                        head,
-                        &arrow_color,
-                        &arrow_color,
-                        1.0,
-                        &[],
-                    );
+                    _ => {}
                 }
                 label_x = c - preferred + 7.0;
             } else {

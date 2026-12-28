@@ -3413,12 +3413,20 @@ fn find_sequence_arrow(line: &str) -> Option<(usize, usize, String)> {
                 j += 1;
                 continue;
             }
-            if (c == b'o' || c == b'x') && j > start {
-                let prev = bytes[j - 1];
-                let next = bytes.get(j + 1).copied();
-                if matches!(prev, b'-' | b'<' | b'>' | b'/' | 92 | b'|' | b'o' | b'x')
-                    || matches!(next, Some(b'-' | b'<' | b'>' | b'/' | b'\\'))
-                {
+            if c == b'o' || c == b'x' {
+                if j > start {
+                    let prev = bytes[j - 1];
+                    let next = bytes.get(j + 1).copied();
+                    if matches!(prev, b'-' | b'<' | b'>' | b'/' | 92 | b'|' | b'o' | b'x')
+                        || matches!(next, Some(b'-' | b'<' | b'>' | b'/' | b'\\'))
+                    {
+                        j += 1;
+                        continue;
+                    }
+                } else if matches!(
+                    bytes.get(j + 1),
+                    Some(b'-' | b'<' | b'>' | b'/' | b'\\' | b'|')
+                ) {
                     j += 1;
                     continue;
                 }
@@ -3868,7 +3876,11 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             } else {
                 normalize_endpoint(&right_raw)
             };
-            let reversed = arrow.contains('<') && !arrow.contains('>');
+            let arrow_tail = arrow.trim_start_matches(['o', 'x']);
+            let reversed = !arrow.contains('>')
+                && (arrow.contains('<')
+                    || arrow_tail.starts_with('/')
+                    || arrow_tail.starts_with('\\'));
             if reversed {
                 std::mem::swap(&mut from_raw, &mut to_raw);
             }
