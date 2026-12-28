@@ -376,35 +376,9 @@ fn materialize_non_graph(
     #[cfg(feature = "text-plantuml")]
     if profile == DialectProfile::PlantUml
         && let Some((w, h)) =
-            crate::dialect::plantuml::profile::materialize_extension_profile(ops, metrics, builder)
-    {
-        return Some(ContentLayout {
-            width: w,
-            height: h,
-            exact_canvas: Some((w, h)),
-            view_box: None,
-            suppress_background: false,
-        });
-    }
-    #[cfg(feature = "text-plantuml")]
-    if profile == DialectProfile::PlantUml
-        && let Some((w, h)) =
-            crate::dialect::plantuml::profile::materialize_unsupported_release_profile(
+            crate::dialect::plantuml::profile::materialize_non_graph_profile(
                 ops, profile, metrics, builder,
             )
-    {
-        return Some(ContentLayout {
-            width: w,
-            height: h,
-            exact_canvas: Some((w, h)),
-            view_box: None,
-            suppress_background: false,
-        });
-    }
-    #[cfg(feature = "text-plantuml")]
-    if profile == DialectProfile::PlantUml
-        && let Some((w, h)) =
-            crate::dialect::plantuml::profile::materialize_title_profile(ops, profile, builder)
     {
         return Some(ContentLayout {
             width: w,

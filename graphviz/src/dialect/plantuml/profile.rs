@@ -498,3 +498,14 @@ pub(crate) use extensions::fmt4;
 pub(crate) use extensions::materialize_extension_profile;
 pub(crate) use graph::materialize_graph_profile;
 pub(crate) use sequence::materialize_sequence_profile;
+
+pub(crate) fn materialize_non_graph_profile(
+    ops: &[&Operation],
+    profile: DialectProfile,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    materialize_extension_profile(ops, metrics, builder)
+        .or_else(|| materialize_unsupported_release_profile(ops, profile, metrics, builder))
+        .or_else(|| materialize_title_profile(ops, profile, builder))
+}
