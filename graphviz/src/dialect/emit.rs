@@ -642,31 +642,19 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
     let mut builder = DrawBuilder::new(0);
     let mut max_x = 0.0f64;
     let mut max_y = 0.0f64;
+    let D2EmitRootGeometry {
+        half_stroke: root_half_sw,
+        offset: root_offset,
+        shift: root_shift,
+        dash_attr,
+    } = d2_root_style.emit_geometry();
     let background_fill = d2_root_style.background_fill;
     let background_stroke = d2_root_style.background_stroke;
     let root_stroke_width = d2_root_style.root_stroke_width;
-    let root_stroke_dash = d2_root_style.root_stroke_dash;
     let root_radius = d2_root_style.root_radius;
     let root_double_border = d2_root_style.root_double_border;
     let root_fill_pattern = d2_root_style.root_fill_pattern;
-    let root_half_sw = if root_stroke_width > 0.0 {
-        (root_stroke_width / 2.0).ceil()
-    } else {
-        0.0
-    };
-    let root_offset = if root_double_border { 5.0 } else { 0.0 };
-    let root_shift = if root_double_border {
-        4.0 * root_half_sw + root_offset
-    } else {
-        2.0 * root_half_sw
-    };
-    let flip_height = d2_flip.unwrap_or_else(|| {
-        if layout.nodes.is_empty() {
-            0.0
-        } else {
-            d2_flip_height(layout)
-        }
-    });
+    let flip_height = d2_emit_flip_height(d2_flip, layout);
     let flip = flip_height > 0.0;
     let flip_y = |y: f64| if flip { flip_height - y } else { y };
 
@@ -707,12 +695,6 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
     } else {
         (0.0, 0.0)
     };
-    let dash_attr = root_stroke_dash.map(|dash| {
-        let scale = (-0.6 * root_stroke_width + 10.6).log10() * 0.5 + 0.5;
-        let scaled_dash = root_stroke_width * dash;
-        let gap = scale * scaled_dash;
-        format!("{:.6}, {:.6}", scaled_dash, gap)
-    });
     let mut bg_indices: Vec<usize> = Vec::new();
     if theme.emit_background && has_content {
         let mut bg_extras: Vec<(&str, &str)> = Vec::new();

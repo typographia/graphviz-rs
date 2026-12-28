@@ -994,7 +994,40 @@ pub(crate) struct D2RootStyle {
     pub root_fill_pattern: Option<String>,
 }
 
+pub(crate) struct D2EmitRootGeometry {
+    pub half_stroke: f64,
+    pub offset: f64,
+    pub shift: f64,
+    pub dash_attr: Option<String>,
+}
+
 impl D2RootStyle {
+    pub(crate) fn emit_geometry(&self) -> D2EmitRootGeometry {
+        let half_stroke = if self.root_stroke_width > 0.0 {
+            (self.root_stroke_width / 2.0).ceil()
+        } else {
+            0.0
+        };
+        let offset = if self.root_double_border { 5.0 } else { 0.0 };
+        let shift = if self.root_double_border {
+            4.0 * half_stroke + offset
+        } else {
+            2.0 * half_stroke
+        };
+        let dash_attr = self.root_stroke_dash.map(|dash| {
+            let scale = (-0.6 * self.root_stroke_width + 10.6).log10() * 0.5 + 0.5;
+            let scaled_dash = self.root_stroke_width * dash;
+            let gap = scale * scaled_dash;
+            format!("{:.6}, {:.6}", scaled_dash, gap)
+        });
+        D2EmitRootGeometry {
+            half_stroke,
+            offset,
+            shift,
+            dash_attr,
+        }
+    }
+
     fn with_default(default_fill: &str) -> Self {
         D2RootStyle {
             background_fill: default_fill.to_string(),
@@ -1191,6 +1224,16 @@ pub(crate) fn layout_options(module: &Module, base: &LayoutEngineOptions) -> Lay
         100.0f64.max(max_h + 40.0)
     };
     options
+}
+
+pub(crate) fn d2_emit_flip_height(d2_flip: Option<f64>, layout: &LayoutResult) -> f64 {
+    d2_flip.unwrap_or_else(|| {
+        if layout.nodes.is_empty() {
+            0.0
+        } else {
+            d2_flip_height(layout)
+        }
+    })
 }
 
 pub(crate) fn layout_flip(layout: &LayoutResult) -> Option<f64> {
