@@ -1397,7 +1397,11 @@ fn unquote(s: &str) -> String {
         while let Some(ch) = chars.next() {
             if ch == '\\' {
                 if let Some(next) = chars.next() {
-                    out.push(next);
+                    if next == 'n' {
+                        out.push('\n');
+                    } else {
+                        out.push(next);
+                    }
                 } else {
                     out.push(ch);
                 }
@@ -3499,7 +3503,27 @@ fn declare_sequence_participant(
     parent: Option<&str>,
     frames: &[SeqFrame],
 ) -> Result<String, FrontendError> {
-    let decl = parse_decl(rest, line)?;
+    let mut decl = parse_decl(rest, line)?;
+    let has_percent_newline = decl.label.contains("%n()")
+        || decl.label.contains("%newline()")
+        || decl.label.contains("%chr(10)");
+    decl.label = expand_embedded_newlines(&decl.label);
+    let mut is_link = false;
+    let trimmed_label = decl.label.trim();
+    if !has_percent_newline
+        && trimmed_label.starts_with("[[")
+        && trimmed_label.ends_with("]]")
+        && trimmed_label.len() >= 4
+    {
+        let inner = &trimmed_label[2..trimmed_label.len() - 2];
+        if let Some(pos) = inner.find(char::is_whitespace) {
+            let text = inner[pos..].trim_start();
+            if !text.is_empty() {
+                decl.label = text.to_string();
+                is_link = true;
+            }
+        }
+    }
     let (element_kind, shape) = match keyword {
         "participant" => ("lifeline", "lifeline"),
         "actor" => ("actor", "actor"),
@@ -3546,6 +3570,9 @@ fn declare_sequence_participant(
     let seq = sequence_node_dict(d, idx);
     seq.insert("kind".to_string(), Attr::str("participant"));
     seq.insert("participant".to_string(), Attr::str(keyword));
+    if is_link {
+        seq.insert("link".to_string(), Attr::bool(true));
+    }
     Ok(decl.key)
 }
 

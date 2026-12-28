@@ -5400,7 +5400,8 @@ pub(crate) fn materialize_activity_profile(
 }
 
 struct SequenceParticipant {
-    label: String,
+    lines: Vec<String>,
+    link: bool,
     width: f64,
     height: f64,
     fill: String,
@@ -5790,7 +5791,9 @@ pub(crate) fn materialize_sequence_profile(
             _ => return None,
         }
         let label = op_str(op, "label").unwrap_or("");
-        if label.contains('\n') || sequence_has_markup(label) {
+        if sequence_has_markup(label)
+            && !(label.contains("[[") && !label.contains("<") && !label.contains('{'))
+        {
             return None;
         }
         if let Some(seq) = op_dict(op, "sequence")
@@ -5817,21 +5820,34 @@ pub(crate) fn materialize_sequence_profile(
     let mut activation_events: Vec<SequenceActivationEvent> = Vec::new();
     for (index, op) in participant_ops.iter().enumerate() {
         let label = op_str(op, "label").unwrap_or("").to_string();
+        let lines: Vec<String> = label.split('\n').map(str::to_string).collect();
+        let link = op_dict(op, "sequence")
+            .and_then(|seq| seq.get("link"))
+            .is_some_and(|value| matches!(value, Attr::Bool(true)));
         let participant_text_h = sequence_text_height(metrics, &font_family, participant_font_size);
-        let width = text_width(
-            metrics,
-            &label,
-            &font_family,
-            participant_font_size,
-            false,
-            false,
-        ) + 14.0;
+        let max_line_w = lines
+            .iter()
+            .map(|line| {
+                text_width(
+                    metrics,
+                    line,
+                    &font_family,
+                    participant_font_size,
+                    false,
+                    false,
+                )
+            })
+            .fold(0.0_f64, f64::max);
+        let width = max_line_w + 14.0;
         let color = op_dict(op, "body").and_then(|body| dict_str(body, "color"));
         let (fill, fill_opacity) = sequence_participant_fill(color);
         participants.push(SequenceParticipant {
-            label,
+            height: participant_text_h
+                + 14.0
+                + (lines.len().saturating_sub(1)) as f64 * participant_text_h,
+            lines,
+            link,
             width,
-            height: participant_text_h + 14.0,
             fill,
             fill_opacity,
         });
@@ -5908,9 +5924,6 @@ pub(crate) fn materialize_sequence_profile(
             number,
             line,
         });
-    }
-    if messages.is_empty() {
-        return None;
     }
     if let Some(max_width) = max_message_size {
         for message in &mut messages {
@@ -6078,7 +6091,10 @@ pub(crate) fn materialize_sequence_profile(
         centers[j] = best;
     }
     let head_top = 5.0;
-    let head_h = participants[0].height;
+    let head_h = participants
+        .iter()
+        .map(|participant| participant.height)
+        .fold(0.0_f64, f64::max);
     let life_top = head_top + head_h + 1.0;
     let message_spacing = message_text_h + 14.0;
     let note_extra = if notes.iter().any(|note| {
@@ -6554,7 +6570,11 @@ pub(crate) fn materialize_sequence_profile(
         fragment.left = left;
         fragment.width = (right - left).max(label_min_w);
     }
-    let footer_top = content_bottom + 17.0;
+    let footer_top = if messages.is_empty() {
+        life_top + 19.0
+    } else {
+        content_bottom + 17.0
+    };
     let mut max_right = 0.0f64;
     for (index, participant) in participants.iter().enumerate() {
         max_right = max_right.max(centers[index] + participant.width / 2.0);
@@ -6754,7 +6774,10 @@ pub(crate) fn materialize_sequence_profile(
             0.5,
             &[("dash", "5,5")],
         );
-        for (suffix, top) in [("head", head_top), ("tail", footer_top)] {
+        for (suffix, top) in [
+            ("head", head_top + (head_h - participant.height)),
+            ("tail", footer_top),
+        ] {
             rounded_rect(
                 builder,
                 format!("sequence-{suffix}:{index}"),
@@ -6769,17 +6792,29 @@ pub(crate) fn materialize_sequence_profile(
                 0.5,
             );
             sequence_apply_fill(builder, &participant.fill, participant.fill_opacity);
-            let _ = builder.text_styled(
-                format!("sequence-{suffix}-label:{index}"),
-                left + 7.0,
-                top + 7.0 + participant_ascent,
-                std::slice::from_ref(&participant.label),
-                "start",
-                participant_font_size,
-                PLANTUML_PROFILE_BLACK,
-                Some(&svg_font_family),
-                false,
-            );
+            for (line_index, line) in participant.lines.iter().enumerate() {
+                let baseline =
+                    top + 7.0 + participant_ascent + line_index as f64 * participant_text_h;
+                let _ = builder.text_styled_full(
+                    format!("sequence-{suffix}-label:{index}:{line_index}"),
+                    left + 7.0,
+                    baseline,
+                    std::slice::from_ref(line),
+                    "start",
+                    participant_font_size,
+                    if participant.link {
+                        PLANTUML_PROFILE_BLUE
+                    } else {
+                        PLANTUML_PROFILE_BLACK
+                    },
+                    Some(&svg_font_family),
+                    false,
+                    false,
+                    participant.link,
+                    None,
+                    None,
+                );
+            }
         }
     }
     for (index, note) in notes.iter().enumerate() {
