@@ -35,6 +35,12 @@ fn family(module: &Module) -> DiagramFamily {
     {
         return DiagramFamily::State;
     }
+    if ops
+        .iter()
+        .any(|op| op.name == "diagram.node" && attr_str(op, "element_kind") == Some("usecase"))
+    {
+        return DiagramFamily::Component;
+    }
     if ops.iter().any(|op| {
         (op.name == "diagram.node"
             && matches!(

@@ -200,11 +200,9 @@ fn plantuml_capability_families_render_through_scene_plugins() {
         "@startuml\ntitle Only title\n@enduml\n",
         DiagramFamily::Graph,
     );
-    for family in [DiagramFamily::Sequence] {
-        let capability = graphviz::dialect::capabilities()
-            .into_iter()
-            .find(|cap| cap.dialect == "plantuml" && cap.family == family)
-            .expect("plantuml capability");
-        assert_eq!(capability.layout_status, "native", "{family:?}");
-    }
+    let sequence = graphviz::dialect::capabilities()
+        .into_iter()
+        .find(|cap| cap.dialect == "plantuml" && cap.family == DiagramFamily::Sequence)
+        .expect("plantuml sequence capability");
+    assert_eq!(sequence.layout_status, "native");
 }
