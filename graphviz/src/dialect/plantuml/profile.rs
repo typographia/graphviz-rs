@@ -5528,6 +5528,7 @@ struct SequenceNote {
     self_message: bool,
     self_leftward: bool,
     self_preferred: f64,
+    parallel: bool,
     color: Option<String>,
 }
 
@@ -5552,11 +5553,19 @@ struct SequenceRef {
     line: i64,
 }
 
+struct SequenceDivider {
+    text: Option<String>,
+    line: i64,
+    top: f64,
+    height: f64,
+}
+
 struct SequenceFragment {
     id: String,
     parent: Option<String>,
     kind: String,
     guard: String,
+    color: Option<String>,
     parallel: bool,
     separators: Vec<(i64, String)>,
     separator_ys: Vec<f64>,
@@ -6388,6 +6397,7 @@ fn teoz_fragment_extent(
     child_fragments: &[Vec<usize>],
     direct_messages: &[Vec<usize>],
     direct_notes: &[Vec<usize>],
+    life_events: &[(i64, usize, usize)],
     messages: &[SequenceMessage],
     notes: &[SequenceNote],
     centers: &[f64],
@@ -6397,6 +6407,34 @@ fn teoz_fragment_extent(
 ) -> (f64, f64) {
     let mut fmin = f64::MAX;
     let mut fmax = f64::MIN;
+    let fragment = &fragments[index];
+    for &(line, participant, level) in life_events {
+        if line <= fragment.start_line || line >= fragment.end_line {
+            continue;
+        }
+        let mut owner = index;
+        let mut owner_span = fragment.end_line - fragment.start_line;
+        for (fi, candidate) in fragments.iter().enumerate() {
+            if candidate.start_line < line && line < candidate.end_line {
+                let span = candidate.end_line - candidate.start_line;
+                if span < owner_span {
+                    owner = fi;
+                    owner_span = span;
+                }
+            }
+        }
+        if owner != index {
+            continue;
+        }
+        let center = centers[participant];
+        let (min_adj, max_adj) = if level > 0 {
+            (5.0, level as f64 * 5.0)
+        } else {
+            (0.0, 0.0)
+        };
+        fmin = fmin.min(center - min_adj);
+        fmax = fmax.max(center + max_adj);
+    }
     for &mi in &direct_messages[index] {
         let message = &messages[mi];
         let (tmin, tmax) = if message.from == message.to && message.gate.is_none() {
@@ -6474,6 +6512,7 @@ fn teoz_fragment_extent(
             child_fragments,
             direct_messages,
             direct_notes,
+            life_events,
             messages,
             notes,
             centers,
@@ -6634,6 +6673,32 @@ fn draw_sequence_fragment(
     }
 }
 
+fn draw_sequence_destroy_marks(
+    builder: &mut DrawBuilder,
+    centers: &[f64],
+    destroy_marks: &[(usize, f64)],
+) {
+    for (mark_index, &(participant, cy)) in destroy_marks.iter().enumerate() {
+        let cx = centers[participant];
+        for (suffix, points) in [
+            ("a", vec![(cx - 9.0, cy - 9.0), (cx + 9.0, cy + 9.0)]),
+            ("b", vec![(cx - 9.0, cy + 9.0), (cx + 9.0, cy - 9.0)]),
+        ] {
+            let mut line = BTreeMap::new();
+            line.insert("shape".to_string(), Attr::str("line"));
+            line.insert("points".to_string(), points_attr(&points));
+            builder.shape_geometry_styled(
+                format!("sequence-destroy:{mark_index}:{suffix}"),
+                line,
+                "none",
+                PLANTUML_PROFILE_MAROON,
+                2.0,
+                &[],
+            );
+        }
+    }
+}
+
 pub(crate) fn materialize_sequence_profile(
     ops: &[&Operation],
     metrics: &MemoizedMetrics<DialectTextMetrics>,
@@ -6746,6 +6811,10 @@ pub(crate) fn materialize_sequence_profile(
             parent,
             kind: kind.to_string(),
             guard,
+            color: frag.get("color").and_then(|value| match value {
+                Attr::Str(text) => Some(text.clone()),
+                _ => None,
+            }),
             parallel: frag
                 .get("parallel")
                 .is_some_and(|value| matches!(value, Attr::Bool(true))),
@@ -7054,6 +7123,9 @@ pub(crate) fn materialize_sequence_profile(
             Attr::Str(color) => Some(color.clone()),
             _ => None,
         });
+        let parallel = note
+            .get("parallel")
+            .is_some_and(|value| matches!(value, Attr::Bool(true)));
         notes.push(SequenceNote {
             target,
             position,
@@ -7063,7 +7135,37 @@ pub(crate) fn materialize_sequence_profile(
             self_message: false,
             self_leftward: false,
             self_preferred: 0.0,
+            parallel,
             color,
+        });
+    }
+    let mut dividers: Vec<SequenceDivider> = Vec::new();
+    for op in ops {
+        if op.name != "plantuml.extension" {
+            continue;
+        }
+        let Some(Attr::Dict(extension)) = op.attrs.get("extension") else {
+            continue;
+        };
+        if dict_str(extension, "kind") != Some("sequence.divider") {
+            continue;
+        }
+        let raw = dict_str(extension, "text").unwrap_or("");
+        let label = raw
+            .strip_prefix("==")
+            .and_then(|rest| rest.strip_suffix("=="))
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string);
+        let line = match extension.get("line") {
+            Some(Attr::Int(value)) => *value,
+            _ => i64::MAX,
+        };
+        dividers.push(SequenceDivider {
+            text: label,
+            line,
+            top: 0.0,
+            height: 28.0,
         });
     }
     let mut refs: Vec<SequenceRef> = Vec::new();
@@ -7121,7 +7223,12 @@ pub(crate) fn materialize_sequence_profile(
     let mut self_gap_before = vec![0.0f64; count];
     let mut first_min_center = 0.0f64;
     let mut events: Vec<(i64, u8, usize)> = Vec::with_capacity(
-        messages.len() + notes.len() + refs.len() + fragments.len() * 3 + activation_events.len(),
+        messages.len()
+            + notes.len()
+            + refs.len()
+            + dividers.len()
+            + fragments.len() * 3
+            + activation_events.len(),
     );
     for (index, message) in messages.iter().enumerate() {
         events.push((message.line, 0, index));
@@ -7141,6 +7248,9 @@ pub(crate) fn materialize_sequence_profile(
     }
     for (index, event) in activation_events.iter().enumerate() {
         events.push((event.line, 6, index));
+    }
+    for (index, divider) in dividers.iter().enumerate() {
+        events.push((divider.line, 7, index));
     }
     events.sort_by_key(|event| (event.0, event.1));
     let mut message_teoz_levels: Vec<(usize, usize)> = vec![(0, 0); messages.len()];
@@ -7424,6 +7534,10 @@ pub(crate) fn materialize_sequence_profile(
     let mut last_msg_extra = 0.0f64;
     let mut last_msg_advance_y: Option<f64> = None;
     let mut last_self_return_y: Option<f64> = None;
+    let mut last_msg_tile_top: Option<f64> = None;
+    let mut last_msg_tile_height = 0.0f64;
+    let mut last_msg_contact = 0.0f64;
+    let mut last_msg_parallel = false;
     let mut last_msg_self_participant: Option<usize> = None;
     let mut last_msg_self_deactivate = false;
     let mut last_msg_extra_height = 0.0f64;
@@ -7434,8 +7548,19 @@ pub(crate) fn materialize_sequence_profile(
     let mut self_leftward_flags: Vec<bool> = vec![false; messages.len()];
     let mut note_boxes: Vec<(f64, f64, f64)> = vec![(0.0, 0.0, 0.0); notes.len()];
     let mut ref_tops: Vec<f64> = vec![0.0; refs.len()];
-    let mut active_stacks: Vec<Vec<(f64, usize, Option<String>)>> =
+    let mut active_stacks: Vec<Vec<(f64, f64, usize, Option<String>)>> =
         vec![Vec::new(); participants.len()];
+    let mut le_msg_arrow: Vec<Option<f64>> = vec![None; count];
+    let mut le_seen_act: Vec<bool> = vec![false; count];
+    let mut le_seen_deact: Vec<bool> = vec![false; count];
+    let mut claims_activate: Vec<Option<f64>> = vec![None; count];
+    let mut last_step_y = life_top + 8.0;
+    let mut last_msg_bottom_y = life_top + 8.0;
+    let mut last_step_y_self_end: Option<f64> = None;
+    let mut life_tile_ys = vec![0.0f64; activation_events.len()];
+    let mut message_bottom_ys = vec![0.0f64; messages.len()];
+    let mut message_self_end_ys: Vec<Option<f64>> = vec![None; messages.len()];
+    let mut last_msg_line: Option<i64> = None;
     let mut activation_bars: Vec<SequenceActivationBar> = Vec::new();
     let mut last_msg_y: Option<f64> = None;
     let mut last_msg_lines = 0usize;
@@ -7450,6 +7575,7 @@ pub(crate) fn materialize_sequence_profile(
     let mut last_msg_text_lines = 0usize;
     let mut last_msg_preferred = 0.0f64;
     let mut teoz_cursor = life_top + 8.0;
+    let mut teoz_pending_cursor: Option<f64> = None;
     let mut teoz_frag_depth = 0usize;
     let mut teoz_block_start: Option<f64> = None;
     let mut teoz_block_max_h = 0.0f64;
@@ -7547,6 +7673,20 @@ pub(crate) fn materialize_sequence_profile(
                 };
                 let base = teoz_block_start.unwrap_or(life_top + 8.0);
                 base + lines_h + 6.0
+            } else if teoz && !message.parallel && teoz_pending_cursor.is_some() {
+                let cursor = teoz_pending_cursor.take().unwrap_or(life_top);
+                let lines_h = if message_has_text {
+                    row_lines as f64 * message_text_h
+                } else {
+                    0.0
+                };
+                let is_self_msg = message.from == message.to && message.gate.is_none();
+                let arrow_offset = if is_self_msg {
+                    row_lines.max(1) as f64 * message_text_h + 6.0
+                } else {
+                    lines_h + 6.0
+                };
+                cursor + arrow_offset
             } else if message.parallel && index > 0 {
                 line_ys[index - 1]
             } else if let Some(y) = forced_next_y.take() {
@@ -7726,6 +7866,9 @@ pub(crate) fn materialize_sequence_profile(
                         let (_, to_future) = message_teoz_levels[index];
                         let tx = cx + 5.0 * to_future as f64;
                         from_x = cx + span;
+                        if message.circle_from {
+                            from_x -= 6.0;
+                        }
                         to_x = tx;
                     }
                 }
@@ -7906,13 +8049,63 @@ pub(crate) fn materialize_sequence_profile(
                 y
             };
             if teoz {
+                for state in le_msg_arrow.iter_mut() {
+                    *state = None;
+                }
+                for state in le_seen_act.iter_mut() {
+                    *state = false;
+                }
+                for state in le_seen_deact.iter_mut() {
+                    *state = false;
+                }
+                last_step_y = rendered_y;
+                last_step_y_self_end = if is_self_message {
+                    Some(rendered_y + 13.0)
+                } else {
+                    None
+                };
+                message_bottom_ys[index] = 0.0;
+                message_self_end_ys[index] = if is_self_message {
+                    Some(rendered_y + 13.0)
+                } else {
+                    None
+                };
+                last_msg_line = Some(message.line);
+                le_msg_arrow[message.from] = Some(rendered_y);
+                if !is_self_message {
+                    le_msg_arrow[message.to] = Some(rendered_y);
+                }
+                let mut future_pos = event_pos + 1;
+                while future_pos < events.len() {
+                    let (_, future_kind, future_index) = events[future_pos];
+                    if future_kind == 0 {
+                        break;
+                    }
+                    if future_kind == 6 {
+                        let future = &activation_events[future_index];
+                        if future.action == "activate"
+                            && future.line != message.line
+                            && (future.participant == message.from
+                                || future.participant == message.to)
+                        {
+                            claims_activate[future.participant] = Some(rendered_y);
+                        }
+                    }
+                    future_pos += 1;
+                }
                 let lines_h = if message_has_text {
                     row_max_lines[index].max(1) as f64 * message_text_h
                 } else {
                     0.0
                 };
-                let tile_top = y - (lines_h + 6.0);
+                let tile_top = if is_self_message {
+                    y - (row_max_lines[index].max(1) as f64 * message_text_h + 6.0)
+                } else {
+                    y - (lines_h + 6.0)
+                };
                 let tile_h = lines_h + if is_self_message { 27.0 } else { 14.0 };
+                last_msg_bottom_y = tile_top + tile_h;
+                message_bottom_ys[index] = last_msg_bottom_y;
                 if let Some(cursor) = teoz_post_cursor {
                     teoz_cursor = cursor;
                     teoz_block_start = Some(tile_top);
@@ -7952,6 +8145,17 @@ pub(crate) fn materialize_sequence_profile(
                         }
                     }
                 }
+                let contact = if is_self_message {
+                    message_text_h + 8.5
+                } else {
+                    message_text_h + 6.0
+                };
+                last_msg_tile_top = Some(tile_top);
+                last_msg_tile_height = tile_h;
+                last_msg_contact = contact;
+                last_msg_parallel = message.parallel;
+                teoz_pending_cursor = Some(teoz_cursor);
+                forced_next_y = None;
             }
             for &fi in &open_fragments {
                 let frag = &mut fragments[fi];
@@ -7969,7 +8173,19 @@ pub(crate) fn materialize_sequence_profile(
                 );
             }
         } else if kind == 1 {
+            if teoz {
+                for state in le_msg_arrow.iter_mut() {
+                    *state = None;
+                }
+                for state in le_seen_act.iter_mut() {
+                    *state = false;
+                }
+                for state in le_seen_deact.iter_mut() {
+                    *state = false;
+                }
+            }
             let note = &notes[index];
+            let note_line = note.line;
             let target = &participants[note.target];
             let target_center = centers[note.target];
             let lifeline = target_center - target.width / 2.0 + (target.width / 2.0).floor();
@@ -7978,11 +8194,77 @@ pub(crate) fn materialize_sequence_profile(
                 .iter()
                 .map(|line| text_width(metrics, line, "SansSerif", 13.0, false, false))
                 .fold(0.0f64, f64::max);
-            let width = (text_w + 20.0).ceil();
+            let width = if teoz {
+                text_w + 21.0
+            } else {
+                (text_w + 20.0).ceil()
+            };
             let height = note_heights[index];
             let note_preferred_h = note.lines.len() as f64 * note_line_h + 20.0;
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
             let is_right_note = note.position == "right";
+            if teoz
+                && note.parallel
+                && !note.on_message
+                && (is_right_note || note.position == "left")
+                && let Some(msg_tile_top) = last_msg_tile_top
+                && let Some(current_msg_y) = last_msg_y
+            {
+                let note_contact = note_preferred_h / 2.0;
+                let msg_contact = last_msg_contact;
+                let msg_zzz = last_msg_tile_height - msg_contact;
+                let note_zzz = note_preferred_h - note_contact;
+                let max_contact = msg_contact.max(note_contact);
+                let (contact_delta, combined_h) = if last_msg_parallel {
+                    (0.0, last_msg_tile_height.max(note_preferred_h))
+                } else {
+                    (
+                        max_contact - note_contact,
+                        max_contact + msg_zzz.max(note_zzz),
+                    )
+                };
+                let tile_top = msg_tile_top + contact_delta;
+                let top = tile_top + 5.0;
+                let level_offset = active_stacks[note.target].len() as f64 * 5.0;
+                let left = if is_right_note {
+                    target_center + level_offset + 5.0
+                } else {
+                    target_center - level_offset - width - 5.0
+                };
+                note_boxes[index] = (left, top, width);
+                for &fi in &open_fragments {
+                    let frag = &mut fragments[fi];
+                    frag.msg_min_x = Some(frag.msg_min_x.map_or(left, |v| v.min(left)));
+                    frag.msg_max_x = Some(
+                        frag.msg_max_x
+                            .map_or(left + width + 5.0, |v| v.max(left + width + 5.0)),
+                    );
+                }
+                let _ = current_msg_y;
+                last_note_bottom = None;
+                last_ref_bottom = None;
+                forced_next_y = None;
+                teoz_cursor = msg_tile_top + combined_h;
+                if teoz_frag_depth == 0 {
+                    teoz_block_max_h = teoz_block_max_h.max(combined_h);
+                    if let Some(bs) = teoz_block_start {
+                        teoz_cursor = bs + teoz_block_max_h;
+                    }
+                }
+                teoz_pending_cursor = Some(teoz_cursor);
+                if combined_h > last_msg_tile_height
+                    && let (Some(msg_line), Some(msg_top)) = (last_msg_line, last_msg_tile_top)
+                {
+                    let new_y = msg_top + combined_h;
+                    for ev_index in 0..activation_events.len() {
+                        let ev_line = activation_events[ev_index].line;
+                        if ev_line >= msg_line && ev_line < note_line {
+                            life_tile_ys[ev_index] = new_y;
+                        }
+                    }
+                }
+                continue;
+            }
             if note.on_message && last_msg_self && last_msg_y.is_some() {
                 let layout_width = text_w + 31.0;
                 let self_text_h = last_msg_text_lines.max(1) as f64 * message_text_h + 2.0;
@@ -8048,6 +8330,24 @@ pub(crate) fn materialize_sequence_profile(
                 }
                 last_ref_bottom = None;
                 forced_next_y = None;
+                if teoz {
+                    if let Some(msg_tile_top) = last_msg_tile_top {
+                        let combined_h = last_msg_tile_height.max(note_preferred_h);
+                        teoz_cursor = msg_tile_top + combined_h;
+                        teoz_pending_cursor = Some(teoz_cursor);
+                        if combined_h > last_msg_tile_height
+                            && let Some(msg_line) = last_msg_line
+                        {
+                            let new_y = msg_tile_top + combined_h;
+                            for ev_index in 0..activation_events.len() {
+                                let ev_line = activation_events[ev_index].line;
+                                if ev_line >= msg_line && ev_line < note_line {
+                                    life_tile_ys[ev_index] = new_y;
+                                }
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             if note.on_message {
@@ -8099,6 +8399,37 @@ pub(crate) fn materialize_sequence_profile(
                 content_bottom = content_bottom.max(top + note_preferred_h - 13.0);
                 if teoz {
                     last_note_bottom = Some(top + note_heights[index]);
+                    if let Some(msg_tile_top) = last_msg_tile_top {
+                        let combined_h = if note.parallel && !last_msg_parallel {
+                            let note_contact = note_preferred_h / 2.0;
+                            let msg_contact = last_msg_contact;
+                            let max_contact = msg_contact.max(note_contact);
+                            max_contact
+                                + (last_msg_tile_height - msg_contact)
+                                    .max(note_preferred_h - note_contact)
+                        } else {
+                            last_msg_tile_height.max(note_preferred_h)
+                        };
+                        teoz_cursor = msg_tile_top + combined_h;
+                        if teoz_frag_depth == 0 {
+                            teoz_block_max_h = teoz_block_max_h.max(combined_h);
+                            if let Some(bs) = teoz_block_start {
+                                teoz_cursor = bs + teoz_block_max_h;
+                            }
+                        }
+                        teoz_pending_cursor = Some(teoz_cursor);
+                        if combined_h > last_msg_tile_height
+                            && let Some(msg_line) = last_msg_line
+                        {
+                            let new_y = msg_tile_top + combined_h;
+                            for ev_index in 0..activation_events.len() {
+                                let ev_line = activation_events[ev_index].line;
+                                if ev_line >= msg_line && ev_line < note_line {
+                                    life_tile_ys[ev_index] = new_y;
+                                }
+                            }
+                        }
+                    }
                 }
                 for &fi in &open_fragments {
                     let frag = &mut fragments[fi];
@@ -8112,12 +8443,25 @@ pub(crate) fn materialize_sequence_profile(
                 forced_next_y = None;
                 continue;
             }
-            let left = match note.position.as_str() {
-                "left" => (lifeline - 4.5).floor() - width,
-                "right" => (lifeline + 4.5).round(),
-                _ => target_center.round() - (width / 2.0).round(),
+            let teoz_note_level = active_stacks[note.target].len() as f64 * 5.0;
+            let left = if teoz {
+                match note.position.as_str() {
+                    "left" => target_center - teoz_note_level - width - 5.0,
+                    "right" => target_center + teoz_note_level + 5.0,
+                    _ => target_center - width / 2.0,
+                }
+            } else {
+                match note.position.as_str() {
+                    "left" => (lifeline - 4.5).floor() - width,
+                    "right" => (lifeline + 4.5).round(),
+                    _ => target_center.round() - (width / 2.0).round(),
+                }
             };
-            let top = last_msg_y.unwrap_or(life_top) + 13.0 + self_extra;
+            let top = if teoz {
+                teoz_cursor + 5.0
+            } else {
+                last_msg_y.unwrap_or(life_top) + 13.0 + self_extra
+            };
             note_boxes[index] = (left, top, width);
             for &fi in &open_fragments {
                 let frag = &mut fragments[fi];
@@ -8127,10 +8471,17 @@ pub(crate) fn materialize_sequence_profile(
                         .map_or(left + width + 5.0, |v| v.max(left + width + 5.0)),
                 );
             }
-            last_note_bottom = Some(top + height);
+            if teoz {
+                let tile_top = top - 5.0;
+                teoz_cursor = tile_top + note_preferred_h;
+                teoz_pending_cursor = Some(teoz_cursor);
+                last_note_bottom = None;
+            } else {
+                last_note_bottom = Some(top + height);
+                content_bottom = top + height;
+            }
             last_ref_bottom = None;
             forced_next_y = None;
-            content_bottom = top + height;
         } else if kind == 2 {
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
             let top = last_msg_y.unwrap_or(life_top) + 8.0 + self_extra;
@@ -8153,7 +8504,8 @@ pub(crate) fn materialize_sequence_profile(
                         teoz_parallel_frag = Some((bs_y, prev_effective, 1, index));
                         teoz_frag_depth += 1;
                         teoz_cursor = frag_y + message_text_h + 12.0;
-                        forced_next_y = Some(teoz_cursor + message_text_h + 6.0);
+                        teoz_pending_cursor = Some(teoz_cursor);
+                        forced_next_y = None;
                         handled_parallel = true;
                     }
                 }
@@ -8166,7 +8518,8 @@ pub(crate) fn materialize_sequence_profile(
                         teoz_parallel_frag = Some((base_y, prev_h, depth + 1, outer));
                     }
                     teoz_cursor += message_text_h + 12.0;
-                    forced_next_y = Some(teoz_cursor + message_text_h + 6.0);
+                    teoz_pending_cursor = Some(teoz_cursor);
+                    forced_next_y = None;
                 }
             } else {
                 let base_y = forced_next_y.take().unwrap_or_else(|| {
@@ -8196,7 +8549,8 @@ pub(crate) fn materialize_sequence_profile(
                 let sep_y = teoz_cursor;
                 fragments[frag_index].separator_ys[sep_index] = sep_y;
                 teoz_cursor += frag_line_h11 + 18.0;
-                forced_next_y = Some(teoz_cursor + message_text_h + 6.0);
+                teoz_pending_cursor = Some(teoz_cursor);
+                forced_next_y = None;
             } else {
                 let base_y = forced_next_y.take().unwrap_or_else(|| {
                     sequence_default_next_y(
@@ -8273,20 +8627,67 @@ pub(crate) fn materialize_sequence_profile(
                 forced_next_y = Some(end_y + frag_after_end);
                 content_bottom = end_y - 1.0;
             }
+        } else if kind == 7 {
+            if teoz {
+                let tile_top = teoz_cursor;
+                dividers[index].top = tile_top;
+                dividers[index].height = 28.0;
+                teoz_cursor = tile_top + 28.0;
+                teoz_pending_cursor = Some(teoz_cursor);
+                last_note_bottom = None;
+                last_ref_bottom = None;
+                forced_next_y = None;
+                last_msg_y = None;
+                last_msg_advance_y = None;
+                last_msg_lines = 0;
+                last_msg_self = false;
+                last_msg_extra = 0.0;
+                for state in le_msg_arrow.iter_mut() {
+                    *state = None;
+                }
+                for state in le_seen_act.iter_mut() {
+                    *state = false;
+                }
+                for state in le_seen_deact.iter_mut() {
+                    *state = false;
+                }
+                content_bottom = content_bottom.max(teoz_cursor);
+            }
         } else {
             let event = &activation_events[index];
+            if teoz {
+                life_tile_ys[index] = teoz_cursor;
+            }
             if event.action == "create" {
                 pending_create = Some(event.participant);
             } else if event.action == "destroy" {
-                let destroy_y = if last_msg_self_participant == Some(event.participant) {
+                let inline_destroy = messages.iter().any(|m| m.line == event.line);
+                let destroy_y = if teoz {
+                    last_step_y
+                } else if last_msg_self_participant == Some(event.participant) {
                     last_self_return_y
                         .take()
                         .unwrap_or(last_msg_y.unwrap_or(life_top))
                 } else {
                     last_msg_y.unwrap_or(life_top)
                 };
+                let _ = inline_destroy;
                 destroy_marks.push((event.participant, destroy_y));
-                if let Some((top, level, color)) = active_stacks[event.participant].pop() {
+                if teoz {
+                    if let Some(stack) = active_stacks.get_mut(event.participant) {
+                        while let Some((top, _y_addstep, level, color)) = stack.pop() {
+                            activation_bars.push(SequenceActivationBar {
+                                participant: event.participant,
+                                y_start: top,
+                                y_end: destroy_y,
+                                level,
+                                color,
+                            });
+                        }
+                    }
+                } else if let Some((top, _y_addstep, level, color)) =
+                    active_stacks[event.participant].pop()
+                {
                     let end = (destroy_y - 7.0).max(top + 13.0);
                     activation_bars.push(SequenceActivationBar {
                         participant: event.participant,
@@ -8296,68 +8697,342 @@ pub(crate) fn materialize_sequence_profile(
                         color,
                     });
                 }
-                forced_next_y = Some(destroy_y + message_text_h + 14.0);
-                last_msg_y = None;
-                last_msg_advance_y = None;
-                last_msg_lines = 0;
-                last_msg_self = false;
-                last_msg_self_participant = None;
-                last_msg_extra = 0.0;
-                last_note_bottom = None;
-                last_ref_bottom = None;
-            } else if event.action == "activate" {
-                let level = active_stacks[event.participant].len() + 1;
-                let top = if last_msg_self_participant == Some(event.participant) {
-                    last_self_return_y
-                        .take()
-                        .unwrap_or(last_msg_y.unwrap_or(life_top))
-                } else if let Some(message_y) = last_msg_y {
-                    if last_msg_self {
-                        message_y + 8.0
-                    } else {
-                        message_y
-                    }
-                } else {
-                    life_top + if teoz { 8.0 } else { 10.0 }
-                };
-                active_stacks[event.participant].push((top, level, event.color.clone()));
-            } else if event.action == "deactivate"
-                && let Some((top, level, color)) = active_stacks[event.participant].pop()
-            {
-                let mut end = last_msg_y.unwrap_or(top);
-                if last_msg_self_participant == Some(event.participant) && last_msg_self_deactivate
-                {
-                    end += 1.0;
+                if !teoz {
+                    forced_next_y = Some(destroy_y + message_text_h + 14.0);
+                    last_msg_y = None;
+                    last_msg_advance_y = None;
+                    last_msg_lines = 0;
+                    last_msg_self = false;
+                    last_msg_self_participant = None;
+                    last_msg_extra = 0.0;
+                    last_note_bottom = None;
+                    last_ref_bottom = None;
                 }
-                let inline_deactivate = teoz && messages.iter().any(|m| m.line == event.line);
-                let min_height = if inline_deactivate { 19.0 } else { 13.0 };
-                let end = end.max(top + min_height);
-                activation_bars.push(SequenceActivationBar {
-                    participant: event.participant,
-                    y_start: top,
-                    y_end: end,
-                    level,
-                    color,
-                });
+            } else if event.action == "activate" {
+                let is_inline = messages.iter().any(|m| m.line == event.line);
+                let claimed = if teoz {
+                    claims_activate[event.participant].take()
+                } else {
+                    None
+                };
+                if teoz {
+                    let use_tile_y = le_seen_deact[event.participant]
+                        || (le_msg_arrow[event.participant].is_none() && claimed.is_none());
+                    let tile_y = teoz_cursor;
+                    let top = if let Some(claim_y) = claimed {
+                        claim_y
+                    } else if is_inline {
+                        if use_tile_y {
+                            tile_y
+                        } else {
+                            last_step_y_self_end.unwrap_or(last_step_y)
+                        }
+                    } else if use_tile_y {
+                        tile_y
+                    } else if let Some(arrow_y) = le_msg_arrow[event.participant] {
+                        arrow_y
+                    } else {
+                        tile_y
+                    };
+                    le_seen_act[event.participant] = true;
+                    let y_addstep = last_msg_bottom_y;
+                    let level = active_stacks[event.participant].len() + 1;
+                    active_stacks[event.participant].push((
+                        top,
+                        y_addstep,
+                        level,
+                        event.color.clone(),
+                    ));
+                } else {
+                    let top = if last_msg_self_participant == Some(event.participant) {
+                        last_self_return_y
+                            .take()
+                            .unwrap_or(last_msg_y.unwrap_or(life_top))
+                    } else if let Some(message_y) = last_msg_y {
+                        if last_msg_self {
+                            message_y + 8.0
+                        } else {
+                            message_y
+                        }
+                    } else {
+                        life_top + 10.0
+                    };
+                    let level = active_stacks[event.participant].len() + 1;
+                    active_stacks[event.participant].push((top, 0.0, level, event.color.clone()));
+                }
+            } else if event.action == "deactivate"
+                && let Some((top, y_start_addstep, level, color)) =
+                    active_stacks[event.participant].pop()
+            {
+                if teoz {
+                    let deact_inline = messages.iter().any(|m| m.line == event.line);
+                    let use_tile_y =
+                        le_seen_act[event.participant] || le_msg_arrow[event.participant].is_none();
+                    le_seen_deact[event.participant] = true;
+                    let deact_tile_y = teoz_cursor;
+                    let mut end = if use_tile_y {
+                        deact_tile_y + 5.0
+                    } else {
+                        le_msg_arrow[event.participant].unwrap_or(last_step_y)
+                    };
+                    if (end - top).abs() < 0.001 {
+                        if deact_inline {
+                            let tile_y = deact_tile_y;
+                            end = tile_y;
+                            if (end - top).abs() < 0.001 {
+                                end = top + 13.0;
+                            } else {
+                                end += 5.0;
+                            }
+                        } else if last_msg_bottom_y > top + 0.001 {
+                            end = last_msg_bottom_y;
+                            if (last_msg_bottom_y - y_start_addstep).abs() < 0.001 {
+                                end += 5.0;
+                            }
+                        }
+                    }
+                    activation_bars.push(SequenceActivationBar {
+                        participant: event.participant,
+                        y_start: top,
+                        y_end: end,
+                        level,
+                        color,
+                    });
+                } else {
+                    let mut end = last_msg_y.unwrap_or(top);
+                    if last_msg_self_participant == Some(event.participant)
+                        && last_msg_self_deactivate
+                    {
+                        end += 1.0;
+                    }
+                    let inline_deactivate = messages.iter().any(|m| m.line == event.line);
+                    let min_height = if inline_deactivate { 19.0 } else { 13.0 };
+                    end = end.max(top + min_height);
+                    activation_bars.push(SequenceActivationBar {
+                        participant: event.participant,
+                        y_start: top,
+                        y_end: end,
+                        level,
+                        color,
+                    });
+                }
+            } else if event.action == "deactivate" && teoz {
+                le_seen_deact[event.participant] = true;
             }
         }
     }
-    for (participant, stack) in active_stacks.iter_mut().enumerate() {
-        for (top, level, color) in stack.iter() {
-            let open_end = if teoz {
-                content_bottom + 18.0
-            } else {
-                content_bottom + 9.0
-            };
-            activation_bars.push(SequenceActivationBar {
-                participant,
-                y_start: *top,
-                y_end: open_end.max(*top),
-                level: *level,
-                color: color.clone(),
-            });
+    if teoz {
+        activation_bars.clear();
+        destroy_marks.clear();
+        let mut inside_tile_parallel = vec![false; activation_events.len()];
+        {
+            let mut last_msg_seen = false;
+            let mut inline_indices: Vec<usize> = Vec::new();
+            for &(_, kind, index) in &events {
+                match kind {
+                    0 => {
+                        if messages[index].parallel {
+                            for &act_index in &inline_indices {
+                                inside_tile_parallel[act_index] = true;
+                            }
+                        }
+                        inline_indices.clear();
+                        last_msg_seen = true;
+                    }
+                    6 => {
+                        if last_msg_seen {
+                            inline_indices.push(index);
+                        }
+                    }
+                    _ => {
+                        last_msg_seen = false;
+                        inline_indices.clear();
+                    }
+                }
+            }
         }
-        stack.clear();
+        let mut scope_msg_arrow: Vec<Option<f64>> = vec![None; count];
+        let mut scope_seen_act = vec![false; count];
+        let mut scope_seen_deact = vec![false; count];
+        let mut post_claims: Vec<Option<f64>> = vec![None; count];
+        let mut stacks: Vec<Vec<(f64, f64, usize, Option<String>)>> = vec![Vec::new(); count];
+        let mut post_last_step_y = life_top + 8.0;
+        let mut post_last_msg_bottom_y = life_top + 8.0;
+        let mut post_last_self_end: Option<f64> = None;
+        let mut new_bars: Vec<SequenceActivationBar> = Vec::new();
+        let mut new_destroys: Vec<(usize, f64)> = Vec::new();
+        for (event_pos, &(_, kind, index)) in events.iter().enumerate() {
+            if kind == 0 {
+                let message = &messages[index];
+                let arrow_y = line_ys[index];
+                post_last_step_y = arrow_y;
+                post_last_msg_bottom_y = message_bottom_ys[index];
+                post_last_self_end = message_self_end_ys[index];
+                for slot in scope_msg_arrow.iter_mut() {
+                    *slot = None;
+                }
+                for slot in scope_seen_act.iter_mut() {
+                    *slot = false;
+                }
+                for slot in scope_seen_deact.iter_mut() {
+                    *slot = false;
+                }
+                scope_msg_arrow[message.from] = Some(arrow_y);
+                if message.from != message.to {
+                    scope_msg_arrow[message.to] = Some(arrow_y);
+                }
+                for check_participant in [message.from, message.to] {
+                    let mut found = false;
+                    for &(_, future_kind, future_index) in &events[event_pos + 1..] {
+                        if future_kind == 0 {
+                            break;
+                        }
+                        if future_kind == 6 {
+                            let future = &activation_events[future_index];
+                            if future.action == "activate"
+                                && future.participant == check_participant
+                                && future.line != message.line
+                            {
+                                found = true;
+                                break;
+                            }
+                        }
+                    }
+                    if found {
+                        post_claims[check_participant] = Some(post_last_step_y);
+                    }
+                }
+            } else if kind == 1 {
+                for slot in scope_msg_arrow.iter_mut() {
+                    *slot = None;
+                }
+                for slot in scope_seen_act.iter_mut() {
+                    *slot = false;
+                }
+                for slot in scope_seen_deact.iter_mut() {
+                    *slot = false;
+                }
+            } else if kind == 6 {
+                let event = &activation_events[index];
+                let tile_y = life_tile_ys[index];
+                let inline = messages.iter().any(|m| m.line == event.line);
+                if event.action == "activate" {
+                    let claimed = post_claims[event.participant].take();
+                    let msg_arrow = scope_msg_arrow[event.participant];
+                    let use_tile_y = scope_seen_deact[event.participant]
+                        || (msg_arrow.is_none() && claimed.is_none());
+                    let top = if let Some(claim_y) = claimed {
+                        claim_y
+                    } else if inline {
+                        if use_tile_y {
+                            tile_y
+                        } else {
+                            post_last_self_end.unwrap_or(post_last_step_y)
+                        }
+                    } else if use_tile_y {
+                        tile_y
+                    } else if let Some(arrow_y) = msg_arrow {
+                        arrow_y
+                    } else {
+                        tile_y
+                    };
+                    scope_seen_act[event.participant] = true;
+                    let y_addstep = if inside_tile_parallel[index] {
+                        post_last_step_y
+                    } else {
+                        post_last_msg_bottom_y
+                    };
+                    let level = stacks[event.participant].len() + 1;
+                    stacks[event.participant].push((top, y_addstep, level, event.color.clone()));
+                } else if event.action == "deactivate" {
+                    let msg_arrow = scope_msg_arrow[event.participant];
+                    let use_tile_y = scope_seen_act[event.participant] || msg_arrow.is_none();
+                    scope_seen_deact[event.participant] = true;
+                    if let Some((top, y_addstep, level, color)) = stacks[event.participant].pop() {
+                        let mut end = if use_tile_y {
+                            tile_y + 5.0
+                        } else {
+                            msg_arrow.unwrap_or(post_last_step_y)
+                        };
+                        if (end - top).abs() < 0.001 {
+                            if inline {
+                                end = tile_y;
+                                if (end - top).abs() < 0.001 {
+                                    end = top + 13.0;
+                                } else {
+                                    end += 5.0;
+                                }
+                            } else if post_last_msg_bottom_y > top + 0.001 {
+                                end = post_last_msg_bottom_y;
+                                if (post_last_msg_bottom_y - y_addstep).abs() < 0.001 {
+                                    end += 5.0;
+                                }
+                            }
+                        }
+                        new_bars.push(SequenceActivationBar {
+                            participant: event.participant,
+                            y_start: top,
+                            y_end: end,
+                            level,
+                            color,
+                        });
+                    }
+                } else if event.action == "destroy" {
+                    let ty = post_last_step_y;
+                    new_destroys.push((event.participant, ty));
+                    if let Some(stack) = stacks.get_mut(event.participant) {
+                        while let Some((top, _y_addstep, level, color)) = stack.pop() {
+                            new_bars.push(SequenceActivationBar {
+                                participant: event.participant,
+                                y_start: top,
+                                y_end: ty,
+                                level,
+                                color,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let open_end_base = content_bottom + 18.0;
+        for (participant, stack) in stacks.iter_mut().enumerate() {
+            for (top, _y_addstep, level, color) in stack.iter() {
+                let y_end = (*top + 18.0).max(open_end_base).max(*top);
+                new_bars.push(SequenceActivationBar {
+                    participant,
+                    y_start: *top,
+                    y_end,
+                    level: *level,
+                    color: color.clone(),
+                });
+            }
+        }
+        activation_bars = new_bars;
+        destroy_marks = new_destroys;
+        activation_bars.sort_by(|a, b| {
+            a.participant
+                .cmp(&b.participant)
+                .then(a.level.cmp(&b.level))
+                .then(
+                    a.y_start
+                        .partial_cmp(&b.y_start)
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                )
+        });
+    } else {
+        for (participant, stack) in active_stacks.iter_mut().enumerate() {
+            for (top, _y_addstep, level, color) in stack.iter() {
+                let open_end = content_bottom + 9.0;
+                activation_bars.push(SequenceActivationBar {
+                    participant,
+                    y_start: *top,
+                    y_end: open_end.max(*top),
+                    level: *level,
+                    color: color.clone(),
+                });
+            }
+            stack.clear();
+        }
     }
     let fragment_depths: Vec<usize> = fragments
         .iter()
@@ -8425,6 +9100,30 @@ pub(crate) fn materialize_sequence_profile(
                 direct_notes[fi].push(ni);
             }
         }
+        let mut life_event_levels = vec![0usize; count];
+        let mut life_events: Vec<(i64, usize, usize)> = Vec::new();
+        for event in &activation_events {
+            match event.action.as_str() {
+                "activate" => {
+                    life_event_levels[event.participant] += 1;
+                    life_events.push((
+                        event.line,
+                        event.participant,
+                        life_event_levels[event.participant],
+                    ));
+                }
+                "deactivate" | "destroy" => {
+                    life_event_levels[event.participant] =
+                        life_event_levels[event.participant].saturating_sub(1);
+                    life_events.push((
+                        event.line,
+                        event.participant,
+                        life_event_levels[event.participant],
+                    ));
+                }
+                _ => {}
+            }
+        }
         let mut extents = vec![(0.0, 0.0); fragments.len()];
         for index in 0..fragments.len() {
             extents[index] = teoz_fragment_extent(
@@ -8433,6 +9132,7 @@ pub(crate) fn materialize_sequence_profile(
                 &child_fragments,
                 &direct_messages,
                 &direct_notes,
+                &life_events,
                 &messages,
                 &notes,
                 &centers,
@@ -8556,6 +9256,8 @@ pub(crate) fn materialize_sequence_profile(
                     center - layout_width + 5.0
                 };
                 raw_left.min(*left)
+            } else if teoz && note.position != "right" {
+                *left - 5.0
             } else {
                 *left
             }
@@ -8647,14 +9349,27 @@ pub(crate) fn materialize_sequence_profile(
         footer_bottom
     };
     let mut note_right = 0.0f64;
-    for (left, _, width) in &note_boxes {
-        note_right = note_right.max(left + width);
+    let mut note_extent_right = 0.0f64;
+    for (index, (left, _, width)) in note_boxes.iter().enumerate() {
+        let note = &notes[index];
+        if teoz && note.position == "left" {
+            continue;
+        }
+        let drawn_width = if teoz { width.trunc() } else { *width };
+        note_right = note_right.max(left + drawn_width);
+        let extent_width = if teoz { width + 5.0 } else { *width };
+        note_extent_right = note_extent_right.max(left + extent_width);
     }
     let note_margin = if teoz { 6.0 } else { 7.0 };
     let mut canvas_w = (max_right + x_shift + 5.0)
         .max(note_right + x_shift + note_margin)
         .ceil()
         .max(10.0);
+    let divider_right = max_right.max(note_extent_right) + x_shift;
+    if teoz && !dividers.is_empty() {
+        let divider_canvas = (divider_right + 7.0).floor().max(10.0);
+        canvas_w = canvas_w.max(divider_canvas);
+    }
     let canvas_h = (footer_bottom + 5.0).ceil().max(10.0);
     for center in centers.iter_mut() {
         *center += x_shift;
@@ -8791,6 +9506,25 @@ pub(crate) fn materialize_sequence_profile(
             );
         }
     }
+    for (index, fragment) in fragments.iter().enumerate() {
+        if let Some(color) = fragment.color.as_deref() {
+            let fill = resolve_plantuml_color_token(color, PLANTUML_PROFILE_GROUP);
+            let mut bg = BTreeMap::new();
+            bg.insert("shape".to_string(), Attr::str("rect"));
+            bg.insert("x".to_string(), Attr::float(fragment.left));
+            bg.insert("y".to_string(), Attr::float(fragment.top));
+            bg.insert("width".to_string(), Attr::float(fragment.width));
+            bg.insert("height".to_string(), Attr::float(fragment.height));
+            builder.shape_geometry_styled(
+                format!("sequence-fragment-color:{index}"),
+                bg,
+                &fill,
+                &fill,
+                1.0,
+                &[],
+            );
+        }
+    }
     for (index, participant) in participants.iter().enumerate() {
         let left = centers[index] - participant.width / 2.0;
         let life_x = if teoz {
@@ -8867,6 +9601,7 @@ pub(crate) fn materialize_sequence_profile(
     }
     for (index, note) in notes.iter().enumerate() {
         let (left, top, width) = note_boxes[index];
+        let width = if teoz { width.trunc() } else { width };
         let right = left + width;
         let bottom = top + note_heights[index];
         let mut body = BTreeMap::new();
@@ -9028,6 +9763,9 @@ pub(crate) fn materialize_sequence_profile(
         for (index, fragment) in fragments.iter().enumerate() {
             draw_sequence_fragment(builder, index, fragment, metrics, message_text_h, teoz);
         }
+    }
+    if teoz {
+        draw_sequence_destroy_marks(builder, &centers, &destroy_marks);
     }
     for (index, message) in messages.iter().enumerate() {
         if teoz {
@@ -9837,6 +10575,9 @@ pub(crate) fn materialize_sequence_profile(
             0.0
         };
         for (line_index, line) in message.lines.iter().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
             let baseline = last_baseline - (last - line_index) as f64 * message_text_h;
             if has_sequence_creole(line) {
                 draw_sequence_rich_line(
@@ -9884,24 +10625,83 @@ pub(crate) fn materialize_sequence_profile(
             }
         }
     }
-    for (mark_index, &(participant, cy)) in destroy_marks.iter().enumerate() {
-        let cx = centers[participant];
-        for (suffix, points) in [
-            ("a", vec![(cx - 9.0, cy - 9.0), (cx + 9.0, cy + 9.0)]),
-            ("b", vec![(cx - 9.0, cy + 9.0), (cx + 9.0, cy - 9.0)]),
-        ] {
-            let mut line = BTreeMap::new();
-            line.insert("shape".to_string(), Attr::str("line"));
-            line.insert("points".to_string(), points_attr(&points));
-            builder.shape_geometry_styled(
-                format!("sequence-destroy:{mark_index}:{suffix}"),
-                line,
-                "none",
-                PLANTUML_PROFILE_MAROON,
-                2.0,
+    if teoz && !dividers.is_empty() {
+        let divider_x = 5.0;
+        let divider_width = (divider_right - divider_x).max(0.0);
+        for (index, divider) in dividers.iter().enumerate() {
+            let center_y = divider.top + divider.height / 2.0;
+            builder.shape_typed_styled(
+                format!("sequence-divider-bg:{index}"),
+                "rect",
+                divider_x,
+                center_y - 1.0,
+                divider_width,
+                3.0,
+                PLANTUML_PROFILE_GROUP,
+                PLANTUML_PROFILE_GROUP,
+                1.0,
                 &[],
             );
+            sequence_line_shape(
+                builder,
+                format!("sequence-divider-top:{index}"),
+                divider_x,
+                center_y - 1.0,
+                divider_x + divider_width,
+                center_y - 1.0,
+                PLANTUML_PROFILE_BLACK,
+                1.0,
+                false,
+            );
+            sequence_line_shape(
+                builder,
+                format!("sequence-divider-bottom:{index}"),
+                divider_x,
+                center_y + 2.0,
+                divider_x + divider_width,
+                center_y + 2.0,
+                PLANTUML_PROFILE_BLACK,
+                1.0,
+                false,
+            );
+            if let Some(text) = &divider.text {
+                let text_height = message_text_h + 8.0;
+                let with_space = format!("{text} ");
+                let text_block_w =
+                    text_width(metrics, &with_space, &font_family, 13.0, true, false);
+                let text_width = text_block_w + 8.0;
+                let delta_x = 6.0;
+                let rect_x = (divider_width - text_width - delta_x) / 2.0 + divider_x;
+                let rect_y = divider.top + (divider.height - text_height) / 2.0;
+                builder.shape_typed_styled(
+                    format!("sequence-divider-label-bg:{index}"),
+                    "rect",
+                    rect_x,
+                    rect_y,
+                    text_width + delta_x,
+                    text_height,
+                    PLANTUML_PROFILE_GROUP,
+                    PLANTUML_PROFILE_BLACK,
+                    2.0,
+                    &[],
+                );
+                let baseline = rect_y + 4.0 + font_ascent(metrics, &font_family, 13.0, true, false);
+                let _ = builder.text_styled(
+                    format!("sequence-divider-label:{index}"),
+                    rect_x + delta_x,
+                    baseline,
+                    std::slice::from_ref(text),
+                    "start",
+                    13.0,
+                    PLANTUML_PROFILE_BLACK,
+                    Some(&svg_font_family),
+                    true,
+                );
+            }
         }
+    }
+    if !teoz {
+        draw_sequence_destroy_marks(builder, &centers, &destroy_marks);
     }
     let mut polygon_max_x = f64::MIN;
     for op in &builder.children[draw_start..] {

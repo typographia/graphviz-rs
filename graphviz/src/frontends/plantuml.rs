@@ -1717,6 +1717,22 @@ struct BlockSplit {
     opens: bool,
 }
 
+fn split_leading_fragment_colors(text: &str) -> (Option<String>, String) {
+    let mut rest = text.trim();
+    let mut color: Option<String> = None;
+    while rest.starts_with('#') {
+        let token_end = rest[1..]
+            .find(char::is_whitespace)
+            .map(|offset| offset + 1)
+            .unwrap_or(rest.len());
+        if color.is_none() {
+            color = Some(rest[..token_end].to_string());
+        }
+        rest = rest[token_end..].trim_start();
+    }
+    (color, rest.to_string())
+}
+
 fn strip_keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
     let t = s.trim_start();
     if t.len() < kw.len() || !t.is_char_boundary(kw.len()) {
@@ -2646,7 +2662,7 @@ fn build_module(d: &Diagram, src: &Source) -> Module {
             for (k, v) in note_map {
                 if matches!(
                     k.as_str(),
-                    "kind" | "text" | "position" | "floating" | "color" | "line"
+                    "kind" | "text" | "position" | "floating" | "color" | "line" | "parallel"
                 ) {
                     note.insert(k.clone(), v.clone());
                 }
@@ -2962,6 +2978,7 @@ struct ParsedNote {
     alias: Option<String>,
     floating: bool,
     color: Option<String>,
+    parallel: bool,
 }
 
 fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote>, FrontendError> {
@@ -3044,6 +3061,7 @@ fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote
             alias,
             floating,
             color,
+            parallel: line.parallel,
         }));
     }
     if let Some(text) = standalone_label {
@@ -3055,6 +3073,7 @@ fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote
             alias,
             floating,
             color,
+            parallel: line.parallel,
         }));
     }
     if position.is_some() || floating || force_block {
@@ -3071,6 +3090,7 @@ fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote
                     alias,
                     floating,
                     color,
+                    parallel: line.parallel,
                 }));
             }
             buf.push(lines[j].text.trim().to_string());
@@ -3115,6 +3135,9 @@ fn add_note_node(
     }
     if let Some(color) = &note.color {
         dict.insert("color".to_string(), Attr::str(color.clone()));
+    }
+    if note.parallel {
+        dict.insert("parallel".to_string(), Attr::bool(true));
     }
     dict.insert("line".to_string(), Attr::int(line.no as i64));
     d.nodes[idx]
@@ -3838,15 +3861,24 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             "alt" | "opt" | "loop" | "par" | "break" | "critical" | "group"
         ) && find_sequence_arrow(t).is_none()
         {
-            let cond = t[first.len()..].trim().to_string();
+            let after_keyword = t[first.len()..].trim();
+            let (fragment_color, cond) = split_leading_fragment_colors(after_keyword);
+            let label = if cond.is_empty() {
+                first.to_string()
+            } else {
+                format!("{first} {cond}")
+            };
             let key = format!("__frag_{}", d.clusters.len());
             let parent = current_seq_fragment_key(d, &frames);
             let cluster_idx =
-                d.declare_cluster(&key, t, "combined_fragment", parent.as_deref(), line);
+                d.declare_cluster(&key, &label, "combined_fragment", parent.as_deref(), line);
             let mut frag = BTreeMap::new();
             frag.insert("kind".to_string(), Attr::str(first));
             if line.parallel {
                 frag.insert("parallel".to_string(), Attr::bool(true));
+            }
+            if let Some(color) = fragment_color {
+                frag.insert("color".to_string(), Attr::str(color));
             }
             frag.insert("guards".to_string(), Attr::Array(vec![Attr::str(cond)]));
             frag.insert("operands".to_string(), Attr::int(1));
@@ -3964,6 +3996,7 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                 alias: None,
                 floating: false,
                 color: None,
+                parallel: false,
             };
             let parent = current_seq_frame_cluster(d, &frames);
             let key = add_note_node(d, note, parent.as_deref(), line, "sequence_ref");
@@ -4016,9 +4049,28 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             }
             let mut activate_target = false;
             let mut deactivate_source = false;
-            loop {
+            let mut deactivate_first = true;
+            let mut destroy_target = false;
+            {
                 let trimmed = right_raw.trim_end();
-                if let Some(rest) = trimmed.strip_suffix("++") {
+                if let Some(rest) = trimmed.strip_suffix("!!") {
+                    destroy_target = true;
+                    right_raw = rest.trim_end().to_string();
+                }
+            }
+            {
+                let trimmed = right_raw.trim_end();
+                if let Some(rest) = trimmed.strip_suffix("--++") {
+                    deactivate_source = true;
+                    activate_target = true;
+                    deactivate_first = true;
+                    right_raw = rest.trim_end().to_string();
+                } else if let Some(rest) = trimmed.strip_suffix("++--") {
+                    activate_target = true;
+                    deactivate_source = true;
+                    deactivate_first = false;
+                    right_raw = rest.trim_end().to_string();
+                } else if let Some(rest) = trimmed.strip_suffix("++") {
                     activate_target = true;
                     right_raw = rest.trim_end().to_string();
                 } else if trimmed.len() > 2
@@ -4026,8 +4078,6 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                 {
                     deactivate_source = true;
                     right_raw = rest.trim_end().to_string();
-                } else {
-                    break;
                 }
             }
             let mut message_color: Option<String> = None;
@@ -4148,20 +4198,34 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             }
             d.edges[edge_idx].body = body;
             d.edges[edge_idx].fragment = current_seq_fragment_key(d, &frames);
-            if deactivate_source
-                && !source_gate
-                && let Some(&source_idx) = d.node_index.get(&from)
-            {
-                push_participant_event(d, source_idx, "deactivate", line, None);
+            let emit_deactivate = |d: &mut Diagram| {
+                if deactivate_source
+                    && !source_gate
+                    && let Some(&source_idx) = d.node_index.get(&from)
+                {
+                    push_participant_event(d, source_idx, "deactivate", line, None);
+                }
+            };
+            let emit_activate = |d: &mut Diagram| {
+                if activate_target && let Some(&target_idx) = d.node_index.get(&to) {
+                    push_participant_event(
+                        d,
+                        target_idx,
+                        "activate",
+                        line,
+                        activation_color.as_deref(),
+                    );
+                }
+            };
+            if deactivate_source && activate_target && !deactivate_first {
+                emit_activate(d);
+                emit_deactivate(d);
+            } else {
+                emit_deactivate(d);
+                emit_activate(d);
             }
-            if activate_target && let Some(&target_idx) = d.node_index.get(&to) {
-                push_participant_event(
-                    d,
-                    target_idx,
-                    "activate",
-                    line,
-                    activation_color.as_deref(),
-                );
+            if destroy_target && let Some(&target_idx) = d.node_index.get(&to) {
+                push_participant_event(d, target_idx, "destroy", line, None);
             }
             i += 1;
             continue;

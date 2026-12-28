@@ -199,7 +199,8 @@ def PlantumlNoteAttr : StructAttr<"plantuml_note", [
   (key "position", "str", 0),
   (key "floating", "bool", 0),
   (key "color", "str", 0),
-  (key "line", "i64", 0)
+  (key "line", "i64", 0),
+  (key "parallel", "bool", 0)
 ]> { let summary = "PlantUML note kind/text/position/line (targets are operands)"; }
 
 def PlantumlArchitectureAttr : StructAttr<"plantuml_architecture", [

@@ -1270,6 +1270,49 @@ fn plantuml_sequence_create_destroy_marks_participants() {
 }
 
 #[test]
+fn plantuml_sequence_fragment_color_and_inline_destroy_suffix() {
+    let module = parse_ok(
+        "@startuml\nparticipant A\nparticipant B\ngroup #ffa Group 1\nA -> B : hi\nA -> B !!\nend\n@enduml",
+    );
+    let cluster = named(&module, "diagram.cluster")[0];
+    let fragment = match cluster.attrs.get("fragment") {
+        Some(Attr::Dict(fragment)) => fragment,
+        other => panic!("fragment: {other:?}"),
+    };
+    assert_eq!(fragment.get("kind"), Some(&Attr::str("group")));
+    assert_eq!(fragment.get("color"), Some(&Attr::str("#ffa")));
+    let guards = match fragment.get("guards") {
+        Some(Attr::Array(items)) => items,
+        other => panic!("guards: {other:?}"),
+    };
+    assert_eq!(guards, &vec![Attr::str("Group 1")]);
+    let nodes = named(&module, "diagram.node");
+    let b = nodes
+        .iter()
+        .find(|node| op_str(node, "label") == Some("B"))
+        .expect("B participant");
+    let seq = match b.attrs.get("sequence") {
+        Some(Attr::Dict(seq)) => seq,
+        other => panic!("sequence: {other:?}"),
+    };
+    let events = match seq.get("activation") {
+        Some(Attr::Array(items)) => items,
+        other => panic!("activation: {other:?}"),
+    };
+    let actions: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Attr::Dict(map) => map.get("action").and_then(|value| match value {
+                Attr::Str(action) => Some(action.as_str()),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(actions, vec!["destroy"]);
+}
+
+#[test]
 fn plantuml_sequence_multiline_link_participant_label() {
     let module = parse_ok(
         "@startuml\nparticipant \"[[http://example.test Line 1\\nLine 2]]\" as P\n@enduml",
