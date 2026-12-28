@@ -1397,37 +1397,8 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             continue;
         }
         let shape = profile.node_shape(raw_shape);
-        let (fill, stroke, stroke_width) = if profile == DialectProfile::D2 {
-            let bump_dash = op
-                .and_then(|op| style_f64(op, "stroke-dash"))
-                .filter(|v| v.is_finite() && *v > 0.0);
-            (
-                d2_fill_for(
-                    op,
-                    shape_key,
-                    d2_level,
-                    false,
-                    d2_palette.b6.as_str(),
-                    d2_palette,
-                ),
-                d2_stroke_for(op, shape_key, bump_dash, d2_palette.b1.as_str(), d2_palette),
-                op.and_then(|op| style_f64(op, "stroke-width"))
-                    .filter(|v| v.is_finite() && *v >= 0.0)
-                    .unwrap_or(theme.stroke_width),
-            )
-        } else {
-            let f = op
-                .and_then(|op| style_color_cow(op, "fill"))
-                .unwrap_or(std::borrow::Cow::Borrowed(theme.fill));
-            let s = op
-                .and_then(|op| style_color_cow(op, "stroke"))
-                .unwrap_or(std::borrow::Cow::Borrowed(theme.stroke));
-            let w = op
-                .and_then(|op| style_f64(op, "stroke-width"))
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .unwrap_or(theme.stroke_width);
-            (f, s, w)
-        };
+        let (fill, stroke, stroke_width) =
+            d2_emit_node_fill_stroke(profile, op, shape_key, d2_level, d2_palette, &theme);
         node_stroke_widths.insert(node.id.clone(), stroke_width);
         let mut stroke_extra = theme_stroke_extra(&theme, false, true);
         let dash_attr = op

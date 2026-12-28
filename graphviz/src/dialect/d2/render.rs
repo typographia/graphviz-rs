@@ -1060,6 +1060,40 @@ pub(crate) fn d2_emit_theme(
     (doc, theme, style)
 }
 
+pub(crate) fn d2_emit_node_fill_stroke<'a>(
+    profile: DialectProfile,
+    op: Option<&'a Operation>,
+    shape_key: &str,
+    level: u32,
+    palette: &'a D2Palette,
+    theme: &'a DialectTheme,
+) -> (std::borrow::Cow<'a, str>, std::borrow::Cow<'a, str>, f64) {
+    if profile == DialectProfile::D2 {
+        let bump_dash = op
+            .and_then(|op| style_f64(op, "stroke-dash"))
+            .filter(|v| v.is_finite() && *v > 0.0);
+        (
+            d2_fill_for(op, shape_key, level, false, palette.b6.as_str(), palette),
+            d2_stroke_for(op, shape_key, bump_dash, palette.b1.as_str(), palette),
+            op.and_then(|op| style_f64(op, "stroke-width"))
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(theme.stroke_width),
+        )
+    } else {
+        let fill = op
+            .and_then(|op| style_color_cow(op, "fill"))
+            .unwrap_or(std::borrow::Cow::Borrowed(theme.fill));
+        let stroke = op
+            .and_then(|op| style_color_cow(op, "stroke"))
+            .unwrap_or(std::borrow::Cow::Borrowed(theme.stroke));
+        let width = op
+            .and_then(|op| style_f64(op, "stroke-width"))
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(theme.stroke_width);
+        (fill, stroke, width)
+    }
+}
+
 pub(crate) fn d2_emit_node_opacity(profile: DialectProfile, op: Option<&Operation>) -> f64 {
     if profile == DialectProfile::D2 {
         op.and_then(|op| style_f64(op, "opacity"))
