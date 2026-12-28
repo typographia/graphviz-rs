@@ -3535,8 +3535,13 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             continue;
         }
         if lower == "end" || lower.starts_with("end ") {
-            if frames.pop().is_none() {
+            let Some(frame) = frames.pop() else {
                 return Err(line_err(line, "unmatched 'end' in sequence diagram"));
+            };
+            if frame.fragment {
+                d.clusters[frame.cluster_idx]
+                    .body
+                    .insert("end_line".to_string(), Attr::int(line.no as i64));
             }
             i += 1;
             continue;
@@ -3556,13 +3561,22 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                     frag.insert("guards".to_string(), Attr::Array(Vec::new()));
                 }
                 if let Some(Attr::Array(guards)) = frag.get_mut("guards") {
-                    guards.push(Attr::str(guard));
+                    guards.push(Attr::str(guard.clone()));
                 }
                 let count = match frag.get("operands") {
                     Some(Attr::Int(v)) => *v + 1,
                     _ => 2,
                 };
                 frag.insert("operands".to_string(), Attr::int(count));
+                if !matches!(frag.get("separators"), Some(Attr::Array(_))) {
+                    frag.insert("separators".to_string(), Attr::Array(Vec::new()));
+                }
+                let mut separator = BTreeMap::new();
+                separator.insert("line".to_string(), Attr::int(line.no as i64));
+                separator.insert("label".to_string(), Attr::str(guard.clone()));
+                if let Some(Attr::Array(items)) = frag.get_mut("separators") {
+                    items.push(Attr::Dict(separator));
+                }
             }
             i += 1;
             continue;

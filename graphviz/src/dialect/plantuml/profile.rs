@@ -5428,6 +5428,23 @@ struct SequenceRef {
     line: i64,
 }
 
+struct SequenceFragment {
+    id: String,
+    parent: Option<String>,
+    kind: String,
+    guard: String,
+    separators: Vec<(i64, String)>,
+    separator_ys: Vec<f64>,
+    start_line: i64,
+    end_line: i64,
+    min_participant: Option<usize>,
+    max_participant: Option<usize>,
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+}
+
 fn sequence_participant_fill(color: Option<&str>) -> (String, Option<f64>) {
     let Some(color) = color else {
         return (PLANTUML_PROFILE_LIFELINE.to_string(), None);
@@ -5496,8 +5513,81 @@ pub(crate) fn materialize_sequence_profile(
     if !is_sequence {
         return None;
     }
-    if ops.iter().any(|op| op.name == "diagram.cluster") {
-        return None;
+    let mut fragments: Vec<SequenceFragment> = Vec::new();
+    for op in ops {
+        if op.name != "diagram.cluster" {
+            continue;
+        }
+        let Some(frag) = op_dict(op, "fragment") else {
+            return None;
+        };
+        let Some(kind) = dict_str(frag, "kind") else {
+            return None;
+        };
+        let guard = match frag.get("guards") {
+            Some(Attr::Array(items)) => items
+                .first()
+                .and_then(|item| match item {
+                    Attr::Str(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        let mut separators = Vec::new();
+        if let Some(Attr::Array(items)) = frag.get("separators") {
+            for item in items {
+                let Attr::Dict(sep) = item else {
+                    continue;
+                };
+                let line = match sep.get("line") {
+                    Some(Attr::Int(value)) => *value,
+                    _ => i64::MAX,
+                };
+                let label = match sep.get("label") {
+                    Some(Attr::Str(value)) => value.clone(),
+                    _ => String::new(),
+                };
+                separators.push((line, label));
+            }
+        }
+        let body = op_dict(op, "body");
+        let start_line = op_dict(op, "plantuml")
+            .and_then(|plantuml| match plantuml.get("line") {
+                Some(Attr::Int(value)) => Some(*value),
+                _ => None,
+            })
+            .or_else(|| {
+                body.and_then(|body| match body.get("plantuml_line") {
+                    Some(Attr::Int(value)) => Some(*value),
+                    _ => None,
+                })
+            })
+            .unwrap_or(i64::MAX);
+        let end_line = body
+            .and_then(|body| match body.get("end_line") {
+                Some(Attr::Int(value)) => Some(*value),
+                _ => None,
+            })
+            .unwrap_or(start_line);
+        let id = op_str(op, "id").unwrap_or("").to_string();
+        let parent = op_str(op, "parent_id").map(str::to_string);
+        fragments.push(SequenceFragment {
+            id,
+            parent,
+            kind: kind.to_string(),
+            guard,
+            separator_ys: vec![0.0; separators.len()],
+            separators,
+            start_line,
+            end_line,
+            min_participant: None,
+            max_participant: None,
+            left: 0.0,
+            top: 0.0,
+            width: 0.0,
+            height: 0.0,
+        });
     }
     let mut participant_ops: Vec<&Operation> = Vec::new();
     for op in ops {
@@ -5720,8 +5810,16 @@ pub(crate) fn materialize_sequence_profile(
     let head_top = 5.0;
     let head_h = participants[0].height;
     let life_top = head_top + head_h + 1.0;
+    let message_spacing = message_text_h + 14.0;
+    let frag_y_backoff = message_text_h - 1.0;
+    let frag_after_header = 2.0 * message_text_h + 8.0;
+    let frag_sep_backoff = message_text_h + 5.0;
+    let frag_line_h11 = sequence_text_height(metrics, "SansSerif", 11.0);
+    let frag_after_sep = message_text_h + frag_line_h11 + 7.0;
+    let frag_end_backoff = message_text_h + 6.0;
+    let frag_after_end = message_spacing - 1.0;
     let mut events: Vec<(i64, u8, usize)> =
-        Vec::with_capacity(messages.len() + notes.len() + refs.len());
+        Vec::with_capacity(messages.len() + notes.len() + refs.len() + fragments.len() * 3);
     for (index, message) in messages.iter().enumerate() {
         events.push((message.line, 0, index));
     }
@@ -5730,6 +5828,13 @@ pub(crate) fn materialize_sequence_profile(
     }
     for (index, reference) in refs.iter().enumerate() {
         events.push((reference.line, 2, index));
+    }
+    for (index, fragment) in fragments.iter().enumerate() {
+        events.push((fragment.start_line, 3, index));
+        for (sep_index, (line, _)) in fragment.separators.iter().enumerate() {
+            events.push((*line, 4, index * 1000 + sep_index));
+        }
+        events.push((fragment.end_line, 5, index));
     }
     events.sort_by_key(|event| (event.0, event.1));
     let mut line_ys: Vec<f64> = vec![0.0; messages.len()];
@@ -5740,13 +5845,41 @@ pub(crate) fn materialize_sequence_profile(
     let mut last_msg_self = false;
     let mut last_note_bottom: Option<f64> = None;
     let mut last_ref_bottom: Option<f64> = None;
+    let mut forced_next_y: Option<f64> = None;
+    let mut open_fragments: Vec<usize> = Vec::new();
     let mut content_bottom = life_top;
     let mut first_message = true;
+    fn sequence_default_next_y(
+        first_message: bool,
+        life_top: f64,
+        message_text_h: f64,
+        last_msg_y: Option<f64>,
+        last_msg_lines: usize,
+        last_msg_self: bool,
+        last_note_bottom: Option<f64>,
+        last_ref_bottom: Option<f64>,
+    ) -> f64 {
+        let self_extra = if last_msg_self { 13.0 } else { 0.0 };
+        if first_message {
+            life_top + message_text_h + 16.0
+        } else if let Some(note_bottom) = last_note_bottom {
+            note_bottom + 26.2656
+        } else if let Some(ref_bottom) = last_ref_bottom {
+            ref_bottom + message_text_h + 11.0
+        } else {
+            last_msg_y.unwrap_or(life_top)
+                + last_msg_lines as f64 * message_text_h
+                + 14.0
+                + self_extra
+        }
+    }
     for (_, kind, index) in events {
         if kind == 0 {
             let message = &messages[index];
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
-            let y = if first_message {
+            let y = if let Some(y) = forced_next_y.take() {
+                y
+            } else if first_message {
                 life_top + message.lines.len() as f64 * message_text_h + 16.0
             } else if let Some(note_bottom) = last_note_bottom.take() {
                 note_bottom + 26.2656
@@ -5764,6 +5897,21 @@ pub(crate) fn materialize_sequence_profile(
             last_msg_self = message.from == message.to;
             first_message = false;
             content_bottom = y;
+            for &fi in &open_fragments {
+                let frag = &mut fragments[fi];
+                frag.min_participant = Some(
+                    frag.min_participant
+                        .map_or(message.from.min(message.to), |v| {
+                            v.min(message.from).min(message.to)
+                        }),
+                );
+                frag.max_participant = Some(
+                    frag.max_participant
+                        .map_or(message.from.max(message.to), |v| {
+                            v.max(message.from).max(message.to)
+                        }),
+                );
+            }
         } else if kind == 1 {
             let note = &notes[index];
             let target = &participants[note.target];
@@ -5781,16 +5929,116 @@ pub(crate) fn materialize_sequence_profile(
             note_boxes[index] = (left, top, width);
             last_note_bottom = Some(top + 25.0);
             last_ref_bottom = None;
+            forced_next_y = None;
             content_bottom = top + 25.0;
-        } else {
+        } else if kind == 2 {
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
             let top = last_msg_y.unwrap_or(life_top) + 8.0 + self_extra;
             ref_tops[index] = top;
             let bottom = top + ref_height;
             last_ref_bottom = Some(bottom);
             last_note_bottom = None;
+            forced_next_y = None;
             content_bottom = bottom;
+        } else if kind == 3 {
+            let base_y = forced_next_y.take().unwrap_or_else(|| {
+                sequence_default_next_y(
+                    first_message,
+                    life_top,
+                    message_text_h,
+                    last_msg_y,
+                    last_msg_lines,
+                    last_msg_self,
+                    last_note_bottom,
+                    last_ref_bottom,
+                )
+            });
+            let frag_y = base_y - frag_y_backoff;
+            let frag = &mut fragments[index];
+            frag.top = frag_y;
+            open_fragments.push(index);
+            forced_next_y = Some(frag_y + frag_after_header);
+        } else if kind == 4 {
+            let frag_index = index / 1000;
+            let sep_index = index % 1000;
+            let base_y = forced_next_y.take().unwrap_or_else(|| {
+                sequence_default_next_y(
+                    first_message,
+                    life_top,
+                    message_text_h,
+                    last_msg_y,
+                    last_msg_lines,
+                    last_msg_self,
+                    last_note_bottom,
+                    last_ref_bottom,
+                )
+            });
+            let sep_y = base_y - frag_sep_backoff;
+            fragments[frag_index].separator_ys[sep_index] = sep_y;
+            forced_next_y = Some(sep_y + frag_after_sep);
+        } else {
+            let base_y = forced_next_y.take().unwrap_or_else(|| {
+                sequence_default_next_y(
+                    first_message,
+                    life_top,
+                    message_text_h,
+                    last_msg_y,
+                    last_msg_lines,
+                    last_msg_self,
+                    last_note_bottom,
+                    last_ref_bottom,
+                )
+            });
+            let end_y = base_y - frag_end_backoff;
+            let fi = open_fragments.pop().unwrap_or(index);
+            fragments[fi].height = end_y - fragments[fi].top;
+            forced_next_y = Some(end_y + frag_after_end);
+            content_bottom = end_y - 1.0;
         }
+    }
+    let fragment_depths: Vec<usize> = fragments
+        .iter()
+        .map(|fragment| {
+            let mut depth = 0usize;
+            let mut parent = fragment.parent.as_deref();
+            while let Some(parent_id) = parent {
+                depth += 1;
+                parent = fragments
+                    .iter()
+                    .find(|candidate| candidate.id == parent_id)
+                    .and_then(|candidate| candidate.parent.as_deref());
+            }
+            depth
+        })
+        .collect();
+    let max_fragment_depth = fragment_depths.iter().copied().max().unwrap_or(0) + 1;
+    for (index, fragment) in fragments.iter_mut().enumerate() {
+        let pad = 10.0 * (max_fragment_depth.saturating_sub(fragment_depths[index])) as f64;
+        let (lo, hi) = match (fragment.min_participant, fragment.max_participant) {
+            (Some(lo), Some(hi)) => (lo, hi),
+            _ => (0, participants.len().saturating_sub(1)),
+        };
+        let left = centers[lo] - participants[lo].width / 2.0 - pad;
+        let right = centers[hi] + participants[hi].width / 2.0 + pad;
+        let label_min_w = if fragment.kind == "group" {
+            let tab_text = if fragment.guard.is_empty() {
+                fragment.kind.clone()
+            } else {
+                fragment.guard.clone()
+            };
+            text_width(metrics, &tab_text, "SansSerif", 13.0, true, false) + 50.0
+        } else {
+            let kind_w = text_width(metrics, &fragment.kind, "SansSerif", 13.0, true, false);
+            let mut min_w = kind_w + 50.0;
+            if !fragment.guard.is_empty() {
+                let guard_text = format!("[{}]", fragment.guard);
+                let guard_w = text_width(metrics, &guard_text, "SansSerif", 11.0, true, false);
+                min_w = min_w.max(kind_w + 45.0 + 15.0 + guard_w + 5.0);
+            }
+            min_w
+        };
+        fragment.left = left;
+        fragment.width = (right - left).max(label_min_w);
     }
     let footer_top = content_bottom + 17.0;
     let mut max_right = 0.0f64;
@@ -5803,20 +6051,32 @@ pub(crate) fn materialize_sequence_profile(
         }
     }
     for reference in &refs {
-        let lo = reference.targets.iter().copied().min().unwrap_or(0);
         let hi = reference.targets.iter().copied().max().unwrap_or(0);
         max_right = max_right.max(centers[hi] + participants[hi].width / 2.0 + 3.0);
-        let _ = lo;
+    }
+    for fragment in &fragments {
+        let separator_extra = if fragment.separators.is_empty() {
+            0.0
+        } else {
+            1.0
+        };
+        max_right = max_right.max(fragment.left + fragment.width + separator_extra);
     }
     let min_note_left = note_boxes
         .iter()
         .map(|(left, _, _)| *left)
         .fold(f64::INFINITY, f64::min);
-    let x_shift = if min_note_left.is_finite() {
-        (5.0 - min_note_left).max(0.0)
-    } else {
-        0.0
-    };
+    let min_fragment_left = fragments
+        .iter()
+        .map(|fragment| fragment.left)
+        .fold(f64::INFINITY, f64::min);
+    let mut x_shift = 0.0f64;
+    if min_note_left.is_finite() {
+        x_shift = x_shift.max(5.0 - min_note_left);
+    }
+    if min_fragment_left.is_finite() {
+        x_shift = x_shift.max(10.0 - min_fragment_left);
+    }
     let mut note_right = 0.0f64;
     for (left, _, width) in &note_boxes {
         note_right = note_right.max(left + width);
@@ -5832,7 +6092,26 @@ pub(crate) fn materialize_sequence_profile(
     for (left, _, _) in note_boxes.iter_mut() {
         *left += x_shift;
     }
+    for fragment in &mut fragments {
+        fragment.left += x_shift;
+    }
 
+    for (index, fragment) in fragments.iter().enumerate() {
+        let mut frame = BTreeMap::new();
+        frame.insert("shape".to_string(), Attr::str("rect"));
+        frame.insert("x".to_string(), Attr::float(fragment.left));
+        frame.insert("y".to_string(), Attr::float(fragment.top));
+        frame.insert("width".to_string(), Attr::float(fragment.width));
+        frame.insert("height".to_string(), Attr::float(fragment.height));
+        builder.shape_geometry_styled(
+            format!("sequence-fragment-bg:{index}"),
+            frame,
+            "none",
+            PLANTUML_PROFILE_BLACK,
+            1.5,
+            &[],
+        );
+    }
     for (index, participant) in participants.iter().enumerate() {
         let left = centers[index] - participant.width / 2.0;
         let life_x = left + (participant.width / 2.0).floor();
@@ -5958,12 +6237,20 @@ pub(crate) fn materialize_sequence_profile(
         let tab_bottom = top + 17.0;
         let notch = 10.0;
         let mut d = String::new();
-        d.push_str(&format!("M {left} {top} "));
-        d.push_str(&format!("L {tab_right} {top} "));
-        d.push_str(&format!("L {tab_right} {} ", tab_bottom - notch));
-        d.push_str(&format!("L {} {} ", tab_right - notch, tab_bottom));
-        d.push_str(&format!("L {left} {tab_bottom} "));
-        d.push_str(&format!("L {left} {top}"));
+        d.push_str(&format!("M{} {} ", fmt4(left), fmt4(top)));
+        d.push_str(&format!("L{} {} ", fmt4(tab_right), fmt4(top)));
+        d.push_str(&format!(
+            "L{} {} ",
+            fmt4(tab_right),
+            fmt4(tab_bottom - notch)
+        ));
+        d.push_str(&format!(
+            "L{} {} ",
+            fmt4(tab_right - notch),
+            fmt4(tab_bottom)
+        ));
+        d.push_str(&format!("L{} {} ", fmt4(left), fmt4(tab_bottom)));
+        d.push_str(&format!("L{} {}", fmt4(left), fmt4(top)));
         let mut tab = BTreeMap::new();
         tab.insert("shape".to_string(), Attr::str("path"));
         tab.insert("d".to_string(), Attr::str(d));
@@ -6003,6 +6290,123 @@ pub(crate) fn materialize_sequence_profile(
             Some("sans-serif"),
             false,
         );
+    }
+    for (index, fragment) in fragments.iter().enumerate() {
+        let left = fragment.left;
+        let top = fragment.top;
+        let width = fragment.width;
+        let height = fragment.height;
+        let tab_text = if fragment.kind == "group" && !fragment.guard.is_empty() {
+            fragment.guard.clone()
+        } else {
+            fragment.kind.clone()
+        };
+        let tab_text_w = text_width(metrics, &tab_text, "SansSerif", 13.0, true, false);
+        let tab_right = left + 15.0 + tab_text_w + 30.0;
+        let tab_height = message_text_h + 2.0;
+        let notch = 10.0;
+        let mut d = String::new();
+        d.push_str(&format!("M{},{} ", fmt4(left), fmt4(top)));
+        d.push_str(&format!("L{},{} ", fmt4(tab_right), fmt4(top)));
+        d.push_str(&format!(
+            "L{},{} ",
+            fmt4(tab_right),
+            fmt4(top + tab_height - notch)
+        ));
+        d.push_str(&format!(
+            "L{},{} ",
+            fmt4(tab_right - notch),
+            fmt4(top + tab_height)
+        ));
+        d.push_str(&format!("L{},{} ", fmt4(left), fmt4(top + tab_height)));
+        d.push_str(&format!("L{},{}", fmt4(left), fmt4(top)));
+        let mut tab = BTreeMap::new();
+        tab.insert("shape".to_string(), Attr::str("path"));
+        tab.insert("d".to_string(), Attr::str(d));
+        builder.shape_geometry_styled(
+            format!("sequence-fragment-tab:{index}"),
+            tab,
+            PLANTUML_PROFILE_GROUP,
+            PLANTUML_PROFILE_BLACK,
+            1.5,
+            &[],
+        );
+        let mut frame = BTreeMap::new();
+        frame.insert("shape".to_string(), Attr::str("rect"));
+        frame.insert("x".to_string(), Attr::float(left));
+        frame.insert("y".to_string(), Attr::float(top));
+        frame.insert("width".to_string(), Attr::float(width));
+        frame.insert("height".to_string(), Attr::float(height));
+        builder.shape_geometry_styled(
+            format!("sequence-fragment:{index}"),
+            frame,
+            "none",
+            PLANTUML_PROFILE_BLACK,
+            1.5,
+            &[],
+        );
+        let _ = builder.text_styled(
+            format!("sequence-fragment-kind:{index}"),
+            left + 15.0,
+            top + 13.0669,
+            std::slice::from_ref(&tab_text),
+            "start",
+            13.0,
+            PLANTUML_PROFILE_BLACK,
+            Some("sans-serif"),
+            true,
+        );
+        if fragment.kind != "group" && !fragment.guard.is_empty() {
+            let guard_text = format!("[{}]", fragment.guard);
+            let guard_ascent = font_ascent(metrics, "SansSerif", 11.0, true, false);
+            let _ = builder.text_styled(
+                format!("sequence-fragment-guard:{index}"),
+                tab_right + 15.0,
+                top + 2.0 + guard_ascent,
+                std::slice::from_ref(&guard_text),
+                "start",
+                11.0,
+                PLANTUML_PROFILE_BLACK,
+                Some("sans-serif"),
+                true,
+            );
+        }
+        let sep_ascent = font_ascent(metrics, "SansSerif", 11.0, true, false);
+        for (sep_index, sep_y) in fragment.separator_ys.iter().enumerate() {
+            let mut sep_line = BTreeMap::new();
+            sep_line.insert("shape".to_string(), Attr::str("line"));
+            sep_line.insert(
+                "points".to_string(),
+                points_attr(&[(left, *sep_y), (left + width, *sep_y)]),
+            );
+            builder.shape_geometry_styled(
+                format!("sequence-fragment-sep:{index}:{sep_index}"),
+                sep_line,
+                "none",
+                PLANTUML_PROFILE_BLACK,
+                1.0,
+                &[("dash", "2,2")],
+            );
+            let label = fragment
+                .separators
+                .get(sep_index)
+                .map(|(_, label)| label.as_str())
+                .unwrap_or("");
+            if !label.is_empty() {
+                let bracket_text = format!("[{label}]");
+                let _ = builder.text_styled(
+                    format!("sequence-fragment-sep-label:{index}:{sep_index}"),
+                    left + 5.0,
+                    *sep_y + sep_ascent,
+                    std::slice::from_ref(&bracket_text),
+                    "start",
+                    11.0,
+                    PLANTUML_PROFILE_BLACK,
+                    Some("sans-serif"),
+                    true,
+                );
+            }
+        }
     }
     for (index, message) in messages.iter().enumerate() {
         let y = line_ys[index];
