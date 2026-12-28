@@ -1,7 +1,10 @@
 //! PlantUML sequence diagram materializer (T-154 family split).
 
 use super::*;
-use crate::dialect::style::{PLANTUML_PROFILE_DIVIDER, PLANTUML_PROFILE_LEGEND_BG};
+use crate::dialect::style::{
+    PLANTUML_PROFILE_DIVIDER, PLANTUML_PROFILE_HANDWRITTEN_BG, PLANTUML_PROFILE_HANDWRITTEN_BORDER,
+    PLANTUML_PROFILE_LEGEND_BG,
+};
 
 struct SequenceParticipant {
     lines: Vec<String>,
@@ -2199,6 +2202,7 @@ pub(crate) fn materialize_sequence_profile(
     let participant_font_color = sequence_style.participant_font_color.clone();
     let participant_font_italic = sequence_style.participant_font_italic;
     let participant_line_color = sequence_style.participant_line_color.clone();
+    let handwritten = sequence_style.handwritten;
     let arrow_color = sequence_style.arrow_color.clone();
     let arrow_thickness = sequence_style.arrow_thickness;
     let line_thickness = sequence_style.line_thickness;
@@ -6294,6 +6298,15 @@ pub(crate) fn materialize_sequence_profile(
             body_width_raw = body_width_raw.max(polygon_w - 1.0);
         }
     }
+    if handwritten {
+        return Some(sequence_apply_handwritten(
+            builder,
+            draw_start,
+            metrics,
+            body_width_raw,
+            body_height_raw,
+        ));
+    }
     if let Some((meta_w, meta_h)) = sequence_meta_wrap(
         builder,
         draw_start,
@@ -6306,6 +6319,288 @@ pub(crate) fn materialize_sequence_profile(
         return Some((meta_w, meta_h));
     }
     Some((canvas_w, canvas_h))
+}
+
+fn hand_geometry_points(geometry: &BTreeMap<String, Attr>) -> Vec<(f64, f64)> {
+    let Some(Attr::Array(points)) = geometry.get("points") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let (pairs, _) = points.as_chunks::<2>();
+    for pair in pairs {
+        let (Attr::Float(x), Attr::Float(y)) = (&pair[0], &pair[1]) else {
+            return Vec::new();
+        };
+        out.push((*x, *y));
+    }
+    out
+}
+
+fn hand_geometry_float(geometry: &BTreeMap<String, Attr>, key: &str) -> f64 {
+    match geometry.get(key) {
+        Some(Attr::Float(value)) => *value,
+        _ => 0.0,
+    }
+}
+
+fn hand_points_attr(points: &[(f64, f64)]) -> Attr {
+    Attr::Array(
+        points
+            .iter()
+            .flat_map(|(x, y)| [Attr::float(*x), Attr::float(*y)])
+            .collect(),
+    )
+}
+
+fn hand_convert_ops(ops: &mut [Operation]) {
+    for op in ops {
+        if op.name != "draw.shape" {
+            continue;
+        }
+        let Some(Attr::Dict(geometry)) = op.attrs.get("geometry").cloned() else {
+            continue;
+        };
+        let shape = match geometry.get("shape") {
+            Some(Attr::Str(value)) => value.clone(),
+            _ => continue,
+        };
+        let points = match shape.as_str() {
+            "rect" => {
+                let x = hand_geometry_float(&geometry, "x");
+                let y = hand_geometry_float(&geometry, "y");
+                let width = hand_geometry_float(&geometry, "width");
+                let height = hand_geometry_float(&geometry, "height");
+                let rx = hand_geometry_float(&geometry, "rx") * 2.0;
+                let ry = hand_geometry_float(&geometry, "ry") * 2.0;
+                let points = super::hand::rect_to_hand_polygon(width, height, rx, ry)
+                    .into_iter()
+                    .map(|(px, py)| (px + x, py + y))
+                    .collect::<Vec<_>>();
+                let mut geometry = BTreeMap::new();
+                geometry.insert("shape".to_string(), Attr::str("polygon"));
+                geometry.insert("points".to_string(), hand_points_attr(&points));
+                op.attrs.insert("geometry".to_string(), Attr::Dict(geometry));
+                continue;
+            }
+            "line" => {
+                let source = hand_geometry_points(&geometry);
+                if source.len() < 2 {
+                    continue;
+                }
+                let (x1, y1) = source[0];
+                let (x2, y2) = source[1];
+                let segments = super::hand::line_to_hand_path(x2 - x1, y2 - y1);
+                let mut d = String::new();
+                for segment in segments {
+                    match segment {
+                        super::hand::HandPathSegment::MoveTo(x, y) => {
+                            d.push_str(&format!("M{},{}", fmt4(x + x1), fmt4(y + y1)));
+                        }
+                        super::hand::HandPathSegment::LineTo(x, y) => {
+                            d.push_str(&format!(" L{},{}", fmt4(x + x1), fmt4(y + y1)));
+                        }
+                    }
+                }
+                let mut geometry = BTreeMap::new();
+                geometry.insert("shape".to_string(), Attr::str("path"));
+                geometry.insert("d".to_string(), Attr::str(d));
+                op.attrs.insert("geometry".to_string(), Attr::Dict(geometry));
+                continue;
+            }
+            "polygon" => {
+                let source = hand_geometry_points(&geometry);
+                if source.is_empty() {
+                    continue;
+                }
+                super::hand::polygon_to_hand(&source)
+            }
+            _ => continue,
+        };
+        let mut geometry = BTreeMap::new();
+        geometry.insert("shape".to_string(), Attr::str("polygon"));
+        geometry.insert("points".to_string(), hand_points_attr(&points));
+        op.attrs.insert("geometry".to_string(), Attr::Dict(geometry));
+    }
+}
+
+fn shift_path_d_y(d: &str, dy: f64) -> String {
+    let chars: Vec<char> = d.chars().collect();
+    let mut out = String::new();
+    let mut i = 0usize;
+    let mut cmd = '\0';
+    let mut index = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch.is_ascii_alphabetic() {
+            cmd = ch;
+            index = 0;
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch.is_ascii_whitespace() || ch == ',' {
+            if !out.ends_with(' ') && !out.is_empty() {
+                out.push(' ');
+            }
+            i += 1;
+            continue;
+        }
+        let start = i;
+        if ch == '-' || ch == '+' {
+            i += 1;
+        }
+        let mut saw_dot = false;
+        while i < chars.len() {
+            let c = chars[i];
+            if c.is_ascii_digit() {
+                i += 1;
+            } else if c == '.' && !saw_dot {
+                saw_dot = true;
+                i += 1;
+            } else if (c == 'e' || c == 'E') && cmd != 'A' {
+                i += 1;
+                if i < chars.len() && (chars[i] == '+' || chars[i] == '-') {
+                    i += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        let token: String = chars[start..i].iter().collect();
+        let value = token.parse::<f64>().unwrap_or(0.0);
+        let is_y = match cmd {
+            'M' | 'L' | 'm' | 'l' => index % 2 == 1,
+            'C' | 'c' => index % 2 == 1,
+            'Q' | 'q' | 'S' | 's' | 'T' | 't' => index % 2 == 1,
+            'A' | 'a' => index % 7 == 6,
+            'V' | 'v' => true,
+            _ => false,
+        };
+        let formatted = if is_y {
+            fmt4(value + dy)
+        } else {
+            token
+        };
+        if !out.ends_with(' ') && !out.is_empty() && out.chars().last().is_some_and(|c| c.is_ascii_digit() || c == '.') {
+            out.push(' ');
+        }
+        out.push_str(&formatted);
+        index += 1;
+        if cmd == 'M' {
+            cmd = 'L';
+        } else if cmd == 'm' {
+            cmd = 'l';
+        }
+    }
+    out
+}
+
+fn hand_shift_ops_y(ops: &mut [Operation], dy: f64) {
+    for op in ops {
+        match op.name.as_str() {
+            "draw.shape" => {
+                let Some(Attr::Dict(geometry)) = op.attrs.get_mut("geometry") else {
+                    continue;
+                };
+                if let Some(Attr::Array(points)) = geometry.get_mut("points") {
+                    for (index, value) in points.iter_mut().enumerate() {
+                        if index % 2 == 1 {
+                            if let Attr::Float(y) = value {
+                                *y += dy;
+                            }
+                        }
+                    }
+                }
+                if let Some(Attr::Str(d)) = geometry.get("d") {
+                    let shifted = shift_path_d_y(d, dy);
+                    geometry.insert("d".to_string(), Attr::str(shifted));
+                }
+                for key in ["y", "cy"] {
+                    if let Some(Attr::Float(value)) = geometry.get_mut(key) {
+                        *value += dy;
+                    }
+                }
+            }
+            "draw.text" => {
+                if let Some(Attr::Dict(layout)) = op.attrs.get_mut("text_layout") {
+                    if let Some(Attr::Float(y)) = layout.get_mut("y") {
+                        *y += dy;
+                    }
+                    if let Some(Attr::Array(lines)) = layout.get_mut("lines") {
+                        for line in lines {
+                            if let Attr::Dict(map) = line {
+                                for key in ["y", "dy"] {
+                                    if let Some(Attr::Float(value)) = map.get_mut(key) {
+                                        *value += dy;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn sequence_apply_handwritten(
+    builder: &mut DrawBuilder,
+    draw_start: usize,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    raw_body_w: f64,
+    raw_body_h: f64,
+) -> (f64, f64) {
+    const BANNER_TEXT: &str = "Please use '!option handwritten true' to enable handwritten";
+    let line_h = metrics
+        .inner()
+        .measure_with_family("", "Monospaced", 10.0, false, false)
+        .height;
+    let char_w = text_width(metrics, " ", "Monospaced", 10.0, false, false);
+    let dy = line_h + 25.0;
+    let banner_rect_w_for_layout = 60.0 * char_w + 10.0;
+    let banner_min_w = 3.0 + banner_rect_w_for_layout + 2.0 * 5.0 + 2.0;
+    let total_width = raw_body_w.max(banner_min_w);
+    let total_height = raw_body_h + dy;
+    let canvas_w = canvas_dim(total_width);
+    let canvas_h = canvas_dim(total_height);
+
+    let mut body_ops = builder.children.split_off(draw_start);
+    hand_shift_ops_y(&mut body_ops, dy);
+    hand_convert_ops(&mut body_ops);
+
+    let banner_w = total_width - 10.0;
+    rounded_rect(
+        builder,
+        "handwritten-banner".to_string(),
+        5.0,
+        5.0,
+        banner_w,
+        line_h + 15.0,
+        2.5,
+        2.5,
+        PLANTUML_PROFILE_HANDWRITTEN_BG,
+        PLANTUML_PROFILE_HANDWRITTEN_BORDER,
+        3.0,
+    );
+    let banner_text = BANNER_TEXT.replace(' ', "\u{00A0}");
+    let text_w = text_width(metrics, BANNER_TEXT, "Monospaced", 10.0, false, false);
+    let _ = builder.text_styled_measured(
+        "handwritten-banner-text".to_string(),
+        10.0,
+        20.0,
+        &[banner_text],
+        "start",
+        10.0,
+        PLANTUML_PROFILE_BLACK,
+        Some("monospace"),
+        false,
+        false,
+        Some("spacing"),
+        Some(text_w),
+    );
+    builder.children.extend(body_ops);
+    (canvas_w, canvas_h)
 }
 
 fn meta_text_box_height(

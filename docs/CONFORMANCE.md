@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 158/274 PlantUML, 37/78 Mermaid, 164/306 D2
+### 2. Pixel-level identical — 161/274 PlantUML, 37/78 Mermaid, 164/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -194,9 +194,14 @@ style tokens) and document chrome wrapper (title/header/footer/caption/legend
 with document/background/color/font style hooks) followed, plus plain-arrow
 sequence inference and participant font/line-color styling, making
 `styleFontWeightRoboto` and `a0006` pixel-identical and raising PlantUML to
-**158/274** (sequence **111/116**; zero pixel_diff cases).  Mermaid parse
-remains 1637/1637 and PlantUML parse remains 286/286.  No fixture exceptions
-or hard-coded reference dimensions were added.
+**158/274** (sequence **111/116**; zero pixel_diff cases).  Handwritten
+sequence support (deprecation banner, Java-compatible jittered polygons and
+paths, layout shift) and activity swimlanes (lane columns, headers, dividers,
+cross-lane orthogonal routing) then made `skinparam_handwritten001/_seq` and
+`swimlane001` pixel-identical, raising PlantUML to **161/274** (sequence
+**113/116**, activity **18/32**).  Mermaid parse remains 1637/1637 and
+PlantUML parse remains 286/286.  No fixture exceptions or hard-coded reference
+dimensions were added.
 
 Next milestones (must stay general, shared-pipeline based):
 
@@ -209,7 +214,7 @@ Next milestones (must stay general, shared-pipeline based):
 3. **PlantUML render parity**: extend the profile from text/title/Creole and
    simple shared profiles to Java PlantUML-equivalent layout, style, sprite
    rendering and font metrics for the remaining reference SVGs (currently
-   158/274).
+   161/274).
 4. Keep the harness as the only acceptance gate; empty/skipped results are
    not counted as passes.
 

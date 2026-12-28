@@ -1034,6 +1034,259 @@ fn activity_render_block(
     }
 }
 
+
+fn materialize_activity_swimlanes(
+    nodes: &[ActivityNode],
+    start: usize,
+    swimlanes: &[(String, String)],
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    if swimlanes.is_empty() {
+        return None;
+    }
+    let mut flow: Vec<usize> = Vec::new();
+    let mut current = Some(start);
+    while let Some(index) = current {
+        if flow.len() > nodes.len() {
+            return None;
+        }
+        flow.push(index);
+        let node = &nodes[index];
+        if !matches!(node.kind.as_str(), "start" | "stop" | "action") {
+            return None;
+        }
+        if node.children.len() > 1 {
+            return None;
+        }
+        current = node.children.first().copied();
+    }
+    if flow.len() != nodes.len() {
+        return None;
+    }
+    let lane_index: BTreeMap<&str, usize> = swimlanes
+        .iter()
+        .enumerate()
+        .map(|(index, (id, _))| (id.as_str(), index))
+        .collect();
+    let mut node_lanes = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let lane = node
+            .parent
+            .as_deref()
+            .and_then(|parent| lane_index.get(parent).copied())
+            .unwrap_or(0);
+        node_lanes.push(lane);
+    }
+
+    const SWIMLANE_FONT: f64 = 18.0;
+    let header_asc = font_ascent(metrics, "SansSerif", SWIMLANE_FONT, false, false);
+    let header_box_h = metrics
+        .inner()
+        .measure_with_family("", "SansSerif", SWIMLANE_FONT, false, false)
+        .height;
+    let header_desc = header_box_h - header_asc;
+    let header_top_layout = 2019.0 / 2048.0 * SWIMLANE_FONT;
+    let header_height = header_top_layout + header_asc + header_desc;
+    let title_widths: Vec<f64> = swimlanes
+        .iter()
+        .map(|(_, title)| text_width(metrics, title, "SansSerif", SWIMLANE_FONT, false, false))
+        .collect();
+    let blocks: Vec<ActivityBlock> = (0..nodes.len())
+        .map(|index| activity_block_node(index, nodes, metrics))
+        .collect();
+    let mut lane_content_w = vec![0.0_f64; swimlanes.len()];
+    for (node_index, block) in blocks.iter().enumerate() {
+        let lane = node_lanes[node_index].min(swimlanes.len() - 1);
+        lane_content_w[lane] = lane_content_w[lane].max(block.width);
+    }
+    let mut lane_widths = Vec::with_capacity(swimlanes.len());
+    for (index, title_w) in title_widths.iter().enumerate() {
+        let header_w = title_w + 10.0;
+        let content_w = lane_content_w[index];
+        let content_with_div = if content_w > header_w {
+            content_w + 10.0
+        } else {
+            content_w
+        };
+        lane_widths.push(header_w.max(content_with_div));
+    }
+    let mut lane_x = Vec::with_capacity(swimlanes.len());
+    let mut x = 15.0_f64;
+    for width in &lane_widths {
+        lane_x.push(x);
+        x += *width;
+    }
+    let lane_centers: Vec<f64> = lane_x
+        .iter()
+        .zip(lane_widths.iter())
+        .map(|(left, width)| left + width / 2.0 + 1.0)
+        .collect();
+
+    let mut ids = 0usize;
+    let mut arrows = Vec::new();
+    let mut placements: Vec<(f64, f64)> = Vec::with_capacity(flow.len());
+    let mut y = header_height;
+    for &node_index in &flow {
+        let block = &blocks[node_index];
+        let lane = node_lanes[node_index].min(lane_centers.len() - 1);
+        let cx = lane_centers[lane];
+        placements.push((cx, y));
+        activity_render_block(
+            block,
+            cx,
+            y,
+            nodes,
+            metrics,
+            builder,
+            &mut ids,
+            &mut arrows,
+        );
+        y += block.height + 20.0;
+    }
+    let mut content_bottom = 0.0_f64;
+    for (&node_index, &(cx, top)) in flow.iter().zip(placements.iter()) {
+        content_bottom = content_bottom.max(top + blocks[node_index].height);
+        let _ = cx;
+    }
+
+    let header_top = header_top_layout - 5.0;
+    let titles_height = header_asc + header_desc;
+    if let (Some(first_x), Some(last_x), Some(last_width)) =
+        (lane_x.first(), lane_x.last(), lane_widths.last())
+    {
+        builder.shape_typed_styled(
+            "activity-swimlane-title-bg".to_string(),
+            "rect",
+            *first_x,
+            header_top,
+            last_x + last_width - first_x + 1.86083984375,
+            titles_height,
+            "none",
+            "none",
+            1.0,
+            &[],
+        );
+    }
+    for (index, _) in swimlanes.iter().enumerate() {
+        let left = lane_x[index];
+        let right = left + lane_widths[index];
+        line_geometry(
+            builder,
+            format!("activity-swimlane-divider:{index}"),
+            left,
+            header_top,
+            left,
+            content_bottom,
+            PLANTUML_PROFILE_BLACK,
+            1.5,
+        );
+        if index + 1 == swimlanes.len() {
+            line_geometry(
+                builder,
+                "activity-swimlane-divider:right".to_string(),
+                right,
+                header_top,
+                right,
+                content_bottom,
+                PLANTUML_PROFILE_BLACK,
+                1.5,
+            );
+        }
+    }
+    for (step, pair) in flow.windows(2).enumerate() {
+        let from_node = pair[0];
+        let to_node = pair[1];
+        let (from_cx, from_y) = placements[step];
+        let (to_cx, to_y) = placements[step + 1];
+        let from_bottom = from_y + blocks[from_node].height;
+        let arrow_id = format!("activity-arrow:swimlane:{step}");
+        if (from_cx - to_cx).abs() < 1e-6 {
+            activity_arrow(builder, &arrow_id, from_cx, from_bottom, to_y);
+            let _ = to_node;
+        } else {
+            let mid_y = from_bottom + 5.0;
+            line_geometry(
+                builder,
+                format!("{arrow_id}:v1"),
+                from_cx,
+                from_bottom,
+                from_cx,
+                mid_y,
+                PLANTUML_PROFILE_INK,
+                1.0,
+            );
+            line_geometry(
+                builder,
+                format!("{arrow_id}:h"),
+                from_cx,
+                mid_y,
+                to_cx,
+                mid_y,
+                PLANTUML_PROFILE_INK,
+                1.0,
+            );
+            line_geometry(
+                builder,
+                format!("{arrow_id}:v2"),
+                to_cx,
+                mid_y,
+                to_cx,
+                to_y,
+                PLANTUML_PROFILE_INK,
+                1.0,
+            );
+            let points = [
+                (to_cx - 4.0, to_y - 10.0),
+                (to_cx, to_y),
+                (to_cx + 4.0, to_y - 10.0),
+                (to_cx, to_y - 6.0),
+            ];
+            let mut geometry = BTreeMap::new();
+            geometry.insert("shape".to_string(), Attr::str("polygon"));
+            geometry.insert("points".to_string(), points_attr(&points));
+            builder.shape_geometry_styled(
+                format!("{arrow_id}:head"),
+                geometry,
+                PLANTUML_PROFILE_INK,
+                PLANTUML_PROFILE_INK,
+                1.0,
+                &[],
+            );
+        }
+    }
+
+    for (index, (_, title)) in swimlanes.iter().enumerate() {
+        let left = lane_x[index];
+        let title_w = title_widths[index];
+        let label_x = left + 5.0 + ((lane_widths[index] - 10.0) - title_w) / 2.0;
+        let _ = builder.text_styled(
+            format!("activity-swimlane-title:{index}"),
+            label_x,
+            header_top + header_asc,
+            std::slice::from_ref(title),
+            "start",
+            SWIMLANE_FONT,
+            PLANTUML_PROFILE_BLACK,
+            Some("sans-serif"),
+            false,
+        );
+    }
+
+    let mut max_x = 0.0_f64;
+    for (index, left) in lane_x.iter().enumerate() {
+        max_x = max_x.max(*left + lane_widths[index]);
+    }
+    for (&node_index, &(cx, top)) in flow.iter().zip(placements.iter()) {
+        let block = &blocks[node_index];
+        max_x = max_x.max(cx + block.width / 2.0);
+        content_bottom = content_bottom.max(top + block.height);
+    }
+    let total_w = max_x + 7.0 + 12.0;
+    let total_h = content_bottom + 7.0 + 4.0;
+    Some((canvas_dim(total_w), canvas_dim(total_h)))
+}
+
 pub(crate) fn materialize_activity_profile(
     ops: &[&Operation],
     metrics: &MemoizedMetrics<DialectTextMetrics>,
@@ -1050,7 +1303,7 @@ pub(crate) fn materialize_activity_profile(
         let kind = op_dict(op, "plantuml")
             .and_then(|map| dict_str(map, "kind"))
             .unwrap_or("");
-        if kind != "partition" {
+        if kind != "partition" && kind != "swimlane" {
             return None;
         }
         clusters.insert(
@@ -1117,6 +1370,36 @@ pub(crate) fn materialize_activity_profile(
         .or_else(|| starts.first().copied())?;
     let skinparams = activity_skinparams(ops);
     let _sprite_guard = crate::dialect::plantuml::sprite::activate_sprites(&skinparams);
+    let mut swimlanes: Vec<(String, String)> = Vec::new();
+    for op in ops {
+        if op.name != "diagram.cluster" {
+            continue;
+        }
+        let kind = op_dict(op, "plantuml")
+            .and_then(|map| dict_str(map, "kind"))
+            .unwrap_or("");
+        if kind != "swimlane" {
+            continue;
+        }
+        let Some(id) = op_str(op, "id") else {
+            continue;
+        };
+        swimlanes.push((
+            id.to_string(),
+            op_str(op, "label").unwrap_or("").to_string(),
+        ));
+    }
+    if !swimlanes.is_empty() {
+        if let Some(result) = materialize_activity_swimlanes(
+            &nodes,
+            start,
+            &swimlanes,
+            metrics,
+            builder,
+        ) {
+            return Some(result);
+        }
+    }
     let block = activity_layout_sequence(start, None, &nodes, &clusters, metrics, None)?;
     let mut title_offset_y = 0.0f64;
     let title = ops

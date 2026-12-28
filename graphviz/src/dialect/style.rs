@@ -184,6 +184,8 @@ pub(crate) const PLANTUML_PROFILE_ACTIVATION: &str = "#FFFFFF";
 pub(crate) const PLANTUML_PROFILE_HIGHLIGHT: &str = "#FFFF00";
 pub(crate) const PLANTUML_PROFILE_DIVIDER: &str = "#888888";
 pub(crate) const PLANTUML_PROFILE_LEGEND_BG: &str = "#DDDDDD";
+pub(crate) const PLANTUML_PROFILE_HANDWRITTEN_BG: &str = "#FFFFCC";
+pub(crate) const PLANTUML_PROFILE_HANDWRITTEN_BORDER: &str = "#FFDD88";
 
 pub(crate) fn plantuml_sprite_default_fill() -> &'static str {
     PLANTUML_PROFILE_BLACK
@@ -278,6 +280,7 @@ pub struct PlantUmlSequenceStyle {
     pub root_margin: f64,
     pub max_message_size: Option<f64>,
     pub lifeline_color: String,
+    pub handwritten: bool,
 }
 
 pub(crate) fn plantuml_skin_param_f64(
@@ -440,6 +443,8 @@ impl DialectStyleResolver {
                 "sequencelifelinebordercolor",
                 PLANTUML_PROFILE_INK,
             ),
+            handwritten: mid("handwritten")
+                .is_some_and(|value| value.eq_ignore_ascii_case("true")),
         }
     }
 
