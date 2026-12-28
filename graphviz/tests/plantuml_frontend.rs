@@ -1221,3 +1221,65 @@ fn plantuml_sequence_fragment_tracks_end_line_and_separators() {
     assert_eq!(first.get("line"), Some(&Attr::int(5)));
     assert_eq!(first.get("label"), Some(&Attr::str("error")));
 }
+
+#[test]
+fn plantuml_sequence_self_arrow_decorations_keep_endpoints() {
+    let module = parse_ok(
+        "@startuml\nparticipant Bob as b\nparticipant Alice as a\na o<-o a\na /- a\na \\- a\na\\\\- a\n@enduml",
+    );
+    let nodes = named(&module, "diagram.node");
+    assert_eq!(
+        nodes.len(),
+        2,
+        "decorated self arrows must not create endpoints"
+    );
+    let labels: Vec<_> = nodes
+        .iter()
+        .filter_map(|node| op_str(node, "label"))
+        .collect();
+    assert_eq!(labels, vec!["Bob", "Alice"]);
+    let edges = named(&module, "diagram.edge");
+    assert_eq!(edges.len(), 4);
+    for edge in edges {
+        assert_eq!(op_str(edge, "edge_kind"), Some("message"));
+        let body = match edge.attrs.get("body") {
+            Some(Attr::Dict(body)) => body,
+            other => panic!("edge body: {other:?}"),
+        };
+        assert_eq!(body.get("reversed"), Some(&Attr::bool(true)));
+    }
+}
+
+#[test]
+fn plantuml_sequence_create_destroy_marks_participants() {
+    let module = parse_ok(
+        "@startuml\nparticipant Client\nparticipant Worker\ncreate Job\nWorker -> Job : new()\ndestroy Job\n@enduml",
+    );
+    let nodes = named(&module, "diagram.node");
+    assert_eq!(nodes.len(), 3);
+    let job = nodes
+        .iter()
+        .find(|node| op_str(node, "label") == Some("Job"))
+        .expect("Job participant");
+    let body = match job.attrs.get("body") {
+        Some(Attr::Dict(body)) => body,
+        other => panic!("Job body: {other:?}"),
+    };
+    assert_eq!(body.get("created"), Some(&Attr::bool(true)));
+    assert_eq!(body.get("destroyed"), Some(&Attr::bool(true)));
+}
+
+#[test]
+fn plantuml_sequence_multiline_link_participant_label() {
+    let module = parse_ok(
+        "@startuml\nparticipant \"[[http://example.test Line 1\\nLine 2]]\" as P\n@enduml",
+    );
+    let nodes = named(&module, "diagram.node");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(op_str(nodes[0], "label"), Some("Line 1\nLine 2"));
+    let seq = match nodes[0].attrs.get("sequence") {
+        Some(Attr::Dict(seq)) => seq,
+        other => panic!("sequence attrs: {other:?}"),
+    };
+    assert_eq!(seq.get("link"), Some(&Attr::bool(true)));
+}
