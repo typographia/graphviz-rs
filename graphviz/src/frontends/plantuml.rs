@@ -995,6 +995,16 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             i += 1;
             continue;
         }
+        if lower == "hide footbox" || lower.starts_with("hide footbox ") {
+            skinparams.insert("__hide_footbox".to_string(), "true".to_string());
+            i += 1;
+            continue;
+        }
+        if lower == "show footbox" || lower.starts_with("show footbox ") {
+            skinparams.insert("__hide_footbox".to_string(), "false".to_string());
+            i += 1;
+            continue;
+        }
         if lower == "hide"
             || lower.starts_with("hide ")
             || lower == "show"
@@ -1159,11 +1169,31 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
     })
 }
 
+fn sequence_arrow_bracket_open(chars: &[char], index: usize) -> bool {
+    let mut j = index + 1;
+    if matches!(chars.get(j), Some('o' | 'x' | 'X')) {
+        j += 1;
+    }
+    matches!(chars.get(j), Some('-' | '<' | '>' | '/' | '\\' | '?'))
+}
+
+fn sequence_arrow_bracket_close(chars: &[char], index: usize) -> bool {
+    if index == 0 {
+        return false;
+    }
+    let mut j = index - 1;
+    if matches!(chars[j], 'o' | 'x' | 'X') && j > 0 {
+        j -= 1;
+    }
+    matches!(chars[j], '-' | '<' | '>' | '/' | '\\' | '?')
+}
+
 fn bracket_balance(text: &str) -> i32 {
     let mut depth = 0i32;
     let mut quote: Option<char> = None;
     let mut escape = false;
-    for ch in text.chars() {
+    let chars: Vec<char> = text.chars().collect();
+    for (index, &ch) in chars.iter().enumerate() {
         if escape {
             escape = false;
             continue;
@@ -1178,8 +1208,8 @@ fn bracket_balance(text: &str) -> i32 {
         }
         match ch {
             '"' | '\'' => quote = Some(ch),
-            '[' => depth += 1,
-            ']' => depth -= 1,
+            '[' if !sequence_arrow_bracket_open(&chars, index) => depth += 1,
+            ']' if !sequence_arrow_bracket_close(&chars, index) => depth -= 1,
             _ => {}
         }
     }
@@ -1568,6 +1598,7 @@ fn split_label_quoted(line: &str) -> (String, Option<String>) {
     let mut in_quote = false;
     let mut escaped = false;
     let mut bracket_depth = 0usize;
+    let scan_chars: Vec<char> = scan.chars().collect();
     for (i, ch) in scan.char_indices() {
         if in_quote {
             if escaped {
@@ -1579,10 +1610,19 @@ fn split_label_quoted(line: &str) -> (String, Option<String>) {
             }
             continue;
         }
+        let char_pos = scan[..i].chars().count();
         match ch {
             '"' => in_quote = true,
-            '[' => bracket_depth += 1,
-            ']' => bracket_depth = bracket_depth.saturating_sub(1),
+            '[' => {
+                if !sequence_arrow_bracket_open(&scan_chars, char_pos) {
+                    bracket_depth += 1;
+                }
+            }
+            ']' => {
+                if !sequence_arrow_bracket_close(&scan_chars, char_pos) {
+                    bracket_depth = bracket_depth.saturating_sub(1);
+                }
+            }
             ':' if bracket_depth == 0 => {
                 let abs = offset + i;
                 let head = line[..abs].trim().to_string();
@@ -3470,7 +3510,10 @@ fn find_sequence_arrow(line: &str) -> Option<(usize, usize, String)> {
             i += 1;
             continue;
         }
-        let candidate = matches!(b, b'-' | b'<' | b'>' | b'/' | 92 | b'[' | b'o' | b'x');
+        let candidate = matches!(
+            b,
+            b'-' | b'<' | b'>' | b'/' | 92 | b'[' | b'o' | b'x' | b'X'
+        );
         if !candidate {
             i += 1;
             continue;
@@ -3504,12 +3547,14 @@ fn find_sequence_arrow(line: &str) -> Option<(usize, usize, String)> {
                 j += 1;
                 continue;
             }
-            if c == b'o' || c == b'x' {
+            if c == b'o' || c == b'x' || c == b'X' {
                 if j > start {
                     let prev = bytes[j - 1];
                     let next = bytes.get(j + 1).copied();
-                    if matches!(prev, b'-' | b'<' | b'>' | b'/' | 92 | b'|' | b'o' | b'x')
-                        || matches!(next, Some(b'-' | b'<' | b'>' | b'/' | b'\\'))
+                    if matches!(
+                        prev,
+                        b'-' | b'<' | b'>' | b'/' | 92 | b'|' | b'o' | b'x' | b'X'
+                    ) || matches!(next, Some(b'-' | b'<' | b'>' | b'/' | b'\\'))
                     {
                         j += 1;
                         continue;
@@ -3800,12 +3845,10 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                 d.declare_cluster(&key, t, "combined_fragment", parent.as_deref(), line);
             let mut frag = BTreeMap::new();
             frag.insert("kind".to_string(), Attr::str(first));
-            let guards = if cond.is_empty() {
-                Vec::new()
-            } else {
-                vec![Attr::str(cond)]
-            };
-            frag.insert("guards".to_string(), Attr::Array(guards));
+            if line.parallel {
+                frag.insert("parallel".to_string(), Attr::bool(true));
+            }
+            frag.insert("guards".to_string(), Attr::Array(vec![Attr::str(cond)]));
             frag.insert("operands".to_string(), Attr::int(1));
             d.clusters[cluster_idx].fragment = Some(Attr::Dict(frag));
             d.clusters[cluster_idx]
@@ -3947,7 +3990,19 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             continue;
         }
         let (head, label) = split_label_quoted(t);
-        if let Some((start, end, arrow)) = find_sequence_arrow(&head) {
+        if let Some((start, end, raw_arrow)) = find_sequence_arrow(&head) {
+            let mut hidden_message = false;
+            let arrow = {
+                let lower_arrow = raw_arrow.to_ascii_lowercase();
+                if let Some(hpos) = lower_arrow.find("[hidden]") {
+                    hidden_message = true;
+                    let mut cleaned = raw_arrow.clone();
+                    cleaned.replace_range(hpos..hpos + "[hidden]".len(), "");
+                    cleaned
+                } else {
+                    raw_arrow
+                }
+            };
             let left_raw = head[..start].trim();
             let mut right_raw = head[end..].trim().to_string();
             let mut activation_color: Option<String> = None;
@@ -3984,23 +4039,60 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                     message_color = Some(token.to_string());
                 }
             }
-            let mut from_raw = if left_raw.is_empty() {
-                "__outside__".to_string()
-            } else {
-                normalize_endpoint(left_raw)
-            };
-            let mut to_raw = if right_raw.is_empty() {
-                "__outside__".to_string()
-            } else {
-                normalize_endpoint(right_raw.trim())
-            };
             let arrow_tail = arrow.trim_start_matches(['o', 'x']);
-            let reversed = !arrow.contains('>')
+            let arrow_reversed = !arrow.contains('>')
                 && (arrow.contains('<')
                     || arrow_tail.starts_with('/')
                     || arrow_tail.starts_with('\\'));
-            if reversed {
-                std::mem::swap(&mut from_raw, &mut to_raw);
+            let mut arrow_clean = arrow.clone();
+            let mut gate: Option<&'static str> = None;
+            let mut source_gate = false;
+            let left_trimmed = left_raw.trim();
+            let right_trimmed = right_raw.trim();
+            let real_endpoint_raw;
+            if left_trimmed == "[" || left_trimmed == "?" {
+                real_endpoint_raw = normalize_endpoint(right_trimmed);
+                gate = Some(if left_trimmed == "?" {
+                    "short_left"
+                } else {
+                    "left_border"
+                });
+                source_gate = true;
+            } else if right_trimmed == "?" {
+                real_endpoint_raw = normalize_endpoint(left_trimmed);
+                gate = Some(if arrow_reversed {
+                    "short_right_rtl"
+                } else {
+                    "short_right"
+                });
+            } else if arrow_clean.ends_with(']') {
+                arrow_clean.pop();
+                real_endpoint_raw = normalize_endpoint(left_trimmed);
+                gate = Some("right_border");
+            } else {
+                real_endpoint_raw = String::new();
+            }
+            let mut from_raw;
+            let mut to_raw;
+            let mut reversed = false;
+            if gate.is_some() {
+                from_raw = real_endpoint_raw.clone();
+                to_raw = real_endpoint_raw;
+            } else {
+                from_raw = if left_raw.is_empty() {
+                    "__outside__".to_string()
+                } else {
+                    normalize_endpoint(left_raw)
+                };
+                to_raw = if right_raw.is_empty() {
+                    "__outside__".to_string()
+                } else {
+                    normalize_endpoint(right_raw.trim())
+                };
+                reversed = arrow_reversed;
+                if reversed {
+                    std::mem::swap(&mut from_raw, &mut to_raw);
+                }
             }
             let from = d.endpoint_node(&from_raw, "lifeline", line);
             let to = d.endpoint_node(&to_raw, "lifeline", line);
@@ -4018,8 +4110,8 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             };
             let mut seq = drawing_ir::features::sequence_message(
                 "message",
-                Some(arrow.as_str()),
-                arrow.contains("--"),
+                Some(arrow_clean.as_str()),
+                arrow_clean.contains("--"),
                 auto_next,
                 activation_suffix,
                 None,
@@ -4028,6 +4120,14 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                 && let Attr::Dict(map) = &mut seq
             {
                 map.insert("parallel".to_string(), Attr::bool(true));
+            }
+            if hidden_message && let Attr::Dict(map) = &mut seq {
+                map.insert("hidden".to_string(), Attr::bool(true));
+            }
+            if let Some(gate_kind) = gate
+                && let Attr::Dict(map) = &mut seq
+            {
+                map.insert("gate".to_string(), Attr::str(gate_kind));
             }
             if let Some(n) = auto_next {
                 auto_next = Some(n + 1);
@@ -4042,13 +4142,16 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             if let Some(color) = message_color {
                 body.insert("color".to_string(), Attr::str(color));
             }
-            body.insert("arrow".to_string(), Attr::str(arrow));
+            body.insert("arrow".to_string(), Attr::str(arrow_clean));
             if let Some(action) = activation_suffix {
                 body.insert("activation".to_string(), Attr::str(action));
             }
             d.edges[edge_idx].body = body;
             d.edges[edge_idx].fragment = current_seq_fragment_key(d, &frames);
-            if deactivate_source && let Some(&source_idx) = d.node_index.get(&from) {
+            if deactivate_source
+                && !source_gate
+                && let Some(&source_idx) = d.node_index.get(&from)
+            {
                 push_participant_event(d, source_idx, "deactivate", line, None);
             }
             if activate_target && let Some(&target_idx) = d.node_index.get(&to) {

@@ -4,7 +4,7 @@
     "plantuml": {
       "parse_total": 286,
       "parse_ok": 286,
-      "pixel_ok": 91
+      "pixel_ok": 108
     },
     "mermaid": {
       "parse_total": 1637,
@@ -40,8 +40,8 @@
         "pixel_ok": 4
       },
       "class": {
-        "parse_total": 28,
-        "parse_ok": 28,
+        "parse_total": 26,
+        "parse_ok": 26,
         "pixel_ok": 0
       },
       "component": {
@@ -50,9 +50,9 @@
         "pixel_ok": 1
       },
       "sequence": {
-        "parse_total": 117,
-        "parse_ok": 117,
-        "pixel_ok": 49
+        "parse_total": 119,
+        "parse_ok": 119,
+        "pixel_ok": 66
       },
       "state": {
         "parse_total": 17,

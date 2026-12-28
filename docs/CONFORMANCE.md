@@ -156,11 +156,18 @@ remaining 41 are 3 official error-SVG references (pie_basic/radar_basic/
 treemap_basic) plus 38 graph references: flowchart 15, state 7, class 6,
 er 4, mindmap 4, architecture 1, requirement 1.  These need the corresponding
 Mermaid layout/shape geometry and CSS-resolved emission.
-PlantUML (91/274) was re-measured after the shared changes with no
+PlantUML (108/274) was re-measured after the shared changes with no
 regression; sequence participant shape layout (actor/boundary/control/entity/
 database/collections/queue) with path-aware canvas bounds made
 `seq_participants001`, `component/svg0001` and `preprocessor/svg0002`
-pixel-identical.  Mermaid parse remains 1637/1637 and PlantUML parse remains
+pixel-identical.  The sequence teoz/arrow pass then added full arrow
+decorations (circles, crosses, bidirectional and half/open heads), self-message
+loops, Creole monospace labels, directional activation spacing, boundary/short
+gates, hidden messages, `hide footbox`, teoz parallel/fragment layout and
+polygon-HACK canvas widths, making `sequencearrows_0001/0002`,
+`teozaltelseparallel_0001–0006` (plus nonreg mirrors), `sequencelayout_0004/
+0005/0005b` and additional `teoztimelineissues_*` fixtures pixel-identical
+(sequence 66/118).  Mermaid parse remains 1637/1637 and PlantUML parse remains
 286/286.  No fixture exceptions or hard-coded reference
 dimensions were added.
 
@@ -175,7 +182,7 @@ Next milestones (must stay general, shared-pipeline based):
 3. **PlantUML render parity**: extend the profile from text/title/Creole and
    simple shared profiles to Java PlantUML-equivalent layout, style, sprite
    rendering and font metrics for the remaining reference SVGs (currently
-   91/274).
+   108/274).
 4. Keep the harness as the only acceptance gate; empty/skipped results are
    not counted as passes.
 

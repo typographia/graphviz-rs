@@ -5409,20 +5409,114 @@ struct SequenceParticipant {
     fill_opacity: Option<f64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SequenceGate {
+    LeftBorder,
+    RightBorder,
+    ShortLeft,
+    ShortRight,
+    ShortRightRtl,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SequenceArrowHead {
+    Filled,
+    Open,
+    HalfTop,
+    HalfBottom,
+    FilledHalfTop,
+    FilledHalfBottom,
+}
+
+impl SequenceArrowHead {
+    fn has_open_head(self) -> bool {
+        matches!(self, Self::Open | Self::HalfTop | Self::HalfBottom)
+    }
+
+    fn is_half_filled(self) -> bool {
+        matches!(self, Self::FilledHalfTop | Self::FilledHalfBottom)
+    }
+}
+
+fn sequence_arrow_decorations(arrow: &str) -> (bool, bool, bool, bool, bool, SequenceArrowHead) {
+    let mut cleaned = String::with_capacity(arrow.len());
+    let chars: Vec<char> = arrow.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '[' {
+            if let Some(close) = chars[i + 1..].iter().position(|&c| c == ']') {
+                i += close + 2;
+                continue;
+            }
+        }
+        cleaned.push(chars[i]);
+        i += 1;
+    }
+    let token = cleaned.trim();
+    let has_left_circle = token.starts_with('o');
+    let has_right_circle = token.ends_with('o');
+    let has_left_cross = token.starts_with(['x', 'X']);
+    let has_right_cross = token.ends_with(['x', 'X']);
+    let stripped = token
+        .trim_start_matches(['o', 'x', 'X'])
+        .trim_end_matches(['o', 'x', 'X']);
+    let direction_left =
+        stripped.starts_with('<') || stripped.starts_with('/') || stripped.starts_with('\\');
+    let left_arrow = direction_left;
+    let right_arrow =
+        stripped.ends_with('>') || stripped.ends_with('/') || stripped.ends_with('\\');
+    let bidirectional = left_arrow && right_arrow;
+    let arrow_head = if stripped.starts_with("<<") || stripped.ends_with(">>") {
+        SequenceArrowHead::Open
+    } else if stripped.starts_with("//") || stripped.ends_with("//") {
+        SequenceArrowHead::HalfTop
+    } else if stripped.starts_with("\\\\") || stripped.ends_with("\\\\") {
+        SequenceArrowHead::HalfBottom
+    } else if stripped.ends_with('\\') || stripped.starts_with('/') {
+        SequenceArrowHead::FilledHalfTop
+    } else if stripped.ends_with('/') || stripped.starts_with('\\') {
+        SequenceArrowHead::FilledHalfBottom
+    } else {
+        SequenceArrowHead::Filled
+    };
+    let (circle_from, circle_to) = if direction_left {
+        (has_right_circle, has_left_circle)
+    } else {
+        (has_left_circle, has_right_circle)
+    };
+    let (cross_from, cross_to) = if direction_left {
+        (has_right_cross, has_left_cross)
+    } else {
+        (has_left_cross, has_right_cross)
+    };
+    (
+        circle_from,
+        circle_to,
+        cross_from,
+        cross_to,
+        bidirectional,
+        arrow_head,
+    )
+}
+
 struct SequenceMessage {
     from: usize,
     to: usize,
     lines: Vec<String>,
     dashed: bool,
     leftward: bool,
-    circle_return: bool,
-    circle_top: bool,
-    head_style: u8,
+    circle_from: bool,
+    circle_to: bool,
+    cross_from: bool,
+    cross_to: bool,
+    bidirectional: bool,
+    arrow_head: SequenceArrowHead,
     color: Option<String>,
     number: Option<i64>,
     line: i64,
     parallel: bool,
-    open_head: bool,
+    hidden: bool,
+    gate: Option<SequenceGate>,
 }
 
 struct SequenceNote {
@@ -5463,6 +5557,7 @@ struct SequenceFragment {
     parent: Option<String>,
     kind: String,
     guard: String,
+    parallel: bool,
     separators: Vec<(i64, String)>,
     separator_ys: Vec<f64>,
     start_line: i64,
@@ -5520,6 +5615,193 @@ fn sequence_has_markup(text: &str) -> bool {
     ]
     .iter()
     .any(|needle| text.contains(needle))
+}
+
+fn sequence_creole_runs(text: &str) -> Vec<(String, bool)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut runs: Vec<(String, bool)> = Vec::new();
+    let mut plain = String::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars.get(i) == Some(&'"') && chars.get(i + 1) == Some(&'"') {
+            if let Some(rel) = (i + 2..chars.len().saturating_sub(1))
+                .find(|&j| chars[j] == '"' && chars[j + 1] == '"')
+            {
+                if !plain.is_empty() {
+                    runs.push((std::mem::take(&mut plain), false));
+                }
+                let mono: String = chars[i + 2..rel].iter().collect();
+                runs.push((mono, true));
+                i = rel + 2;
+                continue;
+            }
+            plain.push('"');
+            plain.push('"');
+            i += 2;
+            continue;
+        }
+        plain.push(chars[i]);
+        i += 1;
+    }
+    if !plain.is_empty() {
+        runs.push((plain, false));
+    }
+    runs
+}
+
+fn unescape_sequence_backslash(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            match chars[i + 1] {
+                '\\' => {
+                    out.push('\\');
+                    i += 2;
+                }
+                't' => {
+                    out.push('\t');
+                    i += 2;
+                }
+                _ => {
+                    out.push(chars[i]);
+                    out.push(chars[i + 1]);
+                    i += 2;
+                }
+            }
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn has_sequence_creole(text: &str) -> bool {
+    text.contains("\"\"")
+}
+
+fn sequence_line_width(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    text: &str,
+    family: &str,
+    size: f64,
+) -> f64 {
+    if !has_sequence_creole(text) {
+        return text_width(metrics, text, family, size, false, false);
+    }
+    sequence_creole_runs(text)
+        .into_iter()
+        .map(|(run, mono)| {
+            if mono {
+                text_width(metrics, &run, "Monospaced", size, false, false)
+            } else {
+                text_width(metrics, &run, family, size, false, false)
+            }
+        })
+        .sum()
+}
+
+fn draw_sequence_rich_line(
+    builder: &mut DrawBuilder,
+    id_prefix: String,
+    text: &str,
+    x: f64,
+    baseline: f64,
+    svg_font: &str,
+    family: &str,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    size: f64,
+) {
+    let mut cursor = x;
+    for (run_index, (run, mono)) in sequence_creole_runs(text).into_iter().enumerate() {
+        if run.is_empty() {
+            continue;
+        }
+        let run_svg = if mono { "monospace" } else { svg_font };
+        let run_family = if mono { "Monospaced" } else { family };
+        let trimmed_start = run.trim_start();
+        let leading = run.chars().count() - trimmed_start.chars().count();
+        if leading > 0 {
+            cursor += text_width(metrics, " ", run_family, size, false, false) * leading as f64;
+        }
+        let visible = trimmed_start.trim_end();
+        if visible.is_empty() {
+            continue;
+        }
+        let id = if run_index == 0 {
+            id_prefix.clone()
+        } else {
+            format!("{id_prefix}-run:{run_index}")
+        };
+        let _ = builder.text_styled(
+            id,
+            cursor,
+            baseline,
+            &[visible.to_string()],
+            "start",
+            size,
+            PLANTUML_PROFILE_BLACK,
+            Some(run_svg),
+            false,
+        );
+        cursor += text_width(metrics, visible, run_family, size, false, false);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sequence_line_shape(
+    builder: &mut DrawBuilder,
+    id: String,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    stroke: &str,
+    width: f64,
+    dashed: bool,
+) {
+    let mut geometry = BTreeMap::new();
+    geometry.insert("shape".to_string(), Attr::str("line"));
+    geometry.insert("points".to_string(), points_attr(&[(x1, y1), (x2, y2)]));
+    let extras: &[(&str, &str)] = if dashed { &[("dash", "2,2")] } else { &[] };
+    builder.shape_geometry_styled(id, geometry, "none", stroke, width, extras);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sequence_ellipse_shape(
+    builder: &mut DrawBuilder,
+    id: String,
+    cx: f64,
+    cy: f64,
+    rx: f64,
+    ry: f64,
+    fill: &str,
+    stroke: &str,
+    width: f64,
+) {
+    let mut geometry = BTreeMap::new();
+    geometry.insert("shape".to_string(), Attr::str("ellipse"));
+    geometry.insert("x".to_string(), Attr::float(cx - rx));
+    geometry.insert("y".to_string(), Attr::float(cy - ry));
+    geometry.insert("width".to_string(), Attr::float(rx * 2.0));
+    geometry.insert("height".to_string(), Attr::float(ry * 2.0));
+    builder.shape_geometry_styled(id, geometry, fill, stroke, width, &[]);
+}
+
+fn sequence_polygon_shape(
+    builder: &mut DrawBuilder,
+    id: String,
+    points: &[(f64, f64)],
+    fill: &str,
+    stroke: &str,
+    width: f64,
+) {
+    let mut geometry = BTreeMap::new();
+    geometry.insert("shape".to_string(), Attr::str("polygon"));
+    geometry.insert("points".to_string(), points_attr(points));
+    builder.shape_geometry_styled(id, geometry, fill, stroke, width, &[]);
 }
 
 fn sequence_text_height(
@@ -5598,7 +5880,7 @@ fn sequence_self_preferred_width(
 ) -> f64 {
     let max_line = lines
         .iter()
-        .map(|line| text_width(metrics, line, family, size, false, false))
+        .map(|line| sequence_line_width(metrics, line, family, size))
         .fold(0.0_f64, f64::max);
     (max_line + 14.0).max(50.0)
 }
@@ -5610,7 +5892,7 @@ fn wrap_sequence_text(
     family: &str,
     size: f64,
 ) -> Vec<String> {
-    let full_w = text_width(metrics, text, family, size, false, false);
+    let full_w = sequence_line_width(metrics, text, family, size);
     if full_w <= max_width {
         return vec![text.to_string()];
     }
@@ -5622,7 +5904,7 @@ fn wrap_sequence_text(
         } else {
             format!("{current} {word}")
         };
-        let width = text_width(metrics, &candidate, family, size, false, false);
+        let width = sequence_line_width(metrics, &candidate, family, size);
         if width > max_width && !current.is_empty() {
             lines.push(current);
             current = word.to_string();
@@ -6076,6 +6358,282 @@ fn draw_sequence_participant_at(
     }
 }
 
+fn teoz_fragment_header_width(
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    fragment: &SequenceFragment,
+    font_family: &str,
+    font_size: f64,
+) -> f64 {
+    if fragment.kind == "group" {
+        let display = if fragment.guard.is_empty() {
+            "group"
+        } else {
+            fragment.guard.as_str()
+        };
+        text_width(metrics, display, font_family, font_size, true, false) + 45.0
+    } else {
+        let kind_w = text_width(metrics, &fragment.kind, font_family, font_size, true, false);
+        if fragment.guard.is_empty() {
+            kind_w + 45.0
+        } else {
+            let bracket = format!("[{}]", fragment.guard);
+            kind_w + 45.0 + 15.0 + text_width(metrics, &bracket, font_family, 11.0, true, false)
+        }
+    }
+}
+
+fn teoz_fragment_extent(
+    index: usize,
+    fragments: &[SequenceFragment],
+    child_fragments: &[Vec<usize>],
+    direct_messages: &[Vec<usize>],
+    direct_notes: &[Vec<usize>],
+    messages: &[SequenceMessage],
+    notes: &[SequenceNote],
+    centers: &[f64],
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    font_family: &str,
+    message_font_size: f64,
+) -> (f64, f64) {
+    let mut fmin = f64::MAX;
+    let mut fmax = f64::MIN;
+    for &mi in &direct_messages[index] {
+        let message = &messages[mi];
+        let (tmin, tmax) = if message.from == message.to && message.gate.is_none() {
+            let cx = centers[message.from];
+            let comp_w = sequence_self_preferred_width(
+                metrics,
+                &message.lines,
+                font_family,
+                message_font_size,
+            );
+            if message.leftward {
+                (cx - comp_w, cx)
+            } else {
+                (cx, cx + comp_w)
+            }
+        } else {
+            let fx = centers[message.from];
+            let tx = centers[message.to];
+            (fx.min(tx), fx.max(tx))
+        };
+        fmin = fmin.min(tmin);
+        fmax = fmax.max(tmax);
+    }
+    for &ni in &direct_notes[index] {
+        let note = &notes[ni];
+        let cx = centers[note.target];
+        let max_line_w = note
+            .lines
+            .iter()
+            .map(|line| text_width(metrics, line, "SansSerif", 13.0, false, false))
+            .fold(0.0_f64, f64::max);
+        let note_width = (max_line_w + 21.0).max(30.0);
+        let extent_w = note_width + 10.0;
+        let is_right = note.position == "right";
+        let preceding_self = messages
+            .iter()
+            .filter(|m| m.line < note.line && m.from == m.to)
+            .max_by_key(|m| m.line)
+            .filter(|m| {
+                !messages.iter().any(|other| {
+                    other.line > m.line && other.line < note.line && other.from != other.to
+                })
+            });
+        let (tmin, tmax) = if note.on_message
+            && let Some(self_msg) = preceding_self
+        {
+            let comp_w = sequence_self_preferred_width(
+                metrics,
+                &self_msg.lines,
+                font_family,
+                message_font_size,
+            );
+            let (sm_min, sm_max) = if self_msg.leftward {
+                (cx - comp_w, cx)
+            } else {
+                (cx, cx + comp_w)
+            };
+            if is_right {
+                (sm_min, sm_max + extent_w)
+            } else {
+                (sm_min - extent_w, sm_max)
+            }
+        } else if is_right {
+            (cx, cx + extent_w)
+        } else {
+            (cx - extent_w - 5.0, cx)
+        };
+        fmin = fmin.min(tmin);
+        fmax = fmax.max(tmax);
+    }
+    for &child in &child_fragments[index] {
+        let (child_min, child_max) = teoz_fragment_extent(
+            child,
+            fragments,
+            child_fragments,
+            direct_messages,
+            direct_notes,
+            messages,
+            notes,
+            centers,
+            metrics,
+            font_family,
+            message_font_size,
+        );
+        fmin = fmin.min(child_min - 3.0);
+        fmax = fmax.max(child_max + 9.0);
+        let header_w =
+            teoz_fragment_header_width(metrics, &fragments[child], font_family, message_font_size);
+        fmax = fmax.max(child_min + header_w + 16.0);
+    }
+    if fmin == f64::MAX {
+        fmin = 0.0;
+    }
+    if fmax == f64::MIN {
+        fmax = 0.0;
+    }
+    fmin -= 16.0;
+    fmax += 16.0;
+    for (_, label) in &fragments[index].separators {
+        let bracket = format!("[{label}]");
+        let pure_w = text_width(metrics, &bracket, "SansSerif", 11.0, true, false);
+        fmax = fmax.max(fmin + pure_w + 10.0);
+    }
+    (fmin, fmax)
+}
+
+fn draw_sequence_fragment(
+    builder: &mut DrawBuilder,
+    index: usize,
+    fragment: &SequenceFragment,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    message_text_h: f64,
+    teoz: bool,
+) {
+    let left = fragment.left;
+    let top = fragment.top;
+    let width = fragment.width;
+    let height = fragment.height;
+    let tab_text = if fragment.kind == "group" && !fragment.guard.is_empty() {
+        fragment.guard.clone()
+    } else {
+        fragment.kind.clone()
+    };
+    let tab_text_w = text_width(metrics, &tab_text, "SansSerif", 13.0, true, false);
+    let tab_right = left + 15.0 + tab_text_w + 30.0;
+    let tab_height = message_text_h + 2.0;
+    let notch = 10.0;
+    let mut d = String::new();
+    d.push_str(&format!("M{},{} ", fmt4(left), fmt4(top)));
+    d.push_str(&format!("L{},{} ", fmt4(tab_right), fmt4(top)));
+    d.push_str(&format!(
+        "L{},{} ",
+        fmt4(tab_right),
+        fmt4(top + tab_height - notch)
+    ));
+    d.push_str(&format!(
+        "L{},{} ",
+        fmt4(tab_right - notch),
+        fmt4(top + tab_height)
+    ));
+    d.push_str(&format!("L{},{} ", fmt4(left), fmt4(top + tab_height)));
+    d.push_str(&format!("L{},{}", fmt4(left), fmt4(top)));
+    let mut tab = BTreeMap::new();
+    tab.insert("shape".to_string(), Attr::str("path"));
+    tab.insert("d".to_string(), Attr::str(d));
+    builder.shape_geometry_styled(
+        format!("sequence-fragment-tab:{index}"),
+        tab,
+        PLANTUML_PROFILE_GROUP,
+        PLANTUML_PROFILE_BLACK,
+        1.5,
+        &[],
+    );
+    let mut frame = BTreeMap::new();
+    frame.insert("shape".to_string(), Attr::str("rect"));
+    frame.insert("x".to_string(), Attr::float(left));
+    frame.insert("y".to_string(), Attr::float(top));
+    frame.insert("width".to_string(), Attr::float(width));
+    frame.insert("height".to_string(), Attr::float(height));
+    builder.shape_geometry_styled(
+        format!("sequence-fragment:{index}"),
+        frame,
+        "none",
+        PLANTUML_PROFILE_BLACK,
+        1.5,
+        &[],
+    );
+    let _ = builder.text_styled(
+        format!("sequence-fragment-kind:{index}"),
+        left + 15.0,
+        top + 13.0669,
+        std::slice::from_ref(&tab_text),
+        "start",
+        13.0,
+        PLANTUML_PROFILE_BLACK,
+        Some("sans-serif"),
+        true,
+    );
+    if fragment.kind != "group" && !fragment.guard.is_empty() {
+        let guard_text = format!("[{}]", fragment.guard);
+        let guard_ascent = font_ascent(metrics, "SansSerif", 11.0, true, false);
+        let _ = builder.text_styled(
+            format!("sequence-fragment-guard:{index}"),
+            tab_right + 15.0,
+            top + 2.0 + guard_ascent,
+            std::slice::from_ref(&guard_text),
+            "start",
+            11.0,
+            PLANTUML_PROFILE_BLACK,
+            Some("sans-serif"),
+            true,
+        );
+    }
+    let sep_ascent = font_ascent(metrics, "SansSerif", 11.0, true, false);
+    for (sep_index, sep_y) in fragment.separator_ys.iter().enumerate() {
+        let line_y = if teoz { sep_y + 11.0 } else { *sep_y };
+        let mut sep_line = BTreeMap::new();
+        sep_line.insert("shape".to_string(), Attr::str("line"));
+        sep_line.insert(
+            "points".to_string(),
+            points_attr(&[(left, line_y), (left + width, line_y)]),
+        );
+        builder.shape_geometry_styled(
+            format!("sequence-fragment-sep:{index}:{sep_index}"),
+            sep_line,
+            "none",
+            PLANTUML_PROFILE_BLACK,
+            1.0,
+            &[("dash", "2,2")],
+        );
+        let label = fragment
+            .separators
+            .get(sep_index)
+            .map(|(_, label)| label.as_str())
+            .unwrap_or("");
+        if !label.is_empty() {
+            let bracket_text = format!("[{label}]");
+            let label_y = if teoz {
+                sep_y + 13.0 + sep_ascent
+            } else {
+                *sep_y + sep_ascent
+            };
+            let _ = builder.text_styled(
+                format!("sequence-fragment-sep-label:{index}:{sep_index}"),
+                left + 5.0,
+                label_y,
+                std::slice::from_ref(&bracket_text),
+                "start",
+                11.0,
+                PLANTUML_PROFILE_BLACK,
+                Some("sans-serif"),
+                true,
+            );
+        }
+    }
+}
+
 pub(crate) fn materialize_sequence_profile(
     ops: &[&Operation],
     metrics: &MemoizedMetrics<DialectTextMetrics>,
@@ -6088,9 +6646,13 @@ pub(crate) fn materialize_sequence_profile(
     if !is_sequence {
         return None;
     }
+    let draw_start = builder.children.len();
     let skinparams = sequence_skinparams(ops);
     let teoz = skinparams
         .get("__teoz")
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
+    let hide_footbox = skinparams
+        .get("__hide_footbox")
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
     let font_family = skinparams
         .get("defaultfontname")
@@ -6184,6 +6746,9 @@ pub(crate) fn materialize_sequence_profile(
             parent,
             kind: kind.to_string(),
             guard,
+            parallel: frag
+                .get("parallel")
+                .is_some_and(|value| matches!(value, Attr::Bool(true))),
             separator_ys: vec![0.0; separators.len()],
             separators,
             start_line,
@@ -6326,9 +6891,21 @@ pub(crate) fn materialize_sequence_profile(
         if sequence_has_markup(label) {
             return None;
         }
-        let lines = split_activity_cell_lines(label);
+        let mut lines = split_activity_cell_lines(label);
         if lines.is_empty() || lines.iter().any(|line| line.contains('\n')) {
             return None;
+        }
+        if teoz {
+            lines = lines
+                .into_iter()
+                .flat_map(|line| {
+                    line.split("\\n")
+                        .flat_map(|part| part.split('\u{E100}'))
+                        .map(unescape_sequence_backslash)
+                        .map(|part| part.to_string())
+                        .collect::<Vec<_>>()
+                })
+                .collect();
         }
         let arrow = op_dict(op, "body")
             .and_then(|body| dict_str(body, "arrow"))
@@ -6345,31 +6922,11 @@ pub(crate) fn materialize_sequence_profile(
         let leftward = op_dict(op, "body")
             .and_then(|body| body.get("reversed"))
             .is_some_and(|value| matches!(value, Attr::Bool(true)));
-        let circle_return = arrow.starts_with('o') || arrow.starts_with('x');
-        let circle_top = arrow.ends_with('o') || arrow.ends_with('x');
-        let mut arrow_core: &str = &arrow;
-        if let Some(stripped) = arrow_core.strip_prefix(['o', 'x']) {
-            arrow_core = stripped;
-        }
-        if let Some(stripped) = arrow_core.strip_suffix(['o', 'x']) {
-            arrow_core = stripped;
-        }
         let color = op_dict(op, "body")
             .and_then(|body| dict_str(body, "color"))
             .map(str::to_string);
-        let head_style = if arrow_core.starts_with("<<") {
-            1
-        } else if arrow_core.starts_with("//") {
-            3
-        } else if arrow_core.starts_with('/') {
-            2
-        } else if arrow_core.starts_with("\\\\") {
-            5
-        } else if arrow_core.starts_with('\\') {
-            4
-        } else {
-            0
-        };
+        let (circle_from, circle_to, cross_from, cross_to, bidirectional, arrow_head) =
+            sequence_arrow_decorations(arrow);
         let line = op_dict(op, "plantuml")
             .and_then(|plantuml| match plantuml.get("line") {
                 Some(Attr::Int(value)) => Some(*value),
@@ -6379,21 +6936,37 @@ pub(crate) fn materialize_sequence_profile(
         let parallel = op_dict(op, "sequence")
             .and_then(|seq| seq.get("parallel"))
             .is_some_and(|value| matches!(value, Attr::Bool(true)));
-        let open_head = arrow.matches('>').count() > 1 || arrow.matches('<').count() > 1;
+        let hidden = op_dict(op, "sequence")
+            .and_then(|seq| seq.get("hidden"))
+            .is_some_and(|value| matches!(value, Attr::Bool(true)));
+        let gate = op_dict(op, "sequence")
+            .and_then(|seq| dict_str(seq, "gate"))
+            .and_then(|value| match value {
+                "left_border" => Some(SequenceGate::LeftBorder),
+                "right_border" => Some(SequenceGate::RightBorder),
+                "short_left" => Some(SequenceGate::ShortLeft),
+                "short_right" => Some(SequenceGate::ShortRight),
+                "short_right_rtl" => Some(SequenceGate::ShortRightRtl),
+                _ => None,
+            });
         messages.push(SequenceMessage {
             from: *from,
             to: *to,
             lines,
             dashed,
             leftward,
-            circle_return,
-            circle_top,
-            head_style,
+            circle_from,
+            circle_to,
+            cross_from,
+            cross_to,
+            bidirectional,
+            arrow_head,
             color,
             number,
             line,
             parallel,
-            open_head,
+            hidden,
+            gate,
         });
     }
     if let Some(max_width) = max_message_size {
@@ -6547,6 +7120,78 @@ pub(crate) fn materialize_sequence_profile(
     let mut self_gap_after = vec![0.0f64; count];
     let mut self_gap_before = vec![0.0f64; count];
     let mut first_min_center = 0.0f64;
+    let mut events: Vec<(i64, u8, usize)> = Vec::with_capacity(
+        messages.len() + notes.len() + refs.len() + fragments.len() * 3 + activation_events.len(),
+    );
+    for (index, message) in messages.iter().enumerate() {
+        events.push((message.line, 0, index));
+    }
+    for (index, note) in notes.iter().enumerate() {
+        events.push((note.line, 1, index));
+    }
+    for (index, reference) in refs.iter().enumerate() {
+        events.push((reference.line, 2, index));
+    }
+    for (index, fragment) in fragments.iter().enumerate() {
+        events.push((fragment.start_line, 3, index));
+        for (sep_index, (line, _)) in fragment.separators.iter().enumerate() {
+            events.push((*line, 4, index * 1000 + sep_index));
+        }
+        events.push((fragment.end_line, 5, index));
+    }
+    for (index, event) in activation_events.iter().enumerate() {
+        events.push((event.line, 6, index));
+    }
+    events.sort_by_key(|event| (event.0, event.1));
+    let mut message_teoz_levels: Vec<(usize, usize)> = vec![(0, 0); messages.len()];
+    if teoz {
+        let mut levels = vec![0usize; count];
+        for (event_pos, &(_, kind, index)) in events.iter().enumerate() {
+            if kind == 6 {
+                let event = &activation_events[index];
+                if event.action == "activate" {
+                    levels[event.participant] += 1;
+                } else if event.action == "deactivate" || event.action == "destroy" {
+                    levels[event.participant] = levels[event.participant].saturating_sub(1);
+                }
+                continue;
+            }
+            if kind != 0 {
+                continue;
+            }
+            let message = &messages[index];
+            let mut from_future = levels[message.from];
+            let mut to_future = levels[message.to];
+            for &(_, future_kind, future_index) in &events[event_pos + 1..] {
+                if future_kind == 0 {
+                    if messages[future_index].parallel {
+                        continue;
+                    }
+                    break;
+                }
+                if future_kind == 1 {
+                    continue;
+                }
+                if future_kind != 6 {
+                    break;
+                }
+                let event = &activation_events[future_index];
+                if event.action == "deactivate" {
+                    continue;
+                }
+                if event.action != "activate" {
+                    break;
+                }
+                if event.participant == message.from {
+                    from_future += 1;
+                }
+                if event.participant == message.to {
+                    to_future += 1;
+                }
+            }
+            message_teoz_levels[index] = (from_future, to_future);
+        }
+    }
     let mut message_active_levels: Vec<(usize, usize)> = vec![(0, 0); messages.len()];
     for (message_index, message) in messages.iter().enumerate() {
         let mut levels = vec![0usize; count];
@@ -6577,33 +7222,22 @@ pub(crate) fn materialize_sequence_profile(
             })
         })
         .collect();
-    for (message_index, message) in messages.iter().enumerate() {
-        if message.from == message.to {
-            let preferred = sequence_self_preferred_width(
-                metrics,
-                &message.lines,
-                &font_family,
-                message_font_size,
-            );
-            let level = message_active_levels[message_index].0;
-            let live_thick = if level > 0 {
-                5.0 + level as f64 * 5.0
-            } else {
-                0.0
-            };
-            let needed = preferred + live_thick + live_thick;
-            let idx = message.from;
-            if message.leftward {
-                if idx > 0 {
-                    self_gap_before[idx] = self_gap_before[idx].max(needed);
-                } else {
-                    first_min_center = first_min_center.max(needed);
-                }
-            } else if idx < count - 1 {
-                self_gap_after[idx] = self_gap_after[idx].max(needed);
+    let mut max_activation_levels = vec![0usize; count];
+    {
+        let mut levels = vec![0usize; count];
+        for event in &activation_events {
+            if event.action == "activate" {
+                levels[event.participant] += 1;
+                max_activation_levels[event.participant] =
+                    max_activation_levels[event.participant].max(levels[event.participant]);
+            } else if event.action == "deactivate" || event.action == "destroy" {
+                levels[event.participant] = levels[event.participant].saturating_sub(1);
             }
-            continue;
         }
+    }
+    let mut message_text_widths = vec![0.0f64; messages.len()];
+    let mut gate_floor = vec![0.0f64; count];
+    for (message_index, message) in messages.iter().enumerate() {
         let prefix = message.number.map_or(0.0, |number| {
             text_width(
                 metrics,
@@ -6616,9 +7250,55 @@ pub(crate) fn materialize_sequence_profile(
         });
         let mut text_w = 0.0f64;
         for (line_index, line) in message.lines.iter().enumerate() {
-            let line_w = text_width(metrics, line, &font_family, message_font_size, false, false)
+            let line_w = sequence_line_width(metrics, line, &font_family, message_font_size)
                 + if line_index == 0 { prefix } else { 0.0 };
             text_w = text_w.max(line_w);
+        }
+        message_text_widths[message_index] = text_w;
+        if message.from == message.to && message.gate.is_none() {
+            let preferred = sequence_self_preferred_width(
+                metrics,
+                &message.lines,
+                &font_family,
+                message_font_size,
+            );
+            let idx = message.from;
+            if teoz {
+                if message.leftward {
+                    if idx > 0 {
+                        let delta = max_activation_levels[idx - 1] as f64 * 5.0;
+                        self_gap_before[idx] = self_gap_before[idx].max(preferred + delta);
+                    }
+                } else if idx < count - 1 {
+                    let delta = max_activation_levels[idx] as f64 * 5.0;
+                    self_gap_after[idx] = self_gap_after[idx].max(preferred + delta);
+                }
+            } else {
+                let level = message_active_levels[message_index].0;
+                let live_thick = if level > 0 {
+                    5.0 + level as f64 * 5.0
+                } else {
+                    0.0
+                };
+                let needed = preferred + live_thick + live_thick;
+                if message.leftward {
+                    if idx > 0 {
+                        self_gap_before[idx] = self_gap_before[idx].max(needed);
+                    } else {
+                        first_min_center = first_min_center.max(needed);
+                    }
+                } else if idx < count - 1 {
+                    self_gap_after[idx] = self_gap_after[idx].max(needed);
+                }
+            }
+            continue;
+        }
+        if let Some(gate) = message.gate {
+            if teoz && matches!(gate, SequenceGate::LeftBorder | SequenceGate::ShortLeft) {
+                let needed = text_w + 24.0 + 5.0;
+                gate_floor[message.from] = gate_floor[message.from].max(needed);
+            }
+            continue;
         }
         let (from_level, to_level) = message_active_levels[message_index];
         let mut width = text_w + 24.0;
@@ -6633,26 +7313,43 @@ pub(crate) fn materialize_sequence_profile(
         if create_event {
             width += participants[message.to].width / 2.0;
         }
+        let (a, b) = (message.from, message.to);
         if teoz {
-            if to_level > 0 || message_target_will_activate[message_index] {
-                width += 5.0;
+            let (from_future, to_future) = message_teoz_levels[message_index];
+            let (lo, hi, needed) = if a < b {
+                let mut needed = width;
+                if to_future > 0 || message_target_will_activate[message_index] {
+                    needed += 5.0;
+                }
+                (a, b, needed)
+            } else {
+                let mut needed = width;
+                if from_future > 0 {
+                    needed += 5.0;
+                }
+                needed += to_future as f64 * 5.0;
+                (b, a, needed)
+            };
+            if needed > req[lo][hi] {
+                req[lo][hi] = needed;
             }
         } else {
             width += from_level as f64 * 5.0;
             if to_level > 0 {
                 width += 5.0;
             }
-        }
-        let (a, b) = (message.from, message.to);
-        if width > req[a][b] {
-            req[a][b] = width;
-        }
-        if width > req[b][a] {
-            req[b][a] = width;
+            if width > req[a][b] {
+                req[a][b] = width;
+            }
+            if width > req[b][a] {
+                req[b][a] = width;
+            }
         }
     }
     let mut centers = vec![0.0f64; count];
-    centers[0] = (5.0 + participants[0].width / 2.0).max(first_min_center);
+    centers[0] = (5.0 + participants[0].width / 2.0)
+        .max(first_min_center)
+        .max(gate_floor[0]);
     for j in 1..count {
         let min_gap = (participants[j - 1].width / 2.0 + participants[j].width / 2.0 + 10.0)
             .max(self_gap_before[j])
@@ -6663,7 +7360,29 @@ pub(crate) fn materialize_sequence_profile(
                 best = best.max(centers[i] + req[i][j]);
             }
         }
-        centers[j] = best;
+        centers[j] = best.max(gate_floor[j]);
+    }
+    let mut border_left = participants
+        .iter()
+        .enumerate()
+        .map(|(index, participant)| centers[index] - participant.width / 2.0)
+        .fold(f64::INFINITY, f64::min);
+    let mut border_right = participants
+        .iter()
+        .enumerate()
+        .map(|(index, participant)| centers[index] + participant.width / 2.0)
+        .fold(f64::NEG_INFINITY, f64::max);
+    for (message_index, message) in messages.iter().enumerate() {
+        let span = message_text_widths[message_index] + 24.0;
+        match message.gate {
+            Some(SequenceGate::LeftBorder) => {
+                border_left = border_left.min(centers[message.from] - span);
+            }
+            Some(SequenceGate::RightBorder) => {
+                border_right = border_right.max(centers[message.from] + span);
+            }
+            _ => {}
+        }
     }
     let head_top = 5.0;
     let head_h = participants
@@ -6693,32 +7412,12 @@ pub(crate) fn materialize_sequence_profile(
     let frag_after_sep = message_text_h + frag_line_h11 + 7.0;
     let frag_end_backoff = message_text_h + 6.0;
     let frag_after_end = message_spacing - 1.0;
-    let mut events: Vec<(i64, u8, usize)> = Vec::with_capacity(
-        messages.len() + notes.len() + refs.len() + fragments.len() * 3 + activation_events.len(),
-    );
-    for (index, message) in messages.iter().enumerate() {
-        events.push((message.line, 0, index));
-    }
-    for (index, note) in notes.iter().enumerate() {
-        events.push((note.line, 1, index));
-    }
-    for (index, reference) in refs.iter().enumerate() {
-        events.push((reference.line, 2, index));
-    }
-    for (index, fragment) in fragments.iter().enumerate() {
-        events.push((fragment.start_line, 3, index));
-        for (sep_index, (line, _)) in fragment.separators.iter().enumerate() {
-            events.push((*line, 4, index * 1000 + sep_index));
-        }
-        events.push((fragment.end_line, 5, index));
-    }
-    for (index, event) in activation_events.iter().enumerate() {
-        events.push((event.line, 6, index));
-    }
-    events.sort_by_key(|event| (event.0, event.1));
     let mut line_ys: Vec<f64> = vec![0.0; messages.len()];
     let mut message_from_x: Vec<f64> = vec![0.0; messages.len()];
     let mut message_to_x: Vec<f64> = vec![0.0; messages.len()];
+    let mut message_text_delta: Vec<f64> = vec![0.0; messages.len()];
+    let mut message_is_left: Vec<bool> = vec![false; messages.len()];
+    let mut self_delta_x1: Vec<f64> = vec![0.0; messages.len()];
     let mut created_at: Vec<Option<(f64, f64)>> = vec![None; count];
     let mut destroy_marks: Vec<(usize, f64)> = Vec::new();
     let mut pending_create: Option<usize> = None;
@@ -6750,6 +7449,14 @@ pub(crate) fn materialize_sequence_profile(
     let mut last_msg_leftward = false;
     let mut last_msg_text_lines = 0usize;
     let mut last_msg_preferred = 0.0f64;
+    let mut teoz_cursor = life_top + 8.0;
+    let mut teoz_frag_depth = 0usize;
+    let mut teoz_block_start: Option<f64> = None;
+    let mut teoz_block_max_h = 0.0f64;
+    let mut teoz_msg_block_contact = 0.0f64;
+    let mut teoz_frag_shift_block: Option<(f64, f64, i64, i64)> = None;
+    let mut teoz_block_from_fragment = false;
+    let mut teoz_parallel_frag: Option<(f64, f64, usize, usize)> = None;
     fn sequence_default_next_y(
         first_message: bool,
         life_top: f64,
@@ -6791,7 +7498,56 @@ pub(crate) fn materialize_sequence_profile(
             } else {
                 0.0
             };
-            let y = if message.parallel && index > 0 {
+            let mut teoz_post_cursor: Option<f64> = None;
+            let y = if teoz && message.parallel && teoz_frag_shift_block.is_some() {
+                forced_next_y = None;
+                let (bs_y, block_max_h, start_line, end_line) =
+                    teoz_frag_shift_block.take().unwrap();
+                let contact = if message.from == message.to {
+                    let text_height = message_text_h + 2.0;
+                    (text_height + text_height + 13.0) / 2.0
+                } else {
+                    message_text_h + 6.0
+                };
+                for fragment in fragments.iter_mut() {
+                    if fragment.start_line >= start_line && fragment.end_line <= end_line {
+                        fragment.top += contact;
+                        for sep in fragment.separator_ys.iter_mut() {
+                            *sep += contact;
+                        }
+                    }
+                }
+                for (mi, other) in messages.iter().enumerate() {
+                    if other.line >= start_line && other.line <= end_line {
+                        line_ys[mi] += contact;
+                    }
+                }
+                for (ni, note) in notes.iter().enumerate() {
+                    if note.line >= start_line && note.line <= end_line {
+                        note_boxes[ni].1 += contact;
+                    }
+                }
+                for (ri, reference) in refs.iter().enumerate() {
+                    if reference.line >= start_line && reference.line <= end_line {
+                        ref_tops[ri] += contact;
+                    }
+                }
+                let lines_h = if message_has_text {
+                    row_lines as f64 * message_text_h
+                } else {
+                    0.0
+                };
+                teoz_post_cursor = Some(bs_y + contact + (block_max_h - 4.0));
+                bs_y + lines_h + 6.0
+            } else if teoz && message.parallel && teoz_block_from_fragment {
+                let lines_h = if message_has_text {
+                    row_lines as f64 * message_text_h
+                } else {
+                    0.0
+                };
+                let base = teoz_block_start.unwrap_or(life_top + 8.0);
+                base + lines_h + 6.0
+            } else if message.parallel && index > 0 {
                 line_ys[index - 1]
             } else if let Some(y) = forced_next_y.take() {
                 y + extra_lines
@@ -6828,7 +7584,8 @@ pub(crate) fn materialize_sequence_profile(
             let mut self_is_activated = false;
             let mut self_will_activate = false;
             let mut self_will_deactivate = false;
-            if message.from == message.to {
+            let is_self_message = message.from == message.to && message.gate.is_none();
+            if is_self_message {
                 self_is_activated = !active_stacks[message.from].is_empty();
                 self_will_activate = events.get(event_pos + 1).is_some_and(|&(_, kind, idx)| {
                     kind == 6
@@ -6850,55 +7607,126 @@ pub(crate) fn materialize_sequence_profile(
                     self_delta_y += 5.0;
                 }
             }
-            if message.from != message.to {
-                let from_active = !active_stacks[message.from].is_empty();
-                let to_active = !active_stacks[message.to].is_empty();
-                let mut to_will_activate = false;
-                let mut from_will_activate = false;
-                let mut from_will_deactivate = false;
-                let mut to_will_deactivate = false;
-                for &(_, future_kind, future_index) in &events[event_pos + 1..] {
-                    if future_kind == 0 {
-                        break;
+            message_is_left[index] = if is_self_message {
+                message.leftward
+            } else if let Some(gate) = message.gate {
+                matches!(gate, SequenceGate::ShortRightRtl)
+            } else {
+                to_center < from_center
+            };
+            if message.from != message.to && message.gate.is_none() {
+                if teoz {
+                    let (from_level, to_level) = message_teoz_levels[index];
+                    if to_center < from_center {
+                        let mut x1 = from_center;
+                        if from_level == 1 {
+                            x1 -= 5.0;
+                        } else if from_level > 2 {
+                            x1 += 5.0 * (from_level as f64 - 2.0);
+                        }
+                        let x2 = to_center + 5.0 * to_level as f64;
+                        from_x = x1;
+                        to_x = x2;
+                    } else {
+                        let x1 = from_center + 5.0 * from_level as f64;
+                        let adjusted_tl = if to_level > 0 { to_level as i64 - 2 } else { 0 };
+                        let x2 = to_center + 5.0 * adjusted_tl as f64;
+                        from_x = x1;
+                        to_x = x2;
                     }
-                    if future_kind != 6 {
-                        continue;
-                    }
-                    let future = &activation_events[future_index];
-                    if future.participant == message.to {
-                        if future.action == "activate" {
-                            to_will_activate = true;
-                        } else if to_active
-                            && future.action == "deactivate"
-                            && future.line > message.line
-                        {
-                            to_will_deactivate = true;
+                } else {
+                    let from_active = !active_stacks[message.from].is_empty();
+                    let to_active = !active_stacks[message.to].is_empty();
+                    let mut to_will_activate = false;
+                    let mut from_will_activate = false;
+                    let mut from_will_deactivate = false;
+                    let mut to_will_deactivate = false;
+                    for &(_, future_kind, future_index) in &events[event_pos + 1..] {
+                        if future_kind == 0 {
+                            break;
+                        }
+                        if future_kind != 6 {
+                            continue;
+                        }
+                        let future = &activation_events[future_index];
+                        if future.participant == message.to {
+                            if future.action == "activate" {
+                                to_will_activate = true;
+                            } else if to_active
+                                && future.action == "deactivate"
+                                && future.line > message.line
+                            {
+                                to_will_deactivate = true;
+                            }
+                        }
+                        if future.participant == message.from {
+                            if future.action == "activate" {
+                                from_will_activate = true;
+                            } else if from_active
+                                && future.action == "deactivate"
+                                && future.line > message.line
+                            {
+                                from_will_deactivate = true;
+                            }
                         }
                     }
-                    if future.participant == message.from {
-                        if future.action == "activate" {
-                            from_will_activate = true;
-                        } else if from_active
-                            && future.action == "deactivate"
-                            && future.line > message.line
-                        {
-                            from_will_deactivate = true;
+                    let leftward = from_center > to_center;
+                    if (from_active || from_will_activate) && !from_will_deactivate {
+                        if leftward {
+                            from_x -= 5.0;
+                        } else {
+                            from_x += 5.0;
+                        }
+                    }
+                    if (to_active || to_will_activate) && !to_will_deactivate {
+                        if leftward {
+                            to_x += 5.0;
+                        } else {
+                            to_x -= 5.0;
                         }
                     }
                 }
-                let leftward = from_center > to_center;
-                if (from_active || from_will_activate) && (teoz || !from_will_deactivate) {
-                    if leftward {
-                        from_x -= 5.0;
-                    } else {
-                        from_x += 5.0;
+            }
+            if let Some(gate) = message.gate {
+                let span = message_text_widths[index] + 24.0;
+                let cx = centers[message.from];
+                match gate {
+                    SequenceGate::LeftBorder => {
+                        let (_, to_future) = message_teoz_levels[index];
+                        let tx = if to_future > 0 {
+                            cx + 5.0 * (to_future as f64 - 2.0)
+                        } else {
+                            cx
+                        };
+                        let computed_fx = tx - span;
+                        message_text_delta[index] = computed_fx - border_left;
+                        from_x = border_left;
+                        if message.circle_from {
+                            from_x += 6.0;
+                        }
+                        to_x = tx;
                     }
-                }
-                if (to_active || to_will_activate) && (teoz || !to_will_deactivate) {
-                    if leftward {
-                        to_x += 5.0;
-                    } else {
-                        to_x -= 5.0;
+                    SequenceGate::RightBorder => {
+                        let from_level = message_active_levels[index].0;
+                        from_x = cx + 5.0 * from_level as f64;
+                        to_x = border_right;
+                        if message.circle_to {
+                            to_x -= 6.0;
+                        }
+                    }
+                    SequenceGate::ShortLeft => {
+                        to_x = cx;
+                        from_x = cx - span;
+                    }
+                    SequenceGate::ShortRight => {
+                        from_x = cx;
+                        to_x = cx + span;
+                    }
+                    SequenceGate::ShortRightRtl => {
+                        let (_, to_future) = message_teoz_levels[index];
+                        let tx = cx + 5.0 * to_future as f64;
+                        from_x = cx + span;
+                        to_x = tx;
                     }
                 }
             }
@@ -6925,48 +7753,97 @@ pub(crate) fn materialize_sequence_profile(
             }
             last_msg_extra = extra_advance;
             let rendered_y = layout_y + self_delta_y;
-            if message.from == message.to {
-                let has_bar = self_is_activated || self_will_activate;
-                let has_bar_at_return = has_bar && !self_will_deactivate;
-                let (sf, st, sr) = if message.leftward {
-                    let act_left = if has_bar {
-                        from_center - 5.0
-                    } else {
-                        from_center
-                    };
-                    let ret_edge = if has_bar_at_return {
-                        act_left
-                    } else {
-                        from_center
-                    };
-                    let outgoing = if self_is_activated {
-                        act_left
-                    } else {
-                        from_center
-                    };
-                    let ret_x = ret_edge - 1.0;
-                    let to = act_left - 42.0;
-                    (outgoing, to, ret_x)
+            if is_self_message {
+                let level = if teoz {
+                    message_active_levels[index].0
                 } else {
-                    let act_right = if has_bar {
-                        from_center + 5.0
-                    } else {
-                        from_center
-                    };
-                    let ret_edge = if has_bar_at_return {
-                        act_right
-                    } else {
-                        from_center
-                    };
-                    let outgoing = if self_is_activated {
-                        act_right
-                    } else {
-                        from_center
-                    };
-                    let ret_x = ret_edge + 1.0;
-                    let to = act_right + 42.0;
-                    (outgoing, to, ret_x)
+                    0
                 };
+                let (sf, st, sr) = if teoz {
+                    let has_bar = level > 0;
+                    if message.leftward {
+                        let act_left = if has_bar {
+                            from_center - 5.0
+                        } else {
+                            from_center
+                        };
+                        let outgoing = if has_bar { act_left } else { from_center };
+                        (outgoing, act_left - 42.0, act_left - 1.0)
+                    } else {
+                        let act_right = if has_bar {
+                            from_center + level as f64 * 5.0
+                        } else {
+                            from_center
+                        };
+                        let outgoing = if has_bar { act_right } else { from_center };
+                        (outgoing, act_right + 42.0, act_right + 1.0)
+                    }
+                } else {
+                    let has_bar = self_is_activated || self_will_activate;
+                    let has_bar_at_return = has_bar && !self_will_deactivate;
+                    if message.leftward {
+                        let act_left = if has_bar {
+                            from_center - 5.0
+                        } else {
+                            from_center
+                        };
+                        let ret_edge = if has_bar_at_return {
+                            act_left
+                        } else {
+                            from_center
+                        };
+                        let outgoing = if self_is_activated {
+                            act_left
+                        } else {
+                            from_center
+                        };
+                        (outgoing, act_left - 42.0, ret_edge - 1.0)
+                    } else {
+                        let act_right = if has_bar {
+                            from_center + 5.0
+                        } else {
+                            from_center
+                        };
+                        let ret_edge = if has_bar_at_return {
+                            act_right
+                        } else {
+                            from_center
+                        };
+                        let outgoing = if self_is_activated {
+                            act_right
+                        } else {
+                            from_center
+                        };
+                        (outgoing, act_right + 42.0, ret_edge + 1.0)
+                    }
+                };
+                if teoz {
+                    let mut level_considere = level as i32;
+                    for &(_, future_kind, future_index) in &events[event_pos + 1..] {
+                        if future_kind == 6 {
+                            let event = &activation_events[future_index];
+                            if event.participant == message.from {
+                                if event.action == "activate" {
+                                    level_considere += 1;
+                                } else if event.action == "deactivate" {
+                                    level_considere = (level_considere - 1).max(0);
+                                }
+                            }
+                            continue;
+                        }
+                        if future_kind == 0 {
+                            if messages[future_index].parallel {
+                                continue;
+                            }
+                            break;
+                        }
+                        if future_kind == 1 {
+                            continue;
+                        }
+                        break;
+                    }
+                    self_delta_x1[index] = (level as f64 - level_considere as f64) * 5.0;
+                }
                 self_from[index] = Some(sf);
                 self_to[index] = Some(st);
                 self_return[index] = Some(sr);
@@ -6985,7 +7862,7 @@ pub(crate) fn materialize_sequence_profile(
             message_to_x[index] = to_x;
             line_ys[index] = rendered_y;
             last_msg_advance_y = Some(layout_y);
-            if message.from == message.to {
+            if is_self_message {
                 let preferred = sequence_self_preferred_width(
                     metrics,
                     &message.lines,
@@ -7004,12 +7881,12 @@ pub(crate) fn materialize_sequence_profile(
                 }
             }
             last_msg_y = Some(rendered_y);
-            last_msg_lines = if message.from == message.to {
+            last_msg_lines = if is_self_message {
                 usize::from(message_has_text)
             } else {
                 1
             };
-            last_msg_self = message.from == message.to;
+            last_msg_self = is_self_message;
             last_msg_leftward = message.leftward;
             last_msg_text_lines = message.lines.len();
             last_msg_preferred = if last_msg_self {
@@ -7023,11 +7900,59 @@ pub(crate) fn materialize_sequence_profile(
                 0.0
             };
             first_message = false;
-            content_bottom = if message.from == message.to {
+            content_bottom = if is_self_message {
                 content_bottom.max(y + 13.0)
             } else {
                 y
             };
+            if teoz {
+                let lines_h = if message_has_text {
+                    row_max_lines[index].max(1) as f64 * message_text_h
+                } else {
+                    0.0
+                };
+                let tile_top = y - (lines_h + 6.0);
+                let tile_h = lines_h + if is_self_message { 27.0 } else { 14.0 };
+                if let Some(cursor) = teoz_post_cursor {
+                    teoz_cursor = cursor;
+                    teoz_block_start = Some(tile_top);
+                    teoz_msg_block_contact = if is_self_message {
+                        message_text_h + 8.5
+                    } else {
+                        message_text_h + 6.0
+                    };
+                } else if message.parallel {
+                    let bs = match teoz_block_start {
+                        Some(bs) => bs,
+                        None => {
+                            teoz_block_start = Some(tile_top);
+                            tile_top
+                        }
+                    };
+                    teoz_block_max_h = teoz_block_max_h.max(tile_h);
+                    teoz_cursor = bs + teoz_block_max_h;
+                    let contact = if is_self_message {
+                        message_text_h + 8.5
+                    } else {
+                        message_text_h + 6.0
+                    };
+                    teoz_msg_block_contact = teoz_msg_block_contact.max(contact);
+                } else {
+                    teoz_cursor = tile_top + tile_h;
+                    if teoz_frag_depth == 0 {
+                        teoz_block_start = Some(tile_top);
+                        teoz_block_max_h = tile_h;
+                        teoz_msg_block_contact = if is_self_message {
+                            message_text_h + 8.5
+                        } else {
+                            message_text_h + 6.0
+                        };
+                        if !message.parallel {
+                            teoz_block_from_fragment = false;
+                        }
+                    }
+                }
+            }
             for &fi in &open_fragments {
                 let frag = &mut fragments[fi];
                 frag.min_participant = Some(
@@ -7064,14 +7989,34 @@ pub(crate) fn materialize_sequence_profile(
                 let self_starting_y = last_msg_y.unwrap() - self_text_h - 4.0;
                 let self_preferred_h = self_text_h + 4.0 + 13.0 + 8.0;
                 let push = (self_preferred_h.max(note_preferred_h) - note_preferred_h) / 2.0;
-                let top = self_starting_y + push + 5.0;
-                let base_right = target_center.trunc();
+                let top = if teoz {
+                    self_starting_y + 5.0
+                } else {
+                    self_starting_y + push + 5.0
+                };
                 let left = if is_right_note {
-                    if last_msg_leftward {
-                        base_right + 5.0
+                    if teoz {
+                        if last_msg_leftward {
+                            target_center + 5.0
+                        } else {
+                            target_center + last_msg_preferred + 5.0
+                        }
                     } else {
-                        base_right + last_msg_preferred + 5.0
+                        let base_right = target_center.trunc();
+                        if last_msg_leftward {
+                            base_right + 5.0
+                        } else {
+                            base_right + last_msg_preferred + 5.0
+                        }
                     }
+                } else if teoz {
+                    let base = target_center - layout_width;
+                    let starting_x = if last_msg_leftward {
+                        base - last_msg_preferred
+                    } else {
+                        base
+                    };
+                    starting_x + 5.0
                 } else {
                     let base = (target_center - layout_width).trunc();
                     let starting_x = if last_msg_leftward {
@@ -7196,65 +8141,138 @@ pub(crate) fn materialize_sequence_profile(
             forced_next_y = None;
             content_bottom = bottom;
         } else if kind == 3 {
-            let base_y = forced_next_y.take().unwrap_or_else(|| {
-                sequence_default_next_y(
-                    first_message,
-                    life_top,
-                    message_text_h,
-                    last_msg_advance_y.or(last_msg_y),
-                    last_msg_lines,
-                    last_msg_self,
-                    last_note_bottom,
-                    last_ref_bottom,
-                    note_extra,
-                    last_msg_extra,
-                )
-            });
-            let frag_y = base_y - frag_y_backoff;
-            let frag = &mut fragments[index];
-            frag.top = frag_y;
-            open_fragments.push(index);
-            forced_next_y = Some(frag_y + frag_after_header);
+            if teoz {
+                let mut handled_parallel = false;
+                if fragments[index].parallel {
+                    if let Some(bs_y) = teoz_block_start {
+                        let prev_effective = (teoz_block_max_h - 14.0).max(0.0);
+                        let max_contact = teoz_msg_block_contact;
+                        let frag_y = bs_y + max_contact;
+                        fragments[index].top = frag_y;
+                        open_fragments.push(index);
+                        teoz_parallel_frag = Some((bs_y, prev_effective, 1, index));
+                        teoz_frag_depth += 1;
+                        teoz_cursor = frag_y + message_text_h + 12.0;
+                        forced_next_y = Some(teoz_cursor + message_text_h + 6.0);
+                        handled_parallel = true;
+                    }
+                }
+                if !handled_parallel {
+                    teoz_cursor += 4.0;
+                    fragments[index].top = teoz_cursor;
+                    open_fragments.push(index);
+                    teoz_frag_depth += 1;
+                    if let Some((base_y, prev_h, depth, outer)) = teoz_parallel_frag {
+                        teoz_parallel_frag = Some((base_y, prev_h, depth + 1, outer));
+                    }
+                    teoz_cursor += message_text_h + 12.0;
+                    forced_next_y = Some(teoz_cursor + message_text_h + 6.0);
+                }
+            } else {
+                let base_y = forced_next_y.take().unwrap_or_else(|| {
+                    sequence_default_next_y(
+                        first_message,
+                        life_top,
+                        message_text_h,
+                        last_msg_advance_y.or(last_msg_y),
+                        last_msg_lines,
+                        last_msg_self,
+                        last_note_bottom,
+                        last_ref_bottom,
+                        note_extra,
+                        last_msg_extra,
+                    )
+                });
+                let frag_y = base_y - frag_y_backoff;
+                let frag = &mut fragments[index];
+                frag.top = frag_y;
+                open_fragments.push(index);
+                forced_next_y = Some(frag_y + frag_after_header);
+            }
         } else if kind == 4 {
             let frag_index = index / 1000;
             let sep_index = index % 1000;
-            let base_y = forced_next_y.take().unwrap_or_else(|| {
-                sequence_default_next_y(
-                    first_message,
-                    life_top,
-                    message_text_h,
-                    last_msg_advance_y.or(last_msg_y),
-                    last_msg_lines,
-                    last_msg_self,
-                    last_note_bottom,
-                    last_ref_bottom,
-                    note_extra,
-                    last_msg_extra,
-                )
-            });
-            let sep_y = base_y - frag_sep_backoff;
-            fragments[frag_index].separator_ys[sep_index] = sep_y;
-            forced_next_y = Some(sep_y + frag_after_sep);
+            if teoz {
+                let sep_y = teoz_cursor;
+                fragments[frag_index].separator_ys[sep_index] = sep_y;
+                teoz_cursor += frag_line_h11 + 18.0;
+                forced_next_y = Some(teoz_cursor + message_text_h + 6.0);
+            } else {
+                let base_y = forced_next_y.take().unwrap_or_else(|| {
+                    sequence_default_next_y(
+                        first_message,
+                        life_top,
+                        message_text_h,
+                        last_msg_advance_y.or(last_msg_y),
+                        last_msg_lines,
+                        last_msg_self,
+                        last_note_bottom,
+                        last_ref_bottom,
+                        note_extra,
+                        last_msg_extra,
+                    )
+                });
+                let sep_y = base_y - frag_sep_backoff;
+                fragments[frag_index].separator_ys[sep_index] = sep_y;
+                forced_next_y = Some(sep_y + frag_after_sep);
+            }
         } else if kind == 5 {
-            let base_y = forced_next_y.take().unwrap_or_else(|| {
-                sequence_default_next_y(
-                    first_message,
-                    life_top,
-                    message_text_h,
-                    last_msg_advance_y.or(last_msg_y),
-                    if last_msg_self { 1 } else { last_msg_lines },
-                    last_msg_self,
-                    last_note_bottom,
-                    last_ref_bottom,
-                    note_extra,
-                    last_msg_extra,
-                )
-            });
-            let end_y = base_y - frag_end_backoff;
-            let fi = open_fragments.pop().unwrap_or(index);
-            fragments[fi].height = end_y - fragments[fi].top;
-            forced_next_y = Some(end_y + frag_after_end);
-            content_bottom = end_y - 1.0;
+            if teoz {
+                let fi = open_fragments.pop().unwrap_or(index);
+                let frag_bottom = teoz_cursor;
+                let top = fragments[fi].top;
+                fragments[fi].height = frag_bottom - top;
+                let end_tile_y = frag_bottom + 10.0;
+                teoz_cursor = end_tile_y + 4.0;
+                teoz_frag_depth = teoz_frag_depth.saturating_sub(1);
+                if let Some((base_y, prev_h, depth, outer)) = teoz_parallel_frag {
+                    if depth > 1 {
+                        teoz_parallel_frag = Some((base_y, prev_h, depth - 1, outer));
+                    } else {
+                        teoz_parallel_frag = None;
+                        let this_effective = frag_bottom - base_y;
+                        let max_h = prev_h.max(this_effective);
+                        let end_y = base_y + max_h + 10.0;
+                        let outer_frag = outer;
+                        fragments[outer_frag].height = (base_y + max_h) - fragments[outer_frag].top;
+                        teoz_cursor = end_y + 4.0;
+                        teoz_block_start = Some(base_y);
+                        teoz_block_max_h = max_h + 10.0;
+                        teoz_block_from_fragment = true;
+                    }
+                } else if teoz_frag_depth == 0 {
+                    teoz_block_start = Some(top);
+                    teoz_block_max_h = fragments[fi].height + 14.0;
+                    teoz_block_from_fragment = true;
+                    teoz_frag_shift_block = Some((
+                        top,
+                        teoz_block_max_h,
+                        fragments[fi].start_line,
+                        fragments[fi].end_line,
+                    ));
+                }
+                forced_next_y = Some(teoz_cursor + message_text_h + 6.0);
+            } else {
+                let base_y = forced_next_y.take().unwrap_or_else(|| {
+                    sequence_default_next_y(
+                        first_message,
+                        life_top,
+                        message_text_h,
+                        last_msg_advance_y.or(last_msg_y),
+                        if last_msg_self { 1 } else { last_msg_lines },
+                        last_msg_self,
+                        last_note_bottom,
+                        last_ref_bottom,
+                        note_extra,
+                        last_msg_extra,
+                    )
+                });
+                let end_y = base_y - frag_end_backoff;
+                let fi = open_fragments.pop().unwrap_or(index);
+                fragments[fi].height = end_y - fragments[fi].top;
+                forced_next_y = Some(end_y + frag_after_end);
+                content_bottom = end_y - 1.0;
+            }
         } else {
             let event = &activation_events[index];
             if event.action == "create" {
@@ -7357,51 +8375,149 @@ pub(crate) fn materialize_sequence_profile(
         })
         .collect();
     let max_fragment_depth = fragment_depths.iter().copied().max().unwrap_or(0) + 1;
-    for (index, fragment) in fragments.iter_mut().enumerate() {
-        let pad = 10.0 * (max_fragment_depth.saturating_sub(fragment_depths[index])) as f64;
-        let (lo, hi) = match (fragment.min_participant, fragment.max_participant) {
-            (Some(lo), Some(hi)) => (lo, hi),
-            _ => (0, participants.len().saturating_sub(1)),
-        };
-        let mut left = centers[lo] - participants[lo].width / 2.0 - pad;
-        let mut right = centers[hi] + participants[hi].width / 2.0 + pad;
-        if let Some(min_x) = fragment.msg_min_x {
-            left = left.min(min_x - 5.0);
+    if teoz {
+        let mut frag_index_by_id: BTreeMap<&str, usize> = BTreeMap::new();
+        for (index, fragment) in fragments.iter().enumerate() {
+            frag_index_by_id.insert(fragment.id.as_str(), index);
         }
-        if let Some(max_x) = fragment.msg_max_x {
-            right = right.max(max_x + 5.0);
-        }
-        let label_min_w = if fragment.kind == "group" {
-            let tab_text = if fragment.guard.is_empty() {
-                fragment.kind.clone()
-            } else {
-                fragment.guard.clone()
-            };
-            text_width(metrics, &tab_text, "SansSerif", 13.0, true, false) + 50.0
-        } else {
-            let kind_w = text_width(metrics, &fragment.kind, "SansSerif", 13.0, true, false);
-            let mut min_w = kind_w + 50.0;
-            if !fragment.guard.is_empty() {
-                let guard_text = format!("[{}]", fragment.guard);
-                let guard_w = text_width(metrics, &guard_text, "SansSerif", 11.0, true, false);
-                min_w = min_w.max(kind_w + 45.0 + 15.0 + guard_w + 5.0);
+        let mut child_fragments: Vec<Vec<usize>> = vec![Vec::new(); fragments.len()];
+        for (index, fragment) in fragments.iter().enumerate() {
+            if let Some(parent_idx) = fragment
+                .parent
+                .as_deref()
+                .and_then(|parent| frag_index_by_id.get(parent))
+                .copied()
+            {
+                child_fragments[parent_idx].push(index);
             }
-            min_w
-        };
-        fragment.left = left;
-        fragment.width = (right - left).max(label_min_w);
+        }
+        let mut direct_messages: Vec<Vec<usize>> = vec![Vec::new(); fragments.len()];
+        for (mi, message) in messages.iter().enumerate() {
+            let mut best: Option<usize> = None;
+            let mut best_span = i64::MAX;
+            for (fi, fragment) in fragments.iter().enumerate() {
+                if fragment.start_line < message.line && message.line < fragment.end_line {
+                    let span = fragment.end_line - fragment.start_line;
+                    if span < best_span {
+                        best_span = span;
+                        best = Some(fi);
+                    }
+                }
+            }
+            if let Some(fi) = best {
+                direct_messages[fi].push(mi);
+            }
+        }
+        let mut direct_notes: Vec<Vec<usize>> = vec![Vec::new(); fragments.len()];
+        for (ni, note) in notes.iter().enumerate() {
+            let mut best: Option<usize> = None;
+            let mut best_span = i64::MAX;
+            for (fi, fragment) in fragments.iter().enumerate() {
+                if fragment.start_line < note.line && note.line < fragment.end_line {
+                    let span = fragment.end_line - fragment.start_line;
+                    if span < best_span {
+                        best_span = span;
+                        best = Some(fi);
+                    }
+                }
+            }
+            if let Some(fi) = best {
+                direct_notes[fi].push(ni);
+            }
+        }
+        let mut extents = vec![(0.0, 0.0); fragments.len()];
+        for index in 0..fragments.len() {
+            extents[index] = teoz_fragment_extent(
+                index,
+                &fragments,
+                &child_fragments,
+                &direct_messages,
+                &direct_notes,
+                &messages,
+                &notes,
+                &centers,
+                metrics,
+                &font_family,
+                message_font_size,
+            );
+        }
+        for (index, fragment) in fragments.iter_mut().enumerate() {
+            let (fmin, fmax) = extents[index];
+            let header_w =
+                teoz_fragment_header_width(metrics, fragment, &font_family, message_font_size);
+            let effective_max = fmax.max(fmin + header_w + 16.0);
+            fragment.left = fmin;
+            fragment.width = effective_max - fmin;
+        }
+    } else {
+        for (index, fragment) in fragments.iter_mut().enumerate() {
+            let pad = 10.0 * (max_fragment_depth.saturating_sub(fragment_depths[index])) as f64;
+            let (lo, hi) = match (fragment.min_participant, fragment.max_participant) {
+                (Some(lo), Some(hi)) => (lo, hi),
+                _ => (0, participants.len().saturating_sub(1)),
+            };
+            let mut left = centers[lo] - participants[lo].width / 2.0 - pad;
+            let mut right = centers[hi] + participants[hi].width / 2.0 + pad;
+            if let Some(min_x) = fragment.msg_min_x {
+                left = left.min(min_x - 5.0);
+            }
+            if let Some(max_x) = fragment.msg_max_x {
+                right = right.max(max_x + 5.0);
+            }
+            let label_min_w = if fragment.kind == "group" {
+                let tab_text = if fragment.guard.is_empty() {
+                    fragment.kind.clone()
+                } else {
+                    fragment.guard.clone()
+                };
+                text_width(metrics, &tab_text, "SansSerif", 13.0, true, false) + 50.0
+            } else {
+                let kind_w = text_width(metrics, &fragment.kind, "SansSerif", 13.0, true, false);
+                let mut min_w = kind_w + 50.0;
+                if !fragment.guard.is_empty() {
+                    let guard_text = format!("[{}]", fragment.guard);
+                    let guard_w = text_width(metrics, &guard_text, "SansSerif", 11.0, true, false);
+                    min_w = min_w.max(kind_w + 45.0 + 15.0 + guard_w + 5.0);
+                }
+                min_w
+            };
+            fragment.left = left;
+            fragment.width = (right - left).max(label_min_w);
+        }
     }
-    let footer_top = if messages.is_empty() {
+    let fragment_first_msg: Vec<Option<usize>> = if teoz {
+        fragments
+            .iter()
+            .map(|fragment| {
+                messages.iter().position(|message| {
+                    fragment.start_line < message.line && message.line < fragment.end_line
+                })
+            })
+            .collect()
+    } else {
+        vec![None; fragments.len()]
+    };
+    let mut drawn_fragments = vec![false; fragments.len()];
+    let footer_top = if teoz {
+        (teoz_cursor + 10.0).max(if messages.is_empty() {
+            0.0
+        } else {
+            content_bottom + 18.0
+        })
+    } else if messages.is_empty() {
         life_top + 19.0
     } else {
-        content_bottom + if teoz { 18.0 } else { 17.0 }
+        content_bottom + 17.0
     };
     let mut max_right = 0.0f64;
     for (index, participant) in participants.iter().enumerate() {
-        max_right = max_right.max(centers[index] + participant.width / 2.0);
+        match participant.kind.as_str() {
+            "actor" | "boundary" | "control" | "entity" | "database" | "queue" => {}
+            _ => max_right = max_right.max(centers[index] + participant.width / 2.0),
+        }
     }
     for message in &messages {
-        if message.from == message.to {
+        if message.from == message.to && message.gate.is_none() {
             if message.leftward {
                 max_right = max_right.max(centers[message.from]);
             } else {
@@ -7468,7 +8584,8 @@ pub(crate) fn materialize_sequence_profile(
         x_shift = x_shift.max(5.0 - min_note_left);
     }
     if min_fragment_left.is_finite() {
-        x_shift = x_shift.max(10.0 - min_fragment_left);
+        let fragment_margin = if teoz { 8.0 } else { 10.0 };
+        x_shift = x_shift.max(fragment_margin - min_fragment_left);
     }
     if min_self_left.is_finite() {
         x_shift = x_shift.max(5.0 - min_self_left);
@@ -7477,13 +8594,34 @@ pub(crate) fn materialize_sequence_profile(
     let mut path_bottom = 0.0f64;
     for (index, participant) in participants.iter().enumerate() {
         let center = centers[index];
+        let max_line_w = participant
+            .lines
+            .iter()
+            .map(|line| {
+                text_width(
+                    metrics,
+                    line,
+                    &font_family,
+                    participant_font_size,
+                    false,
+                    false,
+                )
+            })
+            .fold(0.0_f64, f64::max);
+        let text_raw_right = center + max_line_w / 2.0 - 2.0;
         match participant.kind.as_str() {
             "actor" => {
-                path_right = path_right.max(center + 14.0);
+                path_right = path_right.max(center + 14.0).max(text_raw_right);
                 path_bottom = path_bottom.max(footer_top + participant_text_h + 59.5);
             }
+            "boundary" => {
+                path_right = path_right.max(center + 20.5).max(text_raw_right);
+            }
+            "control" | "entity" => {
+                path_right = path_right.max(center + 16.0).max(text_raw_right);
+            }
             "database" => {
-                path_right = path_right.max(center + 19.0);
+                path_right = path_right.max(center + 19.0).max(text_raw_right);
                 path_bottom = path_bottom.max(footer_top + participant_text_h + 47.0);
             }
             "queue" => {
@@ -7494,13 +8632,26 @@ pub(crate) fn materialize_sequence_profile(
         }
     }
     max_right = max_right.max(path_right);
-    let footer_bottom = (footer_top + head_h).max(path_bottom);
+    let footer_bottom = if hide_footbox {
+        path_bottom.max(if teoz {
+            footer_top
+        } else {
+            footer_top + head_h
+        })
+    } else {
+        (footer_top + head_h).max(path_bottom)
+    };
+    let footer_bottom = if hide_footbox && teoz {
+        footer_bottom + 1.0
+    } else {
+        footer_bottom
+    };
     let mut note_right = 0.0f64;
     for (left, _, width) in &note_boxes {
         note_right = note_right.max(left + width);
     }
     let note_margin = if teoz { 6.0 } else { 7.0 };
-    let canvas_w = (max_right + x_shift + 5.0)
+    let mut canvas_w = (max_right + x_shift + 5.0)
         .max(note_right + x_shift + note_margin)
         .ceil()
         .max(10.0);
@@ -7540,11 +8691,25 @@ pub(crate) fn materialize_sequence_profile(
             .fold(0.0f64, f64::max);
         let layout_width = text_w + 31.0;
         let new_left = if note.position == "right" {
-            if note.self_leftward {
+            if teoz {
+                if note.self_leftward {
+                    target_center + 5.0
+                } else {
+                    target_center + note.self_preferred + 5.0
+                }
+            } else if note.self_leftward {
                 target_center.trunc() + 5.0
             } else {
                 target_center.trunc() + note.self_preferred + 5.0
             }
+        } else if teoz {
+            let base = target_center - layout_width;
+            let starting_x = if note.self_leftward {
+                base - note.self_preferred
+            } else {
+                base
+            };
+            starting_x + 5.0
         } else {
             let base = (target_center - layout_width).trunc();
             let starting_x = if note.self_leftward {
@@ -7608,21 +8773,23 @@ pub(crate) fn materialize_sequence_profile(
         }
     }
 
-    for (index, fragment) in fragments.iter().enumerate() {
-        let mut frame = BTreeMap::new();
-        frame.insert("shape".to_string(), Attr::str("rect"));
-        frame.insert("x".to_string(), Attr::float(fragment.left));
-        frame.insert("y".to_string(), Attr::float(fragment.top));
-        frame.insert("width".to_string(), Attr::float(fragment.width));
-        frame.insert("height".to_string(), Attr::float(fragment.height));
-        builder.shape_geometry_styled(
-            format!("sequence-fragment-bg:{index}"),
-            frame,
-            "none",
-            PLANTUML_PROFILE_BLACK,
-            1.5,
-            &[],
-        );
+    if !teoz {
+        for (index, fragment) in fragments.iter().enumerate() {
+            let mut frame = BTreeMap::new();
+            frame.insert("shape".to_string(), Attr::str("rect"));
+            frame.insert("x".to_string(), Attr::float(fragment.left));
+            frame.insert("y".to_string(), Attr::float(fragment.top));
+            frame.insert("width".to_string(), Attr::float(fragment.width));
+            frame.insert("height".to_string(), Attr::float(fragment.height));
+            builder.shape_geometry_styled(
+                format!("sequence-fragment-bg:{index}"),
+                frame,
+                "none",
+                PLANTUML_PROFILE_BLACK,
+                1.5,
+                &[],
+            );
+        }
     }
     for (index, participant) in participants.iter().enumerate() {
         let left = centers[index] - participant.width / 2.0;
@@ -7636,7 +8803,10 @@ pub(crate) fn materialize_sequence_profile(
         geometry.insert("shape".to_string(), Attr::str("line"));
         geometry.insert(
             "points".to_string(),
-            points_attr(&[(life_x, life_start), (life_x, footer_top + 1.0)]),
+            points_attr(&[
+                (life_x, life_start),
+                (life_x, if teoz { footer_top } else { footer_top + 1.0 }),
+            ]),
         );
         builder.shape_geometry_styled(
             format!("sequence-lifeline:{index}"),
@@ -7675,6 +8845,9 @@ pub(crate) fn materialize_sequence_profile(
             .map(|(head_y, _)| head_y)
             .unwrap_or(head_top + (head_h - participant.height));
         for (suffix, top, is_head) in [("head", head_y, true), ("tail", footer_top, false)] {
+            if suffix == "tail" && hide_footbox {
+                continue;
+            }
             draw_sequence_participant_at(
                 builder,
                 suffix,
@@ -7682,7 +8855,7 @@ pub(crate) fn materialize_sequence_profile(
                 centers[index],
                 participant,
                 top,
-                is_head,
+                is_head || teoz,
                 metrics,
                 &font_family,
                 &svg_font_family,
@@ -7851,124 +9024,23 @@ pub(crate) fn materialize_sequence_profile(
             );
         }
     }
-    for (index, fragment) in fragments.iter().enumerate() {
-        let left = fragment.left;
-        let top = fragment.top;
-        let width = fragment.width;
-        let height = fragment.height;
-        let tab_text = if fragment.kind == "group" && !fragment.guard.is_empty() {
-            fragment.guard.clone()
-        } else {
-            fragment.kind.clone()
-        };
-        let tab_text_w = text_width(metrics, &tab_text, "SansSerif", 13.0, true, false);
-        let tab_right = left + 15.0 + tab_text_w + 30.0;
-        let tab_height = message_text_h + 2.0;
-        let notch = 10.0;
-        let mut d = String::new();
-        d.push_str(&format!("M{},{} ", fmt4(left), fmt4(top)));
-        d.push_str(&format!("L{},{} ", fmt4(tab_right), fmt4(top)));
-        d.push_str(&format!(
-            "L{},{} ",
-            fmt4(tab_right),
-            fmt4(top + tab_height - notch)
-        ));
-        d.push_str(&format!(
-            "L{},{} ",
-            fmt4(tab_right - notch),
-            fmt4(top + tab_height)
-        ));
-        d.push_str(&format!("L{},{} ", fmt4(left), fmt4(top + tab_height)));
-        d.push_str(&format!("L{},{}", fmt4(left), fmt4(top)));
-        let mut tab = BTreeMap::new();
-        tab.insert("shape".to_string(), Attr::str("path"));
-        tab.insert("d".to_string(), Attr::str(d));
-        builder.shape_geometry_styled(
-            format!("sequence-fragment-tab:{index}"),
-            tab,
-            PLANTUML_PROFILE_GROUP,
-            PLANTUML_PROFILE_BLACK,
-            1.5,
-            &[],
-        );
-        let mut frame = BTreeMap::new();
-        frame.insert("shape".to_string(), Attr::str("rect"));
-        frame.insert("x".to_string(), Attr::float(left));
-        frame.insert("y".to_string(), Attr::float(top));
-        frame.insert("width".to_string(), Attr::float(width));
-        frame.insert("height".to_string(), Attr::float(height));
-        builder.shape_geometry_styled(
-            format!("sequence-fragment:{index}"),
-            frame,
-            "none",
-            PLANTUML_PROFILE_BLACK,
-            1.5,
-            &[],
-        );
-        let _ = builder.text_styled(
-            format!("sequence-fragment-kind:{index}"),
-            left + 15.0,
-            top + 13.0669,
-            std::slice::from_ref(&tab_text),
-            "start",
-            13.0,
-            PLANTUML_PROFILE_BLACK,
-            Some("sans-serif"),
-            true,
-        );
-        if fragment.kind != "group" && !fragment.guard.is_empty() {
-            let guard_text = format!("[{}]", fragment.guard);
-            let guard_ascent = font_ascent(metrics, "SansSerif", 11.0, true, false);
-            let _ = builder.text_styled(
-                format!("sequence-fragment-guard:{index}"),
-                tab_right + 15.0,
-                top + 2.0 + guard_ascent,
-                std::slice::from_ref(&guard_text),
-                "start",
-                11.0,
-                PLANTUML_PROFILE_BLACK,
-                Some("sans-serif"),
-                true,
-            );
-        }
-        let sep_ascent = font_ascent(metrics, "SansSerif", 11.0, true, false);
-        for (sep_index, sep_y) in fragment.separator_ys.iter().enumerate() {
-            let mut sep_line = BTreeMap::new();
-            sep_line.insert("shape".to_string(), Attr::str("line"));
-            sep_line.insert(
-                "points".to_string(),
-                points_attr(&[(left, *sep_y), (left + width, *sep_y)]),
-            );
-            builder.shape_geometry_styled(
-                format!("sequence-fragment-sep:{index}:{sep_index}"),
-                sep_line,
-                "none",
-                PLANTUML_PROFILE_BLACK,
-                1.0,
-                &[("dash", "2,2")],
-            );
-            let label = fragment
-                .separators
-                .get(sep_index)
-                .map(|(_, label)| label.as_str())
-                .unwrap_or("");
-            if !label.is_empty() {
-                let bracket_text = format!("[{label}]");
-                let _ = builder.text_styled(
-                    format!("sequence-fragment-sep-label:{index}:{sep_index}"),
-                    left + 5.0,
-                    *sep_y + sep_ascent,
-                    std::slice::from_ref(&bracket_text),
-                    "start",
-                    11.0,
-                    PLANTUML_PROFILE_BLACK,
-                    Some("sans-serif"),
-                    true,
-                );
-            }
+    if !teoz {
+        for (index, fragment) in fragments.iter().enumerate() {
+            draw_sequence_fragment(builder, index, fragment, metrics, message_text_h, teoz);
         }
     }
     for (index, message) in messages.iter().enumerate() {
+        if teoz {
+            for (fi, fragment) in fragments.iter().enumerate() {
+                if fragment_first_msg[fi] == Some(index) {
+                    draw_sequence_fragment(builder, fi, fragment, metrics, message_text_h, teoz);
+                    drawn_fragments[fi] = true;
+                }
+            }
+        }
+        if message.hidden {
+            continue;
+        }
         let arrow_color = message
             .color
             .as_deref()
@@ -7977,296 +9049,763 @@ pub(crate) fn materialize_sequence_profile(
         let y = line_ys[index];
         let from_x = message_from_x[index];
         let to_x = message_to_x[index];
-        let self_message = message.from == message.to;
+        let self_message = message.from == message.to && message.gate.is_none();
         let label_x;
         if self_message {
-            let c = self_from[index].unwrap_or(from_x);
+            let center = self_from[index].unwrap_or(from_x);
             let far = self_to[index].unwrap_or(to_x);
-            let ret = self_return[index].unwrap_or(c);
-            let bottom = y + 13.0;
-            let self_line_extras: &[(&str, &str)] = if message.dashed {
-                &[("dash", "2,2")]
+            let ret = self_return[index].unwrap_or(center);
+            let y0 = y;
+            let loop_height = 13.0;
+            let is_left = self_leftward_flags[index];
+            let level = if teoz {
+                message_active_levels[index].0
             } else {
-                &[]
+                0
             };
-            if self_leftward_flags[index] {
+            let level_f = level as f64;
+            let dx = self_delta_x1[index];
+            let left_level_shift = if is_left && level > 1 {
+                (level - 1) as f64 * 5.0
+            } else {
+                0.0
+            };
+            let from_x_decor = center + left_level_shift;
+            if message.circle_from {
+                sequence_ellipse_shape(
+                    builder,
+                    format!("sequence-message-circle-from:{index}"),
+                    from_x_decor - 0.5,
+                    y0 - 0.75,
+                    4.0,
+                    4.0,
+                    PLANTUML_PROFILE_BLACK,
+                    &arrow_color,
+                    1.5,
+                );
+            }
+            if message.circle_to {
+                sequence_ellipse_shape(
+                    builder,
+                    format!("sequence-message-circle-to:{index}"),
+                    from_x_decor - 0.5,
+                    y0 + loop_height - 0.75,
+                    4.0,
+                    4.0,
+                    PLANTUML_PROFILE_BLACK,
+                    &arrow_color,
+                    1.5,
+                );
+            }
+            let cross_from_offset = if message.cross_from {
+                if is_left {
+                    6.0 + if level > 0 { level_f * 5.0 } else { 6.0 }
+                } else {
+                    12.0
+                }
+            } else {
+                0.0
+            };
+            let cross_to_offset = if message.cross_to {
+                if is_left {
+                    6.0 + if level > 0 { level_f * 5.0 } else { 6.0 }
+                } else {
+                    12.0
+                }
+            } else {
+                0.0
+            };
+            let circle_from_line_offset = if message.circle_from {
+                if message.bidirectional { 5.5 } else { 4.0 }
+            } else {
+                0.0
+            };
+            let circle_to_line_offset = if message.circle_to { 5.5 } else { 0.0 };
+            let (x1_adj, x2_adj) = if is_left {
+                let delta_size = 5.0;
+                let extra = level_f * delta_size;
+                if dx < 0.0 {
+                    let x2a = if level > 0 { -extra } else { delta_size };
+                    (0.0, x2a)
+                } else if dx > 0.0 {
+                    let x1a = if level > 1 { delta_size - extra } else { 0.0 };
+                    let x2a = if level == 1 { -delta_size } else { 0.0 };
+                    (x1a, x2a)
+                } else if level > 1 {
+                    let shift = -(extra - delta_size);
+                    (shift, shift)
+                } else {
+                    (0.0, 0.0)
+                }
+            } else {
+                (0.0, 0.0)
+            };
+            let (line1_x1, line1_x2) = if is_left {
+                let circle_from_outgoing_shift = if message.circle_from { 4.0 } else { 0.0 };
+                (
+                    far,
+                    center - 1.0 - x1_adj - circle_from_outgoing_shift - cross_from_offset,
+                )
+            } else {
+                let base = if message.bidirectional {
+                    if message.circle_from {
+                        ret + circle_to_line_offset
+                    } else {
+                        center
+                    }
+                } else {
+                    center + circle_from_line_offset
+                };
+                (base + cross_from_offset, far)
+            };
+            sequence_line_shape(
+                builder,
+                format!("sequence-message-top:{index}"),
+                line1_x1,
+                y0,
+                line1_x2,
+                y0,
+                &arrow_color,
+                arrow_thickness,
+                message.dashed,
+            );
+            sequence_line_shape(
+                builder,
+                format!("sequence-message-side:{index}"),
+                far,
+                y0,
+                far,
+                y0 + loop_height,
+                &arrow_color,
+                arrow_thickness,
+                message.dashed,
+            );
+            let (line3_x1, line3_x2) = if is_left {
+                let extraline = if message.arrow_head == SequenceArrowHead::Filled
+                    && !message.arrow_head.has_open_head()
+                    && !message.cross_to
+                {
+                    1.0
+                } else {
+                    0.0
+                };
+                (
+                    far,
+                    ret - x2_adj - extraline - cross_to_offset - circle_to_line_offset,
+                )
+            } else {
+                let base_x1 = if message.cross_to {
+                    ret + cross_to_offset
+                } else {
+                    let extraline = if message.arrow_head.has_open_head() {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    ret - extraline + circle_to_line_offset
+                };
+                (base_x1, far)
+            };
+            sequence_line_shape(
+                builder,
+                format!("sequence-message-return:{index}"),
+                line3_x1,
+                y0 + loop_height,
+                line3_x2,
+                y0 + loop_height,
+                &arrow_color,
+                arrow_thickness,
+                message.dashed,
+            );
+            if message.cross_from {
+                let x0 = if is_left {
+                    line1_x2 - 3.0
+                } else {
+                    center + 6.0
+                };
+                sequence_line_shape(
+                    builder,
+                    format!("sequence-message-cross-from:{index}:a"),
+                    x0,
+                    y0 - 5.0,
+                    x0 + 10.0,
+                    y0 + 5.0,
+                    &arrow_color,
+                    2.0,
+                    false,
+                );
+                sequence_line_shape(
+                    builder,
+                    format!("sequence-message-cross-from:{index}:b"),
+                    x0,
+                    y0 + 5.0,
+                    x0 + 10.0,
+                    y0 - 5.0,
+                    &arrow_color,
+                    2.0,
+                    false,
+                );
+            }
+            if message.bidirectional && !message.cross_from {
+                if is_left {
+                    let tip = center - 1.0;
+                    let arm = tip - 10.0;
+                    let inner = tip - 6.0;
+                    sequence_polygon_shape(
+                        builder,
+                        format!("sequence-message-head-from:{index}"),
+                        &[(arm, y0 - 4.0), (tip, y0), (arm, y0 + 4.0), (inner, y0)],
+                        &arrow_color,
+                        &arrow_color,
+                        1.0,
+                    );
+                } else {
+                    let tip = if message.circle_from {
+                        ret + circle_to_line_offset
+                    } else {
+                        center
+                    };
+                    let arm = tip + 10.0;
+                    let inner = tip + 6.0;
+                    sequence_polygon_shape(
+                        builder,
+                        format!("sequence-message-head-from:{index}"),
+                        &[(arm, y0 - 4.0), (tip, y0), (arm, y0 + 4.0), (inner, y0)],
+                        &arrow_color,
+                        &arrow_color,
+                        1.0,
+                    );
+                }
+            }
+            let ret_y = y0 + loop_height;
+            if message.cross_to {
+                let x0 = if is_left {
+                    line3_x2 - 3.0
+                } else {
+                    center + 6.0
+                };
+                sequence_line_shape(
+                    builder,
+                    format!("sequence-message-cross-to:{index}:a"),
+                    x0,
+                    ret_y - 5.0,
+                    x0 + 10.0,
+                    ret_y + 5.0,
+                    &arrow_color,
+                    2.0,
+                    false,
+                );
+                sequence_line_shape(
+                    builder,
+                    format!("sequence-message-cross-to:{index}:b"),
+                    x0,
+                    ret_y + 5.0,
+                    x0 + 10.0,
+                    ret_y - 5.0,
+                    &arrow_color,
+                    2.0,
+                    false,
+                );
+            } else if is_left {
+                let is_full_filled = message.arrow_head == SequenceArrowHead::Filled
+                    && !message.arrow_head.has_open_head()
+                    && !message.cross_to;
+                let tip = if is_full_filled {
+                    line3_x2
+                } else {
+                    line3_x2 - 1.0
+                };
+                if message.arrow_head.has_open_head() {
+                    if message.arrow_head != SequenceArrowHead::HalfBottom {
+                        sequence_line_shape(
+                            builder,
+                            format!("sequence-message-head:{index}:top"),
+                            tip,
+                            ret_y,
+                            tip - 10.0,
+                            ret_y - 4.0,
+                            &arrow_color,
+                            arrow_thickness,
+                            false,
+                        );
+                    }
+                    if message.arrow_head != SequenceArrowHead::HalfTop {
+                        sequence_line_shape(
+                            builder,
+                            format!("sequence-message-head:{index}:bottom"),
+                            tip,
+                            ret_y,
+                            tip - 10.0,
+                            ret_y + 4.0,
+                            &arrow_color,
+                            arrow_thickness,
+                            false,
+                        );
+                    }
+                } else if message.arrow_head == SequenceArrowHead::FilledHalfTop {
+                    sequence_polygon_shape(
+                        builder,
+                        format!("sequence-message-head:{index}"),
+                        &[(tip - 10.0, ret_y - 4.0), (tip, ret_y), (tip - 10.0, ret_y)],
+                        &arrow_color,
+                        &arrow_color,
+                        1.0,
+                    );
+                } else if message.arrow_head == SequenceArrowHead::FilledHalfBottom {
+                    sequence_polygon_shape(
+                        builder,
+                        format!("sequence-message-head:{index}"),
+                        &[(tip - 10.0, ret_y), (tip, ret_y), (tip - 10.0, ret_y + 4.0)],
+                        &arrow_color,
+                        &arrow_color,
+                        1.0,
+                    );
+                } else {
+                    sequence_polygon_shape(
+                        builder,
+                        format!("sequence-message-head:{index}"),
+                        &[
+                            (tip - 10.0, ret_y - 4.0),
+                            (tip, ret_y),
+                            (tip - 10.0, ret_y + 4.0),
+                            (tip - 6.0, ret_y),
+                        ],
+                        &arrow_color,
+                        &arrow_color,
+                        1.0,
+                    );
+                }
+            } else {
+                let is_half = matches!(
+                    message.arrow_head,
+                    SequenceArrowHead::HalfTop
+                        | SequenceArrowHead::HalfBottom
+                        | SequenceArrowHead::FilledHalfTop
+                        | SequenceArrowHead::FilledHalfBottom
+                );
+                let tip = if matches!(
+                    message.arrow_head,
+                    SequenceArrowHead::FilledHalfTop | SequenceArrowHead::FilledHalfBottom
+                ) {
+                    ret - 1.0 + circle_to_line_offset
+                } else {
+                    ret + circle_to_line_offset
+                };
+                if message.arrow_head.has_open_head() {
+                    let skip_top = if is_half {
+                        message.arrow_head == SequenceArrowHead::HalfTop
+                    } else {
+                        false
+                    };
+                    let skip_bottom = if is_half {
+                        message.arrow_head == SequenceArrowHead::HalfBottom
+                    } else {
+                        false
+                    };
+                    if !skip_top {
+                        sequence_line_shape(
+                            builder,
+                            format!("sequence-message-head:{index}:top"),
+                            tip,
+                            ret_y,
+                            tip + 10.0,
+                            ret_y - 4.0,
+                            &arrow_color,
+                            arrow_thickness,
+                            false,
+                        );
+                    }
+                    if !skip_bottom {
+                        sequence_line_shape(
+                            builder,
+                            format!("sequence-message-head:{index}:bottom"),
+                            tip,
+                            ret_y,
+                            tip + 10.0,
+                            ret_y + 4.0,
+                            &arrow_color,
+                            arrow_thickness,
+                            false,
+                        );
+                    }
+                } else {
+                    let arm = tip + 10.0;
+                    match message.arrow_head {
+                        SequenceArrowHead::FilledHalfTop => {
+                            sequence_polygon_shape(
+                                builder,
+                                format!("sequence-message-head:{index}"),
+                                &[(arm, ret_y - 4.0), (tip, ret_y), (arm, ret_y)],
+                                &arrow_color,
+                                &arrow_color,
+                                1.0,
+                            );
+                        }
+                        SequenceArrowHead::FilledHalfBottom => {
+                            sequence_polygon_shape(
+                                builder,
+                                format!("sequence-message-head:{index}"),
+                                &[(arm, ret_y), (tip, ret_y), (arm, ret_y + 4.0)],
+                                &arrow_color,
+                                &arrow_color,
+                                1.0,
+                            );
+                        }
+                        _ => {
+                            sequence_polygon_shape(
+                                builder,
+                                format!("sequence-message-head:{index}"),
+                                &[
+                                    (arm, ret_y - 4.0),
+                                    (tip, ret_y),
+                                    (arm, ret_y + 4.0),
+                                    (tip + 6.0, ret_y),
+                                ],
+                                &arrow_color,
+                                &arrow_color,
+                                1.0,
+                            );
+                        }
+                    }
+                }
+            }
+            label_x = if is_left {
                 let preferred = sequence_self_preferred_width(
                     metrics,
                     &message.lines,
                     &font_family,
                     message_font_size,
                 );
-                if message.circle_top {
-                    builder.shape_typed_styled(
-                        format!("sequence-message-circle-top:{index}"),
-                        "ellipse",
-                        c - 0.5 - 4.0,
-                        y - 0.75 - 4.0,
-                        8.0,
-                        8.0,
-                        PLANTUML_PROFILE_BLACK,
-                        PLANTUML_PROFILE_INK,
-                        1.5,
-                        &[],
-                    );
+                center - preferred + 7.0
+            } else {
+                ret + 6.0
+            };
+        } else {
+            let is_left = message_is_left[index];
+            let circle_to_shift = if message.circle_to { 5.5 } else { 0.0 };
+            let circle_from_shift = if message.circle_from {
+                if message.bidirectional { 5.5 } else { 4.0 }
+            } else {
+                0.0
+            };
+            let (tip_x, line_x1) = if is_left {
+                (
+                    to_x + 1.0 + circle_to_shift,
+                    from_x - 1.0 - circle_from_shift,
+                )
+            } else {
+                (to_x - 2.0 - circle_to_shift, from_x + circle_from_shift)
+            };
+            let bidir_from_tip = if is_left {
+                from_x - 2.0 - circle_from_shift
+            } else {
+                from_x + 1.0 + circle_from_shift
+            };
+            let (left_circle, right_circle) = if is_left {
+                (message.circle_to, message.circle_from)
+            } else {
+                (message.circle_from, message.circle_to)
+            };
+            let (left_cross, right_cross) = if is_left {
+                (message.cross_to, message.cross_from)
+            } else {
+                (message.cross_from, message.cross_to)
+            };
+            let (left_cx, right_cx) = if is_left {
+                (to_x, from_x)
+            } else {
+                (from_x, to_x)
+            };
+            let draw_circle = |builder: &mut DrawBuilder, id: String, px: f64| {
+                sequence_ellipse_shape(
+                    builder,
+                    id,
+                    px - 0.5,
+                    y - 0.75,
+                    4.0,
+                    4.0,
+                    PLANTUML_PROFILE_BLACK,
+                    &arrow_color,
+                    1.5,
+                );
+            };
+            let draw_cross = |builder: &mut DrawBuilder, id_prefix: String, x0: f64| {
+                sequence_line_shape(
+                    builder,
+                    format!("{id_prefix}:a"),
+                    x0,
+                    y - 5.0,
+                    x0 + 10.0,
+                    y + 5.0,
+                    &arrow_color,
+                    2.0,
+                    false,
+                );
+                sequence_line_shape(
+                    builder,
+                    format!("{id_prefix}:b"),
+                    x0,
+                    y + 5.0,
+                    x0 + 10.0,
+                    y - 5.0,
+                    &arrow_color,
+                    2.0,
+                    false,
+                );
+            };
+            let draw_arrowhead = |builder: &mut DrawBuilder, id_prefix: String| {
+                if message.cross_to {
+                    return;
                 }
-                if message.circle_return {
-                    builder.shape_typed_styled(
-                        format!("sequence-message-circle-return:{index}"),
-                        "ellipse",
-                        c - 0.5 - 4.0,
-                        bottom - 0.75 - 4.0,
-                        8.0,
-                        8.0,
-                        PLANTUML_PROFILE_BLACK,
-                        PLANTUML_PROFILE_INK,
-                        1.5,
-                        &[],
-                    );
-                }
-                let top_end = if message.circle_top { c - 5.0 } else { c - 1.0 };
-                let base_line_end = if message.head_style == 0 {
-                    ret - 1.0
-                } else {
-                    ret
-                };
-                let line_end = if message.circle_return {
-                    base_line_end - 5.5
-                } else {
-                    base_line_end
-                };
-                for (suffix, points) in [
-                    ("top", vec![(far, y), (top_end, y)]),
-                    ("side", vec![(far, y), (far, bottom)]),
-                    ("return", vec![(far, bottom), (line_end, bottom)]),
-                ] {
-                    let mut line = BTreeMap::new();
-                    line.insert("shape".to_string(), Attr::str("line"));
-                    line.insert("points".to_string(), points_attr(&points));
-                    builder.shape_geometry_styled(
-                        format!("sequence-message-{suffix}:{index}"),
-                        line,
-                        "none",
-                        &arrow_color,
-                        arrow_thickness,
-                        self_line_extras,
-                    );
-                }
-                let tip = if message.head_style == 0 {
-                    line_end
-                } else {
-                    line_end - 1.0
-                };
-                match message.head_style {
-                    0 => {
-                        let mut head = BTreeMap::new();
-                        head.insert("shape".to_string(), Attr::str("polygon"));
-                        head.insert(
-                            "points".to_string(),
-                            points_attr(&[
-                                (tip - 10.0, bottom - 4.0),
-                                (tip, bottom),
-                                (tip - 10.0, bottom + 4.0),
-                                (tip - 6.0, bottom),
-                            ]),
-                        );
-                        builder.shape_geometry_styled(
-                            format!("sequence-message-head:{index}"),
-                            head,
+                if message.arrow_head.has_open_head() {
+                    let arm_offset = if is_left { 10.0 } else { -10.0 };
+                    let arm_x = tip_x + arm_offset;
+                    let skip_top = if is_left {
+                        message.arrow_head == SequenceArrowHead::HalfBottom
+                    } else {
+                        message.arrow_head == SequenceArrowHead::HalfTop
+                    };
+                    let skip_bottom = if is_left {
+                        message.arrow_head == SequenceArrowHead::HalfTop
+                    } else {
+                        message.arrow_head == SequenceArrowHead::HalfBottom
+                    };
+                    if !skip_top {
+                        sequence_line_shape(
+                            builder,
+                            format!("{id_prefix}:top"),
+                            tip_x,
+                            y,
+                            arm_x,
+                            y - 4.0,
                             &arrow_color,
-                            &arrow_color,
-                            1.0,
-                            &[],
+                            arrow_thickness,
+                            false,
                         );
                     }
-                    1 => {
-                        for (suffix, points) in [
-                            ("arm-top", vec![(tip, bottom), (tip - 10.0, bottom - 4.0)]),
-                            (
-                                "arm-bottom",
-                                vec![(tip, bottom), (tip - 10.0, bottom + 4.0)],
-                            ),
-                        ] {
-                            let mut line = BTreeMap::new();
-                            line.insert("shape".to_string(), Attr::str("line"));
-                            line.insert("points".to_string(), points_attr(&points));
-                            builder.shape_geometry_styled(
-                                format!("sequence-message-{suffix}:{index}"),
-                                line,
-                                "none",
+                    if !skip_bottom {
+                        sequence_line_shape(
+                            builder,
+                            format!("{id_prefix}:bottom"),
+                            tip_x,
+                            y,
+                            arm_x,
+                            y + 4.0,
+                            &arrow_color,
+                            arrow_thickness,
+                            false,
+                        );
+                    }
+                } else {
+                    let arm_x = if is_left { tip_x + 10.0 } else { tip_x - 10.0 };
+                    match message.arrow_head {
+                        SequenceArrowHead::FilledHalfTop => {
+                            sequence_polygon_shape(
+                                builder,
+                                id_prefix,
+                                &[(arm_x, y - 4.0), (tip_x, y), (arm_x, y)],
                                 &arrow_color,
-                                arrow_thickness,
-                                &[],
+                                &arrow_color,
+                                1.0,
+                            );
+                        }
+                        SequenceArrowHead::FilledHalfBottom => {
+                            sequence_polygon_shape(
+                                builder,
+                                id_prefix,
+                                &[(arm_x, y), (tip_x, y), (arm_x, y + 4.0)],
+                                &arrow_color,
+                                &arrow_color,
+                                1.0,
+                            );
+                        }
+                        _ => {
+                            let inner_x = if is_left { tip_x + 6.0 } else { tip_x - 6.0 };
+                            sequence_polygon_shape(
+                                builder,
+                                id_prefix,
+                                &[(arm_x, y - 4.0), (tip_x, y), (arm_x, y + 4.0), (inner_x, y)],
+                                &arrow_color,
+                                &arrow_color,
+                                1.0,
                             );
                         }
                     }
-                    2 | 4 => {
-                        let points = if message.head_style == 2 {
-                            vec![
-                                (tip - 10.0, bottom - 4.0),
-                                (tip, bottom),
-                                (tip - 10.0, bottom),
-                            ]
-                        } else {
-                            vec![
-                                (tip - 10.0, bottom),
-                                (tip, bottom),
-                                (tip - 10.0, bottom + 4.0),
-                            ]
-                        };
-                        let mut head = BTreeMap::new();
-                        head.insert("shape".to_string(), Attr::str("polygon"));
-                        head.insert("points".to_string(), points_attr(&points));
-                        builder.shape_geometry_styled(
-                            format!("sequence-message-head:{index}"),
-                            head,
-                            &arrow_color,
-                            &arrow_color,
-                            1.0,
-                            &[],
-                        );
-                    }
-                    3 | 5 => {
-                        let (suffix, points) = if message.head_style == 3 {
-                            ("arm-top", vec![(tip, bottom), (tip - 10.0, bottom - 4.0)])
-                        } else {
-                            (
-                                "arm-bottom",
-                                vec![(tip, bottom), (tip - 10.0, bottom + 4.0)],
-                            )
-                        };
-                        let mut line = BTreeMap::new();
-                        line.insert("shape".to_string(), Attr::str("line"));
-                        line.insert("points".to_string(), points_attr(&points));
-                        builder.shape_geometry_styled(
-                            format!("sequence-message-{suffix}:{index}"),
-                            line,
-                            "none",
-                            &arrow_color,
-                            arrow_thickness,
-                            &[],
-                        );
-                    }
-                    _ => {}
-                }
-                label_x = c - preferred + 7.0;
-            } else {
-                for (suffix, points) in [
-                    ("top", vec![(c, y), (far, y)]),
-                    ("side", vec![(far, y), (far, bottom)]),
-                    ("return", vec![(ret, bottom), (far, bottom)]),
-                ] {
-                    let mut line = BTreeMap::new();
-                    line.insert("shape".to_string(), Attr::str("line"));
-                    line.insert("points".to_string(), points_attr(&points));
-                    builder.shape_geometry_styled(
-                        format!("sequence-message-{suffix}:{index}"),
-                        line,
-                        "none",
-                        &arrow_color,
-                        arrow_thickness,
-                        self_line_extras,
-                    );
-                }
-                let mut head = BTreeMap::new();
-                head.insert("shape".to_string(), Attr::str("polygon"));
-                head.insert(
-                    "points".to_string(),
-                    points_attr(&[
-                        (ret + 10.0, bottom - 4.0),
-                        (ret, bottom),
-                        (ret + 10.0, bottom + 4.0),
-                        (ret + 6.0, bottom),
-                    ]),
-                );
-                builder.shape_geometry_styled(
-                    format!("sequence-message-head:{index}"),
-                    head,
-                    &arrow_color,
-                    &arrow_color,
-                    1.0,
-                    &[],
-                );
-                label_x = ret + 6.0;
-            }
-        } else {
-            let rightward = to_x > from_x;
-            let (x1, x2, tip, lbl) = if rightward {
-                if message.open_head {
-                    (from_x, to_x, to_x - 2.0, from_x + 7.0)
-                } else {
-                    (from_x, to_x - 6.0, to_x - 2.0, from_x + 7.0)
-                }
-            } else {
-                if message.open_head {
-                    (to_x, from_x - 1.0, to_x + 1.0, to_x + 17.0)
-                } else {
-                    (to_x + 5.0, from_x - 1.0, to_x + 1.0, to_x + 17.0)
                 }
             };
-            if message.open_head {
-                let end_x = tip + if rightward { -10.0 } else { 10.0 };
-                for (suffix, end_y) in [("top", y - 4.0), ("bottom", y + 4.0)] {
-                    let mut arm = BTreeMap::new();
-                    arm.insert("shape".to_string(), Attr::str("line"));
-                    arm.insert(
-                        "points".to_string(),
-                        points_attr(&[(tip, y), (end_x, end_y)]),
+            if message.bidirectional {
+                if left_circle {
+                    draw_circle(
+                        builder,
+                        format!("sequence-message-circle-left:{index}"),
+                        left_cx,
                     );
-                    builder.shape_geometry_styled(
-                        format!("sequence-message-head:{index}:{suffix}"),
-                        arm,
-                        "none",
+                }
+                if left_cross {
+                    let x0 = if is_left { tip_x + 6.0 } else { from_x + 7.0 };
+                    draw_cross(builder, format!("sequence-message-cross-left:{index}"), x0);
+                } else {
+                    let left_tip = if is_left { tip_x } else { bidir_from_tip };
+                    let arm_x = left_tip + 10.0;
+                    let inner_x = left_tip + 6.0;
+                    sequence_polygon_shape(
+                        builder,
+                        format!("sequence-message-head-left:{index}"),
+                        &[
+                            (arm_x, y - 4.0),
+                            (left_tip, y),
+                            (arm_x, y + 4.0),
+                            (inner_x, y),
+                        ],
+                        &arrow_color,
                         &arrow_color,
                         1.0,
-                        &[],
+                    );
+                }
+                if right_circle {
+                    draw_circle(
+                        builder,
+                        format!("sequence-message-circle-right:{index}"),
+                        right_cx,
+                    );
+                }
+                if right_cross {
+                    let x0 = if is_left { from_x - 18.0 } else { tip_x - 16.0 };
+                    draw_cross(builder, format!("sequence-message-cross-right:{index}"), x0);
+                } else {
+                    let right_tip = if is_left { bidir_from_tip } else { tip_x };
+                    let arm_x = right_tip - 10.0;
+                    let inner_x = right_tip - 6.0;
+                    sequence_polygon_shape(
+                        builder,
+                        format!("sequence-message-head-right:{index}"),
+                        &[
+                            (arm_x, y - 4.0),
+                            (right_tip, y),
+                            (arm_x, y + 4.0),
+                            (inner_x, y),
+                        ],
+                        &arrow_color,
+                        &arrow_color,
+                        1.0,
                     );
                 }
             } else {
-                let points = if rightward {
-                    [
-                        (tip - 10.0, y - 4.0),
-                        (tip, y),
-                        (tip - 10.0, y + 4.0),
-                        (tip - 6.0, y),
-                    ]
+                let cross_from_x0 = if is_left { from_x - 18.0 } else { from_x + 7.0 };
+                let cross_to_x0 = if is_left { tip_x + 6.0 } else { tip_x - 16.0 };
+                if is_left {
+                    if message.circle_to {
+                        draw_circle(builder, format!("sequence-message-circle-to:{index}"), to_x);
+                    }
+                    if message.cross_to {
+                        draw_cross(
+                            builder,
+                            format!("sequence-message-cross-to:{index}"),
+                            cross_to_x0,
+                        );
+                    }
+                    draw_arrowhead(builder, format!("sequence-message-head:{index}"));
+                    if message.circle_from {
+                        draw_circle(
+                            builder,
+                            format!("sequence-message-circle-from:{index}"),
+                            from_x,
+                        );
+                    }
+                    if message.cross_from {
+                        draw_cross(
+                            builder,
+                            format!("sequence-message-cross-from:{index}"),
+                            cross_from_x0,
+                        );
+                    }
                 } else {
-                    [
-                        (tip + 10.0, y - 4.0),
-                        (tip, y),
-                        (tip + 10.0, y + 4.0),
-                        (tip + 6.0, y),
-                    ]
-                };
-                let mut head = BTreeMap::new();
-                head.insert("shape".to_string(), Attr::str("polygon"));
-                head.insert("points".to_string(), points_attr(&points));
-                builder.shape_geometry_styled(
-                    format!("sequence-message-head:{index}"),
-                    head,
-                    &arrow_color,
-                    &arrow_color,
-                    1.0,
-                    &[],
-                );
+                    if message.circle_from {
+                        draw_circle(
+                            builder,
+                            format!("sequence-message-circle-from:{index}"),
+                            from_x,
+                        );
+                    }
+                    if message.cross_from {
+                        draw_cross(
+                            builder,
+                            format!("sequence-message-cross-from:{index}"),
+                            cross_from_x0,
+                        );
+                    }
+                    if message.circle_to {
+                        draw_circle(builder, format!("sequence-message-circle-to:{index}"), to_x);
+                    }
+                    if message.cross_to {
+                        draw_cross(
+                            builder,
+                            format!("sequence-message-cross-to:{index}"),
+                            cross_to_x0,
+                        );
+                    }
+                    draw_arrowhead(builder, format!("sequence-message-head:{index}"));
+                }
             }
-            let mut geometry = BTreeMap::new();
-            geometry.insert("shape".to_string(), Attr::str("line"));
-            geometry.insert("points".to_string(), points_attr(&[(x1, y), (x2, y)]));
-            let extras: &[(&str, &str)] = if message.dashed {
-                &[("dash", "2,2")]
+            let adjusted_x2 = if message.cross_to {
+                if is_left {
+                    tip_x + 6.0 + 5.0
+                } else {
+                    tip_x - 6.0 - 5.0
+                }
+            } else if message.arrow_head.has_open_head() || message.arrow_head.is_half_filled() {
+                if is_left {
+                    to_x + circle_to_shift
+                } else {
+                    tip_x + 1.0
+                }
+            } else if is_left {
+                tip_x + 4.0
             } else {
-                &[]
+                tip_x - 4.0
             };
-            builder.shape_geometry_styled(
+            let adjusted_x1 = if message.cross_from {
+                if is_left {
+                    line_x1 - 12.0
+                } else {
+                    line_x1 + 12.0
+                }
+            } else if message.bidirectional && !message.cross_from {
+                if is_left {
+                    (from_x - 2.0 - circle_from_shift) - 4.0
+                } else {
+                    (from_x + 1.0 + circle_from_shift) + 4.0
+                }
+            } else {
+                line_x1
+            };
+            let (lx1, lx2) = if is_left {
+                (adjusted_x2, adjusted_x1)
+            } else {
+                (adjusted_x1, adjusted_x2)
+            };
+            sequence_line_shape(
+                builder,
                 format!("sequence-message-line:{index}"),
-                geometry,
-                "none",
+                lx1,
+                y,
+                lx2,
+                y,
                 &arrow_color,
                 arrow_thickness,
-                extras,
+                message.dashed,
             );
-            label_x = lbl;
+            let from_decoration_text_offset =
+                if !is_left && (message.cross_from || message.bidirectional) {
+                    10.0
+                } else {
+                    0.0
+                };
+            label_x = if is_left {
+                to_x + 17.0
+            } else {
+                from_x + 7.0 + from_decoration_text_offset + message_text_delta[index].max(0.0)
+            };
         }
         let last = message.lines.len() - 1;
         let message_descent = message_text_h - message_ascent;
@@ -8299,7 +9838,19 @@ pub(crate) fn materialize_sequence_profile(
         };
         for (line_index, line) in message.lines.iter().enumerate() {
             let baseline = last_baseline - (last - line_index) as f64 * message_text_h;
-            if max_message_size.is_some() {
+            if has_sequence_creole(line) {
+                draw_sequence_rich_line(
+                    builder,
+                    format!("sequence-message-label:{index}:{line_index}"),
+                    line,
+                    label_x + number_prefix,
+                    baseline,
+                    &svg_font_family,
+                    &font_family,
+                    metrics,
+                    message_font_size,
+                );
+            } else if max_message_size.is_some() {
                 draw_sequence_word_by_word(
                     builder,
                     format!("sequence-message-label:{index}:{line_index}"),
@@ -8326,6 +9877,13 @@ pub(crate) fn materialize_sequence_profile(
             }
         }
     }
+    if teoz {
+        for (fi, fragment) in fragments.iter().enumerate() {
+            if !drawn_fragments[fi] {
+                draw_sequence_fragment(builder, fi, fragment, metrics, message_text_h, teoz);
+            }
+        }
+    }
     for (mark_index, &(participant, cy)) in destroy_marks.iter().enumerate() {
         let cx = centers[participant];
         for (suffix, points) in [
@@ -8344,6 +9902,39 @@ pub(crate) fn materialize_sequence_profile(
                 &[],
             );
         }
+    }
+    let mut polygon_max_x = f64::MIN;
+    for op in &builder.children[draw_start..] {
+        if op.name != "draw.shape" {
+            continue;
+        }
+        if let Some(Attr::Str(id)) = op.attrs.get("id")
+            && (id.starts_with("sequence-note:") || id.starts_with("sequence-note-fold:"))
+        {
+            continue;
+        }
+        let Some(Attr::Dict(geometry)) = op.attrs.get("geometry") else {
+            continue;
+        };
+        let polygon = matches!(
+            geometry.get("shape"),
+            Some(Attr::Str(shape)) if shape == "polygon" || shape == "polyline"
+        );
+        if !polygon {
+            continue;
+        }
+        let Some(Attr::Array(points)) = geometry.get("points") else {
+            continue;
+        };
+        for pair in points.as_chunks::<2>().0 {
+            if let Attr::Float(x) = pair[0] {
+                polygon_max_x = polygon_max_x.max(x as f64);
+            }
+        }
+    }
+    if polygon_max_x.is_finite() {
+        let polygon_w = ((polygon_max_x + 17.0) as i32).max(10) as f64;
+        canvas_w = canvas_w.max(polygon_w);
     }
     Some((canvas_w, canvas_h))
 }

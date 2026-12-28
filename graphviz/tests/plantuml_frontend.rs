@@ -1408,3 +1408,40 @@ fn plantuml_sequence_participant_shapes_emit_kind_accessors() {
     assert!(svg.contains("sequence-head-collections-shadow"));
     assert!(svg.contains("sequence-head-queue"));
 }
+
+#[test]
+fn plantuml_sequence_arrow_decorations_creole_gates_and_footbox() {
+    let module = parse_ok(
+        "@startuml\n!pragma teoz true\nhide footbox\nparticipant A\nparticipant B\nA x->o B : \"\"mono\"\"\nA <-> B : both\nA -[hidden]> B : hidden\n[-> B : left gate\nA ->] : right gate\n@enduml",
+    );
+    let svg = render_diagram_module_svg(&module).expect("render decorated arrows");
+    assert!(svg.contains("font-family=\"monospace\""));
+    assert!(svg.contains("sequence-message-circle"));
+    assert!(svg.contains("sequence-message-cross"));
+    assert!(svg.contains("sequence-message-head-left"));
+    assert!(!svg.contains("sequence-tail"));
+    let edges = named(&module, "diagram.edge");
+    let seq_hidden = |edge: &Operation| match edge.attrs.get("sequence") {
+        Some(Attr::Dict(map)) => map
+            .get("hidden")
+            .is_some_and(|value| matches!(value, Attr::Bool(true))),
+        other => panic!("sequence attrs: {other:?}"),
+    };
+    let seq_gate = |edge: &Operation| match edge.attrs.get("sequence") {
+        Some(Attr::Dict(map)) => dict_str(map, "gate").map(str::to_string),
+        other => panic!("sequence attrs: {other:?}"),
+    };
+    assert!(seq_hidden(edges[2]));
+    assert_eq!(seq_gate(edges[3]), Some("left_border".to_string()));
+    assert_eq!(seq_gate(edges[4]), Some("right_border".to_string()));
+    let doc = document(&module);
+    let metadata = match doc.attrs.get("metadata") {
+        Some(Attr::Dict(metadata)) => metadata,
+        other => panic!("metadata: {other:?}"),
+    };
+    let skinparams = match metadata.get("skinparams") {
+        Some(Attr::Dict(skinparams)) => skinparams,
+        other => panic!("skinparams: {other:?}"),
+    };
+    assert_eq!(skinparams.get("__hide_footbox"), Some(&Attr::str("true")));
+}
