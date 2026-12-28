@@ -493,6 +493,5 @@ pub(crate) use activity::materialize_activity_profile;
 pub(crate) use activity::split_activity_cell_lines;
 pub(crate) use extensions::fmt4;
 pub(crate) use extensions::materialize_extension_profile;
-pub(crate) use extensions::round4;
 pub(crate) use graph::materialize_graph_profile;
 pub(crate) use sequence::materialize_sequence_profile;
