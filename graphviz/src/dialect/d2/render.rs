@@ -1027,6 +1027,63 @@ pub(crate) fn d2_emit_theme(
     (doc, theme, style)
 }
 
+pub(crate) struct D2EmitEdgeStyle {
+    pub stroke: String,
+    pub width: f64,
+    pub opacity: f64,
+    pub animated: bool,
+    pub dash: Option<String>,
+}
+
+pub(crate) fn d2_emit_edge_style(
+    profile: DialectProfile,
+    op: Option<&Operation>,
+    palette: &D2Palette,
+    theme: &DialectTheme,
+) -> D2EmitEdgeStyle {
+    let stroke = op
+        .and_then(|op| edge_style_raw(op, "stroke"))
+        .map(|value| value.into_owned())
+        .unwrap_or_else(|| {
+            if profile == DialectProfile::D2 {
+                palette.b1.clone()
+            } else {
+                theme.edge_color.to_string()
+            }
+        });
+    let width = op
+        .and_then(|op| edge_style_f64(op, "stroke-width"))
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(theme.edge_width);
+    let opacity = if profile == DialectProfile::D2 {
+        op.and_then(|op| edge_style_f64(op, "opacity"))
+            .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            .unwrap_or(1.0)
+    } else {
+        1.0
+    };
+    let animated = op.is_some_and(|op| edge_style_bool(op, "animated", false));
+    let dash = if profile == DialectProfile::D2 {
+        op.and_then(|op| edge_style_f64(op, "stroke-dash"))
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .or_else(|| animated.then_some(5.0))
+            .map(|dash| {
+                let scale = (-0.6 * width + 10.6).log10() * 0.5 + 0.5;
+                let scaled = width * dash;
+                format!("{:.6}, {:.6}", scaled, scale * scaled)
+            })
+    } else {
+        None
+    };
+    D2EmitEdgeStyle {
+        stroke,
+        width,
+        opacity,
+        animated,
+        dash,
+    }
+}
+
 pub(crate) fn d2_has_non_graph_ops(profile: DialectProfile, ops: &[&Operation]) -> bool {
     ops.iter().any(|op| {
         if profile == DialectProfile::D2 {

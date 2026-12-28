@@ -1937,39 +1937,15 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         if points.len() < 2 {
             continue;
         }
-        let stroke = op.and_then(|op| edge_style_raw(op, "stroke"));
-        let stroke = stroke
-            .as_deref()
-            .unwrap_or(if profile == DialectProfile::D2 {
-                d2_palette.b1.as_str()
-            } else {
-                theme.edge_color
-            });
-        let edge_stroke_width = op
-            .and_then(|op| edge_style_f64(op, "stroke-width"))
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .unwrap_or(theme.edge_width);
-        let edge_opacity = if profile == DialectProfile::D2 {
-            op.and_then(|op| edge_style_f64(op, "opacity"))
-                .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
-                .unwrap_or(1.0)
-        } else {
-            1.0
-        };
+        let D2EmitEdgeStyle {
+            stroke,
+            width: edge_stroke_width,
+            opacity: edge_opacity,
+            animated: edge_animated,
+            dash: d2_edge_dash,
+        } = d2_emit_edge_style(profile, op, d2_palette, &theme);
+        let stroke = stroke.as_str();
         let mut edge_extra = theme_stroke_extra(&theme, true, true);
-        let edge_animated = op.is_some_and(|op| edge_style_bool(op, "animated", false));
-        let d2_edge_dash = if profile == DialectProfile::D2 {
-            op.and_then(|op| edge_style_f64(op, "stroke-dash"))
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .or_else(|| edge_animated.then_some(5.0))
-                .map(|dash| {
-                    let scale = (-0.6 * edge_stroke_width + 10.6).log10() * 0.5 + 0.5;
-                    let scaled = edge_stroke_width * dash;
-                    format!("{:.6}, {:.6}", scaled, scale * scaled)
-                })
-        } else {
-            None
-        };
         if let Some(dash) = &d2_edge_dash {
             edge_extra.push(("dash", dash.as_str()));
         }
