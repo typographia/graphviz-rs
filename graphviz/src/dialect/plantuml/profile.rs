@@ -6279,7 +6279,11 @@ pub(crate) fn materialize_sequence_profile(
                 0.0
             };
             first_message = false;
-            content_bottom = y;
+            content_bottom = if message.from == message.to {
+                content_bottom.max(y + 13.0)
+            } else {
+                y
+            };
             for &fi in &open_fragments {
                 let frag = &mut fragments[fi];
                 frag.min_participant = Some(
@@ -6578,7 +6582,23 @@ pub(crate) fn materialize_sequence_profile(
     }
     let min_note_left = note_boxes
         .iter()
-        .map(|(left, _, _)| *left)
+        .enumerate()
+        .map(|(index, (left, _, _))| {
+            let note = &notes[index];
+            if note.self_message && note.position != "right" {
+                let text_w = text_width(metrics, &note.text, "SansSerif", 13.0, false, false);
+                let layout_width = (text_w + 21.0).trunc() + 10.0;
+                let center = centers[note.target];
+                let raw_left = if note.self_leftward {
+                    center - layout_width - note.self_preferred + 5.0
+                } else {
+                    center - layout_width + 5.0
+                };
+                raw_left.min(*left)
+            } else {
+                *left
+            }
+        })
         .fold(f64::INFINITY, f64::min);
     let min_fragment_left = fragments
         .iter()
@@ -7038,6 +7058,11 @@ pub(crate) fn materialize_sequence_profile(
         if self_message {
             let c = from_x;
             let bottom = y + 13.0;
+            let self_line_extras: &[(&str, &str)] = if message.dashed {
+                &[("dash", "2,2")]
+            } else {
+                &[]
+            };
             if message.leftward {
                 let preferred = sequence_self_preferred_width(
                     metrics,
@@ -7060,7 +7085,7 @@ pub(crate) fn materialize_sequence_profile(
                         "none",
                         &arrow_color,
                         arrow_thickness,
-                        &[],
+                        self_line_extras,
                     );
                 }
                 let mut head = BTreeMap::new();
@@ -7099,7 +7124,7 @@ pub(crate) fn materialize_sequence_profile(
                         "none",
                         &arrow_color,
                         arrow_thickness,
-                        &[],
+                        self_line_extras,
                     );
                 }
                 let mut head = BTreeMap::new();
