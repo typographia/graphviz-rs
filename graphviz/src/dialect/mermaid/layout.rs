@@ -98,9 +98,9 @@ pub const CAPABILITIES: &[SceneCapability] = &[
     SceneCapability {
         dialect: "mermaid",
         family: DiagramFamily::Chart,
-        layout_plugin: "MermaidFamilyLayout::chart (dagre fallback)",
-        layout_status: "migration_shim",
-        layout_invariant: "chart scene with finite emitted primitives",
+        layout_plugin: "MermaidFamilyLayout::chart (native chart materializer)",
+        layout_status: "native",
+        layout_invariant: "chart scene self-laid primitives without graph layout",
         style_resolver: "DialectStyleResolver -> SceneStyle",
         emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
     },
@@ -179,6 +179,11 @@ impl DialectLayout for MermaidFamilyLayout {
     }
 
     fn layout(&self, scene: &DialectScene) -> Result<PlacedScene, SceneLayoutError> {
+        if matches!(self.family, MermaidLayoutFamily::Chart) {
+            let placed = PlacedScene::new(scene.clone(), LayoutResult::default());
+            placed.validate_finite()?;
+            return Ok(placed);
+        }
         let source = scene.source.as_ref().ok_or_else(|| {
             SceneLayoutError::InvalidGeometry("Mermaid migration shim needs source module".into())
         })?;

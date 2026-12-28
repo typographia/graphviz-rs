@@ -165,6 +165,12 @@ fn mermaid_capability_families_render_through_scene_plugins() {
         "xychart-beta\n  title \"x\"\n  x-axis [a, b]\n  bar [1, 2]\n",
         DiagramFamily::Chart,
     );
+    check_mermaid("packet-beta\n  0-7: A\n", DiagramFamily::Chart);
+    let chart = graphviz::dialect::capabilities()
+        .into_iter()
+        .find(|cap| cap.dialect == "mermaid" && cap.family == DiagramFamily::Chart)
+        .expect("mermaid chart capability");
+    assert_eq!(chart.layout_status, "native");
 }
 
 #[test]

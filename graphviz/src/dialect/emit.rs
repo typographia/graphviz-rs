@@ -670,8 +670,15 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
     let flip = flip_height > 0.0;
     let flip_y = |y: f64| if flip { flip_height - y } else { y };
 
-    let has_graph =
-        !layout.nodes.is_empty() || !layout.clusters.is_empty() || !layout.edges.is_empty();
+    let has_graph = !layout.nodes.is_empty()
+        || !layout.clusters.is_empty()
+        || !layout.edges.is_empty()
+        || ops.iter().any(|op| {
+            matches!(
+                op.name.as_str(),
+                "diagram.node" | "diagram.edge" | "diagram.cluster"
+            )
+        });
     let has_non_graph = d2_has_non_graph_ops(profile, &ops);
     let has_content = has_graph || has_non_graph;
     let D2EmitContext {
