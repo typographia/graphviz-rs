@@ -1300,3 +1300,77 @@ fn plantuml_sequence_preprocessor_vars_and_message_color() {
     let note = find_label(&module, "hello");
     assert_eq!(op_str(note, "element_kind"), Some("note"));
 }
+
+#[test]
+fn plantuml_sequence_activation_shorthand_source_target_and_color() {
+    let module = parse_ok(
+        "@startuml\n!pragma teoz true\nactivate b\nb -> a --++ #red : hello\ndeactivate a\n@enduml",
+    );
+    let nodes = named(&module, "diagram.node");
+    let activation = |label: &str| -> Vec<(String, Option<String>)> {
+        let node = nodes
+            .iter()
+            .find(|node| op_str(node, "label") == Some(label))
+            .unwrap_or_else(|| panic!("node {label}"));
+        let seq = match node.attrs.get("sequence") {
+            Some(Attr::Dict(seq)) => seq,
+            other => panic!("sequence attrs for {label}: {other:?}"),
+        };
+        let Some(Attr::Array(events)) = seq.get("activation") else {
+            return Vec::new();
+        };
+        events
+            .iter()
+            .map(|event| {
+                let Attr::Dict(event) = event else {
+                    panic!("activation event");
+                };
+                (
+                    dict_str(event, "action").unwrap_or("").to_string(),
+                    dict_str(event, "color").map(str::to_string),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        activation("b"),
+        vec![
+            ("activate".to_string(), None),
+            ("deactivate".to_string(), None)
+        ]
+    );
+    assert_eq!(
+        activation("a"),
+        vec![
+            ("activate".to_string(), Some("#red".to_string())),
+            ("deactivate".to_string(), None)
+        ]
+    );
+    let doc = document(&module);
+    let metadata = match doc.attrs.get("metadata") {
+        Some(Attr::Dict(metadata)) => metadata,
+        other => panic!("metadata: {other:?}"),
+    };
+    let skinparams = match metadata.get("skinparams") {
+        Some(Attr::Dict(skinparams)) => skinparams,
+        other => panic!("skinparams: {other:?}"),
+    };
+    assert_eq!(skinparams.get("__teoz"), Some(&Attr::str("true")));
+}
+
+#[test]
+fn plantuml_sequence_parallel_message_flag() {
+    let module = parse_ok("@startuml\nA -> B : first\n& B -> C : second\n@enduml");
+    let edges = named(&module, "diagram.edge");
+    assert_eq!(edges.len(), 2);
+    let parallel = |edge: &Operation| {
+        let seq = match edge.attrs.get("sequence") {
+            Some(Attr::Dict(seq)) => seq,
+            other => panic!("sequence attrs: {other:?}"),
+        };
+        seq.get("parallel")
+            .is_some_and(|value| matches!(value, Attr::Bool(true)))
+    };
+    assert!(!parallel(edges[0]));
+    assert!(parallel(edges[1]));
+}

@@ -359,6 +359,7 @@ impl Kind {
 struct Line {
     no: u32,
     text: String,
+    parallel: bool,
 }
 
 impl Line {
@@ -866,6 +867,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
                 None
             }
         };
+        let parallel_line = raw_stripped.is_some();
         let raw = raw_stripped.as_ref().unwrap_or(&raw_lines[i]);
         let no = (i + 1) as u32;
         let trim_all = raw.trim();
@@ -924,6 +926,9 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             continue;
         }
         if trim_all.starts_with('!') {
+            if lower.starts_with("!pragma teoz") && lower.contains("true") {
+                skinparams.insert("__teoz".to_string(), "true".to_string());
+            }
             if lower.starts_with("!function") {
                 skip_until = Some("!endfunction".to_string());
             } else if lower.starts_with("!procedure") {
@@ -1128,7 +1133,11 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
             balance += bracket_balance(raw_lines[j].trim());
             j += 1;
         }
-        lines.push(Line { no, text: combined });
+        lines.push(Line {
+            no,
+            text: combined,
+            parallel: parallel_line,
+        });
         i = if balance > 0 { j } else { j };
     }
 
@@ -3927,26 +3936,33 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
         if let Some((start, end, arrow)) = find_sequence_arrow(&head) {
             let left_raw = head[..start].trim();
             let mut right_raw = head[end..].trim().to_string();
-            let mut activation_suffix: Option<&'static str> = None;
-            if right_raw.ends_with("++") {
-                activation_suffix = Some("activate");
-                right_raw.truncate(right_raw.len() - 2);
-            } else if right_raw.ends_with("--") && right_raw.len() > 2 {
-                activation_suffix = Some("deactivate");
-                right_raw.truncate(right_raw.len() - 2);
-            }
-            let mut message_color: Option<String> = None;
+            let mut activation_color: Option<String> = None;
             let trimmed_right = right_raw.trim_end();
             if let Some(space) = trimmed_right.rfind(char::is_whitespace) {
                 let token = trimmed_right[space..].trim();
                 if token.starts_with('#') && token.len() > 1 {
-                    message_color = Some(token.to_string());
+                    activation_color = Some(token.to_string());
                     right_raw = trimmed_right[..space].trim_end().to_string();
                 }
             }
-            if message_color.is_none()
-                && let Some(open) = arrow.find('[')
-            {
+            let mut activate_target = false;
+            let mut deactivate_source = false;
+            loop {
+                let trimmed = right_raw.trim_end();
+                if let Some(rest) = trimmed.strip_suffix("++") {
+                    activate_target = true;
+                    right_raw = rest.trim_end().to_string();
+                } else if trimmed.len() > 2
+                    && let Some(rest) = trimmed.strip_suffix("--")
+                {
+                    deactivate_source = true;
+                    right_raw = rest.trim_end().to_string();
+                } else {
+                    break;
+                }
+            }
+            let mut message_color: Option<String> = None;
+            if let Some(open) = arrow.find('[') {
                 let rest = &arrow[open + 1..];
                 let end = rest.find(']').unwrap_or(rest.len());
                 let token = &rest[..end];
@@ -3962,7 +3978,7 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             let mut to_raw = if right_raw.is_empty() {
                 "__outside__".to_string()
             } else {
-                normalize_endpoint(&right_raw)
+                normalize_endpoint(right_raw.trim())
             };
             let arrow_tail = arrow.trim_start_matches(['o', 'x']);
             let reversed = !arrow.contains('>')
@@ -3979,7 +3995,14 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             let label_clean = label.as_ref().map(|s| s.trim().to_string());
             d.add_edge(from.clone(), to.clone(), label_clean, None, "message", line);
             let edge_idx = d.edges.len() - 1;
-            let seq = drawing_ir::features::sequence_message(
+            let activation_suffix = if activate_target {
+                Some("activate")
+            } else if deactivate_source {
+                Some("deactivate")
+            } else {
+                None
+            };
+            let mut seq = drawing_ir::features::sequence_message(
                 "message",
                 Some(arrow.as_str()),
                 arrow.contains("--"),
@@ -3987,6 +4010,11 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
                 activation_suffix,
                 None,
             );
+            if line.parallel
+                && let Attr::Dict(map) = &mut seq
+            {
+                map.insert("parallel".to_string(), Attr::bool(true));
+            }
             if let Some(n) = auto_next {
                 auto_next = Some(n + 1);
             }
@@ -4006,10 +4034,17 @@ fn parse_sequence(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
             }
             d.edges[edge_idx].body = body;
             d.edges[edge_idx].fragment = current_seq_fragment_key(d, &frames);
-            if let Some(action) = activation_suffix {
-                if let Some(&target_idx) = d.node_index.get(&to) {
-                    push_participant_event(d, target_idx, action, line, None);
-                }
+            if deactivate_source && let Some(&source_idx) = d.node_index.get(&from) {
+                push_participant_event(d, source_idx, "deactivate", line, None);
+            }
+            if activate_target && let Some(&target_idx) = d.node_index.get(&to) {
+                push_participant_event(
+                    d,
+                    target_idx,
+                    "activate",
+                    line,
+                    activation_color.as_deref(),
+                );
             }
             i += 1;
             continue;

@@ -5420,6 +5420,8 @@ struct SequenceMessage {
     color: Option<String>,
     number: Option<i64>,
     line: i64,
+    parallel: bool,
+    open_head: bool,
 }
 
 struct SequenceNote {
@@ -5437,6 +5439,7 @@ struct SequenceActivationEvent {
     line: i64,
     participant: usize,
     action: String,
+    color: Option<String>,
 }
 
 struct SequenceActivationBar {
@@ -5444,6 +5447,7 @@ struct SequenceActivationBar {
     y_start: f64,
     y_end: f64,
     level: usize,
+    color: Option<String>,
 }
 
 struct SequenceRef {
@@ -5568,6 +5572,22 @@ fn skin_param_color(map: &BTreeMap<String, String>, key: &str, default: &str) ->
         .to_string()
 }
 
+fn resolve_plantuml_color_token(token: &str, fallback: &str) -> String {
+    let trimmed = token.trim();
+    if let Some(hex) = trimmed.strip_prefix('#') {
+        if matches!(hex.len(), 3 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return trimmed.to_string();
+        }
+        crate::dialect::style::plantuml_skin_color(hex)
+            .unwrap_or(fallback)
+            .to_string()
+    } else {
+        crate::dialect::style::plantuml_skin_color(trimmed)
+            .unwrap_or(fallback)
+            .to_string()
+    }
+}
+
 fn sequence_self_preferred_width(
     metrics: &MemoizedMetrics<DialectTextMetrics>,
     lines: &[String],
@@ -5678,6 +5698,9 @@ pub(crate) fn materialize_sequence_profile(
         return None;
     }
     let skinparams = sequence_skinparams(ops);
+    let teoz = skinparams
+        .get("__teoz")
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
     let font_family = skinparams
         .get("defaultfontname")
         .map(|value| value.trim().to_string())
@@ -5868,6 +5891,7 @@ pub(crate) fn materialize_sequence_profile(
                     line,
                     participant: index,
                     action: action.to_string(),
+                    color: dict_str(event, "color").map(str::to_string),
                 });
             }
         }
@@ -5937,6 +5961,10 @@ pub(crate) fn materialize_sequence_profile(
                 _ => None,
             })
             .unwrap_or(i64::MAX);
+        let parallel = op_dict(op, "sequence")
+            .and_then(|seq| seq.get("parallel"))
+            .is_some_and(|value| matches!(value, Attr::Bool(true)));
+        let open_head = arrow.matches('>').count() > 1 || arrow.matches('<').count() > 1;
         messages.push(SequenceMessage {
             from: *from,
             to: *to,
@@ -5949,6 +5977,8 @@ pub(crate) fn materialize_sequence_profile(
             color,
             number,
             line,
+            parallel,
+            open_head,
         });
     }
     if let Some(max_width) = max_message_size {
@@ -5965,6 +5995,23 @@ pub(crate) fn materialize_sequence_profile(
             }
             message.lines = wrapped;
         }
+    }
+    let mut row_max_lines = vec![0usize; messages.len()];
+    let mut row_start_line = vec![0i64; messages.len()];
+    let mut row_start = 0usize;
+    while row_start < messages.len() {
+        let mut row_end = row_start + 1;
+        let mut max_lines = messages[row_start].lines.len().max(1);
+        while row_end < messages.len() && messages[row_end].parallel {
+            max_lines = max_lines.max(messages[row_end].lines.len().max(1));
+            row_end += 1;
+        }
+        let first_line = messages[row_start].line;
+        for index in row_start..row_end {
+            row_max_lines[index] = max_lines;
+            row_start_line[index] = first_line;
+        }
+        row_start = row_end;
     }
     let mut notes: Vec<SequenceNote> = Vec::new();
     for op in ops {
@@ -6081,7 +6128,7 @@ pub(crate) fn materialize_sequence_profile(
     for (message_index, message) in messages.iter().enumerate() {
         let mut levels = vec![0usize; count];
         for event in &activation_events {
-            if event.line >= message.line {
+            if event.line >= row_start_line[message_index] {
                 break;
             }
             if event.action == "activate" {
@@ -6092,6 +6139,16 @@ pub(crate) fn materialize_sequence_profile(
         }
         message_active_levels[message_index] = (levels[message.from], levels[message.to]);
     }
+    let message_target_will_activate: Vec<bool> = messages
+        .iter()
+        .map(|message| {
+            activation_events.iter().any(|event| {
+                event.line == message.line
+                    && event.action == "activate"
+                    && event.participant == message.to
+            })
+        })
+        .collect();
     for (message_index, message) in messages.iter().enumerate() {
         if message.from == message.to {
             let preferred = sequence_self_preferred_width(
@@ -6148,9 +6205,15 @@ pub(crate) fn materialize_sequence_profile(
         if create_event {
             width += participants[message.to].width / 2.0;
         }
-        width += from_level as f64 * 5.0;
-        if to_level > 0 {
-            width += 5.0;
+        if teoz {
+            if to_level > 0 || message_target_will_activate[message_index] {
+                width += 5.0;
+            }
+        } else {
+            width += from_level as f64 * 5.0;
+            if to_level > 0 {
+                width += 5.0;
+            }
         }
         let (a, b) = (message.from, message.to);
         if width > req[a][b] {
@@ -6242,7 +6305,8 @@ pub(crate) fn materialize_sequence_profile(
     let mut self_leftward_flags: Vec<bool> = vec![false; messages.len()];
     let mut note_boxes: Vec<(f64, f64, f64)> = vec![(0.0, 0.0, 0.0); notes.len()];
     let mut ref_tops: Vec<f64> = vec![0.0; refs.len()];
-    let mut active_stacks: Vec<Vec<(f64, usize)>> = vec![Vec::new(); participants.len()];
+    let mut active_stacks: Vec<Vec<(f64, usize, Option<String>)>> =
+        vec![Vec::new(); participants.len()];
     let mut activation_bars: Vec<SequenceActivationBar> = Vec::new();
     let mut last_msg_y: Option<f64> = None;
     let mut last_msg_lines = 0usize;
@@ -6290,20 +6354,24 @@ pub(crate) fn materialize_sequence_profile(
             let message = &messages[index];
             let self_extra = if last_msg_self { 13.0 } else { 0.0 };
             let message_has_text = message.lines.iter().any(|line| !line.is_empty());
-            let extra_lines = if message_has_text {
-                (message.lines.len().saturating_sub(1)) as f64 * message_text_h
+            let is_row_start = !message.parallel || index == 0;
+            let row_lines = row_max_lines[index];
+            let extra_lines = if is_row_start && row_lines > 1 {
+                (row_lines - 1) as f64 * message_text_h
             } else {
                 0.0
             };
-            let y = if let Some(y) = forced_next_y.take() {
+            let y = if message.parallel && index > 0 {
+                line_ys[index - 1]
+            } else if let Some(y) = forced_next_y.take() {
                 y + extra_lines
             } else if first_message {
                 let lines_h = if message_has_text {
-                    message.lines.len() as f64 * message_text_h
+                    row_lines as f64 * message_text_h
                 } else {
                     0.0
                 };
-                life_top + lines_h + 16.0 + note_extra
+                life_top + lines_h + if teoz { 14.0 } else { 16.0 } + note_extra
             } else if let Some(note_bottom) = last_note_bottom.take() {
                 note_bottom + 26.2656 + extra_lines
             } else if let Some(ref_bottom) = last_ref_bottom.take() {
@@ -6358,7 +6426,6 @@ pub(crate) fn materialize_sequence_profile(
                 let mut to_will_activate = false;
                 let mut from_will_activate = false;
                 let mut from_will_deactivate = false;
-                let mut to_will_deactivate = false;
                 for &(_, future_kind, future_index) in &events[event_pos + 1..] {
                     if future_kind == 0 {
                         break;
@@ -6367,17 +6434,13 @@ pub(crate) fn materialize_sequence_profile(
                         continue;
                     }
                     let future = &activation_events[future_index];
-                    if future.participant == message.to {
-                        if future.action == "activate" {
-                            to_will_activate = true;
-                        } else if future.action == "deactivate" {
-                            to_will_deactivate = true;
-                        }
+                    if future.participant == message.to && future.action == "activate" {
+                        to_will_activate = true;
                     }
                     if future.participant == message.from {
                         if future.action == "activate" {
                             from_will_activate = true;
-                        } else if future.action == "deactivate" {
+                        } else if future.action == "deactivate" && future.line > message.line {
                             from_will_deactivate = true;
                         }
                     }
@@ -6390,7 +6453,7 @@ pub(crate) fn materialize_sequence_profile(
                         from_x += 5.0;
                     }
                 }
-                if (to_active || to_will_activate) && !to_will_deactivate {
+                if to_active || to_will_activate {
                     if leftward {
                         to_x += 5.0;
                     } else {
@@ -6753,13 +6816,14 @@ pub(crate) fn materialize_sequence_profile(
                     last_msg_y.unwrap_or(life_top)
                 };
                 destroy_marks.push((event.participant, destroy_y));
-                if let Some((top, level)) = active_stacks[event.participant].pop() {
-                    let end = (destroy_y - 7.0).max(top);
+                if let Some((top, level, color)) = active_stacks[event.participant].pop() {
+                    let end = (destroy_y - 7.0).max(top + 13.0);
                     activation_bars.push(SequenceActivationBar {
                         participant: event.participant,
                         y_start: top,
                         y_end: end,
                         level,
+                        color,
                     });
                 }
                 forced_next_y = Some(destroy_y + message_text_h + 14.0);
@@ -6784,34 +6848,41 @@ pub(crate) fn materialize_sequence_profile(
                         message_y
                     }
                 } else {
-                    life_top + 10.0
+                    life_top + if teoz { 8.0 } else { 10.0 }
                 };
-                active_stacks[event.participant].push((top, level));
+                active_stacks[event.participant].push((top, level, event.color.clone()));
             } else if event.action == "deactivate"
-                && let Some((top, level)) = active_stacks[event.participant].pop()
+                && let Some((top, level, color)) = active_stacks[event.participant].pop()
             {
                 let mut end = last_msg_y.unwrap_or(top);
                 if last_msg_self_participant == Some(event.participant) && last_msg_self_deactivate
                 {
                     end += 1.0;
                 }
-                let end = end.max(top);
+                let end = end.max(top + 13.0);
                 activation_bars.push(SequenceActivationBar {
                     participant: event.participant,
                     y_start: top,
                     y_end: end,
                     level,
+                    color,
                 });
             }
         }
     }
     for (participant, stack) in active_stacks.iter_mut().enumerate() {
-        for &(top, level) in stack.iter() {
+        for (top, level, color) in stack.iter() {
+            let open_end = if teoz {
+                content_bottom + 18.0
+            } else {
+                content_bottom + 9.0
+            };
             activation_bars.push(SequenceActivationBar {
                 participant,
-                y_start: top,
-                y_end: (content_bottom + 9.0).max(top),
-                level,
+                y_start: *top,
+                y_end: open_end.max(*top),
+                level: *level,
+                color: color.clone(),
             });
         }
         stack.clear();
@@ -6869,7 +6940,7 @@ pub(crate) fn materialize_sequence_profile(
     let footer_top = if messages.is_empty() {
         life_top + 19.0
     } else {
-        content_bottom + 17.0
+        content_bottom + if teoz { 18.0 } else { 17.0 }
     };
     let mut max_right = 0.0f64;
     for (index, participant) in participants.iter().enumerate() {
@@ -7036,21 +7107,28 @@ pub(crate) fn materialize_sequence_profile(
         }
     }
 
-    for (index, bar) in activation_bars.iter().enumerate() {
-        let x = centers[bar.participant] - 5.0 + (bar.level.saturating_sub(1)) as f64 * 5.0;
-        rounded_rect(
-            builder,
-            format!("sequence-activation:{index}"),
-            x,
-            bar.y_start,
-            10.0,
-            (bar.y_end - bar.y_start).max(0.0),
-            0.0,
-            0.0,
-            PLANTUML_PROFILE_ACTIVATION,
-            PLANTUML_PROFILE_INK,
-            1.0,
-        );
+    if !teoz {
+        for (index, bar) in activation_bars.iter().enumerate() {
+            let x = centers[bar.participant] - 5.0 + (bar.level.saturating_sub(1)) as f64 * 5.0;
+            let fill = bar
+                .color
+                .as_deref()
+                .map(|color| resolve_plantuml_color_token(color, PLANTUML_PROFILE_ACTIVATION))
+                .unwrap_or_else(|| PLANTUML_PROFILE_ACTIVATION.to_string());
+            rounded_rect(
+                builder,
+                format!("sequence-activation:{index}"),
+                x,
+                bar.y_start,
+                10.0,
+                (bar.y_end - bar.y_start).max(0.0),
+                0.0,
+                0.0,
+                &fill,
+                PLANTUML_PROFILE_INK,
+                1.0,
+            );
+        }
     }
 
     for (index, fragment) in fragments.iter().enumerate() {
@@ -7071,7 +7149,11 @@ pub(crate) fn materialize_sequence_profile(
     }
     for (index, participant) in participants.iter().enumerate() {
         let left = centers[index] - participant.width / 2.0;
-        let life_x = left + (participant.width / 2.0).floor();
+        let life_x = if teoz {
+            centers[index]
+        } else {
+            left + (participant.width / 2.0).floor()
+        };
         let life_start = created_at[index].map_or(life_top, |(_, start)| start);
         let mut geometry = BTreeMap::new();
         geometry.insert("shape".to_string(), Attr::str("line"));
@@ -7087,6 +7169,32 @@ pub(crate) fn materialize_sequence_profile(
             0.5,
             &[("dash", "5,5")],
         );
+    }
+    if teoz {
+        for (index, bar) in activation_bars.iter().enumerate() {
+            let x = centers[bar.participant] - 5.0 + (bar.level.saturating_sub(1)) as f64 * 5.0;
+            let fill = bar
+                .color
+                .as_deref()
+                .map(|color| resolve_plantuml_color_token(color, PLANTUML_PROFILE_ACTIVATION))
+                .unwrap_or_else(|| PLANTUML_PROFILE_ACTIVATION.to_string());
+            rounded_rect(
+                builder,
+                format!("sequence-activation-front:{index}"),
+                x,
+                bar.y_start,
+                10.0,
+                (bar.y_end - bar.y_start).max(0.0),
+                0.0,
+                0.0,
+                &fill,
+                PLANTUML_PROFILE_INK,
+                1.0,
+            );
+        }
+    }
+    for (index, participant) in participants.iter().enumerate() {
+        let left = centers[index] - participant.width / 2.0;
         let head_y = created_at[index]
             .map(|(head_y, _)| head_y)
             .unwrap_or(head_top + (head_h - participant.height));
@@ -7266,21 +7374,23 @@ pub(crate) fn materialize_sequence_profile(
             false,
         );
     }
-    for (index, bar) in activation_bars.iter().enumerate() {
-        let x = centers[bar.participant] - 5.0 + (bar.level.saturating_sub(1)) as f64 * 5.0;
-        rounded_rect(
-            builder,
-            format!("sequence-activation-front:{index}"),
-            x,
-            bar.y_start,
-            10.0,
-            (bar.y_end - bar.y_start).max(0.0),
-            0.0,
-            0.0,
-            PLANTUML_PROFILE_ACTIVATION,
-            PLANTUML_PROFILE_INK,
-            1.0,
-        );
+    if !teoz {
+        for (index, bar) in activation_bars.iter().enumerate() {
+            let x = centers[bar.participant] - 5.0 + (bar.level.saturating_sub(1)) as f64 * 5.0;
+            rounded_rect(
+                builder,
+                format!("sequence-activation-front:{index}"),
+                x,
+                bar.y_start,
+                10.0,
+                (bar.y_end - bar.y_start).max(0.0),
+                0.0,
+                0.0,
+                PLANTUML_PROFILE_ACTIVATION,
+                PLANTUML_PROFILE_INK,
+                1.0,
+            );
+        }
     }
     for (index, fragment) in fragments.iter().enumerate() {
         let left = fragment.left;
@@ -7403,22 +7513,7 @@ pub(crate) fn materialize_sequence_profile(
         let arrow_color = message
             .color
             .as_deref()
-            .map(|color| {
-                let trimmed = color.trim();
-                if let Some(hex) = trimmed.strip_prefix('#') {
-                    if matches!(hex.len(), 3 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit())
-                    {
-                        return trimmed.to_string();
-                    }
-                    crate::dialect::style::plantuml_skin_color(hex)
-                        .unwrap_or(arrow_color.as_str())
-                        .to_string()
-                } else {
-                    crate::dialect::style::plantuml_skin_color(trimmed)
-                        .unwrap_or(arrow_color.as_str())
-                        .to_string()
-                }
-            })
+            .map(|color| resolve_plantuml_color_token(color, &arrow_color))
             .unwrap_or_else(|| arrow_color.clone());
         let y = line_ys[index];
         let from_x = message_from_x[index];
@@ -7638,36 +7733,64 @@ pub(crate) fn materialize_sequence_profile(
         } else {
             let rightward = to_x > from_x;
             let (x1, x2, tip, lbl) = if rightward {
-                (from_x, to_x - 6.0, to_x - 2.0, from_x + 7.0)
+                if message.open_head {
+                    (from_x, to_x, to_x - 2.0, from_x + 7.0)
+                } else {
+                    (from_x, to_x - 6.0, to_x - 2.0, from_x + 7.0)
+                }
             } else {
-                (to_x + 5.0, from_x - 1.0, to_x + 1.0, to_x + 17.0)
+                if message.open_head {
+                    (to_x, from_x - 1.0, to_x + 1.0, to_x + 17.0)
+                } else {
+                    (to_x + 5.0, from_x - 1.0, to_x + 1.0, to_x + 17.0)
+                }
             };
-            let points = if rightward {
-                [
-                    (tip - 10.0, y - 4.0),
-                    (tip, y),
-                    (tip - 10.0, y + 4.0),
-                    (tip - 6.0, y),
-                ]
+            if message.open_head {
+                let end_x = tip + if rightward { -10.0 } else { 10.0 };
+                for (suffix, end_y) in [("top", y - 4.0), ("bottom", y + 4.0)] {
+                    let mut arm = BTreeMap::new();
+                    arm.insert("shape".to_string(), Attr::str("line"));
+                    arm.insert(
+                        "points".to_string(),
+                        points_attr(&[(tip, y), (end_x, end_y)]),
+                    );
+                    builder.shape_geometry_styled(
+                        format!("sequence-message-head:{index}:{suffix}"),
+                        arm,
+                        "none",
+                        &arrow_color,
+                        1.0,
+                        &[],
+                    );
+                }
             } else {
-                [
-                    (tip + 10.0, y - 4.0),
-                    (tip, y),
-                    (tip + 10.0, y + 4.0),
-                    (tip + 6.0, y),
-                ]
-            };
-            let mut head = BTreeMap::new();
-            head.insert("shape".to_string(), Attr::str("polygon"));
-            head.insert("points".to_string(), points_attr(&points));
-            builder.shape_geometry_styled(
-                format!("sequence-message-head:{index}"),
-                head,
-                &arrow_color,
-                &arrow_color,
-                1.0,
-                &[],
-            );
+                let points = if rightward {
+                    [
+                        (tip - 10.0, y - 4.0),
+                        (tip, y),
+                        (tip - 10.0, y + 4.0),
+                        (tip - 6.0, y),
+                    ]
+                } else {
+                    [
+                        (tip + 10.0, y - 4.0),
+                        (tip, y),
+                        (tip + 10.0, y + 4.0),
+                        (tip + 6.0, y),
+                    ]
+                };
+                let mut head = BTreeMap::new();
+                head.insert("shape".to_string(), Attr::str("polygon"));
+                head.insert("points".to_string(), points_attr(&points));
+                builder.shape_geometry_styled(
+                    format!("sequence-message-head:{index}"),
+                    head,
+                    &arrow_color,
+                    &arrow_color,
+                    1.0,
+                    &[],
+                );
+            }
             let mut geometry = BTreeMap::new();
             geometry.insert("shape".to_string(), Attr::str("line"));
             geometry.insert("points".to_string(), points_attr(&[(x1, y), (x2, y)]));
