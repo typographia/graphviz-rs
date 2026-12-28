@@ -359,6 +359,7 @@ fn draw_sequence_rich_line(
         false,
         false,
         PLANTUML_PROFILE_BLACK,
+        true,
     );
 }
 
@@ -467,8 +468,18 @@ fn creole_note_text_height(
     for segment in &segments {
         for block in parse_note_segment(segment) {
             match block {
-                NoteBlock::Text(lines) => total += lines.len() as f64 * lh,
-                NoteBlock::Bullets(items) => total += items.len() as f64 * lh,
+                NoteBlock::Text(lines) => {
+                    for line in &lines {
+                        let spans = creole::parse_inline(line);
+                        total += creole::line_height(metrics, &spans, "SansSerif", font_size);
+                    }
+                }
+                NoteBlock::Bullets(items) => {
+                    for item in &items {
+                        let spans = creole::parse_inline(item);
+                        total += creole::line_height(metrics, &spans, "SansSerif", font_size);
+                    }
+                }
                 NoteBlock::Table(rows) => total += rows.len() as f64 * lh + 4.0,
             }
         }
@@ -514,10 +525,39 @@ fn creole_note_width_estimate(
             let text_part = &trimmed[2..];
             let w = text_width(metrics, text_part, "SansSerif", 13.0, false, false);
             max_line_w = max_line_w.max(w + 12.0);
-        } else if line.contains("<&") || line.contains("<img") || line.contains("<$") {
+        } else if line.contains("<&") || line.contains("<img") {
             let spans = creole::parse_inline(line.trim_end_matches('\r'));
             let w = creole::measure_line_width(metrics, &spans, "SansSerif", 13.0, false, false);
             max_line_w = max_line_w.max(w);
+        } else if line.contains("<$") {
+            let raw = line.trim_end_matches('\r');
+            let mut sprite_w = 0.0f64;
+            let mut text_segments_w = 0.0f64;
+            let mut pos = 0usize;
+            while let Some(start) = raw[pos..].find("<$") {
+                let abs_start = pos + start;
+                if abs_start > pos {
+                    let seg = &raw[pos..abs_start];
+                    text_segments_w += text_width(metrics, seg, "SansSerif", 13.0, false, false);
+                }
+                let name_start = abs_start + 2;
+                if let Some(end) = raw[name_start..].find('>') {
+                    let name_part = &raw[name_start..name_start + end];
+                    let name = name_part.split(',').next().unwrap_or(name_part).trim();
+                    if let Some((sw, _)) = crate::dialect::plantuml::sprite::sprite_dimensions(name)
+                    {
+                        sprite_w += sw;
+                    }
+                    pos = name_start + end + 1;
+                } else {
+                    break;
+                }
+            }
+            if pos < raw.len() {
+                let seg = &raw[pos..];
+                text_segments_w += text_width(metrics, seg, "SansSerif", 13.0, false, false);
+            }
+            max_line_w = max_line_w.max(sprite_w + text_segments_w);
         } else {
             let plain = creole::plain_text(trimmed);
             let w = text_width(metrics, &plain, "SansSerif", 13.0, false, false);
@@ -769,6 +809,7 @@ fn draw_sequence_rich_spans(
     base_bold: bool,
     base_italic: bool,
     fill_color: &str,
+    sprite_message_layout: bool,
 ) {
     let gap = text_width(metrics, " ", family, size, base_bold, base_italic);
     let ascent = font_ascent(metrics, family, size, base_bold, base_italic);
@@ -876,7 +917,40 @@ fn draw_sequence_rich_spans(
                     });
                 }
             }
-            CreoleSpan::Image { .. } | CreoleSpan::Sprite { .. } => {}
+            CreoleSpan::Sprite {
+                name, scale, color, ..
+            } => {
+                if let Some((svg, vb_w, vb_h)) =
+                    crate::dialect::plantuml::sprite::active_sprite_dimensions(name)
+                {
+                    if pending_gap {
+                        cursor += gap;
+                    }
+                    let display_scale = *scale * size / 13.0;
+                    let top = if sprite_message_layout {
+                        baseline + 5.0659 - 2.0 - vb_h * display_scale
+                    } else {
+                        baseline - ascent
+                    };
+                    let snippet =
+                        crate::dialect::plantuml::sprite::convert_svg_elements_scaled_with_options(
+                            &svg,
+                            cursor,
+                            top,
+                            display_scale,
+                            color.as_deref(),
+                        );
+                    crate::dialect::plantuml::sprite::draw_converted_svg(
+                        builder,
+                        &format!("{id_prefix}:sprite:{flush_index}"),
+                        &snippet,
+                    );
+                    cursor += vb_w * display_scale;
+                    pending_gap = true;
+                    flush_index += 1;
+                }
+            }
+            CreoleSpan::Image { .. } => {}
         }
     }
     if !text_buf.is_empty() {
@@ -926,6 +1000,7 @@ fn draw_sequence_note_rich_text(
         base_bold,
         base_italic,
         fill_color,
+        false,
     );
 }
 
@@ -983,7 +1058,10 @@ fn render_sequence_note_content(
             match block {
                 NoteBlock::Text(lines) => {
                     for (sub_idx, line_text) in lines.iter().enumerate() {
-                        let baseline = cursor_y + lh - descent;
+                        let spans = creole::parse_inline(line_text);
+                        let effective_lh =
+                            creole::line_height(metrics, &spans, "SansSerif", font_size);
+                        let baseline = cursor_y + effective_lh - descent;
                         draw_sequence_note_rich_text(
                             builder,
                             format!("sequence-note-label:{index}:t:{seg_idx}:{sub_idx}"),
@@ -998,7 +1076,7 @@ fn render_sequence_note_content(
                             false,
                             PLANTUML_PROFILE_BLACK,
                         );
-                        cursor_y += lh;
+                        cursor_y += effective_lh;
                     }
                 }
                 NoteBlock::Bullets(items) => {
@@ -1096,6 +1174,7 @@ fn render_sequence_note_content(
                                             cell_bold,
                                             false,
                                             PLANTUML_PROFILE_BLACK,
+                                            false,
                                         );
                                     }
                                 }
@@ -2086,6 +2165,7 @@ pub(crate) fn materialize_sequence_profile(
     }
     let draw_start = builder.children.len();
     let skinparams = sequence_skinparams(ops);
+    let _sprite_guard = crate::dialect::plantuml::sprite::activate_sprites(&skinparams);
     let teoz = skinparams
         .get("__teoz")
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
@@ -3887,7 +3967,7 @@ pub(crate) fn materialize_sequence_profile(
                 last_note_bottom = None;
             } else {
                 last_note_bottom = Some(top + height);
-                content_bottom = top + height;
+                content_bottom = content_bottom.max(top + note_preferred_h - 13.0);
             }
             last_ref_bottom = None;
             forced_next_y = None;

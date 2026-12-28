@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 119/274 PlantUML, 37/78 Mermaid, 164/306 D2
+### 2. Pixel-level identical — 155/274 PlantUML, 37/78 Mermaid, 164/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -180,9 +180,14 @@ and `openiconic` pixel-identical, raising PlantUML to **117/274**
 skinparam expansion (Verdana font, participant padding, root margin, white
 participant fill and black 1px borders) and made `jaws6` in `preprocessor/`
 and `dev/jaws/` pixel-identical, raising PlantUML to **119/274**
-(sequence **77/118**).  Mermaid parse remains 1637/1637 and PlantUML parse
-remains 286/286.  No fixture exceptions or hard-coded reference
-dimensions were added.
+(sequence **77/118**).  A WIP sprite-placement pass then added PlantUML
+sprite definitions (`sprite NAME <svg>...</svg>`), active-sprite lookup,
+scaled SVG conversion/rendering through DrawIR, creole/note sprite metrics,
+note line-height/trailing-space fixes, sequence sprite baseline placement and
+activity document titles plus sprite-only activity actions, raising PlantUML
+to **155/274** (sequence **108/115**, activity **17/32**; parse 286/286).
+Mermaid parse remains 1637/1637 and PlantUML parse remains 286/286.  No
+fixture exceptions or hard-coded reference dimensions were added.
 
 Next milestones (must stay general, shared-pipeline based):
 
@@ -195,7 +200,7 @@ Next milestones (must stay general, shared-pipeline based):
 3. **PlantUML render parity**: extend the profile from text/title/Creole and
    simple shared profiles to Java PlantUML-equivalent layout, style, sprite
    rendering and font metrics for the remaining reference SVGs (currently
-   119/274).
+   155/274).
 4. Keep the harness as the only acceptance gate; empty/skipped results are
    not counted as passes.
 

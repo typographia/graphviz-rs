@@ -14,6 +14,41 @@ enum ActivityBody {
     },
 }
 
+fn activity_skinparams(ops: &[&Operation]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for op in ops {
+        if op.name != "diagram.document" {
+            continue;
+        }
+        let Some(metadata) = op_dict(op, "metadata") else {
+            continue;
+        };
+        let Some(Attr::Dict(skinparams)) = metadata.get("skinparams") else {
+            continue;
+        };
+        for (key, value) in skinparams {
+            if let Attr::Str(value) = value {
+                out.insert(key.to_ascii_lowercase(), value.clone());
+            }
+        }
+    }
+    out
+}
+
+fn activity_sprite_line(line: &str) -> Option<(String, f64, f64)> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with("<$") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let inner = &trimmed[2..trimmed.len() - 1];
+    let name = inner.split(',').next().unwrap_or(inner).trim();
+    if name.is_empty() {
+        return None;
+    }
+    let (_, vb_w, vb_h) = crate::dialect::plantuml::sprite::active_sprite_dimensions(name)?;
+    Some((name.to_string(), vb_w, vb_h))
+}
+
 pub(crate) fn split_activity_cell_lines(cell: &str) -> Vec<String> {
     let normalized = cell
         .replace("%newline()", "\n")
@@ -49,6 +84,7 @@ fn parse_activity_table(lines: &[String]) -> Option<(usize, Vec<Vec<String>>)> {
 }
 
 pub(crate) fn materialize_activity_actions(
+    ops: &[&Operation],
     nodes: &[&Operation],
     edge_count: usize,
     metrics: &MemoizedMetrics<DialectTextMetrics>,
@@ -57,6 +93,8 @@ pub(crate) fn materialize_activity_actions(
     if nodes.is_empty() {
         return None;
     }
+    let skinparams = activity_skinparams(ops);
+    let _sprite_guard = crate::dialect::plantuml::sprite::activate_sprites(&skinparams);
     let line_height = metrics
         .inner()
         .measure_with_family("", "SansSerif", 12.0, false, false)
@@ -115,13 +153,27 @@ pub(crate) fn materialize_activity_actions(
     for body in &bodies {
         match body {
             ActivityBody::Text(lines) => {
-                let width = lines
-                    .iter()
-                    .map(|line| text_width(metrics, line, "SansSerif", 12.0, false, false))
-                    .fold(0.0f64, f64::max)
-                    + 20.0;
-                widths.push(width);
-                heights.push(lines.len().max(1) as f64 * line_height + 20.0);
+                let sprite_scale = 12.0 / 13.0;
+                let mut max_width = 0.0f64;
+                let mut content_height = 0.0f64;
+                for line in lines {
+                    if let Some((_, vb_w, vb_h)) = activity_sprite_line(line) {
+                        max_width = max_width.max(vb_w * sprite_scale);
+                        content_height += vb_h * sprite_scale;
+                    } else {
+                        max_width = max_width.max(text_width(
+                            metrics,
+                            line,
+                            "SansSerif",
+                            12.0,
+                            false,
+                            false,
+                        ));
+                        content_height += line_height;
+                    }
+                }
+                widths.push(max_width + 20.0);
+                heights.push(content_height.max(line_height) + 20.0);
             }
             ActivityBody::Table {
                 leading_blank,
@@ -135,9 +187,45 @@ pub(crate) fn materialize_activity_actions(
         }
     }
     let max_width = widths.iter().copied().fold(0.0f64, f64::max);
+    let mut title_offset_y = 0.0f64;
+    let title = ops
+        .iter()
+        .find(|op| op.name == "plantuml.metadata")
+        .and_then(|op| op_dict(op, "metadata"))
+        .and_then(|metadata| dict_str(metadata, "title"))
+        .map(str::to_string);
+    if let Some(title) = title {
+        let lines: Vec<String> = title.split('\n').map(str::to_string).collect();
+        let mut text_w = 0.0f64;
+        let mut line_h = 0.0f64;
+        for line in &lines {
+            let measured = metrics.inner().measure_with_family(line, "SansSerif", 14.0, true, false);
+            text_w = text_w.max(measured.width);
+            line_h = measured.height;
+        }
+        let text_h = line_h * lines.len().max(1) as f64;
+        let title_dim_w = text_w + 21.0;
+        let title_dim_h = text_h + 21.0;
+        title_offset_y = title_dim_h;
+        let body_w = max_width + 21.0;
+        let after_title_w = body_w.max(title_dim_w);
+        let title_x = ((after_title_w - 1.0 - title_dim_w) / 2.0).max(0.0) + 10.0;
+        let ascent14 = font_ascent(metrics, "SansSerif", 14.0, true, false);
+        let _ = builder.text_styled(
+            "plantuml-title".to_string(),
+            title_x,
+            10.0 + 5.0 + 5.0 + ascent14,
+            &lines,
+            "start",
+            14.0,
+            PLANTUML_PROFILE_BLACK,
+            Some("sans-serif"),
+            true,
+        );
+    }
     let center_x = 11.0 + max_width / 2.0;
     let mut placements: Vec<(f64, f64)> = Vec::new();
-    let mut y = 11.0f64;
+    let mut y = 11.0f64 + title_offset_y;
     for (index, (width, height)) in widths.iter().zip(heights.iter()).enumerate() {
         let x = center_x - width / 2.0;
         placements.push((x, y));
@@ -156,10 +244,35 @@ pub(crate) fn materialize_activity_actions(
         );
         match &bodies[index] {
             ActivityBody::Text(lines) => {
+                let sprite_scale = 12.0 / 13.0;
+                let mut y_cursor = 0.0f64;
                 for (line_index, line) in lines.iter().enumerate() {
                     let content = line.trim();
                     if content.is_empty() {
+                        y_cursor += line_height;
                         continue;
+                    }
+                    if let Some((name, _, vb_h)) = activity_sprite_line(line) {
+                        if let Some(svg) = crate::dialect::plantuml::sprite::active_sprite_svg(&name)
+                        {
+                            crate::dialect::plantuml::sprite::set_default_stroke_width(0.5);
+                            let converted =
+                                crate::dialect::plantuml::sprite::convert_svg_elements_scaled_with_options(
+                                    &svg,
+                                    x + 10.0,
+                                    y + 10.0 + y_cursor,
+                                    sprite_scale,
+                                    None,
+                                );
+                            crate::dialect::plantuml::sprite::draw_converted_svg(
+                                builder,
+                                &format!("activity-sprite:{index}:{line_index}"),
+                                &converted,
+                            );
+                            crate::dialect::plantuml::sprite::set_default_stroke_width(1.0);
+                            y_cursor += vb_h * sprite_scale;
+                            continue;
+                        }
                     }
                     let leading_len = line.len() - line.trim_start().len();
                     let leading = &line[..leading_len];
@@ -171,7 +284,7 @@ pub(crate) fn materialize_activity_actions(
                     let _ = builder.text_styled(
                         format!("activity-text:{index}:{line_index}"),
                         x + 10.0 + x_offset,
-                        y + 10.0 + ascent + line_index as f64 * line_height,
+                        y + 10.0 + ascent + y_cursor,
                         &[content.to_string()],
                         "start",
                         12.0,
@@ -179,6 +292,7 @@ pub(crate) fn materialize_activity_actions(
                         Some("sans-serif"),
                         false,
                     );
+                    y_cursor += line_height;
                 }
             }
             ActivityBody::Table {
@@ -374,12 +488,26 @@ fn activity_block_node(
                 .measure_with_family("", "SansSerif", 12.0, false, false)
                 .height;
             let lines: Vec<&str> = node.label.split('\n').collect();
-            let width = lines
-                .iter()
-                .map(|line| text_width(metrics, line.trim(), "SansSerif", 12.0, false, false))
-                .fold(0.0f64, f64::max)
-                + 20.0;
-            (width, lines.len().max(1) as f64 * line_height + 20.0)
+            let sprite_scale = 12.0 / 13.0;
+            let mut max_width = 0.0f64;
+            let mut content_height = 0.0f64;
+            for line in &lines {
+                if let Some((_, vb_w, vb_h)) = activity_sprite_line(line) {
+                    max_width = max_width.max(vb_w * sprite_scale);
+                    content_height += vb_h * sprite_scale;
+                } else {
+                    max_width = max_width.max(text_width(
+                        metrics,
+                        line.trim(),
+                        "SansSerif",
+                        12.0,
+                        false,
+                        false,
+                    ));
+                    content_height += line_height;
+                }
+            }
+            (max_width + 20.0, content_height + 20.0)
         }
         _ => (0.0, 0.0),
     };
@@ -703,10 +831,33 @@ fn activity_render_block(
                         PLANTUML_PROFILE_INK,
                         0.5,
                     );
+                    let sprite_scale = 12.0 / 13.0;
+                    let mut y_cursor = 0.0f64;
                     for (line_index, line) in node.label.split('\n').enumerate() {
                         let content = line.trim();
                         if content.is_empty() {
+                            y_cursor += line_height;
                             continue;
+                        }
+                        if let Some((name, _, vb_h)) = activity_sprite_line(line) {
+                            if let Some(svg) = crate::dialect::plantuml::sprite::active_sprite_svg(&name) {
+                                crate::dialect::plantuml::sprite::set_default_stroke_width(0.5);
+                                let converted = crate::dialect::plantuml::sprite::convert_svg_elements_scaled_with_options(
+                                    &svg,
+                                    x + 10.0,
+                                    top + 10.0 + y_cursor,
+                                    sprite_scale,
+                                    None,
+                                );
+                                crate::dialect::plantuml::sprite::draw_converted_svg(
+                                    builder,
+                                    &format!("activity-sprite:{id}:{line_index}"),
+                                    &converted,
+                                );
+                                crate::dialect::plantuml::sprite::set_default_stroke_width(1.0);
+                                y_cursor += vb_h * sprite_scale;
+                                continue;
+                            }
                         }
                         let leading_len = line.len() - line.trim_start().len();
                         let leading = &line[..leading_len];
@@ -718,7 +869,7 @@ fn activity_render_block(
                         let _ = builder.text_styled(
                             format!("activity-text:{id}:{line_index}"),
                             x + 10.0 + x_offset,
-                            top + 10.0 + ascent + line_index as f64 * line_height,
+                            top + 10.0 + ascent + y_cursor,
                             &[content.to_string()],
                             "start",
                             12.0,
@@ -726,6 +877,7 @@ fn activity_render_block(
                             Some("sans-serif"),
                             false,
                         );
+                        y_cursor += line_height;
                     }
                 }
                 _ => {}
@@ -963,9 +1115,47 @@ pub(crate) fn materialize_activity_profile(
         .iter()
         .position(|n| n.kind == "start")
         .or_else(|| starts.first().copied())?;
+    let skinparams = activity_skinparams(ops);
+    let _sprite_guard = crate::dialect::plantuml::sprite::activate_sprites(&skinparams);
     let block = activity_layout_sequence(start, None, &nodes, &clusters, metrics, None)?;
+    let mut title_offset_y = 0.0f64;
+    let title = ops
+        .iter()
+        .find(|op| op.name == "plantuml.metadata")
+        .and_then(|op| op_dict(op, "metadata"))
+        .and_then(|metadata| dict_str(metadata, "title"))
+        .map(str::to_string);
+    if let Some(title) = title {
+        let lines: Vec<String> = title.split('\n').map(str::to_string).collect();
+        let mut text_w = 0.0f64;
+        let mut line_h = 0.0f64;
+        for line in &lines {
+            let measured = metrics.inner().measure_with_family(line, "SansSerif", 14.0, true, false);
+            text_w = text_w.max(measured.width);
+            line_h = measured.height;
+        }
+        let text_h = line_h * lines.len().max(1) as f64;
+        let title_dim_w = text_w + 21.0;
+        let title_dim_h = text_h + 21.0;
+        title_offset_y = title_dim_h;
+        let body_w = block.width + 21.0;
+        let after_title_w = body_w.max(title_dim_w);
+        let title_x = ((after_title_w - 1.0 - title_dim_w) / 2.0).max(0.0) + 10.0;
+        let ascent = font_ascent(metrics, "SansSerif", 14.0, true, false);
+        let _ = builder.text_styled(
+            "plantuml-title".to_string(),
+            title_x,
+            10.0 + 5.0 + 5.0 + ascent,
+            &lines,
+            "start",
+            14.0,
+            PLANTUML_PROFILE_BLACK,
+            Some("sans-serif"),
+            true,
+        );
+    }
     let left = 11.0;
-    let top = 10.0;
+    let top = 10.0 + title_offset_y;
     let cx = left + block.width / 2.0 + block.anchor_shift;
     let mut ids = 0usize;
     let mut arrows = Vec::new();
@@ -984,6 +1174,6 @@ pub(crate) fn materialize_activity_profile(
     }
     Some((
         (block.width + 21.0).ceil().max(10.0),
-        (block.height + 20.0).ceil().max(10.0),
+        (block.height + 20.0 + title_offset_y).ceil().max(10.0),
     ))
 }

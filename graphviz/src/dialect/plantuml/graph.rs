@@ -262,6 +262,7 @@ fn materialize_rounded_node(
 }
 
 pub(crate) fn materialize_graph_profile(
+    ops: &[&Operation],
     nodes: &[&Operation],
     edge_count: usize,
     metrics: &MemoizedMetrics<DialectTextMetrics>,
@@ -274,7 +275,7 @@ pub(crate) fn materialize_graph_profile(
         .iter()
         .all(|op| op_dict(op, "activity").and_then(|a| dict_str(a, "kind")) == Some("action"));
     if all_actions {
-        return materialize_activity_actions(nodes, edge_count, metrics, builder);
+        return materialize_activity_actions(ops, nodes, edge_count, metrics, builder);
     }
     if nodes.len() != 1 || edge_count != 0 {
         return None;

@@ -8,6 +8,7 @@ pub(crate) mod creole;
 pub mod layout;
 pub(crate) mod openiconic;
 pub(crate) mod profile;
+pub(crate) mod sprite;
 
 pub fn scene(module: &Module) -> DialectScene {
     let mut scene = DialectScene::from_module(DialectProfile::PlantUml, module);

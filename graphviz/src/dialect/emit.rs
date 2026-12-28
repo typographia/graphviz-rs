@@ -785,6 +785,7 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             .collect();
         if node_list.len() == layout.nodes.len() {
             custom_canvas = crate::dialect::plantuml::profile::materialize_graph_profile(
+                &ops,
                 &node_list,
                 layout.edges.len(),
                 &metrics,

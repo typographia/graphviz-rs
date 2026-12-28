@@ -183,6 +183,47 @@ pub(crate) const PLANTUML_PROFILE_GROUP: &str = "#EEEEEE";
 pub(crate) const PLANTUML_PROFILE_ACTIVATION: &str = "#FFFFFF";
 pub(crate) const PLANTUML_PROFILE_HIGHLIGHT: &str = "#FFFF00";
 
+pub(crate) fn plantuml_sprite_default_fill() -> &'static str {
+    PLANTUML_PROFILE_BLACK
+}
+
+pub(crate) fn plantuml_sprite_url_fallback() -> &'static str {
+    PLANTUML_PROFILE_ACTIVATION
+}
+
+pub(crate) fn plantuml_sprite_named_color(name: &str) -> Option<&'static str> {
+    match name.to_ascii_lowercase().as_str() {
+        "black" => Some("#000000"),
+        "white" => Some("#FFFFFF"),
+        "red" => Some("#FF0000"),
+        "green" => Some("#008000"),
+        "blue" => Some("#0000FF"),
+        "yellow" => Some("#FFFF00"),
+        "cyan" | "aqua" => Some("#00FFFF"),
+        "magenta" | "fuchsia" => Some("#FF00FF"),
+        "orange" => Some("#FFA500"),
+        "purple" => Some("#800080"),
+        "lime" => Some("#00FF00"),
+        "maroon" => Some("#800000"),
+        "navy" => Some("#000080"),
+        "olive" => Some("#808000"),
+        "teal" => Some("#008080"),
+        "silver" => Some("#C0C0C0"),
+        "gray" | "grey" => Some("#808080"),
+        "darkgray" | "darkgrey" => Some("#A9A9A9"),
+        "lightgray" | "lightgrey" => Some("#D3D3D3"),
+        "brown" => Some("#A52A2A"),
+        "pink" => Some("#FFC0CB"),
+        "coral" => Some("#FF7F50"),
+        "crimson" => Some("#DC143C"),
+        "gold" => Some("#FFD700"),
+        "indigo" => Some("#4B0082"),
+        "violet" => Some("#EE82EE"),
+        "tan" => Some("#D2B48C"),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneStyle {
     pub font_family: String,

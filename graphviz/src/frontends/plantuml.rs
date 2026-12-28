@@ -704,6 +704,56 @@ fn substitute_bare_preproc_vars(line: &str, vars: &BTreeMap<String, String>) -> 
     out
 }
 
+fn extract_sprite_definitions(
+    raw_lines: &mut [String],
+    body_start: usize,
+    body_end: usize,
+) -> BTreeMap<String, String> {
+    let mut sprites = BTreeMap::new();
+    let start = body_start.min(raw_lines.len());
+    let end = body_end.min(raw_lines.len());
+    let mut i = start;
+    while i < end {
+        let trimmed = raw_lines[i].trim();
+        if trimmed.starts_with('\'') || trimmed.starts_with("/'") {
+            i += 1;
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if !lower.starts_with("sprite ") {
+            i += 1;
+            continue;
+        }
+        let rest = trimmed["sprite ".len()..].trim();
+        let rest = rest.strip_prefix('$').unwrap_or(rest);
+        let Some(svg_start) = rest.find("<svg") else {
+            i += 1;
+            continue;
+        };
+        let name = rest[..svg_start].trim().to_ascii_lowercase();
+        if name.is_empty() {
+            i += 1;
+            continue;
+        }
+        let mut svg = rest[svg_start..].to_string();
+        let first = i;
+        while !svg.contains("</svg>") && i + 1 < end {
+            i += 1;
+            svg.push('\n');
+            svg.push_str(&raw_lines[i]);
+        }
+        if let Some(end_pos) = svg.find("</svg>") {
+            svg.truncate(end_pos + "</svg>".len());
+        }
+        for line in &mut raw_lines[first..=i] {
+            line.clear();
+        }
+        sprites.insert(name, svg);
+        i += 1;
+    }
+    sprites
+}
+
 fn expand_simple_macros(raw_lines: &[String], body_start: usize, body_end: usize) -> Vec<String> {
     let mut macros: BTreeMap<String, SimpleMacro> = BTreeMap::new();
     let mut out = Vec::with_capacity(raw_lines.len());
@@ -842,6 +892,7 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
     let tail_len = raw_lines.len().saturating_sub(body_end);
     raw_lines = expand_simple_macros(&raw_lines, body_start, body_end);
     body_end = raw_lines.len().saturating_sub(tail_len);
+    let sprite_defs = extract_sprite_definitions(&mut raw_lines, body_start, body_end);
     let raw_body =
         raw_lines[body_start.min(raw_lines.len())..body_end.min(raw_lines.len())].join("\n");
     let mut lines: Vec<Line> = Vec::new();
@@ -1181,6 +1232,9 @@ fn preprocess(source: &str) -> Result<Source, FrontendError> {
         Some(k) => k,
         None => infer_uml_kind(&lines),
     };
+    for (name, svg) in sprite_defs {
+        skinparams.insert(format!("__sprite:{name}"), svg);
+    }
     Ok(Source {
         lines,
         raw_body,
@@ -3119,7 +3173,13 @@ fn parse_note_command(lines: &[Line], i: &mut usize) -> Result<Option<ParsedNote
                     parallel: line.parallel,
                 }));
             }
-            buf.push(lines[j].text.trim().to_string());
+            buf.push(
+                lines[j]
+                    .text
+                    .trim_start()
+                    .trim_end_matches('\r')
+                    .to_string(),
+            );
             j += 1;
         }
         return Err(line_err(

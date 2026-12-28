@@ -605,7 +605,15 @@ pub(crate) fn line_height(
         let asc_base = font_ascent(metrics, default_font, default_size, false, false);
         extra = extra.max((sup_shift + asc_sub - asc_base).max(0.0));
     }
-    base_h + extra
+    let mut sprite_h = 0.0f64;
+    for span in spans {
+        if let CreoleSpan::Sprite { name, scale, .. } = span
+            && let Some((_width, height)) = super::sprite::sprite_dimensions(name)
+        {
+            sprite_h = sprite_h.max(height * *scale * default_size / 13.0);
+        }
+    }
+    (base_h + extra).max(sprite_h)
 }
 
 pub(crate) fn sub_extra_height(
@@ -692,7 +700,11 @@ fn inline_width(span: &CreoleSpan, font_size: f64) -> Option<f64> {
             let (w, _h) = super::openiconic::icon_dimensions(icon, factor);
             Some(w)
         }
-        CreoleSpan::Image { .. } | CreoleSpan::Sprite { .. } | CreoleSpan::Text { .. } => None,
+        CreoleSpan::Sprite { name, scale, .. } => {
+            let (width, _height) = super::sprite::sprite_dimensions(name)?;
+            Some(width * *scale * font_size / 13.0)
+        }
+        CreoleSpan::Image { .. } | CreoleSpan::Text { .. } => None,
     }
 }
 
