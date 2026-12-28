@@ -166,11 +166,13 @@ fn mermaid_capability_families_render_through_scene_plugins() {
         DiagramFamily::Chart,
     );
     check_mermaid("packet-beta\n  0-7: A\n", DiagramFamily::Chart);
-    let chart = graphviz::dialect::capabilities()
-        .into_iter()
-        .find(|cap| cap.dialect == "mermaid" && cap.family == DiagramFamily::Chart)
-        .expect("mermaid chart capability");
-    assert_eq!(chart.layout_status, "native");
+    for family in [DiagramFamily::Chart, DiagramFamily::Sequence] {
+        let capability = graphviz::dialect::capabilities()
+            .into_iter()
+            .find(|cap| cap.dialect == "mermaid" && cap.family == family)
+            .expect("mermaid capability");
+        assert_eq!(capability.layout_status, "native", "{family:?}");
+    }
 }
 
 #[test]

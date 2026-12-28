@@ -35,9 +35,9 @@ pub const CAPABILITIES: &[SceneCapability] = &[
     SceneCapability {
         dialect: "mermaid",
         family: DiagramFamily::Sequence,
-        layout_plugin: "MermaidFamilyLayout::sequence (sequence)",
-        layout_status: "migration_shim",
-        layout_invariant: "actor/lifeline/message/note slots on finite canvas",
+        layout_plugin: "MermaidFamilyLayout::sequence (native sequence materializer)",
+        layout_status: "native",
+        layout_invariant: "actor/lifeline/message/note slots self-laid on finite canvas",
         style_resolver: "DialectStyleResolver -> SceneStyle",
         emitter: "render_mermaid_scene_plugin_svg -> shared DrawIR/SVG",
     },
@@ -179,7 +179,10 @@ impl DialectLayout for MermaidFamilyLayout {
     }
 
     fn layout(&self, scene: &DialectScene) -> Result<PlacedScene, SceneLayoutError> {
-        if matches!(self.family, MermaidLayoutFamily::Chart) {
+        if matches!(
+            self.family,
+            MermaidLayoutFamily::Chart | MermaidLayoutFamily::Sequence
+        ) {
             let placed = PlacedScene::new(scene.clone(), LayoutResult::default());
             placed.validate_finite()?;
             return Ok(placed);
