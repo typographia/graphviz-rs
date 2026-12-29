@@ -7173,3 +7173,79 @@ pub(crate) fn d2_node_shape_flags(
         && matches!(shape_key, "" | "rect" | "rectangle" | "square" | "hexagon");
     (is_image_shape, is_3d_shape)
 }
+
+pub(crate) fn edge_label_style(
+    profile: DialectProfile,
+    op: &Operation,
+    family_fallback: &'static str,
+    color_fallback: &str,
+    bold_fallback: bool,
+    italic_fallback: bool,
+    size_fallback: f64,
+    palette: &D2Palette,
+) -> (f64, bool, bool, &'static str, String) {
+    if profile != DialectProfile::D2 {
+        return (
+            size_fallback,
+            bold_fallback,
+            italic_fallback,
+            family_fallback,
+            color_fallback.to_string(),
+        );
+    }
+    let size = edge_style_f64(op, "font-size")
+        .filter(|v| *v > 0.0)
+        .unwrap_or(size_fallback);
+    let bold = d2_style_bold(op, bold_fallback);
+    let italic = edge_style_bool(op, "italic", italic_fallback);
+    let family = {
+        let raw = edge_style_raw(op, "font-family").or_else(|| edge_style_raw(op, "font"));
+        match raw.as_deref() {
+            Some(f)
+                if f.eq_ignore_ascii_case("mono")
+                    || f.contains("Source Code Pro")
+                    || f.contains("mono") =>
+            {
+                "Source Code Pro"
+            }
+            _ => "Source Sans Pro",
+        }
+    };
+    let explicit = edge_style_raw(op, "font-color").or_else(|| edge_style_raw(op, "color"));
+    let color = if let Some(value) = explicit {
+        value.into_owned()
+    } else if italic {
+        palette.n2.clone()
+    } else {
+        palette.n1.clone()
+    };
+    (size, bold, italic, family, color)
+}
+
+pub(crate) fn edge_label_dims(
+    profile: DialectProfile,
+    op: &Operation,
+    fallback_family: &str,
+) -> Option<(f64, f64)> {
+    if profile == DialectProfile::D2 {
+        d2_edge_label_size(op, fallback_family)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn edge_label_underline_link(
+    profile: DialectProfile,
+    op: &Operation,
+) -> (bool, Option<String>) {
+    if profile != DialectProfile::D2 {
+        return (false, None);
+    }
+    let edge_props = attr_dict(op, "d2_edge").and_then(|map| attr_dict_from(map, "props"));
+    let link = edge_props
+        .and_then(|props| attr_str_opt_from(props, "link"))
+        .or_else(|| attr_str_opt_from_opt_metadata(op, "URL"))
+        .map(str::to_string);
+    let underline = edge_style_bool(op, "underline", false) || link.is_some();
+    (underline, link)
+}

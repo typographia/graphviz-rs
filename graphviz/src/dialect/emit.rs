@@ -1911,35 +1911,16 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             let lines: Vec<String> = label.split('\n').map(str::to_string).collect();
             let (label_size, label_bold, label_italic, label_family, label_color) =
                 if profile == DialectProfile::D2 {
-                    let label_size = edge_style_f64(op, "font-size")
-                        .filter(|v| *v > 0.0)
-                        .unwrap_or(theme.edge_label_size);
-                    let label_bold = d2_style_bold(op, theme.edge_label_bold);
-                    let label_italic = edge_style_bool(op, "italic", theme.edge_label_italic);
-                    let label_family = {
-                        let raw = edge_style_raw(op, "font-family")
-                            .or_else(|| edge_style_raw(op, "font"));
-                        match raw.as_deref() {
-                            Some(f)
-                                if f.eq_ignore_ascii_case("mono")
-                                    || f.contains("Source Code Pro")
-                                    || f.contains("mono") =>
-                            {
-                                "Source Code Pro"
-                            }
-                            _ => "Source Sans Pro",
-                        }
-                    };
-                    let explicit =
-                        edge_style_raw(op, "font-color").or_else(|| edge_style_raw(op, "color"));
-                    let color = if explicit.is_some() {
-                        explicit.unwrap().into_owned()
-                    } else if label_italic {
-                        d2_palette.n2.clone()
-                    } else {
-                        d2_palette.n1.clone()
-                    };
-                    (label_size, label_bold, label_italic, label_family, color)
+                    crate::dialect::d2::render::edge_label_style(
+                        profile,
+                        op,
+                        theme.font_family,
+                        theme.edge_label_color,
+                        theme.edge_label_bold,
+                        theme.edge_label_italic,
+                        theme.edge_label_size,
+                        d2_palette,
+                    )
                 } else {
                     let label_size = style_f64(op, "font-size")
                         .filter(|v| *v > 0.0)
@@ -1964,22 +1945,13 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                     let label_color = style_color_cow(op, "font-color")
                         .map(|c| c.into_owned())
                         .unwrap_or_else(|| theme.edge_label_color.to_string());
-                    (
-                        label_size,
-                        label_bold,
-                        label_italic,
-                        label_family,
-                        label_color,
-                    )
+                    (label_size, label_bold, label_italic, label_family, label_color)
                 };
             let label_font = FontSpec::new(label_family, label_size, label_bold, false)
                 .map_err(|err| DiagramLoweringError::Draw(err.to_string()))?;
             let extent = measure_label_lines(&metrics, &label_font, &lines);
-            let d2_label_dims = if profile == DialectProfile::D2 {
-                d2_edge_label_size(op, theme.font_family)
-            } else {
-                None
-            };
+            let d2_label_dims =
+                crate::dialect::d2::render::edge_label_dims(profile, op, theme.font_family);
             let midpoint = if profile == DialectProfile::D2 {
                 d2_label_midpoint.unwrap_or_else(|| {
                     let first = points[0];
@@ -2037,18 +2009,8 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             } else {
                 (midpoint.x, midpoint.y - extent.height / 2.0 + extent.ascent)
             };
-            let (label_underline, label_link) = if profile == DialectProfile::D2 {
-                let edge_props =
-                    attr_dict(op, "d2_edge").and_then(|map| attr_dict_from(map, "props"));
-                let link = edge_props
-                    .and_then(|props| attr_str_opt_from(props, "link"))
-                    .or_else(|| attr_str_opt_from_opt_metadata(op, "URL"))
-                    .map(str::to_string);
-                let underline = edge_style_bool(op, "underline", false) || link.is_some();
-                (underline, link)
-            } else {
-                (false, None)
-            };
+            let (label_underline, label_link) =
+                crate::dialect::d2::render::edge_label_underline_link(profile, op);
             let label_color = if label_link.is_some() {
                 "blue".to_string()
             } else {
