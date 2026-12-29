@@ -1174,14 +1174,17 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                     geom_f64(map, "x").unwrap_or(node.x) + ox,
                     geom_f64(map, "y").unwrap_or(node.y) + oy,
                 )
-            } else if profile == DialectProfile::D2 {
-                let width = node.width as i32 as f64;
-                let height = node.height as i32 as f64;
-                let left = (node.x - width / 2.0).round() + ox;
-                let top = (flip_y(node.y) - height / 2.0).round() + graph_dy + oy;
-                (left + width / 2.0, top + height / 2.0)
             } else {
-                (node.x + ox, flip_y(node.y) + graph_dy + oy)
+                crate::dialect::d2::render::text_node_center(
+                    profile,
+                    node.x,
+                    flip_y(node.y),
+                    node.width,
+                    node.height,
+                    ox,
+                    graph_dy,
+                    oy,
+                )
             };
             let extent = measure_label_lines(&metrics, &text_font, &lines);
             let width = geom
@@ -1294,21 +1297,17 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             } else {
                 extent.height + 8.0
             };
-            if profile == DialectProfile::D2 {
-                (
-                    (node.x - width / 2.0).round() + ox,
-                    (flip_y(node.y) - height / 2.0).round() + graph_dy + oy,
-                    width,
-                    height,
-                )
-            } else {
-                (
-                    node.x - width / 2.0 + ox,
-                    flip_y(node.y) - height / 2.0 + graph_dy + oy,
-                    width,
-                    height,
-                )
-            }
+            let (nx, ny) = crate::dialect::d2::render::node_emit_origin(
+                profile,
+                node.x,
+                flip_y(node.y),
+                width,
+                height,
+                ox,
+                graph_dy,
+                oy,
+            );
+            (nx, ny, width, height)
         };
         node_boxes.insert(node.id.clone(), (x, y, width, height));
         if profile == DialectProfile::D2 && matches!(shape_key, "class" | "sql_table") {

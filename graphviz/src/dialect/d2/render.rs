@@ -6770,3 +6770,48 @@ pub(crate) fn node_effective_shape(
     }
     "rect".to_string()
 }
+
+pub(crate) fn node_emit_origin(
+    profile: DialectProfile,
+    node_x: f64,
+    node_y: f64,
+    width: f64,
+    height: f64,
+    ox: f64,
+    graph_dy: f64,
+    oy: f64,
+) -> (f64, f64) {
+    if profile == DialectProfile::D2 {
+        (
+            (node_x - width / 2.0).round() + ox,
+            (node_y - height / 2.0).round() + graph_dy + oy,
+        )
+    } else {
+        (
+            node_x - width / 2.0 + ox,
+            node_y - height / 2.0 + graph_dy + oy,
+        )
+    }
+}
+
+pub(crate) fn text_node_center(
+    profile: DialectProfile,
+    node_x: f64,
+    node_y: f64,
+    width: f64,
+    height: f64,
+    ox: f64,
+    graph_dy: f64,
+    oy: f64,
+) -> (f64, f64) {
+    if profile == DialectProfile::D2 {
+        let width = width as i32 as f64;
+        let height = height as i32 as f64;
+        let (left, top) = node_emit_origin(
+            profile, node_x, node_y, width, height, ox, graph_dy, oy,
+        );
+        (left + width / 2.0, top + height / 2.0)
+    } else {
+        (node_x + ox, node_y + graph_dy + oy)
+    }
+}
