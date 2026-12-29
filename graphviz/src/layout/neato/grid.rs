@@ -2174,7 +2174,13 @@ fn layout_panel(
     }
     if item_count == 0 {
         if let Some(ci) = panel {
-            let (px, py) = panel_padding(ctx.g, &path, DEFAULT_GAP, DEFAULT_GAP);
+            let is_grid_panel = local_graph_attr(ctx.g, &path, "grid-rows").is_some()
+                || local_graph_attr(ctx.g, &path, "grid-columns").is_some();
+            let (px, py) = if is_grid_panel {
+                (20.0, 20.0)
+            } else {
+                panel_padding(ctx.g, &path, DEFAULT_GAP, DEFAULT_GAP)
+            };
             let label_dimen = ctx.clusters[ci].label_dimen;
             let pad_top = py
                 + label_dimen
@@ -2193,7 +2199,21 @@ fn layout_panel(
                 bbox.x -= extra;
                 bbox.w += 2.0 * extra;
             }
-            let label_pos = label_dimen.map(|_| (0.0, -pad_top / 2.0));
+            if is_grid_panel
+                && let Some((lw, _)) = label_dimen
+                && lw + 48.0 > bbox.w
+            {
+                let extra = (lw + 48.0 - bbox.w) / 2.0;
+                bbox.x -= extra;
+                bbox.w += 2.0 * extra;
+            }
+            let label_pos = label_dimen.map(|_| {
+                if is_grid_panel {
+                    (0.0, bbox.y + bbox.h / 2.0 + 7.5)
+                } else {
+                    (0.0, -pad_top / 2.0)
+                }
+            });
             return Ok(PanelOutcome {
                 bbox,
                 label_pos,
@@ -3776,7 +3796,10 @@ pub(crate) fn grid_solve(
     pos_by_id: &mut [Vec<f64>],
     layout_ctx: &mut crate::layout::LayoutCtx,
 ) -> Result<(), LayoutFailure> {
-    if nlist.is_empty() {
+    if nlist.is_empty()
+        && local_graph_attr(g, &[], "grid-rows").is_none()
+        && local_graph_attr(g, &[], "grid-columns").is_none()
+    {
         return Ok(());
     }
     let n_nodes = g.iter_nodes().count();

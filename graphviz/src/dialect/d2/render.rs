@@ -6272,13 +6272,7 @@ pub(crate) fn d2_build_plan(
     root_shift: f64,
     d2_flip: Option<f64>,
 ) -> Option<D2Plan> {
-    let flip_height = d2_flip.unwrap_or_else(|| {
-        if layout.nodes.is_empty() {
-            0.0
-        } else {
-            d2_flip_height(layout)
-        }
-    });
+    let flip_height = d2_flip.unwrap_or_else(|| d2_flip_height(layout));
     let flip_y = |y: f64| {
         if flip_height > 0.0 {
             flip_height - y

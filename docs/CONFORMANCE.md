@@ -333,3 +333,5 @@ helpers live in their dialect modules; `plantuml_profile.rs` has been migrated
 to `dialect/plantuml/profile.rs`.  Remaining T-155 work is deleting legacy
 scene shim paths per family and migrating graph-family layout modules off the
 dot migration shim.
+
+第 16 轮（2026-12-30）：D2 `empty_nested_grid` 像素一致：空 `grid-rows` block 降级为嵌套 grid 容器（标签 24px bold、按标签宽 +48/高 +45 计算尺寸、20px 面板边距），grid 布局允许无节点但存在 grid 容器的图继续产出 cluster boxes，D2 flip height 在无节点布局中复用 `d2_flip_height(layout)` 修正 cluster 翻转。D2 达到 **177/306**（graph 163/246、grid 14/26、sequence 0/34），parse 363/363。

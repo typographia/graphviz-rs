@@ -2124,10 +2124,14 @@ impl<'a> Lowerer<'a> {
         }
 
         let shape = merged_props.get("shape").map(|s| canonical_shape(s));
+        let has_grid_layout = entry.block.is_some()
+            && (merged_props.contains_key("grid-rows")
+                || merged_props.contains_key("grid-columns"));
         let has_structural = entry
             .block
             .as_ref()
-            .is_some_and(|b| b.has_structural_entries());
+            .is_some_and(|b| b.has_structural_entries())
+            || has_grid_layout;
         if shape.as_deref() == Some("sql_table") {
             let idx = self.create_node(
                 full_path,
