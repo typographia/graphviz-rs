@@ -810,6 +810,13 @@ pub(crate) fn plantuml_named_color(name: &str) -> Option<&'static str> {
     }
 }
 
+
+pub(crate) const PLANTUML_TIMING_LINE: &str = "#006400";
+pub(crate) const PLANTUML_TIMING_ARROW: &str = "#00008B";
+pub(crate) const PLANTUML_TIMING_CONSTRAINT: &str = "#8B0000";
+pub(crate) const PLANTUML_TIMING_AXIS: &str = "#333333";
+pub(crate) const PLANTUML_TIMING_FONT: &str = "#333333";
+
 #[cfg(test)]
 mod tests {
     use super::*;

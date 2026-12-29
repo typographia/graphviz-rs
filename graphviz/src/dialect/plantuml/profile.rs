@@ -491,6 +491,9 @@ mod nwdiag;
 #[path = "mindmap/mod.rs"]
 mod mindmap;
 
+#[path = "timing/mod.rs"]
+mod timing;
+
 #[path = "extensions.rs"]
 mod extensions;
 

@@ -572,6 +572,7 @@ pub(crate) fn materialize_extension_profile(
         "salt" => super::salt::draw_salt(ext.source, metrics, builder),
         "nwdiag" => super::nwdiag::draw_nwdiag(ext.source, metrics, builder),
         "mindmap" => super::mindmap::draw_mindmap(ext.source, metrics, builder),
+        "timing" => super::timing::draw_timing(ext.source, metrics, builder),
         _ => None,
     }
 }
