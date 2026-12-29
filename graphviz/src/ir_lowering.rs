@@ -6,7 +6,7 @@
 //! materializer emits a verified `draw.scene` from the semantic module plus
 //! layout geometry.  Label sizes go through the shared `TextMetrics` service.
 
-use crate::dialect::emit::{attr_str_opt, materialize_diagram_draw_verified_with_profile_and_flip};
+use crate::dialect::emit::materialize_diagram_draw_verified_with_profile_and_flip;
 pub use crate::dialect::emit::{
     materialize_diagram_draw, materialize_diagram_draw_verified,
     materialize_diagram_draw_verified_with_profile, materialize_diagram_draw_with_profile,
@@ -104,27 +104,14 @@ pub(crate) fn ensure_dict_entry(op: &mut Operation, attr: &str, key: &str, value
     true
 }
 
-/// Dialect rendering profile inferred from the verified document header.
-pub fn profile_for_module(module: &Module) -> DialectProfile {
-    let Some(document) = module.ops.iter().find(|op| op.name == "diagram.document") else {
-        return DialectProfile::Graphviz;
-    };
-    let id = attr_str_opt(document, "source_frontend")
-        .or_else(|| attr_str_opt(document, "kind"))
-        .unwrap_or("");
-    DialectProfile::for_frontend(id)
-}
+pub use crate::dialect::profile_for_module;
 
 /// Preferred layout engine for a dialect profile.
 pub fn layout_engine_for(profile: DialectProfile) -> Option<Engine> {
     profile.engine()
 }
 
-/// Preferred engine for a concrete module: the dialect default unless the
-/// document declares a layout family that has its own registered engine.
-pub fn layout_engine_for_module(module: &Module, profile: DialectProfile) -> Option<Engine> {
-    crate::dialect::layout_engine_for_module(module, profile)
-}
+pub use crate::dialect::layout_engine_for_module;
 
 /// Run the shared `diagram -> layout -> draw` lowering.
 pub fn lower_diagram_module(

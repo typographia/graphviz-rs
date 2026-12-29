@@ -91,6 +91,16 @@ pub(crate) fn sanitize_ops(ops: &[Operation]) -> (Vec<Operation>, bool) {
     (out, changed)
 }
 
+pub fn profile_for_module(module: &Module) -> DialectProfile {
+    let Some(document) = module.ops.iter().find(|op| op.name == "diagram.document") else {
+        return DialectProfile::Graphviz;
+    };
+    let id = crate::dialect::emit::attr_str_opt(document, "source_frontend")
+        .or_else(|| crate::dialect::emit::attr_str_opt(document, "kind"))
+        .unwrap_or("");
+    DialectProfile::for_frontend(id)
+}
+
 pub(crate) fn layout_input_module(module: &Module, profile: DialectProfile) -> Option<Module> {
     if profile == DialectProfile::D2 {
         return d2::render::layout_input_module(module);
@@ -114,7 +124,7 @@ pub(crate) fn profile_layout_options(
     }
 }
 
-pub(crate) fn layout_engine_for_module(module: &Module, profile: DialectProfile) -> Option<Engine> {
+pub fn layout_engine_for_module(module: &Module, profile: DialectProfile) -> Option<Engine> {
     if profile == DialectProfile::D2 {
         if d2::render::d2_root_is_sequence(module)
             && let Some(engine) = Engine::parse("sequence")
