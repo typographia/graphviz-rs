@@ -4,7 +4,7 @@
 
 use crate::dialect::emit::{
     attr_dict, attr_dict_from, attr_str_opt, attr_str_opt_from, collect_ops, edge_style_bool,
-    edge_style_f64, edge_style_raw, format_f64, op_style, style_bold, style_color_cow, style_f64, style_str,
+    edge_style_f64, edge_style_raw, format_f64, op_style, style_bold, style_color_cow, style_f64, style_str, theme_stroke_extra,
 };
 use crate::dialect::style::d2_geometry_colors as colors;
 use crate::dialect_profile::{DialectProfile, DialectTheme};
@@ -7445,4 +7445,276 @@ pub(crate) fn emit_edge_icon(
         }
         None
     }
+}
+
+pub(crate) fn emit_cluster(
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+    op: Option<&Operation>,
+    cluster_id: &str,
+    x: f64,
+    y: f64,
+    cw: f64,
+    ch: f64,
+    parent_map: &BTreeMap<String, String>,
+    palette: &D2Palette,
+    theme: &DialectTheme,
+) -> Option<(f64, f64)> {
+    if profile != DialectProfile::D2 {
+        return None;
+    }
+    let label = op.and_then(|op| attr_str_opt(op, "label"));
+    let mut right = x + cw;
+    let mut bottom = y + ch;
+            let shape = d2_cluster_shape(op);
+            let level = d2_cluster_level(&cluster_id, &parent_map);
+            let stroke_dash = op
+                .and_then(|op| style_f64(op, "stroke-dash"))
+                .filter(|v| v.is_finite() && *v > 0.0);
+            let fill = d2_fill_for(op, &shape, level, true, palette.b6.as_str(), palette);
+            let stroke = d2_stroke_for(op, &shape, stroke_dash, palette.b1.as_str(), palette);
+            let stroke_width = op
+                .and_then(|op| style_f64(op, "stroke-width"))
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(theme.stroke_width);
+            let mut stroke_extra = theme_stroke_extra(theme, false, true);
+            let dash_attr = stroke_dash.map(|dash| {
+                let scale = (-0.6 * stroke_width + 10.6).log10() * 0.5 + 0.5;
+                let scaled_dash = stroke_width * dash;
+                format!("{:.6}, {:.6}", scaled_dash, scale * scaled_dash)
+            });
+            if let Some(dash) = &dash_attr {
+                stroke_extra.push(("dash", dash.as_str()));
+            }
+            let radius = op
+                .and_then(|op| style_f64(op, "border-radius"))
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(0.0)
+                .min(cw.min(ch) / 2.0);
+            let cluster_shape_start = builder.children.len();
+            let cluster_three_dee = d2_style_flag(op, "3d");
+            let cluster_multiple = d2_style_flag(op, "multiple");
+            let cluster_double_border = d2_style_flag(op, "double-border");
+            let cluster_3d_shape = cluster_three_dee
+                && matches!(
+                    shape.as_str(),
+                    "" | "rect" | "rectangle" | "square" | "hexagon"
+                );
+            let cluster_paths = if cluster_3d_shape {
+                Vec::new()
+            } else {
+                d2_shape_paths(&shape, x, y, cw, ch)
+            };
+            if cluster_3d_shape {
+                let mask =
+                    d2_border_mask_attr(&shape, x, y, cw, ch, stroke_width, dash_attr.as_deref());
+                if shape == "hexagon" {
+                    d2_emit_3d_hexagon(
+                        builder,
+                        &format!("cluster-shape:{}", cluster_id),
+                        x,
+                        y,
+                        cw,
+                        ch,
+                        fill.as_ref(),
+                        stroke.as_ref(),
+                        stroke_width,
+                        &stroke_extra,
+                        &mask,
+                    );
+                } else {
+                    d2_emit_3d_rect(
+                        builder,
+                        &format!("cluster-shape:{}", cluster_id),
+                        x,
+                        y,
+                        cw,
+                        ch,
+                        fill.as_ref(),
+                        stroke.as_ref(),
+                        stroke_width,
+                        &stroke_extra,
+                        &mask,
+                    );
+                }
+            } else if cluster_double_border
+                && matches!(shape.as_str(), "" | "rect" | "rectangle" | "square")
+            {
+                builder.shape_typed_styled(
+                    format!("cluster-shape:{}", cluster_id),
+                    "rect",
+                    x,
+                    y,
+                    cw,
+                    ch,
+                    fill.as_ref(),
+                    stroke.as_ref(),
+                    stroke_width,
+                    &stroke_extra,
+                );
+                builder.shape_typed_styled(
+                    format!("cluster-shape:{}:inner", cluster_id),
+                    "rect",
+                    x + 5.0,
+                    y + 5.0,
+                    (cw - 10.0).max(0.0),
+                    (ch - 10.0).max(0.0),
+                    "transparent",
+                    stroke.as_ref(),
+                    stroke_width,
+                    &stroke_extra,
+                );
+            } else if matches!(shape.as_str(), "circle" | "oval") {
+                builder.shape_typed_styled(
+                    format!("cluster-shape:{}", cluster_id),
+                    "ellipse",
+                    x,
+                    y,
+                    cw,
+                    ch,
+                    fill.as_ref(),
+                    stroke.as_ref(),
+                    stroke_width,
+                    &stroke_extra,
+                );
+            } else if !cluster_paths.is_empty() {
+                for (idx, d) in cluster_paths.into_iter().enumerate() {
+                    let mut geometry = BTreeMap::new();
+                    geometry.insert("shape".to_string(), Attr::str("path"));
+                    geometry.insert("d".to_string(), Attr::str(d));
+                    let id = if idx == 0 {
+                        format!("cluster-shape:{}", cluster_id)
+                    } else {
+                        format!("cluster-shape:{}:{}", cluster_id, idx)
+                    };
+                    builder.shape_geometry_styled(
+                        id,
+                        geometry,
+                        fill.as_ref(),
+                        stroke.as_ref(),
+                        stroke_width,
+                        &stroke_extra,
+                    );
+                }
+            } else if radius > 0.0 {
+                let mut geometry = BTreeMap::new();
+                geometry.insert("shape".to_string(), Attr::str("rect"));
+                geometry.insert("x".to_string(), Attr::float(x));
+                geometry.insert("y".to_string(), Attr::float(y));
+                geometry.insert("width".to_string(), Attr::float(cw));
+                geometry.insert("height".to_string(), Attr::float(ch));
+                geometry.insert("rx".to_string(), Attr::float(radius));
+                builder.shape_geometry_styled(
+                    format!("cluster-shape:{}", cluster_id),
+                    geometry,
+                    fill.as_ref(),
+                    stroke.as_ref(),
+                    stroke_width,
+                    &stroke_extra,
+                );
+            } else {
+                builder.shape_typed_styled(
+                    format!("cluster-shape:{}", cluster_id),
+                    "rect",
+                    x,
+                    y,
+                    cw,
+                    ch,
+                    fill.as_ref(),
+                    stroke.as_ref(),
+                    stroke_width,
+                    &stroke_extra,
+                );
+            }
+            let cluster_pattern = d2_effective_fill_pattern(op, true, palette);
+            d2_apply_shape_pattern(
+                builder,
+                cluster_shape_start,
+                cluster_pattern.as_deref(),
+            );
+            right = right.max(x + cw);
+            bottom = bottom.max(y + ch);
+            if let Some(label) = label.filter(|l| !l.is_empty()) {
+                let lines: Vec<String> = label.split('\n').map(str::to_string).collect();
+                let family = d2_font_family_for(op, theme.font_family);
+                let size = d2_font_size_for(op, &shape, true, level, theme.font_size);
+                let bold = d2_text_bold(op, &shape, true);
+                let italic = d2_text_italic(op);
+                let color = d2_text_color(op, italic, palette.n1.as_str(), palette);
+                let (lw, lh) = d2_node_label_size(op, label, family, size, bold, italic);
+                let has_icon = op.is_some_and(|op| {
+                    attr_str_opt(op, "icon").is_some() || d2_object_prop(op, "icon").is_some()
+                });
+                let grid_container = op.is_some_and(|op| {
+                    d2_object_prop(op, "grid-rows").is_some()
+                        || d2_object_prop(op, "grid-columns").is_some()
+                });
+                let pos = op
+                    .and_then(|op| d2_object_prop(op, "label.near"))
+                    .and_then(d2_near_to_position)
+                    .unwrap_or(if has_icon {
+                        "OUTSIDE_TOP_RIGHT"
+                    } else if grid_container {
+                        // D2 lays a grid container out as its own sub-board
+                        // first, which leaves its label inside the top edge.
+                        "INSIDE_TOP_CENTER"
+                    } else {
+                        "OUTSIDE_TOP_CENTER"
+                    });
+                let (mut ltx, mut lty) = d2_label_top_left(pos, x, y, cw, ch, lw, lh);
+                if cluster_three_dee {
+                    let offset = if shape == "hexagon" { 7.5 } else { 15.0 };
+                    if pos.starts_with("OUTSIDE_RIGHT") {
+                        ltx += offset;
+                    }
+                    if pos.starts_with("OUTSIDE_TOP") {
+                        lty -= offset;
+                    }
+                }
+                if cluster_multiple {
+                    if pos.starts_with("OUTSIDE_RIGHT") {
+                        ltx += 10.0;
+                    }
+                    if pos.starts_with("OUTSIDE_TOP") {
+                        lty -= 10.0;
+                    }
+                }
+                let _ = builder.text_styled_italic(
+                    format!("cluster-label:{}", cluster_id),
+                    ltx + lw / 2.0,
+                    lty + size,
+                    &lines,
+                    "middle",
+                    size,
+                    color.as_ref(),
+                    Some(family),
+                    bold,
+                    italic,
+                );
+                right = right.max(ltx + lw);
+                bottom = bottom.max(lty + lh);
+            }
+            if let Some(icon) = op
+                .and_then(|op| attr_str_opt(op, "icon").or_else(|| d2_object_prop(op, "icon")))
+                .filter(|icon| !icon.is_empty())
+            {
+                let pos = d2_icon_position(op, &shape, true).unwrap_or("OUTSIDE_TOP_LEFT");
+                let size_f = d2_icon_size(&shape, cw, ch, pos);
+                let (ix, iy) = if pos.starts_with("OUTSIDE") {
+                    d2_label_top_left(pos, x, y, cw, ch, size_f, size_f)
+                } else {
+                    let (bx, by, bw, bh) = d2_inner_box(&shape, x, y, cw, ch);
+                    d2_label_top_left(pos, bx, by, bw, bh, size_f, size_f)
+                };
+                d2_emit_remote_image(
+                    builder,
+                    format!("cluster-icon:{}", cluster_id),
+                    icon,
+                    ix,
+                    iy,
+                    size_f,
+                    size_f,
+                );
+            }
+    Some((right, bottom))
 }
