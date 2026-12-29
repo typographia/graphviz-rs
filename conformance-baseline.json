@@ -14,7 +14,7 @@
     "d2": {
       "parse_total": 363,
       "parse_ok": 363,
-      "pixel_ok": 164
+      "pixel_ok": 168
     },
     "textusm": {
       "parse_total": 0,
@@ -114,14 +114,14 @@
     },
     "d2": {
       "graph": {
-        "parse_total": 291,
-        "parse_ok": 291,
+        "parse_total": 278,
+        "parse_ok": 278,
         "pixel_ok": 159
       },
       "grid": {
-        "parse_total": 37,
-        "parse_ok": 37,
-        "pixel_ok": 5
+        "parse_total": 50,
+        "parse_ok": 50,
+        "pixel_ok": 9
       },
       "sequence": {
         "parse_total": 35,

@@ -110,8 +110,16 @@ fn fail(reason: String) -> LayoutFailure {
     }
 }
 
+fn local_graph_attr<'a>(g: &'a Graph, path: &[usize], name: &str) -> Option<&'a str> {
+    if path.is_empty() {
+        g.attr(path, AttrCat::Graph, name)
+    } else {
+        g.subgraph(path).attrs.own.get(name)
+    }
+}
+
 fn int_attr(g: &Graph, path: &[usize], name: &str) -> Option<i64> {
-    let raw = g.attr(path, AttrCat::Graph, name)?;
+    let raw = local_graph_attr(g, path, name)?;
     if raw.is_empty() {
         return None;
     }
@@ -119,7 +127,7 @@ fn int_attr(g: &Graph, path: &[usize], name: &str) -> Option<i64> {
 }
 
 fn f64_attr(g: &Graph, path: &[usize], name: &str) -> Option<f64> {
-    let raw = g.attr(path, AttrCat::Graph, name)?;
+    let raw = local_graph_attr(g, path, name)?;
     if raw.is_empty() {
         return None;
     }
@@ -127,7 +135,7 @@ fn f64_attr(g: &Graph, path: &[usize], name: &str) -> Option<f64> {
 }
 
 fn bool_attr(g: &Graph, path: &[usize], name: &str, dflt: bool) -> bool {
-    match g.attr(path, AttrCat::Graph, name) {
+    match local_graph_attr(g, path, name) {
         Some(raw) if !raw.is_empty() => crate::layout::mapbool(raw),
         _ => dflt,
     }
@@ -331,6 +339,7 @@ struct GridCtx<'a> {
     captions: bool,
     cell_labels: bool,
     hints: bool,
+    d2_resize: bool,
     clearance: f64,
     bar_hints: HashMap<usize, BarHint>,
 }
@@ -379,7 +388,7 @@ fn parse_grid_map(
     g: &Graph,
     path: &[usize],
 ) -> Result<Option<Vec<Vec<Option<String>>>>, LayoutFailure> {
-    let Some(raw) = g.attr(path, AttrCat::Graph, "grid-map") else {
+    let Some(raw) = local_graph_attr(g, path, "grid-map") else {
         return Ok(None);
     };
     if raw.trim().is_empty() {
@@ -673,7 +682,7 @@ fn new_grid(
 ) -> Result<Grid, LayoutFailure> {
     let n = w.len();
     let parse_dim = |name: &str| -> Result<i64, LayoutFailure> {
-        match g.attr(path, AttrCat::Graph, name) {
+        match local_graph_attr(g, path, name) {
             None => Ok(0),
             Some(raw) => match c_strtol(raw) {
                 Some(v) if v > 0 => Ok(v),
@@ -1098,6 +1107,7 @@ fn place_dynamic(
     layout: &[Vec<usize>],
     track_gap: &[f64],
     track_cross: &[f64],
+    d2_resize: bool,
 ) -> (Vec<Placed>, f64, f64) {
     let n = grid.n();
     let mut placed = vec![
@@ -1110,7 +1120,7 @@ fn place_dynamic(
         n
     ];
     let mut max_x = 0.0f64;
-    let mut max_y = 0.0f64;
+    let mut max_y: f64;
     if grid.row_directed {
         let row_widths: Vec<f64> = layout
             .iter()
@@ -1122,48 +1132,96 @@ fn place_dynamic(
             })
             .collect();
         max_x = row_widths.iter().copied().fold(0.0, f64::max);
-        let mut cy = 0.0;
-        for (r, row) in layout.iter().enumerate() {
-            let k = row.len();
-            if k == 0 {
-                continue;
+        if d2_resize {
+            let mut widths = grid.w.clone();
+            for (r, row) in layout.iter().enumerate() {
+                let rw = row_widths[r];
+                if rw >= max_x {
+                    continue;
+                }
+                let delta = max_x - rw;
+                let widest = row
+                    .iter()
+                    .map(|&o| widths[o])
+                    .fold(0.0f64, f64::max);
+                let diffs: Vec<f64> = row.iter().map(|&o| widest - widths[o]).collect();
+                let total_diff: f64 = diffs.iter().sum();
+                if total_diff > 0.0 {
+                    let growth = delta.min(total_diff);
+                    for (j, &o) in row.iter().enumerate() {
+                        widths[o] += diffs[j] / total_diff * growth;
+                    }
+                }
+                if delta > total_diff {
+                    let growth = (delta - total_diff) / row.len() as f64;
+                    for &o in row {
+                        widths[o] += growth;
+                    }
+                }
             }
-            let hgap = grid.hgap + track_gap.get(r).copied().unwrap_or(0.0);
-            // d2 grows the objects themselves to fill the target track: a
-            // lone object spans the whole row, multi-object rows scale their
-            // widths proportionally while the gaps stay fixed.
-            let row_height = row.iter().map(|&o| grid.h[o]).fold(0.0, f64::max);
-            let scale = if k == 1 {
-                if grid.w[row[0]] > 0.0 {
-                    max_x / grid.w[row[0]]
-                } else {
-                    1.0
+            let mut cy = 0.0;
+            for (r, row) in layout.iter().enumerate() {
+                let hgap = grid.hgap + track_gap.get(r).copied().unwrap_or(0.0);
+                let row_height = row.iter().map(|&o| grid.h[o]).fold(0.0, f64::max);
+                let mut cx = 0.0;
+                for &o in row {
+                    placed[o] = Placed {
+                        x: cx,
+                        y: cy,
+                        w: widths[o].floor(),
+                        h: row_height.floor(),
+                    };
+                    cx += widths[o] + hgap;
                 }
-            } else {
-                let natural: f64 = row.iter().map(|&o| grid.w[o]).sum();
-                if natural > 0.0 {
-                    (max_x - hgap * (k - 1) as f64) / natural
+                let after = if r + 1 < layout.len() {
+                    grid.vgap + track_cross.get(r).copied().unwrap_or(0.0)
                 } else {
-                    1.0
-                }
-            };
-            let mut cx = 0.0;
-            for &o in row {
-                placed[o] = Placed {
-                    x: cx,
-                    y: cy,
-                    w: grid.w[o] * scale,
-                    h: row_height,
+                    grid.vgap
                 };
-                cx += placed[o].w + hgap;
+                cy += row_height + after;
             }
-            let after = if r + 1 < layout.len() {
-                grid.vgap + track_cross.get(r).copied().unwrap_or(0.0)
-            } else {
-                grid.vgap
-            };
-            cy += row_height + after;
-            max_y = cy - after;
+            max_y = cy - if layout.is_empty() { 0.0 } else { grid.vgap };
+        } else {
+            let mut cy = 0.0;
+            for (r, row) in layout.iter().enumerate() {
+                let k = row.len();
+                if k == 0 {
+                    continue;
+                }
+                let hgap = grid.hgap + track_gap.get(r).copied().unwrap_or(0.0);
+                let row_height = row.iter().map(|&o| grid.h[o]).fold(0.0, f64::max);
+                let scale = if k == 1 {
+                    if grid.w[row[0]] > 0.0 {
+                        max_x / grid.w[row[0]]
+                    } else {
+                        1.0
+                    }
+                } else {
+                    let natural: f64 = row.iter().map(|&o| grid.w[o]).sum();
+                    if natural > 0.0 {
+                        (max_x - hgap * (k - 1) as f64) / natural
+                    } else {
+                        1.0
+                    }
+                };
+                let mut cx = 0.0;
+                for &o in row {
+                    placed[o] = Placed {
+                        x: cx,
+                        y: cy,
+                        w: grid.w[o] * scale,
+                        h: row_height,
+                    };
+                    cx += placed[o].w + hgap;
+                }
+                let after = if r + 1 < layout.len() {
+                    grid.vgap + track_cross.get(r).copied().unwrap_or(0.0)
+                } else {
+                    grid.vgap
+                };
+                cy += row_height + after;
+            }
+            max_y = cy - if layout.is_empty() { 0.0 } else { grid.vgap };
         }
         max_x += grid.trailing_w;
         max_y += grid.trailing_h;
@@ -1178,47 +1236,98 @@ fn place_dynamic(
             })
             .collect();
         max_y = col_heights.iter().copied().fold(0.0, f64::max);
-        let mut cx = 0.0;
-        for (c, col) in layout.iter().enumerate() {
-            let k = col.len();
-            if k == 0 {
-                continue;
+        if d2_resize {
+            let mut heights = grid.h.clone();
+            for (c, col) in layout.iter().enumerate() {
+                let ch = col_heights[c];
+                if ch >= max_y {
+                    continue;
+                }
+                let delta = max_y - ch;
+                let tallest = col
+                    .iter()
+                    .map(|&o| heights[o])
+                    .fold(0.0f64, f64::max);
+                let diffs: Vec<f64> = col.iter().map(|&o| tallest - heights[o]).collect();
+                let total_diff: f64 = diffs.iter().sum();
+                if total_diff > 0.0 {
+                    let growth = delta.min(total_diff);
+                    for (j, &o) in col.iter().enumerate() {
+                        heights[o] += diffs[j] / total_diff * growth;
+                    }
+                }
+                if delta > total_diff {
+                    let growth = (delta - total_diff) / col.len() as f64;
+                    for &o in col {
+                        heights[o] += growth;
+                    }
+                }
             }
-            let vgap = grid.vgap + track_gap.get(c).copied().unwrap_or(0.0);
-            // Symmetric for column-directed grids: heights fill the target
-            // column, widths follow the widest object in the column.
-            let col_width = col.iter().map(|&o| grid.w[o]).fold(0.0, f64::max);
-            let scale = if k == 1 {
-                if grid.h[col[0]] > 0.0 {
-                    max_y / grid.h[col[0]]
-                } else {
-                    1.0
+            let mut cx = 0.0;
+            for (c, col) in layout.iter().enumerate() {
+                let col_width = col.iter().map(|&o| grid.w[o]).fold(0.0, f64::max);
+                let vgap = grid.vgap + track_gap.get(c).copied().unwrap_or(0.0);
+                let mut cy = 0.0;
+                for &o in col {
+                    placed[o] = Placed {
+                        x: cx,
+                        y: cy,
+                        w: col_width.floor(),
+                        h: heights[o].floor(),
+                    };
+                    cy += heights[o] + vgap;
                 }
-            } else {
-                let natural: f64 = col.iter().map(|&o| grid.h[o]).sum();
-                if natural > 0.0 {
-                    (max_y - vgap * (k - 1) as f64) / natural
+                let after = if c + 1 < layout.len() {
+                    grid.hgap + track_cross.get(c).copied().unwrap_or(0.0)
                 } else {
-                    1.0
-                }
-            };
-            let mut cy = 0.0;
-            for &o in col {
-                placed[o] = Placed {
-                    x: cx,
-                    y: cy,
-                    w: col_width,
-                    h: grid.h[o] * scale,
+                    grid.hgap
                 };
-                cy += placed[o].h + vgap;
+                cx += col_width + after;
+                max_x = cx - after;
             }
-            let after = if c + 1 < layout.len() {
-                grid.hgap + track_cross.get(c).copied().unwrap_or(0.0)
-            } else {
-                grid.hgap
-            };
-            cx += col_width + after;
-            max_x = cx - after;
+            max_y = col_heights.iter().copied().fold(0.0, f64::max);
+        } else {
+            let mut cx = 0.0;
+            for (c, col) in layout.iter().enumerate() {
+                let k = col.len();
+                if k == 0 {
+                    continue;
+                }
+                let vgap = grid.vgap + track_gap.get(c).copied().unwrap_or(0.0);
+                let col_width = col.iter().map(|&o| grid.w[o]).fold(0.0, f64::max);
+                let scale = if k == 1 {
+                    if grid.h[col[0]] > 0.0 {
+                        max_y / grid.h[col[0]]
+                    } else {
+                        1.0
+                    }
+                } else {
+                    let natural: f64 = col.iter().map(|&o| grid.h[o]).sum();
+                    if natural > 0.0 {
+                        (max_y - vgap * (k - 1) as f64) / natural
+                    } else {
+                        1.0
+                    }
+                };
+                let mut cy = 0.0;
+                for &o in col {
+                    placed[o] = Placed {
+                        x: cx,
+                        y: cy,
+                        w: col_width,
+                        h: grid.h[o] * scale,
+                    };
+                    cy += placed[o].h + vgap;
+                }
+                let after = if c + 1 < layout.len() {
+                    grid.hgap + track_cross.get(c).copied().unwrap_or(0.0)
+                } else {
+                    grid.hgap
+                };
+                cx += col_width + after;
+                max_x = cx - after;
+            }
+            max_y = col_heights.iter().copied().fold(0.0, f64::max);
         }
         max_x += grid.trailing_w;
         max_y += grid.trailing_h;
@@ -1592,19 +1701,25 @@ fn discover_clusters(g: &Graph, nlist: &[usize], local_of: &[usize]) -> Vec<Clus
     }
     for ci in 0..out.len() {
         out[ci].direct_nodes.clone_from(&direct[ci]);
-        if let Some((raw_label, dimen)) =
+        if let Some((raw_label, mut dimen)) =
             crate::common::shape::text::bootstrap_cluster_label(g, &out[ci].path)
         {
+            if let (Some(w), Some(h)) = (
+                local_graph_attr(g, &out[ci].path, "label-width")
+                    .and_then(|raw| c_strtod(raw).map(|(v, _)| v)),
+                local_graph_attr(g, &out[ci].path, "label-height")
+                    .and_then(|raw| c_strtod(raw).map(|(v, _)| v)),
+            ) {
+                dimen = (w, h);
+            }
             out[ci].label = Some(raw_label);
             out[ci].label_dimen = Some(dimen);
         }
-        let width = g
-            .attr(&out[ci].path, AttrCat::Graph, "width")
-            .and_then(|raw| c_strtod(&raw).map(|(v, _)| v))
+        let width = local_graph_attr(g, &out[ci].path, "width")
+            .and_then(|raw| c_strtod(raw).map(|(v, _)| v))
             .filter(|v| v.is_finite() && *v > 0.0);
-        let height = g
-            .attr(&out[ci].path, AttrCat::Graph, "height")
-            .and_then(|raw| c_strtod(&raw).map(|(v, _)| v))
+        let height = local_graph_attr(g, &out[ci].path, "height")
+            .and_then(|raw| c_strtod(raw).map(|(v, _)| v))
             .filter(|v| v.is_finite() && *v > 0.0);
         if width.is_some() || height.is_some() {
             out[ci].explicit = Some((width.unwrap_or(0.0), height.unwrap_or(0.0)));
@@ -1631,21 +1746,14 @@ fn root_direct_nodes(nlist: &[usize], clusters: &[ClusterInfo]) -> Vec<usize> {
 }
 
 fn panel_padding(g: &Graph, path: &[usize], hgap: f64, vgap: f64) -> (f64, f64) {
-    let layout_grid = g
-        .attr(path, AttrCat::Graph, "layout")
+    let layout_grid = local_graph_attr(g, path, "layout")
         .is_some_and(|v| v.eq_ignore_ascii_case("grid"));
     if layout_grid {
         return (hgap, vgap);
     }
-    let has_grid_gap = g
-        .attr(path, AttrCat::Graph, "grid-gap")
-        .is_some_and(|v| !v.is_empty());
-    let has_hgap = g
-        .attr(path, AttrCat::Graph, "horizontal-gap")
-        .is_some_and(|v| !v.is_empty());
-    let has_vgap = g
-        .attr(path, AttrCat::Graph, "vertical-gap")
-        .is_some_and(|v| !v.is_empty());
+    let has_grid_gap = local_graph_attr(g, path, "grid-gap").is_some_and(|v| !v.is_empty());
+    let has_hgap = local_graph_attr(g, path, "horizontal-gap").is_some_and(|v| !v.is_empty());
+    let has_vgap = local_graph_attr(g, path, "vertical-gap").is_some_and(|v| !v.is_empty());
     let mut px = CONTAINER_PADDING;
     let mut py = CONTAINER_PADDING;
     if has_grid_gap || has_hgap {
@@ -2233,7 +2341,8 @@ fn layout_panel(
                 }
             }
         }
-        let (placed, total_w, total_h) = place_dynamic(&grid, &groups, &track_gap, &track_cross);
+        let (placed, total_w, total_h) =
+            place_dynamic(&grid, &groups, &track_gap, &track_cross, ctx.d2_resize);
         (placed, total_w, total_h, Some(groups))
     };
 
@@ -2450,15 +2559,23 @@ fn layout_panel(
     if let Some(ci) = panel {
         let (px, py) = panel_padding(ctx.g, &path, grid.hgap, grid.vgap);
         let label_dimen = ctx.clusters[ci].label_dimen;
+        let label_w = label_dimen
+            .map(|(lw, _)| lw + 2.0 * LABEL_PADDING)
+            .unwrap_or(0.0);
+        let label_h = label_dimen
+            .map(|(_, lh)| lh + 2.0 * LABEL_PADDING)
+            .unwrap_or(0.0);
+        let top_pad = py.max(label_h);
+        let bottom_pad = py;
+        let mut side_pad = px;
+        if label_w > total_w {
+            side_pad = side_pad.max((label_w - total_w) / 2.0);
+        }
         if let Some((ew, eh)) = ctx.clusters[ci].explicit {
-            let pad_top = py
-                + label_dimen
-                    .map(|(_, lh)| lh + 2.0 * LABEL_PADDING + 2.0)
-                    .unwrap_or(0.0);
-            let w = ew.max(total_w + 2.0 * px);
-            let h = eh.max(total_h + pad_top + py);
+            let w = ew.max(total_w + 2.0 * side_pad);
+            let h = eh.max(total_h + top_pad + bottom_pad);
             let dx = ((w - total_w) / 2.0).floor();
-            let dy = pad_top + (h - pad_top - py - total_h) / 2.0;
+            let dy = top_pad + (h - top_pad - bottom_pad - total_h) / 2.0;
             for center in node_centers.values_mut() {
                 center.0 += dx;
                 center.1 += dy;
@@ -2479,24 +2596,13 @@ fn layout_panel(
                 h,
             };
         } else {
-            let pad_top = py
-                + label_dimen
-                    .map(|(_, lh)| lh + CLUSTER_LABEL_PADDING)
-                    .unwrap_or(0.0);
             bbox = Rect {
-                x: -px,
-                y: -pad_top,
-                w: total_w + 2.0 * px,
-                h: total_h + pad_top + py,
+                x: -side_pad,
+                y: -top_pad,
+                w: total_w + 2.0 * side_pad,
+                h: total_h + top_pad + bottom_pad,
             };
-            if let Some((lw, _)) = label_dimen
-                && lw + 2.0 * LABEL_PADDING > total_w
-            {
-                let extra = (lw + 2.0 * LABEL_PADDING - total_w) / 2.0;
-                bbox.x -= extra;
-                bbox.w += 2.0 * extra;
-            }
-            label_pos_out = label_dimen.map(|_| (total_w / 2.0, -pad_top / 2.0));
+            label_pos_out = label_dimen.map(|_| (total_w / 2.0, -top_pad / 2.0));
         }
     }
     Ok(PanelOutcome {
@@ -3669,6 +3775,7 @@ pub(crate) fn grid_solve(
         captions,
         cell_labels,
         hints,
+        d2_resize: bool_attr(g, &[], "d2-grid-resize", false),
         clearance,
         bar_hints: HashMap::new(),
     };

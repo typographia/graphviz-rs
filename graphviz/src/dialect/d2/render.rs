@@ -780,6 +780,96 @@ pub(crate) fn apply_d2_parallel_edge_gaps(
     changed
 }
 
+fn prepare_d2_cluster_label_sizes(ops: &mut [Operation], d2_theme: &D2DocTheme) -> bool {
+    let family = if d2_theme.palette.mono {
+        "Source Code Pro"
+    } else {
+        "Source Sans Pro"
+    };
+    let mut parents: std::collections::BTreeMap<String, Option<String>> = std::collections::BTreeMap::new();
+    let mut flat = Vec::new();
+    collect_ops(ops, &mut flat);
+    for op in &flat {
+        if op.name == "diagram.cluster"
+            && let Some(id) = attr_str_opt(op, "id")
+        {
+            parents.insert(id.to_string(), attr_str_opt(op, "parent_id").map(str::to_string));
+        }
+    }
+    let mut sizes: std::collections::BTreeMap<String, (f64, f64)> = std::collections::BTreeMap::new();
+    for op in &flat {
+        if op.name != "diagram.cluster" {
+            continue;
+        }
+        let Some(id) = attr_str_opt(op, "id") else {
+            continue;
+        };
+        let Some(label) = attr_str_opt(op, "label").filter(|label| !label.is_empty()) else {
+            continue;
+        };
+        let mut depth = 1u32;
+        let mut cur = parents.get(id).and_then(|p| p.as_deref());
+        while let Some(parent) = cur {
+            depth += 1;
+            cur = parents.get(parent).and_then(|p| p.as_deref());
+        }
+        let style_size = attr_dict(op, "style")
+            .and_then(|style| style.get("font-size"))
+            .and_then(|v| match v {
+                Attr::Float(n) if n.is_finite() && *n > 0.0 => Some(*n),
+                Attr::Int(n) if *n > 0 => Some(*n as f64),
+                Attr::Str(t) => t.trim().parse::<f64>().ok().filter(|n| *n > 0.0),
+                _ => None,
+            });
+        let size = style_size.unwrap_or(match depth {
+            1 => 28.0,
+            2 => 24.0,
+            3 => 20.0,
+            _ => 16.0,
+        });
+        let (w, h) = d2_label_size(label, family, size, false, false);
+        sizes.insert(id.to_string(), (w, h));
+    }
+    apply_cluster_label_sizes(ops, &sizes)
+}
+
+fn apply_cluster_label_sizes(
+    ops: &mut [Operation],
+    sizes: &BTreeMap<String, (f64, f64)>,
+) -> bool {
+    let mut changed = false;
+    for op in ops.iter_mut() {
+        for region in op.regions.iter_mut() {
+            changed |= apply_cluster_label_sizes(&mut region.ops, sizes);
+        }
+        if op.name != "diagram.cluster" {
+            continue;
+        }
+        let Some(id) = attr_str_opt(op, "id").map(str::to_string) else {
+            continue;
+        };
+        let Some(&(w, h)) = sizes.get(&id) else {
+            continue;
+        };
+        let Some(Attr::Dict(d2)) = op.attrs.get_mut("d2_cluster") else {
+            continue;
+        };
+        let Some(Attr::Dict(props)) = d2.get_mut("props") else {
+            continue;
+        };
+        for (key, value) in [
+            ("label-width", Attr::str(format!("{w}"))),
+            ("label-height", Attr::str(format!("{h}"))),
+        ] {
+            if props.get(key) != Some(&value) {
+                props.insert(key.to_string(), value);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 fn prepare_d2_ops(
     ops: &mut [Operation],
     d2_theme: Option<&D2DocTheme>,
@@ -891,11 +981,13 @@ pub(crate) fn d2_root_grid_props(module: &Module) -> std::collections::BTreeMap<
             }
         }
     }
-    // A board whose only child is a single grid panel uses the grid engine at
-    // the root as well: the root panel is a one-cell wrapper around the panel,
-    // which is laid out recursively from its own track attributes.
-    if out.is_empty() && d2_single_grid_panel_root(&ops) {
+    // A board whose top-level children are all grid panels uses the grid
+    // engine at the root as a one-row wrapper; each panel is laid out
+    // recursively from its own track attributes, matching D2's nested grid
+    // boarding (the outer board behaves like a dagre rank with nodesep 60).
+    if out.is_empty() && d2_root_grid_fallback(&ops) {
         out.insert("grid-rows".to_string(), "1".to_string());
+        out.insert("grid-gap".to_string(), "60".to_string());
     }
     out
 }
@@ -927,11 +1019,12 @@ pub(crate) fn d2_root_is_sequence(module: &Module) -> bool {
     false
 }
 
-/// True when the root board has exactly one top-level container that declares
-/// grid tracks and no top-level nodes of its own.
-pub(crate) fn d2_single_grid_panel_root(ops: &[&Operation]) -> bool {
+/// True when the root board has no top-level nodes and every top-level
+/// container is a grid panel.
+pub(crate) fn d2_root_grid_fallback(ops: &[&Operation]) -> bool {
     let mut top_nodes = 0usize;
     let mut grid_panels = 0usize;
+    let mut plain_panels = 0usize;
     for op in ops {
         let parent = attr_str_opt(op, "parent_id");
         if parent.is_some() {
@@ -945,10 +1038,11 @@ pub(crate) fn d2_single_grid_panel_root(ops: &[&Operation]) -> bool {
             {
                 grid_panels += 1;
             }
+            "diagram.cluster" => plain_panels += 1,
             _ => {}
         }
     }
-    top_nodes == 0 && grid_panels == 1
+    top_nodes == 0 && plain_panels == 0 && grid_panels >= 1
 }
 
 pub(crate) fn max_edge_label_size(module: &Module, profile: DialectProfile) -> (f64, f64) {
@@ -1352,6 +1446,7 @@ pub(crate) fn layout_input_module(module: &Module) -> Option<Module> {
     let mut ops = module.ops.clone();
     let doc_theme = d2_doc_theme(module);
     let mut profile_changed = prepare_d2_ops(&mut ops, Some(&doc_theme));
+    profile_changed |= prepare_d2_cluster_label_sizes(&mut ops, &doc_theme);
     let gaps = d2_parallel_edge_gaps(module);
     if !gaps.is_empty() {
         let horizontal = matches!(d2_root_rankdir(module), Some(RankDir::Lr | RankDir::Rl));
@@ -1375,6 +1470,10 @@ pub(crate) fn layout_options(module: &Module, base: &LayoutEngineOptions) -> Lay
     );
     options.engine_specific.insert(
         "d2_cluster_order".to_string(),
+        drawing_ir::EngineValue::Bool(true),
+    );
+    options.engine_specific.insert(
+        "d2-grid-resize".to_string(),
         drawing_ir::EngineValue::Bool(true),
     );
     for (key, value) in d2_root_grid_props(module) {

@@ -659,6 +659,7 @@ fn cluster_layout_attrs(op: &Operation) -> BTreeMap<String, String> {
             || matches!(
                 key.as_str(),
                 "gap" | "horizontal-gap" | "vertical-gap" | "cell-label-pos" | "width" | "height"
+                    | "label-width" | "label-height"
             );
         if !grid {
             continue;
@@ -827,6 +828,9 @@ impl LayoutProblem {
             clusters[i]
                 .attrs
                 .insert("fontsize".to_string(), size.to_string());
+            clusters[i]
+                .attrs
+                .insert("fontname".to_string(), "Source Sans Pro".to_string());
         }
         let node_ref_index: BTreeMap<&str, u32> =
             node_index.iter().map(|(k, v)| (k.as_str(), *v)).collect();

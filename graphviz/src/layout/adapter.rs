@@ -317,6 +317,7 @@ pub(crate) fn prepare_cgraph(
     graph.set_local_graph_attr(&[], "nodesep", &opt_value(options.nodesep), false);
     graph.set_local_graph_attr(&[], "edgesep", &opt_value(options.edgesep), false);
     graph.set_local_graph_attr(&[], "ranksep", &opt_value(options.ranksep), false);
+    let mut deferred_root_attrs: Vec<(String, String)> = Vec::new();
     for (key, value) in &options.engine_specific {
         let raw = match value {
             EngineValue::Bool(b) => b.to_string(),
@@ -324,6 +325,15 @@ pub(crate) fn prepare_cgraph(
             EngineValue::Float(f) => f.to_string(),
             EngineValue::Str(s) => s.clone(),
         };
+        if key.starts_with("grid-")
+            || matches!(
+                key.as_str(),
+                "gap" | "horizontal-gap" | "vertical-gap" | "cell-label-pos"
+            )
+        {
+            deferred_root_attrs.push((key.clone(), raw));
+            continue;
+        }
         graph.set_local_graph_attr(&[], key, &raw, false);
     }
 
@@ -360,6 +370,11 @@ pub(crate) fn prepare_cgraph(
             );
         }
         cluster_paths.insert(ci as u32, path);
+    }
+    // Grid root attrs must not be snapshotted as default graph attrs into
+    // nested cluster subgraphs; publish them after clusters are created.
+    for (key, raw) in &deferred_root_attrs {
+        graph.set_local_graph_attr(&[], key, raw, false);
     }
 
     let mut node_ids: Vec<Option<usize>> = vec![None; problem.nodes.len()];

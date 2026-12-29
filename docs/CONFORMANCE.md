@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 185/274 PlantUML, 37/78 Mermaid, 164/306 D2
+### 2. Pixel-level identical — 185/274 PlantUML, 37/78 Mermaid, 168/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -127,10 +127,18 @@ container.  A seventh pass raised D2 to **164/306**: grid containers publish
 their nesting-level font size through the shared layout problem, grid panels
 with an explicit `width`/`height` center their tracks inside the requested box
 below an inside-top label band, and D2 `shape: sequence_diagram` roots select
-the shared sequence engine.  The remaining 142 reference mismatches are 141
-size_diff plus one pixel_diff (dagger_grid); the size gaps are concentrated in
-nested grids whose parent is a dagre board with multiple grid children,
-sequence lifeline/note geometry, near, legend, sketch, and markdown/code label
+the shared sequence engine.  An eighth pass raised D2 to **168/306**: top-level board children that are all
+grid panels now route through a synthetic one-row root grid (gap 60) while the
+grid engine recursively lays out each panel from its own local tracks/gaps
+(root grid attributes are published after cluster creation so they are not
+snapshotted into nested panels); D2 cluster labels publish their D2-measured
+width/height into the grid engine, panel padding follows the D2 spacing rule
+(`top = max(v-pad, label height + 2*padding)`, side padding from label
+overflow), and D2 grid tracks grow the thinnest cells to equalize rows/columns
+(flooring resized node dimensions) like d2.  The remaining reference
+mismatches are 137 size_diff plus one pixel_diff (dagger_grid); size gaps are
+still concentrated in nested grids with edges/icons, sequence
+lifeline/note geometry, near, legend, sketch, and markdown/code label
 metrics.  D2 parse remains 363/363.
 Mermaid advanced from 29/78 to **37/78**: a shared Mermaid sequence
 materializer now emits actor boxes, mirrored foot boxes, lifelines, message
