@@ -143,12 +143,14 @@ half-pixel odd-width node alignment, letting D2 trace/clip the endpoints), and a
 twelfth pass to **172/306** (snap near-half floating noise before D2 adjust-layout
 node rounding, fixing grid_nested panel0 node y by 1px), and a thirteenth pass
 to **173/306** (`shape: sequence_diagram` nodes use zero stroke geometry and a
-zero root-canvas pad, matching D2 sequence node bounds and edge caps): D2 grid containers default their label/icon to
+zero root-canvas pad, matching D2 sequence node bounds and edge caps), and a
+fourteenth pass to **175/306** (sql_table `int` type metric width aligned with D2
+text measurement, fixing ent2d2 basic/right): D2 grid containers default their label/icon to
 `INSIDE_TOP_CENTER`/`INSIDE_TOP_LEFT` unless explicitly placed, grid panel icon
 margins follow D2's container-icon rule (`max(label height, MAX_ICON_SIZE+2*pad)`
 top and side overflow spacing), D2 cluster boxes round to integer bounds, and
 fractional panel side padding floors its content origin.  The remaining
-reference mismatches are 133 size_diff with zero pixel_diff; size
+reference mismatches are 131 size_diff with zero pixel_diff; size
 gaps are still concentrated in nested grids with edges/icons, sequence
 lifeline/note geometry, near, legend, sketch, and markdown/code label
 metrics.  D2 parse remains 363/363.
@@ -240,7 +242,7 @@ Next milestones (must stay general, shared-pipeline based):
 
 1. **D2 render parity**: port complete D2 layout/theme/shape/font/sketch/
    SVG emission semantics into the shared IR/profile pipeline; verify
-   against the 306 reference SVGs pixel-exactly (currently 173/306).
+   against the 306 reference SVGs pixel-exactly (currently 175/306).
 2. **Mermaid render parity**: port dagre/layout geometry, theme, label
    metrics and SVG emission for the 78 official reference pairs and the
    full fixture render-validity suite.

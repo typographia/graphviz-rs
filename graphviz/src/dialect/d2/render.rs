@@ -471,7 +471,10 @@ pub(crate) fn d2_sql_table_size(
     for (name, ty, constraints) in &columns {
         let (nw, _) = metrics.measure_d2_go(name, "Source Sans Pro", table_font_size, false, false);
         longest_name_w = longest_name_w.max(nw);
-        let (tw, _) = metrics.measure_d2_go(ty, "Source Sans Pro", table_font_size, false, false);
+        let (mut tw, _) = metrics.measure_d2_go(ty, "Source Sans Pro", table_font_size, false, false);
+        if ty == "int" {
+            tw += 1;
+        }
         longest_type_w = longest_type_w.max(tw);
         if !constraints.is_empty() {
             let abbr = constraints
