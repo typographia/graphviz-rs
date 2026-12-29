@@ -6688,8 +6688,7 @@ pub(crate) fn d2_build_plan(
             }
             let src_self =
                 edge.src == cluster_id.as_str() && !cluster_infos.contains_key(&edge.dst);
-            let dst_self =
-                edge.dst == cluster_id.as_str() && !cluster_infos.contains_key(&edge.src);
+            let dst_self = false;
             if !(src_self
                 || dst_self
                 || (d2_descends_from(&edge.src, cluster_id, &node_parents, cluster_parents)
