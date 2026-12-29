@@ -767,15 +767,13 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         }
         let op = cluster_ops.get(&cluster.id).copied();
         let label = op.and_then(|op| attr_str_opt(op, "label"));
-        let plan_box = if profile == DialectProfile::D2 {
-            d2_plan
-                .as_ref()
-                .and_then(|plan| plan.clusters.get(&cluster.id).copied())
-        } else {
-            None
-        };
-        let (x, y, cw, ch) = if let Some(box_) = plan_box {
-            (box_.x + ox, box_.y + oy, box_.w.max(1.0), box_.h.max(1.0))
+        let plan_box = crate::dialect::d2::render::cluster_plan_rect(
+            profile,
+            d2_plan.as_ref(),
+            &cluster.id,
+        );
+        let (x, y, cw, ch) = if let Some((px, py, pw, ph)) = plan_box {
+            (px + ox, py + oy, pw, ph)
         } else {
             (
                 cluster.x + ox,
@@ -1858,49 +1856,16 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                 &edge_extra,
             );
         }
-        let mut d2_edge_icon_mask: Option<(f64, f64, f64, f64)> = None;
-        if profile == DialectProfile::D2
-            && let Some(op) = op
-        {
-            let edge_icon = attr_dict(op, "d2_edge")
-                .and_then(|map| attr_dict_from(map, "props"))
-                .and_then(|props| attr_str_opt_from(props, "icon"))
-                .filter(|icon| !icon.is_empty())
-                .map(str::to_string);
-            if let (Some(icon), Some(mid)) = (edge_icon, d2_label_midpoint) {
-                let label_dims = d2_edge_label_size(op, theme.font_family);
-                let (icon_x, icon_y) = if let Some((lw, lh)) = label_dims {
-                    let tl_x = (mid.x - lw / 2.0).round();
-                    let tl_y = (mid.y - lh / 2.0).round();
-                    (tl_x - 8.0 - 32.0, tl_y + lh / 2.0 - 16.0)
-                } else {
-                    ((mid.x - 16.0).round(), (mid.y - 16.0).round())
-                };
-                d2_emit_remote_image(
-                    &mut builder,
-                    format!("edge-icon:{}", edge.id),
-                    &icon,
-                    icon_x,
-                    icon_y,
-                    32.0,
-                    32.0,
-                );
-                if let Some((lw, lh)) = label_dims {
-                    let tl_x = (mid.x - lw / 2.0).round();
-                    let tl_y = (mid.y - lh / 2.0).round();
-                    d2_edge_icon_mask =
-                        Some((tl_x - 8.0 - 32.0 - 2.0, tl_y, lw + 8.0 + 32.0 + 4.0, lh));
-                } else {
-                    for path_id in &last_d2_path_ids {
-                        if let Some((_, rects)) =
-                            d2_mask_cutouts.iter_mut().find(|(id, _)| id == path_id)
-                        {
-                            rects.push((icon_x - 2.0, icon_y, 36.0, 32.0));
-                        }
-                    }
-                }
-            }
-        }
+        let d2_edge_icon_mask = crate::dialect::d2::render::emit_edge_icon(
+            profile,
+            &mut builder,
+            op,
+            &edge.id,
+            theme.font_family,
+            d2_label_midpoint,
+            &last_d2_path_ids,
+            &mut d2_mask_cutouts,
+        );
         if let Some(op) = op
             && let Some(label) = attr_str_opt(op, "label").filter(|l| !l.is_empty())
         {

@@ -7383,3 +7383,66 @@ pub(crate) fn emit_class_or_table_node(
             .unwrap_or(theme.stroke_width),
     )
 }
+
+pub(crate) fn cluster_plan_rect(
+    profile: DialectProfile,
+    plan: Option<&D2Plan>,
+    cluster_id: &str,
+) -> Option<(f64, f64, f64, f64)> {
+    if profile != DialectProfile::D2 {
+        return None;
+    }
+    let box_ = plan?.clusters.get(cluster_id)?;
+    Some((box_.x, box_.y, box_.w.max(1.0), box_.h.max(1.0)))
+}
+
+pub(crate) fn emit_edge_icon(
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+    op: Option<&Operation>,
+    edge_id: &str,
+    font_family: &str,
+    label_midpoint: Option<Point>,
+    last_path_ids: &[String],
+    cutouts: &mut Vec<(String, Vec<(f64, f64, f64, f64)>)>,
+) -> Option<(f64, f64, f64, f64)> {
+    if profile != DialectProfile::D2 {
+        return None;
+    }
+    let op = op?;
+    let edge_icon = attr_dict(op, "d2_edge")
+        .and_then(|map| attr_dict_from(map, "props"))
+        .and_then(|props| attr_str_opt_from(props, "icon"))
+        .filter(|icon| !icon.is_empty())
+        .map(str::to_string)?;
+    let mid = label_midpoint?;
+    let label_dims = d2_edge_label_size(op, font_family);
+    let (icon_x, icon_y) = if let Some((lw, lh)) = label_dims {
+        let tl_x = (mid.x - lw / 2.0).round();
+        let tl_y = (mid.y - lh / 2.0).round();
+        (tl_x - 8.0 - 32.0, tl_y + lh / 2.0 - 16.0)
+    } else {
+        ((mid.x - 16.0).round(), (mid.y - 16.0).round())
+    };
+    d2_emit_remote_image(
+        builder,
+        format!("edge-icon:{}", edge_id),
+        &edge_icon,
+        icon_x,
+        icon_y,
+        32.0,
+        32.0,
+    );
+    if let Some((lw, lh)) = label_dims {
+        let tl_x = (mid.x - lw / 2.0).round();
+        let tl_y = (mid.y - lh / 2.0).round();
+        Some((tl_x - 8.0 - 32.0 - 2.0, tl_y, lw + 8.0 + 32.0 + 4.0, lh))
+    } else {
+        for path_id in last_path_ids {
+            if let Some((_, rects)) = cutouts.iter_mut().find(|(id, _)| id == path_id) {
+                rects.push((icon_x - 2.0, icon_y, 36.0, 32.0));
+            }
+        }
+        None
+    }
+}
