@@ -98,6 +98,18 @@ pub(crate) fn mermaid_exact_non_graph_canvas(
     }
 }
 
+
+pub(crate) fn mermaid_skips_packet_node(
+    profile: DialectProfile,
+    op: Option<&drawing_ir::Operation>,
+) -> bool {
+    profile == DialectProfile::Mermaid
+        && op.and_then(|op| match op.attrs.get("element_kind") {
+            Some(Attr::Str(kind)) => Some(kind.as_str()),
+            _ => None,
+        }) == Some("packet")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

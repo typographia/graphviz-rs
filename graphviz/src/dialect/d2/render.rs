@@ -6748,3 +6748,25 @@ pub(crate) fn d2_node_text_props<'a>(
     let color = d2_text_color(op, italic, fallback_color, palette);
     (size, family, bold, italic, color)
 }
+
+pub(crate) fn node_effective_shape(
+    profile: DialectProfile,
+    op: Option<&Operation>,
+) -> String {
+    if profile == DialectProfile::D2 {
+        return op
+            .map(d2_effective_node_shape)
+            .unwrap_or_else(|| "rect".to_string());
+    }
+    if let Some(op) = op {
+        if let Some(Attr::Str(shape)) = op.attrs.get("shape") {
+            return shape.clone();
+        }
+        if let Some(Attr::Dict(geom)) = op.attrs.get("geometry")
+            && let Some(Attr::Str(shape)) = geom.get("shape")
+        {
+            return shape.clone();
+        }
+    }
+    "rect".to_string()
+}

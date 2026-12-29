@@ -1103,28 +1103,14 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             continue;
         }
         let op = node_ops.get(&node.id).copied();
-        if profile == DialectProfile::Mermaid
-            && op.and_then(|op| attr_str_opt(op, "element_kind")) == Some("packet")
-        {
+        #[cfg(feature = "text-mermaid")]
+        if crate::dialect::mermaid::mermaid_skips_packet_node(profile, op) {
             continue;
         }
         let node_start = builder.children.len();
         let lines = op.map(label_lines).unwrap_or_default();
         let geom = op.and_then(|op| attr_dict(op, "geometry"));
-        let raw_shape = if profile == DialectProfile::D2 {
-            op.map(d2_effective_node_shape)
-                .unwrap_or_else(|| "rect".to_string())
-        } else {
-            op.and_then(|op| attr_str_opt(op, "shape"))
-                .or_else(|| {
-                    geom.as_ref().and_then(|map| match map.get("shape") {
-                        Some(Attr::Str(s)) => Some(s.as_str()),
-                        _ => None,
-                    })
-                })
-                .unwrap_or("rect")
-                .to_string()
-        };
+        let raw_shape = crate::dialect::d2::render::node_effective_shape(profile, op);
         let raw_shape = raw_shape.as_str();
         let shape_key = raw_shape.trim().to_ascii_lowercase();
         let shape_key = match shape_key.as_str() {
