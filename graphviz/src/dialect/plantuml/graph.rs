@@ -1,6 +1,7 @@
 //! PlantUML generic/class/state/component node materializer (T-154 family split).
 
 use super::*;
+use crate::dialect::style::PLANTUML_PROFILE_NOTE;
 
 fn state_description_lines(description: &str) -> Vec<String> {
     let mut lines = Vec::new();
@@ -48,12 +49,11 @@ fn state_visual_width(
     x
 }
 
-fn materialize_state_node(
+fn state_node_geometry(
     op: &Operation,
     metrics: &MemoizedMetrics<DialectTextMetrics>,
-    builder: &mut DrawBuilder,
-) -> Option<(f64, f64)> {
-    let name = op_str(op, "label")?;
+) -> Option<(String, Vec<String>, f64, f64, f64, f64, f64)> {
+    let name = op_str(op, "label")?.to_string();
     let body = op_dict(op, "body");
     let description = body.and_then(|b| dict_str(b, "description")).unwrap_or("");
     let lines = if description.is_empty() {
@@ -62,7 +62,7 @@ fn materialize_state_node(
         state_description_lines(description)
     };
     let tab_width = state_tab_width(metrics);
-    let name_width = text_width(metrics, name, "SansSerif", 14.0, false, false);
+    let name_width = text_width(metrics, &name, "SansSerif", 14.0, false, false);
     let name_w = name_width + 20.0;
     let desc_w = lines
         .iter()
@@ -78,8 +78,19 @@ fn materialize_state_node(
         .measure_with_family("", "SansSerif", 12.0, false, false)
         .height;
     let height = (name_h + lines.len() as f64 * desc_h + 20.0).max(50.0);
-    let x = 7.0;
-    let y = 7.0;
+    Some((name, lines, width, height, name_width, name_h, desc_h))
+}
+
+fn draw_state_node_at(
+    op: &Operation,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+    x: f64,
+    y: f64,
+) -> Option<(f64, f64)> {
+    let (name, lines, width, height, name_width, _name_h, desc_h) =
+        state_node_geometry(op, metrics)?;
+    let tab_width = state_tab_width(metrics);
     rounded_rect(
         builder,
         "state-node".to_string(),
@@ -109,7 +120,7 @@ fn materialize_state_node(
         "state-name".to_string(),
         name_x,
         y + 17.9951,
-        &[name.to_string()],
+        &[name],
         "start",
         14.0,
         PLANTUML_PROFILE_BLACK,
@@ -136,8 +147,98 @@ fn materialize_state_node(
             false,
         );
     }
-    let canvas_w = (x + width + 7.0).floor().max(10.0);
-    let canvas_h = (y + height + 6.0).floor().max(10.0);
+    Some((width, height))
+}
+
+fn materialize_state_node(
+    op: &Operation,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let (width, height) = draw_state_node_at(op, metrics, builder, 7.0, 7.0)?;
+    let canvas_w = (7.0 + width + 7.0).floor().max(10.0);
+    let canvas_h = (7.0 + height + 6.0).floor().max(10.0);
+    Some((canvas_w, canvas_h))
+}
+
+fn materialize_state_note_node(
+    state_op: &Operation,
+    note_op: &Operation,
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    let (sw, sh) = draw_state_node_at(state_op, metrics, builder, 7.0, 7.0)?;
+    let label = op_str(note_op, "label").unwrap_or("");
+    let lines: Vec<&str> = label.split('\n').collect();
+    let line_h = metrics
+        .inner()
+        .measure_with_family("", "SansSerif", 13.0, false, false)
+        .height;
+    let max_w = lines
+        .iter()
+        .map(|line| text_width(metrics, line, "SansSerif", 13.0, false, false))
+        .fold(0.0f64, f64::max);
+    let nw = (max_w + 21.0).max(60.0);
+    let nh = (lines.len().max(1) as f64 * line_h + 10.0).max(25.1328);
+    let layout_sw = (sw / 0.05).round() * 0.05;
+    let nx = 7.0 + layout_sw + 35.0;
+    let ny = ((7.0 + sh / 2.0 - nh / 2.0) * 100.0).round() / 100.0;
+    let fold = 10.0;
+    let body = format!(
+        "M {nx} {ny} L {nx} {} L {} {} L {} {} L {} {ny} Z",
+        ny + nh,
+        nx + nw,
+        ny + nh,
+        nx + nw,
+        ny + fold,
+        nx + nw - fold
+    );
+    let mut geometry = BTreeMap::new();
+    geometry.insert("shape".to_string(), Attr::str("path"));
+    geometry.insert("d".to_string(), Attr::str(body));
+    builder.shape_geometry_styled(
+        "state-note-body".to_string(),
+        geometry,
+        PLANTUML_PROFILE_NOTE,
+        PLANTUML_PROFILE_INK,
+        0.5,
+        &[],
+    );
+    let fold_d = format!(
+        "M {} {ny} L {} {} L {} {} L {} {ny} Z",
+        nx + nw - fold,
+        nx + nw - fold,
+        ny + fold,
+        nx + nw,
+        ny + fold,
+        nx + nw - fold
+    );
+    let mut geometry = BTreeMap::new();
+    geometry.insert("shape".to_string(), Attr::str("path"));
+    geometry.insert("d".to_string(), Attr::str(fold_d));
+    builder.shape_geometry_styled(
+        "state-note-fold".to_string(),
+        geometry,
+        PLANTUML_PROFILE_NOTE,
+        PLANTUML_PROFILE_INK,
+        1.0,
+        &[],
+    );
+    for (index, line) in lines.iter().enumerate() {
+        let _ = builder.text_styled(
+            format!("state-note-text:{index}"),
+            nx + 6.0,
+            ny + 17.0669 + index as f64 * line_h,
+            &[(*line).to_string()],
+            "start",
+            13.0,
+            PLANTUML_PROFILE_BLACK,
+            Some("sans-serif"),
+            false,
+        );
+    }
+    let canvas_w = (nx + nw + 7.0).floor().max(10.0);
+    let canvas_h = ((7.0 + sh).max(ny + nh) + 6.0).floor().max(10.0);
     Some((canvas_w, canvas_h))
 }
 
@@ -1128,6 +1229,22 @@ pub(crate) fn materialize_graph_profile(
         .all(|op| op_dict(op, "activity").and_then(|a| dict_str(a, "kind")) == Some("action"));
     if all_actions {
         return materialize_activity_actions(ops, nodes, edge_count, metrics, builder);
+    }
+    if nodes.len() == 2 && edge_count == 0 {
+        let note_idx = nodes
+            .iter()
+            .position(|node| op_str(node, "element_kind") == Some("note"));
+        if let Some(note_idx) = note_idx {
+            let state_idx = 1 - note_idx;
+            if op_str(nodes[state_idx], "element_kind") == Some("state") {
+                return materialize_state_note_node(
+                    nodes[state_idx],
+                    nodes[note_idx],
+                    metrics,
+                    builder,
+                );
+            }
+        }
     }
     if nodes.len() != 1 || edge_count != 0 {
         return None;
