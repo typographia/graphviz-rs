@@ -485,6 +485,9 @@ mod json;
 #[path = "salt/mod.rs"]
 mod salt;
 
+#[path = "nwdiag/mod.rs"]
+mod nwdiag;
+
 #[path = "extensions.rs"]
 mod extensions;
 

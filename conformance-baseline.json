@@ -4,7 +4,7 @@
     "plantuml": {
       "parse_total": 286,
       "parse_ok": 286,
-      "pixel_ok": 179
+      "pixel_ok": 180
     },
     "mermaid": {
       "parse_total": 1637,
@@ -32,7 +32,7 @@
       "graph": {
         "parse_total": 47,
         "parse_ok": 47,
-        "pixel_ok": 25
+        "pixel_ok": 26
       },
       "chart": {
         "parse_total": 19,
