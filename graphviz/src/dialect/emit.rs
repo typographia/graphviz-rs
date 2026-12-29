@@ -735,37 +735,14 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
     let mut custom_canvas: Option<(f64, f64)> = None;
     #[cfg(feature = "text-plantuml")]
     if profile == DialectProfile::PlantUml {
-        custom_canvas = crate::dialect::plantuml::profile::materialize_activity_profile(
+        custom_canvas = crate::dialect::plantuml::profile::materialize_custom_canvas(
             &ops,
             &metrics,
             &mut builder,
+            layout.clusters.is_empty(),
+            layout.nodes.len(),
+            layout.edges.len(),
         );
-    }
-    #[cfg(feature = "text-plantuml")]
-    if profile == DialectProfile::PlantUml && custom_canvas.is_none() {
-        custom_canvas = crate::dialect::plantuml::profile::materialize_sequence_profile(
-            &ops,
-            &metrics,
-            &mut builder,
-        );
-    }
-    #[cfg(feature = "text-plantuml")]
-    if profile == DialectProfile::PlantUml && layout.clusters.is_empty() && custom_canvas.is_none()
-    {
-        let node_list: Vec<&Operation> = ops
-            .iter()
-            .copied()
-            .filter(|op| op.name == "diagram.node")
-            .collect();
-        if node_list.len() == layout.nodes.len() {
-            custom_canvas = crate::dialect::plantuml::profile::materialize_graph_profile(
-                &ops,
-                &node_list,
-                layout.edges.len(),
-                &metrics,
-                &mut builder,
-            );
-        }
     }
     let exact_canvas = content.as_ref().and_then(|layout| layout.exact_canvas);
     #[cfg(feature = "text-mermaid")]

@@ -509,3 +509,36 @@ pub(crate) fn materialize_non_graph_profile(
         .or_else(|| materialize_unsupported_release_profile(ops, profile, metrics, builder))
         .or_else(|| materialize_title_profile(ops, profile, builder))
 }
+
+pub(crate) fn materialize_custom_canvas(
+    ops: &[&Operation],
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+    layout_clusters_empty: bool,
+    layout_node_count: usize,
+    layout_edge_count: usize,
+) -> Option<(f64, f64)> {
+    if let Some(canvas) = materialize_activity_profile(ops, metrics, builder) {
+        return Some(canvas);
+    }
+    if let Some(canvas) = materialize_sequence_profile(ops, metrics, builder) {
+        return Some(canvas);
+    }
+    if layout_clusters_empty {
+        let node_list: Vec<&Operation> = ops
+            .iter()
+            .copied()
+            .filter(|op| op.name == "diagram.node")
+            .collect();
+        if node_list.len() == layout_node_count {
+            return materialize_graph_profile(
+                ops,
+                &node_list,
+                layout_edge_count,
+                metrics,
+                builder,
+            );
+        }
+    }
+    None
+}
