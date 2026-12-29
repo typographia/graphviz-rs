@@ -1537,50 +1537,28 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         max_x = max_x.max(x + width);
         max_y = max_y.max(y + height);
         if !lines.is_empty() {
-            if profile == DialectProfile::D2 {
-                let label_text = op.and_then(|op| attr_str_opt(op, "label")).unwrap_or("");
-                let has_icon = op.is_some_and(|op| attr_str_opt(op, "icon").is_some());
-                let (lw, lh) = d2_node_label_size(
+            if let Some((label_right, label_bottom)) =
+                crate::dialect::d2::render::d2_emit_node_label(
+                    profile,
+                    &mut builder,
                     op,
-                    label_text,
+                    &node.id,
+                    shape_key,
+                    x,
+                    y,
+                    width,
+                    height,
                     font_family,
                     font_size,
                     text_bold,
                     text_italic,
-                );
-                let pos = op
-                    .and_then(|op| d2_node_prop(op, "label.near"))
-                    .and_then(d2_near_to_position)
-                    .unwrap_or_else(|| {
-                        d2_node_label_position(shape_key, has_icon, lw, lh, width, height)
-                    });
-                let (bx, by, bw, bh) = if pos.starts_with("INSIDE") {
-                    d2_inner_box(shape_key, x, y, width, height)
-                } else {
-                    (x, y, width, height)
-                };
-                let (ltx, lty) = d2_label_top_left(pos, bx, by, bw, bh, lw, lh);
-                let tx = ltx + lw / 2.0;
-                let ty = lty + font_size;
-                if !op.is_some_and(d2_label_is_markdown) {
-                    let _ = builder.text_styled_full(
-                        format!("node-label:{}", node.id),
-                        tx,
-                        ty,
-                        &lines,
-                        "middle",
-                        font_size,
-                        text_color.as_ref(),
-                        Some(font_family),
-                        text_bold,
-                        text_italic,
-                        profile == DialectProfile::D2 && d2_style_flag(op, "underline"),
-                        None,
-                        node_text_opacity,
-                    );
-                }
-                max_x = max_x.max(ltx + lw);
-                max_y = max_y.max(lty + lh);
+                    text_color.as_ref(),
+                    node_text_opacity,
+                    &lines,
+                )
+            {
+                max_x = max_x.max(label_right);
+                max_y = max_y.max(label_bottom);
             } else {
                 let tx = x + width / 2.0;
                 let ty = y + (height - extent.height) / 2.0 + extent.ascent;
@@ -1595,7 +1573,7 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                     Some(font_family),
                     text_bold,
                     text_italic,
-                    profile == DialectProfile::D2 && d2_style_flag(op, "underline"),
+                    false,
                     None,
                     node_text_opacity,
                 );

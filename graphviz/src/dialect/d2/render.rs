@@ -6970,3 +6970,66 @@ pub(crate) fn d2_node_post_shape_decorations(
         );
     }
 }
+
+pub(crate) fn d2_emit_node_label(
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+    op: Option<&Operation>,
+    node_id: &str,
+    shape_key: &str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    font_family: &str,
+    font_size: f64,
+    text_bold: bool,
+    text_italic: bool,
+    text_color: &str,
+    node_text_opacity: Option<f64>,
+    lines: &[String],
+) -> Option<(f64, f64)> {
+    if profile != DialectProfile::D2 {
+        return None;
+    }
+    let label_text = op.and_then(|op| attr_str_opt(op, "label")).unwrap_or("");
+    let has_icon = op.is_some_and(|op| attr_str_opt(op, "icon").is_some());
+    let (lw, lh) = d2_node_label_size(
+        op,
+        label_text,
+        font_family,
+        font_size,
+        text_bold,
+        text_italic,
+    );
+    let pos = op
+        .and_then(|op| d2_node_prop(op, "label.near"))
+        .and_then(d2_near_to_position)
+        .unwrap_or_else(|| d2_node_label_position(shape_key, has_icon, lw, lh, width, height));
+    let (bx, by, bw, bh) = if pos.starts_with("INSIDE") {
+        d2_inner_box(shape_key, x, y, width, height)
+    } else {
+        (x, y, width, height)
+    };
+    let (ltx, lty) = d2_label_top_left(pos, bx, by, bw, bh, lw, lh);
+    let tx = ltx + lw / 2.0;
+    let ty = lty + font_size;
+    if !op.is_some_and(d2_label_is_markdown) {
+        let _ = builder.text_styled_full(
+            format!("node-label:{}", node_id),
+            tx,
+            ty,
+            lines,
+            "middle",
+            font_size,
+            text_color,
+            Some(font_family),
+            text_bold,
+            text_italic,
+            d2_style_flag(op, "underline"),
+            None,
+            node_text_opacity,
+        );
+    }
+    Some((ltx + lw, lty + lh))
+}
