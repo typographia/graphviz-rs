@@ -348,6 +348,17 @@ pub(crate) fn prepare_cgraph(
         let idx = graph.append_subgraph(&parent_path, &name);
         let mut path = parent_path;
         path.push(idx);
+        cluster_paths.insert(ci as u32, path);
+    }
+    // Publish labels and grid/track attrs only after the whole cluster tree
+    // exists: cgraph snapshots a parent's default graph attrs when a child
+    // subgraph is created, so setting a parent grid before creating its
+    // descendants would leak row/column tracks into plain nested containers.
+    for (ci, cluster) in problem.clusters.iter().enumerate() {
+        let path = cluster_paths
+            .get(&(ci as u32))
+            .cloned()
+            .unwrap_or_default();
         if let Some(label) = &cluster.label {
             graph.set_local_graph_attr(&path, "label", &label.text, false);
         }
@@ -369,7 +380,6 @@ pub(crate) fn prepare_cgraph(
                 false,
             );
         }
-        cluster_paths.insert(ci as u32, path);
     }
     // Grid root attrs must not be snapshotted as default graph attrs into
     // nested cluster subgraphs; publish them after clusters are created.

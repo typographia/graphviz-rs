@@ -1746,6 +1746,12 @@ fn root_direct_nodes(nlist: &[usize], clusters: &[ClusterInfo]) -> Vec<usize> {
 }
 
 fn panel_padding(g: &Graph, path: &[usize], hgap: f64, vgap: f64) -> (f64, f64) {
+    if !path.is_empty()
+        && local_graph_attr(g, path, "grid-rows").is_none()
+        && local_graph_attr(g, path, "grid-columns").is_none()
+    {
+        return (30.0, 30.0);
+    }
     let layout_grid = local_graph_attr(g, path, "layout")
         .is_some_and(|v| v.eq_ignore_ascii_case("grid"));
     if layout_grid {
@@ -2250,8 +2256,22 @@ fn layout_panel(
         }
     }
     for (i, item) in items.iter().enumerate() {
-        if let ItemKind::Node(global) = *item {
-            ctx.node_plain[global] = is_plain_shape(ctx.g, global) && margins[i].is_zero();
+        match *item {
+            ItemKind::Node(global) => {
+                ctx.node_plain[global] = is_plain_shape(ctx.g, global) && margins[i].is_zero();
+            }
+            ItemKind::Cluster(ci) => {
+                let path = &ctx.clusters[ci].path;
+                let is_grid = local_graph_attr(ctx.g, path, "grid-rows").is_some()
+                    || local_graph_attr(ctx.g, path, "grid-columns").is_some();
+                if !is_grid
+                    && let Some((_, lh)) = ctx.clusters[ci].label_dimen
+                {
+                    let (_, py) = panel_padding(ctx.g, path, DEFAULT_GAP, DEFAULT_GAP);
+                    let extra = (lh + 2.0 * LABEL_PADDING).max(py) - py;
+                    margins[i].top = margins[i].top.max((lh + LABEL_PADDING - extra).max(0.0));
+                }
+            }
         }
     }
     for i in 0..item_count {
@@ -2367,8 +2387,11 @@ fn layout_panel(
                     continue;
                 };
                 let bbox = child.bbox;
-                let new_x = p.x + (p.w - bbox.w) / 2.0;
-                let new_y = p.y + (p.h - bbox.h) / 2.0;
+                let m = margins[i];
+                let inner_w = (p.w - m.left - m.right).max(0.0);
+                let inner_h = (p.h - m.top - m.bottom).max(0.0);
+                let new_x = p.x + m.left + (inner_w - bbox.w) / 2.0;
+                let new_y = p.y + m.top + (inner_h - bbox.h) / 2.0;
                 let shift_x = new_x - bbox.x;
                 let shift_y = new_y - bbox.y;
                 for (&n, &(cx, cy)) in &child.node_centers {
