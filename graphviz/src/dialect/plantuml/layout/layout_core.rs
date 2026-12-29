@@ -63,24 +63,42 @@ pub(super) fn shim_layout_component(
         SceneLayoutError::InvalidGeometry("PlantUML migration shim needs source module".into())
     })?;
     let mut layout = layout_module_with_plantuml_core(source, engine)?;
-    // Java PlantUML Svek moves the LF minimum to 6 and adds 5px document
-    // margins on the right/bottom, rounding the viewport up.
-    const SHIFT: f64 = 6.0;
+    // Java PlantUML Svek moves the LF minimum to 6 (x) / 5 (y) and adds
+    // document margins, rounding the viewport up.
     const MARGIN: f64 = 5.0;
-    let mut max_x: f64 = 0.0;
-    let mut max_y: f64 = 0.0;
-    for node in &mut layout.nodes {
-        node.x += SHIFT;
-        node.y += SHIFT;
-        max_x = max_x.max(node.x + node.width / 2.0);
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for node in &layout.nodes {
+        min_x = min_x.min(node.x - node.width / 2.0);
+        min_y = min_y.min(node.y - node.height / 2.0);
         max_y = max_y.max(node.y + node.height / 2.0);
+    }
+    for edge in &layout.edges {
+        for pt in &edge.points {
+            min_x = min_x.min(pt.x);
+            min_y = min_y.min(pt.y);
+            max_y = max_y.max(pt.y);
+        }
+    }
+    for cluster in &layout.clusters {
+        min_x = min_x.min(cluster.x);
+        min_y = min_y.min(cluster.y);
+        max_y = max_y.max(cluster.y + cluster.height);
+    }
+    let dx = if min_x.is_finite() { 6.0 - min_x } else { 0.0 };
+    let dy = if min_y.is_finite() { 5.12 - min_y } else { 0.0 };
+    let mut max_x: f64 = 0.0;
+    for node in &mut layout.nodes {
+        node.x += dx;
+        node.y += dy;
+        max_x = max_x.max(node.x + node.width / 2.0);
     }
     for edge in &mut layout.edges {
         for pt in &mut edge.points {
-            pt.x += SHIFT;
-            pt.y += SHIFT;
+            pt.x += dx;
+            pt.y += dy;
             max_x = max_x.max(pt.x);
-            max_y = max_y.max(pt.y);
         }
         for pt in [
             &mut edge.label_pos,
@@ -91,19 +109,18 @@ pub(super) fn shim_layout_component(
         .into_iter()
         .flatten()
         {
-            pt.x += SHIFT;
-            pt.y += SHIFT;
+            pt.x += dx;
+            pt.y += dy;
             max_x = max_x.max(pt.x);
-            max_y = max_y.max(pt.y);
         }
     }
     for cluster in &mut layout.clusters {
-        cluster.x += SHIFT;
-        cluster.y += SHIFT;
+        cluster.x += dx;
+        cluster.y += dy;
         max_x = max_x.max(cluster.x + cluster.width);
-        max_y = max_y.max(cluster.y + cluster.height);
     }
-    layout.graph_size = Point::new((max_x + MARGIN).ceil(), (max_y + MARGIN).ceil());
+    let height = if max_y.is_finite() { (max_y + dy + 5.88).ceil() } else { 0.0 };
+    layout.graph_size = Point::new((max_x + MARGIN).ceil(), height);
     let placed = PlacedScene::new(scene.clone(), layout);
     placed.validate_finite()?;
     Ok(placed)

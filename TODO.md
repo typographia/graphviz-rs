@@ -573,3 +573,5 @@
 追加（2026-12-30）：PlantUML `element_kind=actor/usecase` 节点尺寸与 actor 形状：按参考公式计算 actor 27/60+line_height、usecase 椭圆公式并在 layout input 写入固定 size，dot adapter 启用 fixed_node_sizes；shared emitter 绘制 actor 火柴人 head/body/limbs 及底部标签。`usecase/basic` 缩小到 411×171（参考422×181，剩余 Svek 画布 padding 与小间距），PlantUML 187/274 不变，workspace/clippy 通过。
 
 追加（2026-12-30）：PlantUML Component 族 Svek 坐标/视口对齐：布局结果整体平移 +6，按内容最大右/下界 +5 并向上取整设置画布，actor 绘制坐标改为相对节点 top（头部0..16、躯干16..43、四肢24/58、标签基线72.5），actor 高度按 60+15.85×行数对齐 usecase rank；`usecase/basic` 画布尺寸精确达到 422×181（剩余约 4.8% 像素差为亚像素基线/边路由差异），PlantUML 187/274 无回归，workspace/clippy 通过。
+
+追加（2026-12-30）：PlantUML Component 族 Svek 视口改为按 dot 坐标系 min/max 计算：水平 min→6、垂直底部 min→5.12，翻转后顶部约 6，画布 ceil(max+5)；`usecase/basic` 尺寸保持 422×181、像素差降至 3.65%（2790px），PlantUML 187/274 无回归，workspace/clippy 通过。
