@@ -57,7 +57,7 @@ General parser extensions added (not fixture-specific):
   `(a -> b)[*].prop`, `(``)` / numeric / escaped / unicode keys, class method
   signatures, textual/word keys.
 
-### 2. Pixel-level identical — 176/274 PlantUML, 37/78 Mermaid, 164/306 D2
+### 2. Pixel-level identical — 179/274 PlantUML, 37/78 Mermaid, 164/306 D2
 
 Shared `DialectProfile` backends now drive the shared `diagram -> layout ->
 draw` lowering with embedded DejaVu/Source font metrics, theme tokens, shape
@@ -212,7 +212,7 @@ pixel-identical and raising PlantUML to **174/274** (activity **25/32**);
 repeat East/South label layout (multi-line labels, extra vertical clearance,
 east-label canvas widening) and start-less repeat roots then made
 `preprocessor/jaws8` and `preprocessor/jaws9` pixel-identical, raising PlantUML
-to **176/274** (activity **27/32**).
+to **179/274** (activity **27/32**).
 Mermaid parse remains 1637/1637 and PlantUML parse remains 286/286.  No
 fixture exceptions or hard-coded reference dimensions were added.
 
@@ -227,7 +227,7 @@ Next milestones (must stay general, shared-pipeline based):
 3. **PlantUML render parity**: extend the profile from text/title/Creole and
    simple shared profiles to Java PlantUML-equivalent layout, style, sprite
    rendering and font metrics for the remaining reference SVGs (currently
-   176/274).
+   179/274).
 4. Keep the harness as the only acceptance gate; empty/skipped results are
    not counted as passes.
 
@@ -282,7 +282,7 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 | PlantUML | activity | 27/32 | decision/merge/loop routing, swimlane lanes |
 | PlantUML | sequence | 114/116 | 2 blocked (remote creole image, Java-crash reference) |
 | PlantUML | graph | 25/39 | component/usecase/deployment graph geometry |
-| PlantUML | chart | 4/16 | salt/mindmap/wbs/gantt/chart profiles |
+| PlantUML | chart | 5/16 | salt/mindmap/wbs/gantt/chart profiles |
 | PlantUML | class | 5/25 | compartment/relation geometry and markers |
 | PlantUML | component | 1/20 | component/object/deployment symbols |
 | PlantUML | er | 0/9 | entity compartments/cardinality markers |

@@ -207,7 +207,11 @@ fn parse_source(
             Some("latex"),
             1,
         ),
-        Kind::Salt => parse_salt_table(&src, &mut diagram)?,
+        Kind::Salt => add_extension(
+            &mut diagram,
+            "plantuml.salt".to_string(),
+            extension_payload(&src, "salt"),
+        ),
         Kind::Packet => parse_packet_table(&src, &mut diagram)?,
         other => add_extension(
             &mut diagram,
@@ -6998,53 +7002,6 @@ fn parse_chart(src: &Source, d: &mut Diagram, is_pie: bool) -> Result<(), Fronte
         line: first_line.0,
         col: first_line.1,
     });
-    Ok(())
-}
-
-fn parse_salt_table(src: &Source, d: &mut Diagram) -> Result<(), FrontendError> {
-    let first_line = src.lines.first().map(|l| (l.no, l.col())).unwrap_or((1, 1));
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut non_table = false;
-    for line in &src.lines {
-        let t = line.trimmed();
-        if t.is_empty() {
-            continue;
-        }
-        if t.starts_with('|') && t.ends_with('|') && t.len() >= 2 {
-            let inner = &t[1..t.len() - 1];
-            let cells: Vec<String> = inner.split('|').map(|c| c.trim().to_string()).collect();
-            rows.push(cells);
-        } else {
-            non_table = true;
-        }
-    }
-    if !rows.is_empty() {
-        let columns: Vec<Attr> = rows[0].iter().map(|c| Attr::str(c.clone())).collect();
-        let row_attrs: Vec<Attr> = rows[1..]
-            .iter()
-            .map(|row| Attr::Array(row.iter().map(|c| Attr::str(c.clone())).collect()))
-            .collect();
-        let mut table = BTreeMap::new();
-        table.insert("columns".to_string(), Attr::Array(columns));
-        table.insert("rows".to_string(), Attr::Array(row_attrs));
-        table.insert("header".to_string(), Attr::bool(true));
-        d.tables.push(TableRec {
-            table_kind: Some("table".to_string()),
-            table,
-            style: None,
-            line: first_line.0,
-            col: first_line.1,
-        });
-    }
-    if non_table {
-        let payload = extension_payload(src, "salt");
-        d.extensions.push(ExtensionRec {
-            kind: "plantuml.salt".to_string(),
-            payload,
-            line: first_line.0,
-            col: first_line.1,
-        });
-    }
     Ok(())
 }
 

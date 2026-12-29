@@ -482,6 +482,9 @@ mod ebnf;
 #[path = "json/mod.rs"]
 mod json;
 
+#[path = "salt/mod.rs"]
+mod salt;
+
 #[path = "extensions.rs"]
 mod extensions;
 

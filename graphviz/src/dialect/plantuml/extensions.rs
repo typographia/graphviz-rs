@@ -569,6 +569,7 @@ pub(crate) fn materialize_extension_profile(
         "ebnf" => super::ebnf::draw_ebnf(ext.source, metrics, builder),
         "json" => super::json::draw_json(ext.source, metrics, builder),
         "yaml" => super::json::draw_yaml(ext.source, metrics, builder),
+        "salt" => super::salt::draw_salt(ext.source, metrics, builder),
         _ => None,
     }
 }
