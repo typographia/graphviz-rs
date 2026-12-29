@@ -2264,6 +2264,8 @@ fn layout_panel(
             }
         }
     }
+    let parent_is_grid = local_graph_attr(ctx.g, &path, "grid-rows").is_some()
+        || local_graph_attr(ctx.g, &path, "grid-columns").is_some();
     for (i, item) in items.iter().enumerate() {
         match *item {
             ItemKind::Node(global) => {
@@ -2273,7 +2275,8 @@ fn layout_panel(
                 let path = &ctx.clusters[ci].path;
                 let is_grid = local_graph_attr(ctx.g, path, "grid-rows").is_some()
                     || local_graph_attr(ctx.g, path, "grid-columns").is_some();
-                if !is_grid
+                if parent_is_grid
+                    && !is_grid
                     && let Some((_, lh)) = ctx.clusters[ci].label_dimen
                 {
                     let (_, py) = panel_padding(ctx.g, path, DEFAULT_GAP, DEFAULT_GAP);
