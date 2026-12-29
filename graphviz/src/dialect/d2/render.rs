@@ -6731,3 +6731,20 @@ pub(crate) fn d2_apply_edge_masks(
 pub(crate) fn d2_skips_non_graph_text(profile: crate::dialect_profile::DialectProfile, op_name: &str) -> bool {
     profile == crate::dialect_profile::DialectProfile::D2 && op_name == "diagram.text"
 }
+
+pub(crate) fn d2_node_text_props<'a>(
+    op: Option<&'a Operation>,
+    shape: &str,
+    level: u32,
+    fallback_family: &'a str,
+    fallback_size: f64,
+    fallback_color: &'a str,
+    palette: &'a D2Palette,
+) -> (f64, &'a str, bool, bool, std::borrow::Cow<'a, str>) {
+    let family = d2_font_family_for(op, fallback_family);
+    let size = d2_font_size_for(op, shape, false, level, fallback_size);
+    let bold = d2_text_bold(op, shape, false);
+    let italic = d2_text_italic(op);
+    let color = d2_text_color(op, italic, fallback_color, palette);
+    (size, family, bold, italic, color)
+}

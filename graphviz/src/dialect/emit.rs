@@ -1142,12 +1142,15 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         let (font_size, font_family, text_bold, text_italic, text_color) = if profile
             == DialectProfile::D2
         {
-            let family = d2_font_family_for(op, theme.font_family);
-            let size = d2_font_size_for(op, shape_key, false, d2_level, theme.font_size);
-            let bold = d2_text_bold(op, shape_key, false);
-            let italic = d2_text_italic(op);
-            let color = d2_text_color(op, italic, d2_palette.n1.as_str(), d2_palette);
-            (size, family, bold, italic, color)
+            d2_node_text_props(
+                op,
+                shape_key,
+                d2_level,
+                theme.font_family,
+                theme.font_size,
+                d2_palette.n1.as_str(),
+                d2_palette,
+            )
         } else {
             let style_font_size = op.and_then(|op| style_f64(op, "font-size"));
             let size = style_font_size
