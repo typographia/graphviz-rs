@@ -5917,9 +5917,12 @@ pub(crate) fn d2_adjust_layout_result(
             false,
             level,
         );
+        let raw_x = node.x - node.width / 2.0;
+        let raw_y = map_y(node.y) - node.height / 2.0;
+        let snap_round = |v: f64| (v + 1e-9 * v.signum()).round();
         adj_nodes.push(D2AdjNode {
-            x: (node.x - node.width / 2.0).round(),
-            y: (map_y(node.y) - node.height / 2.0).round(),
+            x: snap_round(raw_x),
+            y: snap_round(raw_y),
             w: node.width,
             h: node.height,
             margin,
