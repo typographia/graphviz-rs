@@ -1,6 +1,6 @@
-//! Mermaid Sequence family layout module (dagre migration shim).
+//! Mermaid Sequence family layout module (native materializer geometry).
 
-use super::layout_core::shim_layout;
+use super::layout_core::empty_layout;
 use crate::dialect::scene::{
     DiagramFamily, DialectScene, PlacedScene, SceneCapability, SceneLayoutError,
 };
@@ -23,5 +23,5 @@ pub(super) fn engine() -> Engine {
 }
 
 pub(super) fn layout(scene: &DialectScene) -> Result<PlacedScene, SceneLayoutError> {
-    shim_layout(scene, engine())
+    empty_layout(scene)
 }
