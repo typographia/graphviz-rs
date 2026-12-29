@@ -1244,14 +1244,13 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             }
             max_x = max_x.max(center_x + width / 2.0);
             max_y = max_y.max(center_y + height / 2.0);
-            if profile == DialectProfile::D2 && node_opacity < 1.0 {
-                builder.group_since(
-                    node_start,
-                    format!("node-group:{}", node.id),
-                    Some(node_opacity),
-                    false,
-                );
-            }
+            crate::dialect::d2::render::apply_opacity_group(
+                profile,
+                &mut builder,
+                node_start,
+                format!("node-group:{}", node.id),
+                node_opacity,
+            );
             continue;
         }
 
@@ -1291,30 +1290,28 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             (nx, ny, width, height)
         };
         node_boxes.insert(node.id.clone(), (x, y, width, height));
-        if profile == DialectProfile::D2 && matches!(shape_key, "class" | "sql_table") {
-            let stroke_width = d2_emit_class_or_table(
-                &mut builder,
-                op,
-                shape_key,
-                x,
-                y,
-                width,
-                height,
-                &theme,
-                d2_palette,
-            )
-            .unwrap_or(theme.stroke_width);
+        if let Some(stroke_width) = crate::dialect::d2::render::emit_class_or_table_node(
+            profile,
+            &mut builder,
+            op,
+            shape_key,
+            x,
+            y,
+            width,
+            height,
+            &theme,
+            d2_palette,
+        ) {
             node_stroke_widths.insert(node.id.clone(), stroke_width);
             max_x = max_x.max(x + width);
             max_y = max_y.max(y + height);
-            if profile == DialectProfile::D2 && node_opacity < 1.0 {
-                builder.group_since(
-                    node_start,
-                    format!("node-group:{}", node.id),
-                    Some(node_opacity),
-                    false,
-                );
-            }
+            crate::dialect::d2::render::apply_opacity_group(
+                profile,
+                &mut builder,
+                node_start,
+                format!("node-group:{}", node.id),
+                node_opacity,
+            );
             continue;
         }
         let shape = profile.node_shape(raw_shape);
@@ -1564,14 +1561,13 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             height,
             is_image_shape,
         );
-        if profile == DialectProfile::D2 && node_opacity < 1.0 {
-            builder.group_since(
-                node_start,
-                format!("node-group:{}", node.id),
-                Some(node_opacity),
-                false,
-            );
-        }
+        crate::dialect::d2::render::apply_opacity_group(
+            profile,
+            &mut builder,
+            node_start,
+            format!("node-group:{}", node.id),
+            node_opacity,
+        );
     }
 
     let value_ids = drawing_ir::semantics::value_id_map(module);
@@ -1992,14 +1988,13 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                 None,
             );
         }
-        if profile == DialectProfile::D2 && edge_opacity < 1.0 {
-            builder.group_since(
-                edge_start,
-                format!("edge-group:{}", edge.id),
-                Some(edge_opacity),
-                false,
-            );
-        }
+        crate::dialect::d2::render::apply_opacity_group(
+            profile,
+            &mut builder,
+            edge_start,
+            format!("edge-group:{}", edge.id),
+            edge_opacity,
+        );
     }
 
     for op in d2_pending_appendix {

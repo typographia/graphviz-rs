@@ -7350,3 +7350,36 @@ pub(crate) fn apply_root_fill_pattern(
         }
     }
 }
+
+pub(crate) fn apply_opacity_group(
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+    start: usize,
+    group_id: String,
+    opacity: f64,
+) {
+    if profile == DialectProfile::D2 && opacity < 1.0 {
+        builder.group_since(start, group_id, Some(opacity), false);
+    }
+}
+
+pub(crate) fn emit_class_or_table_node(
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+    op: Option<&Operation>,
+    shape_key: &str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    theme: &DialectTheme,
+    palette: &D2Palette,
+) -> Option<f64> {
+    if profile != DialectProfile::D2 || !matches!(shape_key, "class" | "sql_table") {
+        return None;
+    }
+    Some(
+        d2_emit_class_or_table(builder, op, shape_key, x, y, width, height, theme, palette)
+            .unwrap_or(theme.stroke_width),
+    )
+}
