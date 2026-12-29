@@ -38,6 +38,15 @@ impl DialectProfile {
         }
     }
 
+    pub fn source_frontend(self) -> Option<&'static str> {
+        match self {
+            DialectProfile::Graphviz => None,
+            DialectProfile::D2 => Some("d2"),
+            DialectProfile::Mermaid => Some("mermaid"),
+            DialectProfile::PlantUml => Some("plantuml"),
+        }
+    }
+
     pub fn theme(self) -> DialectTheme {
         match self {
             DialectProfile::Graphviz => DialectTheme {

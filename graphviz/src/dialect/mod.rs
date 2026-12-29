@@ -15,6 +15,7 @@ pub mod scene;
 pub mod style;
 
 use crate::dialect_profile::DialectProfile;
+use crate::dialect_profile::DialectTheme;
 use crate::gvc::Engine;
 use drawing_ir::{Attr, LayoutEngineOptions, LayoutResult, Module, Operation};
 
@@ -171,3 +172,53 @@ pub fn capabilities() -> Vec<crate::dialect::scene::SceneCapability> {
     out.extend_from_slice(plantuml::layout::CAPABILITIES);
     out
 }
+pub(crate) fn node_text_style<'a>(
+    profile: DialectProfile,
+    op: Option<&'a Operation>,
+    shape: &str,
+    level: u32,
+    theme: &'a DialectTheme,
+    d2_palette: &'a crate::dialect::d2::render::D2Palette,
+) -> (f64, &'a str, bool, bool, std::borrow::Cow<'a, str>) {
+    if profile == DialectProfile::D2 {
+        return crate::dialect::d2::render::d2_node_text_props(
+            op,
+            shape,
+            level,
+            theme.font_family,
+            theme.font_size,
+            d2_palette.n1.as_str(),
+            d2_palette,
+        );
+    }
+    let style_font_size = op.and_then(|op| crate::dialect::emit::style_f64(op, "font-size"));
+    let size = style_font_size
+        .filter(|v| *v > 0.0)
+        .unwrap_or(theme.font_size);
+    let style_family = op
+        .and_then(|op| crate::dialect::emit::style_str(op, "font-family"))
+        .or_else(|| {
+            op.and_then(|op| crate::dialect::emit::style_str(op, "font")).and_then(|f| {
+                if f.eq_ignore_ascii_case("mono") {
+                    Some("Source Code Pro")
+                } else {
+                    None
+                }
+            })
+        });
+    let family = style_family.unwrap_or(theme.font_family);
+    let bold = op.map_or(theme.text_bold, |op| {
+        crate::dialect::emit::style_bold(op, theme.text_bold)
+    });
+    let italic = op.is_some_and(|op| {
+        matches!(crate::dialect::emit::op_style(op, "italic"), Some(Attr::Str(v)) if v.eq_ignore_ascii_case("true"))
+    });
+    let color = op
+        .and_then(|op| {
+            crate::dialect::emit::style_color_cow(op, "font-color")
+                .or_else(|| crate::dialect::emit::style_color_cow(op, "color"))
+        })
+        .unwrap_or(std::borrow::Cow::Borrowed(theme.text_color));
+    (size, family, bold, italic, color)
+}
+

@@ -880,44 +880,15 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             op,
             &d2_cluster_parent_map,
         );
-        let (font_size, font_family, text_bold, text_italic, text_color) = if profile
-            == DialectProfile::D2
-        {
-            d2_node_text_props(
+        let (font_size, font_family, text_bold, text_italic, text_color) =
+            crate::dialect::node_text_style(
+                profile,
                 op,
                 shape_key,
                 d2_level,
-                theme.font_family,
-                theme.font_size,
-                d2_palette.n1.as_str(),
+                &theme,
                 d2_palette,
-            )
-        } else {
-            let style_font_size = op.and_then(|op| style_f64(op, "font-size"));
-            let size = style_font_size
-                .filter(|v| *v > 0.0)
-                .unwrap_or(theme.font_size);
-            let style_family = op.and_then(|op| style_str(op, "font-family")).or_else(|| {
-                op.and_then(|op| style_str(op, "font")).and_then(|f| {
-                    if f.eq_ignore_ascii_case("mono") {
-                        Some("Source Code Pro")
-                    } else {
-                        None
-                    }
-                })
-            });
-            let family = style_family.unwrap_or(theme.font_family);
-            let bold = op.map_or(theme.text_bold, |op| style_bold(op, theme.text_bold));
-            let italic = op.is_some_and(|op| {
-                    matches!(op_style(op, "italic"), Some(Attr::Str(v)) if v.eq_ignore_ascii_case("true"))
-                });
-            let color = op
-                .and_then(|op| {
-                    style_color_cow(op, "font-color").or_else(|| style_color_cow(op, "color"))
-                })
-                .unwrap_or(std::borrow::Cow::Borrowed(theme.text_color));
-            (size, family, bold, italic, color)
-        };
+            );
         let text_font = FontSpec::new(font_family, font_size, text_bold, text_italic)
             .map_err(|err| DiagramLoweringError::Draw(err.to_string()))?;
         let node_opacity = d2_emit_node_opacity(profile, op);
@@ -1627,17 +1598,8 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
     let scene_id = builder.next;
     builder.next += 1;
     let mut scene_metadata = doc_metadata.unwrap_or_default();
-    match profile {
-        DialectProfile::PlantUml => {
-            scene_metadata.insert("source_frontend".to_string(), Attr::str("plantuml"));
-        }
-        DialectProfile::D2 => {
-            scene_metadata.insert("source_frontend".to_string(), Attr::str("d2"));
-        }
-        DialectProfile::Mermaid => {
-            scene_metadata.insert("source_frontend".to_string(), Attr::str("mermaid"));
-        }
-        DialectProfile::Graphviz => {}
+    if let Some(frontend) = profile.source_frontend() {
+        scene_metadata.insert("source_frontend".to_string(), Attr::str(frontend));
     }
     let mut scene = Operation::new("draw.scene")
         .with_attr("id", Attr::str("shared-scene"))
