@@ -6815,3 +6815,158 @@ pub(crate) fn text_node_center(
         (node_x + ox, node_y + graph_dy + oy)
     }
 }
+
+pub(crate) fn d2_node_pre_shape_decorations(
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+    op: Option<&Operation>,
+    node_id: &str,
+    shape_key: &str,
+    shape: &str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+    stroke_width: f64,
+    fill: &str,
+    stroke: &str,
+    stroke_extra: &[(&str, &str)],
+    shape_paths: &[String],
+    is_image_shape: bool,
+    is_3d_shape: bool,
+) {
+    if profile != DialectProfile::D2
+        || !d2_style_flag(op, "multiple")
+        || is_image_shape
+        || is_3d_shape
+    {
+        return;
+    }
+    let mx = x + 10.0;
+    let my = y - 10.0;
+    if !shape_paths.is_empty() {
+        let multi_paths = d2_shape_paths_at(shape_key, mx, my, width, height);
+        for (idx, d) in multi_paths.into_iter().enumerate() {
+            let mut geometry = BTreeMap::new();
+            geometry.insert("shape".to_string(), Attr::str("path"));
+            geometry.insert("d".to_string(), Attr::str(d));
+            builder.shape_geometry_styled(
+                format!("node-shape-multiple:{}:{}", node_id, idx),
+                geometry,
+                fill,
+                stroke,
+                stroke_width,
+                stroke_extra,
+            );
+        }
+    } else if radius > 0.0
+        && matches!(shape, "rect" | "roundrect" | "rounded" | "roundedrect")
+    {
+        let mut geometry = BTreeMap::new();
+        geometry.insert("shape".to_string(), Attr::str("rect"));
+        geometry.insert("x".to_string(), Attr::float(mx));
+        geometry.insert("y".to_string(), Attr::float(my));
+        geometry.insert("width".to_string(), Attr::float(width));
+        geometry.insert("height".to_string(), Attr::float(height));
+        geometry.insert("rx".to_string(), Attr::float(radius));
+        builder.shape_geometry_styled(
+            format!("node-shape-multiple:{}", node_id),
+            geometry,
+            fill,
+            stroke,
+            stroke_width,
+            stroke_extra,
+        );
+    } else {
+        builder.shape_typed_styled(
+            format!("node-shape-multiple:{}", node_id),
+            shape,
+            mx,
+            my,
+            width,
+            height,
+            fill,
+            stroke,
+            stroke_width,
+            stroke_extra,
+        );
+    }
+}
+
+pub(crate) fn d2_node_post_shape_decorations(
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+    op: Option<&Operation>,
+    node_id: &str,
+    shape_key: &str,
+    shape: &str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+    stroke_width: f64,
+    stroke: &str,
+    stroke_extra: &[(&str, &str)],
+    is_3d_shape: bool,
+    palette: &D2Palette,
+    shape_start: usize,
+) {
+    if profile != DialectProfile::D2 {
+        return;
+    }
+    if d2_style_flag(op, "double-border")
+        && !is_3d_shape
+        && matches!(shape, "rect" | "roundrect" | "rounded" | "roundedrect")
+    {
+        let inset = 5.0;
+        let inner_x = x + inset;
+        let inner_y = y + inset;
+        let inner_w = (width - 2.0 * inset).max(0.0);
+        let inner_h = (height - 2.0 * inset).max(0.0);
+        let inner_radius = radius.min(inner_w.min(inner_h) / 2.0);
+        if inner_radius > 0.0 {
+            let mut geometry = BTreeMap::new();
+            geometry.insert("shape".to_string(), Attr::str("rect"));
+            geometry.insert("x".to_string(), Attr::float(inner_x));
+            geometry.insert("y".to_string(), Attr::float(inner_y));
+            geometry.insert("width".to_string(), Attr::float(inner_w));
+            geometry.insert("height".to_string(), Attr::float(inner_h));
+            geometry.insert("rx".to_string(), Attr::float(inner_radius));
+            builder.shape_geometry_styled(
+                format!("node-inner-border:{}", node_id),
+                geometry,
+                "none",
+                stroke,
+                stroke_width,
+                stroke_extra,
+            );
+        } else {
+            builder.shape_typed_styled(
+                format!("node-inner-border:{}", node_id),
+                "rect",
+                inner_x,
+                inner_y,
+                inner_w,
+                inner_h,
+                "none",
+                stroke,
+                stroke_width,
+                stroke_extra,
+            );
+        }
+    }
+    let pattern = d2_effective_fill_pattern(op, false, palette);
+    d2_apply_shape_pattern(builder, shape_start, pattern.as_deref());
+    if d2_style_flag(op, "shadow")
+        && !matches!(shape_key, "text" | "code" | "class" | "sql_table")
+    {
+        builder.group_since(
+            shape_start,
+            format!("node-shape-group:{}", node_id),
+            None,
+            true,
+        );
+    }
+}

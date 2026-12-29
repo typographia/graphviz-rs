@@ -1376,61 +1376,26 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             Vec::new()
         };
         let shape_start = builder.children.len();
-        if profile == DialectProfile::D2
-            && d2_style_flag(op, "multiple")
-            && !is_image_shape
-            && !is_3d_shape
-        {
-            let mx = x + 10.0;
-            let my = y - 10.0;
-            if !d2_shape_paths.is_empty() {
-                let multi_paths = d2_shape_paths_at(shape_key, mx, my, width, height);
-                for (idx, d) in multi_paths.into_iter().enumerate() {
-                    let mut geometry = BTreeMap::new();
-                    geometry.insert("shape".to_string(), Attr::str("path"));
-                    geometry.insert("d".to_string(), Attr::str(d));
-                    builder.shape_geometry_styled(
-                        format!("node-shape-multiple:{}:{}", node.id, idx),
-                        geometry,
-                        fill.as_ref(),
-                        stroke.as_ref(),
-                        stroke_width,
-                        &stroke_extra,
-                    );
-                }
-            } else if radius > 0.0
-                && matches!(shape, "rect" | "roundrect" | "rounded" | "roundedrect")
-            {
-                let mut geometry = BTreeMap::new();
-                geometry.insert("shape".to_string(), Attr::str("rect"));
-                geometry.insert("x".to_string(), Attr::float(mx));
-                geometry.insert("y".to_string(), Attr::float(my));
-                geometry.insert("width".to_string(), Attr::float(width));
-                geometry.insert("height".to_string(), Attr::float(height));
-                geometry.insert("rx".to_string(), Attr::float(radius));
-                builder.shape_geometry_styled(
-                    format!("node-shape-multiple:{}", node.id),
-                    geometry,
-                    fill.as_ref(),
-                    stroke.as_ref(),
-                    stroke_width,
-                    &stroke_extra,
-                );
-            } else {
-                builder.shape_typed_styled(
-                    format!("node-shape-multiple:{}", node.id),
-                    shape,
-                    mx,
-                    my,
-                    width,
-                    height,
-                    fill.as_ref(),
-                    stroke.as_ref(),
-                    stroke_width,
-                    &stroke_extra,
-                );
-            }
-        }
+        crate::dialect::d2::render::d2_node_pre_shape_decorations(
+            profile,
+            &mut builder,
+            op,
+            &node.id,
+            shape_key,
+            shape,
+            x,
+            y,
+            width,
+            height,
+            radius,
+            stroke_width,
+            fill.as_ref(),
+            stroke.as_ref(),
+            &stroke_extra,
+            &d2_shape_paths,
+            is_image_shape,
+            is_3d_shape,
+        );
         if is_3d_shape {
             let id = format!("node-shape:{}", node.id);
             let mask = d2_border_mask_attr(
@@ -1550,62 +1515,25 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                 &stroke_extra,
             );
         }
-        if profile == DialectProfile::D2
-            && d2_style_flag(op, "double-border")
-            && !is_3d_shape
-            && matches!(shape, "rect" | "roundrect" | "rounded" | "roundedrect")
-        {
-            let inset = 5.0;
-            let inner_x = x + inset;
-            let inner_y = y + inset;
-            let inner_w = (width - 2.0 * inset).max(0.0);
-            let inner_h = (height - 2.0 * inset).max(0.0);
-            let inner_radius = radius.min(inner_w.min(inner_h) / 2.0);
-            if inner_radius > 0.0 {
-                let mut geometry = BTreeMap::new();
-                geometry.insert("shape".to_string(), Attr::str("rect"));
-                geometry.insert("x".to_string(), Attr::float(inner_x));
-                geometry.insert("y".to_string(), Attr::float(inner_y));
-                geometry.insert("width".to_string(), Attr::float(inner_w));
-                geometry.insert("height".to_string(), Attr::float(inner_h));
-                geometry.insert("rx".to_string(), Attr::float(inner_radius));
-                builder.shape_geometry_styled(
-                    format!("node-inner-border:{}", node.id),
-                    geometry,
-                    "none",
-                    stroke.as_ref(),
-                    stroke_width,
-                    &stroke_extra,
-                );
-            } else {
-                builder.shape_typed_styled(
-                    format!("node-inner-border:{}", node.id),
-                    "rect",
-                    inner_x,
-                    inner_y,
-                    inner_w,
-                    inner_h,
-                    "none",
-                    stroke.as_ref(),
-                    stroke_width,
-                    &stroke_extra,
-                );
-            }
-        }
-        if profile == DialectProfile::D2 {
-            let pattern = d2_effective_fill_pattern(op, false, d2_palette);
-            d2_apply_shape_pattern(&mut builder, shape_start, pattern.as_deref());
-            if d2_style_flag(op, "shadow")
-                && !matches!(shape_key, "text" | "code" | "class" | "sql_table")
-            {
-                builder.group_since(
-                    shape_start,
-                    format!("node-shape-group:{}", node.id),
-                    None,
-                    true,
-                );
-            }
-        }
+        crate::dialect::d2::render::d2_node_post_shape_decorations(
+            profile,
+            &mut builder,
+            op,
+            &node.id,
+            shape_key,
+            shape,
+            x,
+            y,
+            width,
+            height,
+            radius,
+            stroke_width,
+            stroke.as_ref(),
+            &stroke_extra,
+            is_3d_shape,
+            d2_palette,
+            shape_start,
+        );
         max_x = max_x.max(x + width);
         max_y = max_y.max(y + height);
         if !lines.is_empty() {
