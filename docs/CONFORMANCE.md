@@ -337,3 +337,5 @@ dot migration shim.
 第 16 轮（2026-12-30）：D2 `empty_nested_grid` 像素一致：空 `grid-rows` block 降级为嵌套 grid 容器（标签 24px bold、按标签宽 +48/高 +45 计算尺寸、20px 面板边距），grid 布局允许无节点但存在 grid 容器的图继续产出 cluster boxes，D2 flip height 在无节点布局中复用 `d2_flip_height(layout)` 修正 cluster 翻转。D2 达到 **177/306**（graph 163/246、grid 14/26、sequence 0/34），parse 363/363。
 
 第 17 轮（2026-12-30）：D2 `source-arrowhead.label` / `target-arrowhead.label` 端点标签实现（斜体 16px、沿路由端点法向偏移与箭头避让、画布边界计入标签盒），`centered_horizontal_connections` 像素一致，D2 达到 **178/306**（graph 164/246、grid 14/26、sequence 0/34），parse 363/363。
+
+第 18 轮（2026-12-30）：D2 `style.multiple` 容器装饰与拟合实现：输出 +10/-10 偏移副本，子 cluster 的 multiple/3D 偏移纳入父级拟合并向上传播扩展，`multiple_box_selection` 像素一致，D2 达到 **179/306**（graph 165/246、grid 14/26、sequence 0/34）。

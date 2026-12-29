@@ -6835,7 +6835,7 @@ pub(crate) fn d2_build_plan(
             let dx = (if child_info.three_dee { 15.0 } else { 0.0 })
                 + (if child_info.multiple { 10.0 } else { 0.0 });
             let dy = dx;
-            if margin.top > 30.0 {
+            if margin.top > 30.0 || child_info.three_dee || child_info.multiple {
                 force_top = true;
             }
             if margin.bottom > 30.0 {
@@ -6844,7 +6844,7 @@ pub(crate) fn d2_build_plan(
             if margin.left > 30.0 {
                 force_left = true;
             }
-            if margin.right > 30.0 {
+            if margin.right > 30.0 || child_info.three_dee || child_info.multiple {
                 force_right = true;
             }
             inner_top = inner_top.min(child_box.y - dy - margin.top.max(30.0));
@@ -6918,15 +6918,29 @@ pub(crate) fn d2_build_plan(
         } else {
             (raw.y + raw.h).min(inner_bottom).max(y)
         };
-        fitted_clusters.insert(
-            cluster_id.clone(),
-            D2Box {
-                x,
-                y,
-                w: (right - x).max(1.0),
-                h: (bottom - y).max(1.0),
-            },
-        );
+        let fitted = D2Box {
+            x,
+            y,
+            w: (right - x).max(1.0),
+            h: (bottom - y).max(1.0),
+        };
+        let dl = (raw.x - fitted.x).max(0.0);
+        let dr = ((fitted.x + fitted.w) - (raw.x + raw.w)).max(0.0);
+        let dt = (raw.y - fitted.y).max(0.0);
+        let db = ((fitted.y + fitted.h) - (raw.y + raw.h)).max(0.0);
+        if dl > 0.0 || dr > 0.0 || dt > 0.0 || db > 0.0 {
+            let mut cur = cluster_parents.get(cluster_id).cloned();
+            while let Some(pid) = cur {
+                if let Some(praw) = raw_cluster_boxes.get_mut(&pid) {
+                    praw.x -= dl;
+                    praw.w += dl + dr;
+                    praw.y -= dt;
+                    praw.h += dt + db;
+                }
+                cur = cluster_parents.get(&pid).cloned();
+            }
+        }
+        fitted_clusters.insert(cluster_id.clone(), fitted);
     }
     for box_ in fitted_clusters.values_mut() {
         box_.x = box_.x.round();
@@ -7840,6 +7854,23 @@ pub(crate) fn emit_cluster(
             } else {
                 d2_shape_paths(&shape, x, y, cw, ch)
             };
+            if cluster_multiple
+                && matches!(shape.as_str(), "" | "rect" | "rectangle" | "square")
+                && !cluster_3d_shape
+            {
+                builder.shape_typed_styled(
+                    format!("cluster-shape:{}:multiple", cluster_id),
+                    "rect",
+                    x + 10.0,
+                    y - 10.0,
+                    cw,
+                    ch,
+                    fill.as_ref(),
+                    stroke.as_ref(),
+                    stroke_width,
+                    &stroke_extra,
+                );
+            }
             if cluster_3d_shape {
                 let mask =
                     d2_border_mask_attr(&shape, x, y, cw, ch, stroke_width, dash_attr.as_deref());
