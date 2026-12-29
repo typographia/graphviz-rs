@@ -1396,229 +1396,48 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             edge_extra.push(("dash", dash.as_str()));
         }
         let mut d2_label_midpoint: Option<Point> = None;
-        if profile == DialectProfile::D2 {
-            let d2_edge = op.and_then(|op| attr_dict(op, "d2_edge"));
-            let arrow = d2_edge
-                .and_then(|map| attr_str_opt_from(map, "arrow"))
-                .unwrap_or("->");
-            let edge_props = d2_edge.and_then(|map| attr_dict_from(map, "props"));
-            let arrowhead_from = |key: &str, filled_key: &str| -> Option<D2Arrowhead> {
-                let props = edge_props?;
-                let shape = attr_str_opt_from(props, key).unwrap_or("");
-                let filled =
-                    attr_str_opt_from(props, filled_key).map(|v| v.eq_ignore_ascii_case("true"));
-                Some(D2Arrowhead::from_shape(shape, filled))
-            };
-            let src_arrow = arrow.starts_with('<') || arrow.starts_with('*');
-            let dst_arrow = arrow.ends_with('>') || arrow.ends_with('*');
-            let src_arrowhead = if src_arrow {
-                arrowhead_from("source-arrowhead.shape", "source-arrowhead.style.filled")
-                    .unwrap_or(D2Arrowhead::Triangle)
-            } else {
-                D2Arrowhead::None
-            };
-            let dst_arrowhead = if dst_arrow {
-                arrowhead_from("target-arrowhead.shape", "target-arrowhead.style.filled")
-                    .unwrap_or(D2Arrowhead::Triangle)
-            } else {
-                D2Arrowhead::None
-            };
-            let src_arrow = !src_arrowhead.is_none();
-            let dst_arrow = !dst_arrowhead.is_none();
-            let src_shape_stroke = endpoints
-                .as_ref()
-                .and_then(|(from, _)| {
-                    node_stroke_widths
-                        .get(from)
-                        .or_else(|| cluster_stroke_widths.get(from))
-                        .copied()
-                })
-                .unwrap_or(theme.stroke_width);
-            let dst_shape_stroke = endpoints
-                .as_ref()
-                .and_then(|(_, to)| {
-                    node_stroke_widths
-                        .get(to)
-                        .or_else(|| cluster_stroke_widths.get(to))
-                        .copied()
-                })
-                .unwrap_or(theme.stroke_width);
-            let src_box = endpoints.as_ref().and_then(|(from, _)| endpoint_box(from));
-            let dst_box = endpoints.as_ref().and_then(|(_, to)| endpoint_box(to));
-            if points.len() >= 4 && (points.len() - 1) % 3 == 0 {
-                points = points.into_iter().step_by(3).collect();
-            }
-            let same_edge = endpoints.as_ref().is_some_and(|(from, to)| from == to);
-            let raw_endpoint_box = |id: &str| -> Option<(f64, f64, f64, f64)> {
-                node_boxes
-                    .get(id)
-                    .copied()
-                    .or_else(|| cluster_raw_boxes.get(id).copied())
-            };
-            let src_raw_box = endpoints
-                .as_ref()
-                .and_then(|(from, _)| raw_endpoint_box(from));
-            let dst_raw_box = endpoints.as_ref().and_then(|(_, to)| raw_endpoint_box(to));
-            let mut route = match (src_raw_box, dst_raw_box) {
-                (Some(src_box), Some(dst_box)) => {
-                    d2_postprocess_route(&points, src_box, dst_box, same_edge)
-                }
-                _ => d2_simplify_route(&points),
-            };
-            if let Some((from, to)) = endpoints.as_ref() {
-                if let Some(raw) = cluster_raw_boxes.get(from)
-                    && let Some(fitted) = cluster_boxes.get(from)
-                    && let Some(p) = route.first_mut()
-                {
-                    d2_adjust_cluster_route_point(p, *raw, *fitted);
-                }
-                if let Some(raw) = cluster_raw_boxes.get(to)
-                    && let Some(fitted) = cluster_boxes.get(to)
-                    && let Some(p) = route.last_mut()
-                {
-                    d2_adjust_cluster_route_point(p, *raw, *fitted);
-                }
-            }
-            if !same_edge {
-                let src_shape = endpoints.as_ref().and_then(|(from, _)| {
-                    node_shapes
-                        .get(from)
-                        .or_else(|| cluster_shapes.get(from))
-                        .map(String::as_str)
-                });
-                let dst_shape = endpoints.as_ref().and_then(|(_, to)| {
-                    node_shapes
-                        .get(to)
-                        .or_else(|| cluster_shapes.get(to))
-                        .map(String::as_str)
-                });
-                let src_label = endpoints.as_ref().and_then(|(from, _)| {
-                    node_label_boxes
-                        .get(from)
-                        .or_else(|| cluster_label_boxes.get(from))
-                        .copied()
-                });
-                let dst_label = endpoints.as_ref().and_then(|(_, to)| {
-                    node_label_boxes
-                        .get(to)
-                        .or_else(|| cluster_label_boxes.get(to))
-                        .copied()
-                });
-                let src_modifier = endpoints
-                    .as_ref()
-                    .and_then(|(from, _)| {
-                        node_ops
-                            .get(from)
-                            .copied()
-                            .or_else(|| cluster_ops.get(from).copied())
-                    })
-                    .map(|op| d2_modifier_offset(Some(op)))
-                    .unwrap_or((0.0, 0.0));
-                let dst_modifier = endpoints
-                    .as_ref()
-                    .and_then(|(_, to)| {
-                        node_ops
-                            .get(to)
-                            .copied()
-                            .or_else(|| cluster_ops.get(to).copied())
-                    })
-                    .map(|op| d2_modifier_offset(Some(op)))
-                    .unwrap_or((0.0, 0.0));
-                d2_trace_route_ends(
-                    &mut route,
-                    src_shape,
-                    dst_shape,
-                    src_box,
-                    dst_box,
-                    src_label,
-                    dst_label,
-                    src_modifier,
-                    dst_modifier,
-                );
-            }
-            let (curve_route, _) = d2_curve_route(&route);
-            d2_label_midpoint = d2_route_midpoint(&curve_route);
-            let segments = d2_edge_segments(
-                &route,
-                src_arrow,
-                dst_arrow,
-                edge_stroke_width,
-                src_shape_stroke,
-                dst_shape_stroke,
-            );
-            if segments.is_empty() {
-                continue;
-            }
-            let mut marker_map = BTreeMap::new();
-            if !src_arrowhead.is_none() {
-                marker_map.insert(
-                    "start".to_string(),
-                    d2_marker_attr(false, src_arrowhead, stroke, edge_stroke_width, None),
-                );
-            }
-            if !dst_arrowhead.is_none() {
-                marker_map.insert(
-                    "end".to_string(),
-                    d2_marker_attr(true, dst_arrowhead, stroke, edge_stroke_width, None),
-                );
-            }
-            let segments = d2_round_segments(&segments);
-            let path_id = format!("edge-path:{}", edge.id);
-            let bidirectional_animated = edge_animated
-                && ((src_arrowhead.is_none() && dst_arrowhead.is_none())
-                    || (!src_arrowhead.is_none() && !dst_arrowhead.is_none()));
-            let mut split_written = false;
-            if bidirectional_animated
-                && let Some((path1, path2)) = d2_split_segments(&segments, 0.5)
-            {
-                let path2_id = format!("edge-path:{}:1", edge.id);
-                let mut markers1 = marker_map.clone();
-                markers1.remove("end");
-                let mut markers2 = marker_map.clone();
-                markers2.remove("start");
-                let markers1 = (!markers1.is_empty()).then_some(Attr::Dict(markers1));
-                let markers2 = (!markers2.is_empty()).then_some(Attr::Dict(markers2));
-                builder.path_styled_marked(
-                    path_id.clone(),
-                    &path1,
+        match crate::dialect::d2::render::emit_edge_route(
+            profile,
+            &mut builder,
+            op,
+            &edge.id,
+            points.clone(),
+            endpoints.clone(),
+            stroke,
+            edge_stroke_width,
+            edge_animated,
+            &edge_extra,
+            &theme,
+            &node_boxes,
+            &cluster_boxes,
+            &cluster_raw_boxes,
+            &node_stroke_widths,
+            &cluster_stroke_widths,
+            &node_shapes,
+            &cluster_shapes,
+            &node_label_boxes,
+            &cluster_label_boxes,
+            &node_ops,
+            &cluster_ops,
+            &mut d2_mask_cutouts,
+        ) {
+            crate::dialect::d2::render::EdgeRouteOutcome::NotD2 => {
+                builder.path_styled(
+                    format!("edge-path:{}", edge.id),
+                    &line_segments(&points),
                     stroke,
                     edge_stroke_width,
                     &edge_extra,
-                    markers1,
                 );
-                builder.path_styled_marked(
-                    path2_id.clone(),
-                    &path2,
-                    stroke,
-                    edge_stroke_width,
-                    &edge_extra,
-                    markers2,
-                );
-                d2_mask_cutouts.push((path_id.clone(), Vec::new()));
-                d2_mask_cutouts.push((path2_id.clone(), Vec::new()));
-                last_d2_path_ids = vec![path_id.clone(), path2_id];
-                split_written = true;
             }
-            if !split_written {
-                builder.path_styled_marked(
-                    path_id.clone(),
-                    &segments,
-                    stroke,
-                    edge_stroke_width,
-                    &edge_extra,
-                    (!marker_map.is_empty()).then_some(Attr::Dict(marker_map)),
-                );
-                d2_mask_cutouts.push((path_id.clone(), Vec::new()));
-                last_d2_path_ids = vec![path_id.clone()];
+            crate::dialect::d2::render::EdgeRouteOutcome::SkipEdge => continue,
+            crate::dialect::d2::render::EdgeRouteOutcome::Emitted {
+                label_midpoint,
+                last_path_ids: ids,
+            } => {
+                d2_label_midpoint = label_midpoint;
+                last_d2_path_ids = ids;
             }
-        } else {
-            builder.path_styled(
-                format!("edge-path:{}", edge.id),
-                &line_segments(&points),
-                stroke,
-                edge_stroke_width,
-                &edge_extra,
-            );
         }
         let d2_edge_icon_mask = crate::dialect::d2::render::emit_edge_icon(
             profile,
