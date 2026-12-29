@@ -5,6 +5,8 @@
 //! typed scene fields those plugins need, without changing the existing
 //! lowering output path yet.
 
+#[cfg(feature = "text-d2")]
+pub mod bridge;
 pub mod layout;
 pub(crate) mod markdown;
 pub(crate) mod render;
