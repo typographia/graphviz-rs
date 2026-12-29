@@ -1285,3 +1285,47 @@ pub(crate) fn neato_post_to_layout_state(
     state.graph_height = graph_size.y;
     state
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use drawing_ir::layout_problem::ProblemCluster;
+
+    #[test]
+    fn nested_cluster_does_not_inherit_parent_grid_attrs() {
+        let mut problem = LayoutProblem {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            clusters: vec![
+                ProblemCluster {
+                    id: "outer".to_string(),
+                    parent: None,
+                    attrs: BTreeMap::from([("grid-rows".to_string(), "2".to_string())]),
+                    label: None,
+                },
+                ProblemCluster {
+                    id: "inner".to_string(),
+                    parent: Some(0),
+                    attrs: BTreeMap::new(),
+                    label: Some(drawing_ir::LayoutLabel::text("inner")),
+                },
+            ],
+            ports: Vec::new(),
+            constraints: Vec::new(),
+            cluster_children: Vec::new(),
+            cluster_child_order: Vec::new(),
+        };
+        problem.rebuild_indexes();
+        let options = LayoutEngineOptions::default();
+        let (graph, _) = prepare_cgraph(Engine::Nop1, &problem, &options, None);
+        let paths = problem_cluster_paths(&problem);
+        assert_eq!(
+            graph.subgraph(&paths[0]).attrs.own.get("grid-rows"),
+            Some("2")
+        );
+        assert_eq!(
+            graph.subgraph(&paths[1]).attrs.own.get("grid-rows"),
+            None
+        );
+    }
+}
