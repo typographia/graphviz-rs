@@ -1,9 +1,8 @@
-//! D2 family layout plugins (T-152 migration, first working slice).
+//! D2 family layout plugins (T-152 native family layouts).
 //!
-//! Graph/grid/sequence share the generic `GraphvizAlgorithm` contract for now;
-//! the difference is the engine selected by the semantic family and the scene
-//! input boundary.  The plugins are not yet on the default lowering path, so
-//! existing D2 bytes and pixel baselines are unchanged.
+//! Graph/grid/sequence own scene -> layout-problem conversion and select the
+//! family engine explicitly (`dagre` / `grid` / `sequence`); the default D2
+//! render path runs through these plugins.
 
 use crate::dialect::scene::{
     DiagramFamily, DialectLayout, DialectScene, PlacedScene, SceneCapability, SceneLayoutError,
@@ -25,7 +24,7 @@ pub const CAPABILITIES: &[SceneCapability] = &[
         dialect: "d2",
         family: DiagramFamily::Graph,
         layout_plugin: "D2FamilyLayout::graph (dagre)",
-        layout_status: "migration_shim",
+        layout_status: "native",
         layout_invariant: "finite PlacedScene; D2 flip height and container bounds",
         style_resolver: "DialectStyleResolver -> SceneStyle",
         emitter: "render_d2_scene_plugin_svg -> shared DrawIR/SVG",
@@ -34,7 +33,7 @@ pub const CAPABILITIES: &[SceneCapability] = &[
         dialect: "d2",
         family: DiagramFamily::Grid,
         layout_plugin: "D2FamilyLayout::grid (grid)",
-        layout_status: "migration_shim",
+        layout_status: "native",
         layout_invariant: "row/column tracks, gaps and label band inside finite boxes",
         style_resolver: "DialectStyleResolver -> SceneStyle",
         emitter: "render_d2_scene_plugin_svg -> shared DrawIR/SVG",
@@ -43,7 +42,7 @@ pub const CAPABILITIES: &[SceneCapability] = &[
         dialect: "d2",
         family: DiagramFamily::Sequence,
         layout_plugin: "D2FamilyLayout::sequence (sequence)",
-        layout_status: "migration_shim",
+        layout_status: "native",
         layout_invariant: "actor/lifeline/message/note slots on finite canvas",
         style_resolver: "DialectStyleResolver -> SceneStyle",
         emitter: "render_d2_scene_plugin_svg -> shared DrawIR/SVG",
