@@ -791,6 +791,25 @@ pub(crate) fn plantuml_skin_color(name: &str) -> Option<&'static str> {
     }
 }
 
+pub(crate) const PLANTUML_PROFILE_MINDMAP_ROOT: &str = "#FFD700";
+pub(crate) const PLANTUML_PROFILE_NAMED_BLUE: &str = "#0000FF";
+pub(crate) const PLANTUML_PROFILE_NAMED_GREEN: &str = "#008000";
+pub(crate) const PLANTUML_PROFILE_NAMED_WHITE: &str = "#FFFFFF";
+pub(crate) const PLANTUML_PROFILE_NAMED_GRAY: &str = "#808080";
+
+pub(crate) fn plantuml_named_color(name: &str) -> Option<&'static str> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "blue" => Some(PLANTUML_PROFILE_NAMED_BLUE),
+        "gold" => Some(PLANTUML_PROFILE_MINDMAP_ROOT),
+        "green" => Some(PLANTUML_PROFILE_NAMED_GREEN),
+        "red" => Some(PLANTUML_PROFILE_RED),
+        "black" => Some(PLANTUML_PROFILE_BLACK),
+        "white" => Some(PLANTUML_PROFILE_NAMED_WHITE),
+        "gray" | "grey" => Some(PLANTUML_PROFILE_NAMED_GRAY),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

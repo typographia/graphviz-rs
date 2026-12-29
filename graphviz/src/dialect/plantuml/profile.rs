@@ -488,6 +488,9 @@ mod salt;
 #[path = "nwdiag/mod.rs"]
 mod nwdiag;
 
+#[path = "mindmap/mod.rs"]
+mod mindmap;
+
 #[path = "extensions.rs"]
 mod extensions;
 
