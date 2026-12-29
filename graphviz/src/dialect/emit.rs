@@ -1210,43 +1210,24 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             );
             node_stroke_widths.insert(node.id.clone(), theme.stroke_width);
             if !lines.is_empty() {
-                if profile == DialectProfile::D2 {
-                    let label_text = op.and_then(|op| attr_str_opt(op, "label")).unwrap_or("");
-                    let (lw, lh) = d2_node_label_size(
-                        op,
-                        label_text,
-                        font_family,
-                        font_size,
-                        text_bold,
-                        text_italic,
-                    );
-                    let (ltx, lty) = d2_label_top_left(
-                        "INSIDE_MIDDLE_CENTER",
-                        center_x - width / 2.0,
-                        center_y - height / 2.0,
-                        width,
-                        height,
-                        lw,
-                        lh,
-                    );
-                    if !op.is_some_and(d2_label_is_markdown) {
-                        let _ = builder.text_styled_full(
-                            format!("node-label:{}", node.id),
-                            ltx + lw / 2.0,
-                            lty + font_size,
-                            &lines,
-                            "middle",
-                            font_size,
-                            text_color.as_ref(),
-                            Some(font_family),
-                            text_bold,
-                            text_italic,
-                            d2_style_flag(op, "underline"),
-                            None,
-                            node_text_opacity,
-                        );
-                    }
-                } else {
+                let handled = crate::dialect::d2::render::d2_emit_text_node_label(
+                    profile,
+                    &mut builder,
+                    op,
+                    &node.id,
+                    font_family,
+                    font_size,
+                    text_bold,
+                    text_italic,
+                    text_color.as_ref(),
+                    node_text_opacity,
+                    &lines,
+                    center_x - width / 2.0,
+                    center_y - height / 2.0,
+                    width,
+                    height,
+                );
+                if !handled {
                     let _ = builder.text_styled_italic(
                         format!("node-label:{}", node.id),
                         center_x,
@@ -1361,10 +1342,8 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             .as_ref()
             .is_some_and(|map| map.contains_key("points") || map.contains_key("d"))
             && matches!(shape, "polygon" | "polyline" | "line" | "path");
-        let is_image_shape = profile == DialectProfile::D2 && shape_key == "image";
-        let is_3d_shape = profile == DialectProfile::D2
-            && d2_style_flag(op, "3d")
-            && matches!(shape_key, "" | "rect" | "rectangle" | "square" | "hexagon");
+        let (is_image_shape, is_3d_shape) =
+            crate::dialect::d2::render::d2_node_shape_flags(profile, op, shape_key);
         let d2_shape_paths = crate::dialect::d2::render::node_shape_paths(
             profile, op, shape_key, x, y, width, height,
         );

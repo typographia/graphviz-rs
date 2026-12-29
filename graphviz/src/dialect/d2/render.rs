@@ -7103,3 +7103,73 @@ pub(crate) fn d2_emit_node_appendix(
         );
     }
 }
+
+pub(crate) fn d2_emit_text_node_label(
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+    op: Option<&Operation>,
+    node_id: &str,
+    font_family: &str,
+    font_size: f64,
+    text_bold: bool,
+    text_italic: bool,
+    text_color: &str,
+    node_text_opacity: Option<f64>,
+    lines: &[String],
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+) -> bool {
+    if profile != DialectProfile::D2 {
+        return false;
+    }
+    let label_text = op.and_then(|op| attr_str_opt(op, "label")).unwrap_or("");
+    let (lw, lh) = d2_node_label_size(
+        op,
+        label_text,
+        font_family,
+        font_size,
+        text_bold,
+        text_italic,
+    );
+    let (ltx, lty) = d2_label_top_left(
+        "INSIDE_MIDDLE_CENTER",
+        left,
+        top,
+        width,
+        height,
+        lw,
+        lh,
+    );
+    if !op.is_some_and(d2_label_is_markdown) {
+        let _ = builder.text_styled_full(
+            format!("node-label:{}", node_id),
+            ltx + lw / 2.0,
+            lty + font_size,
+            lines,
+            "middle",
+            font_size,
+            text_color,
+            Some(font_family),
+            text_bold,
+            text_italic,
+            d2_style_flag(op, "underline"),
+            None,
+            node_text_opacity,
+        );
+    }
+    true
+}
+
+pub(crate) fn d2_node_shape_flags(
+    profile: DialectProfile,
+    op: Option<&Operation>,
+    shape_key: &str,
+) -> (bool, bool) {
+    let is_image_shape = profile == DialectProfile::D2 && shape_key == "image";
+    let is_3d_shape = profile == DialectProfile::D2
+        && d2_style_flag(op, "3d")
+        && matches!(shape_key, "" | "rect" | "rectangle" | "square" | "hexagon");
+    (is_image_shape, is_3d_shape)
+}
