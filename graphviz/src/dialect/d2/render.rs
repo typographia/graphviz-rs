@@ -5394,6 +5394,25 @@ pub(crate) fn d2_icon_position(
     }
 }
 
+pub(crate) fn d2_cluster_icon_position(
+    op: Option<&Operation>,
+    shape: &str,
+) -> Option<&'static str> {
+    let pos = d2_icon_position(op, shape, true)?;
+    let explicit_near = op.is_some_and(|op| {
+        d2_object_prop(op, "icon.near").is_some()
+    });
+    let grid_container = op.is_some_and(|op| {
+        d2_object_prop(op, "grid-rows").is_some()
+            || d2_object_prop(op, "grid-columns").is_some()
+    });
+    if !explicit_near && grid_container && pos == "OUTSIDE_TOP_LEFT" {
+        Some("INSIDE_TOP_LEFT")
+    } else {
+        Some(pos)
+    }
+}
+
 pub(crate) fn d2_icon_size(shape: &str, width: f64, height: f64, pos: &str) -> f64 {
     let (_, _, inner_w, inner_h) = d2_inner_box(shape, 0.0, 0.0, width, height);
     let min_dim = inner_w.min(inner_h) as i32;
@@ -6057,10 +6076,10 @@ pub(crate) fn d2_node_label_info(
     } else if is_container {
         let grid_container = d2_object_prop(op, "grid-rows").is_some()
             || d2_object_prop(op, "grid-columns").is_some();
-        if has_icon {
-            "OUTSIDE_TOP_RIGHT"
-        } else if grid_container {
+        if grid_container {
             "INSIDE_TOP_CENTER"
+        } else if has_icon {
+            "OUTSIDE_TOP_RIGHT"
         } else {
             "OUTSIDE_TOP_CENTER"
         }
@@ -6369,7 +6388,8 @@ pub(crate) fn d2_build_plan(
         let icon = d2_object_prop(op, "icon")
             .filter(|icon| !icon.is_empty())
             .map(|url| {
-                let pos = d2_icon_position(Some(op), &shape, true).unwrap_or("OUTSIDE_TOP_LEFT");
+                let pos =
+                    d2_cluster_icon_position(Some(op), &shape).unwrap_or("OUTSIDE_TOP_LEFT");
                 (pos, url.to_string())
             });
         let mut margin = d2_label_margin(label, false);
@@ -7747,12 +7767,12 @@ pub(crate) fn emit_cluster(
                 let pos = op
                     .and_then(|op| d2_object_prop(op, "label.near"))
                     .and_then(d2_near_to_position)
-                    .unwrap_or(if has_icon {
-                        "OUTSIDE_TOP_RIGHT"
-                    } else if grid_container {
+                    .unwrap_or(if grid_container {
                         // D2 lays a grid container out as its own sub-board
                         // first, which leaves its label inside the top edge.
                         "INSIDE_TOP_CENTER"
+                    } else if has_icon {
+                        "OUTSIDE_TOP_RIGHT"
                     } else {
                         "OUTSIDE_TOP_CENTER"
                     });
@@ -7793,7 +7813,8 @@ pub(crate) fn emit_cluster(
                 .and_then(|op| attr_str_opt(op, "icon").or_else(|| d2_object_prop(op, "icon")))
                 .filter(|icon| !icon.is_empty())
             {
-                let pos = d2_icon_position(op, &shape, true).unwrap_or("OUTSIDE_TOP_LEFT");
+                let pos =
+                    d2_cluster_icon_position(op, &shape).unwrap_or("OUTSIDE_TOP_LEFT");
                 let size_f = d2_icon_size(&shape, cw, ch, pos);
                 let (ix, iy) = if pos.starts_with("OUTSIDE") {
                     d2_label_top_left(pos, x, y, cw, ch, size_f, size_f)
