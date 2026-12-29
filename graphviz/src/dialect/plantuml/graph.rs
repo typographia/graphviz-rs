@@ -1273,3 +1273,50 @@ pub(crate) fn materialize_graph_profile(
     let _ = materialize_rounded_node;
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontends::common::DrawBuilder;
+    use drawing_ir::text_metrics::MemoizedMetrics;
+
+    fn state_op() -> Operation {
+        Operation::new("diagram.node")
+            .with_attr("label", Attr::str("module"))
+            .with_attr("element_kind", Attr::str("state"))
+            .with_attr("body", Attr::dict([("description", Attr::str(""))]))
+    }
+
+    fn note_op() -> Operation {
+        Operation::new("diagram.node")
+            .with_attr(
+                "label",
+                Attr::str("localparam MAX_VAL 10\nparameter COUNT_WIDTH 4"),
+            )
+            .with_attr("element_kind", Attr::str("note"))
+    }
+
+    #[test]
+    fn state_note_materializer_matches_reference_canvas_and_offsets() {
+        let metrics = MemoizedMetrics::new(DialectProfile::PlantUml.metrics());
+        let state = state_op();
+        let note = note_op();
+        let mut builder = DrawBuilder::new(1);
+        let canvas =
+            materialize_state_note_node(&state, &note, &metrics, &mut builder).expect("canvas");
+        assert_eq!(canvas, (325.0, 63.0));
+        let body = builder
+            .children
+            .iter()
+            .find(|op| op.attrs.get("id") == Some(&Attr::str("state-note-body")))
+            .expect("note body path");
+        let Some(Attr::Str(d)) = body.attrs.get("geometry").and_then(|g| match g {
+            Attr::Dict(map) => map.get("d"),
+            _ => None,
+        }) else {
+            panic!("note body path geometry");
+        };
+        assert!(d.contains("M 114.45 11.87"), "d={d}");
+        assert!(d.contains("318.02128") && d.contains("52.135625"), "d={d}");
+    }
+}
