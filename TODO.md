@@ -567,3 +567,5 @@
 追加（2026-12-30）：D2 `source-arrowhead.label`/`target-arrowhead.label` 端点标签实现：按参考 `arrowhead_label_tl` 算法放置并计入 D2 plan 画布边界，`centered_horizontal_connections` 像素一致；D2 **178/306**（graph 164/246），workspace/clippy/conformance-ratchet 通过。
 
 追加（2026-12-30）：D2 cluster `style.multiple` 支持（偏移副本 + cluster fit 对 multiple/3D 子容器的扩展及祖先传播），`multiple_box_selection` 像素一致；D2 **179/306**（graph 165/246），workspace/clippy/ratchet 通过。
+
+追加（2026-12-30）：D2 平行边无标签边 gap：`apply_d2_parallel_edge_gaps` 补建 `ir_label_size`，`drawing-ir` layout bridge 支持空文本尺寸标签；`self-referencing` 像素一致；D2 **180/306**（graph 166/246），workspace/clippy/ratchet 通过。

@@ -865,26 +865,33 @@ impl LayoutProblem {
             let name = optional_str(op, "name")?;
             let source_port = optional_str(op, "source_port")?;
             let target_port = optional_str(op, "target_port")?;
-            let label = match optional_str(op, "label")?
-                .or_else(|| crate::semantics::dot_edge_attribute(op, "label").map(str::to_string))
-            {
-                Some(text) => {
-                    let (width, height) = dict_field(op, "metadata")?
-                        .and_then(|map| map.get(META_LABEL_SIZE))
-                        .and_then(|value| match value {
-                            Attr::Dict(map) => {
-                                parse_size_map(op, "metadata.ir_label_size", map).ok()
-                            }
-                            _ => None,
-                        })
-                        .unwrap_or((0.0, 0.0));
+            let label_text = optional_str(op, "label")?
+                .or_else(|| crate::semantics::dot_edge_attribute(op, "label").map(str::to_string));
+            let label_size = dict_field(op, "metadata")?
+                .and_then(|map| map.get(META_LABEL_SIZE))
+                .and_then(|value| match value {
+                    Attr::Dict(map) => parse_size_map(op, "metadata.ir_label_size", map).ok(),
+                    _ => None,
+                });
+            let label = match (label_text, label_size) {
+                (Some(text), size) => {
+                    let (width, height) = size.unwrap_or((0.0, 0.0));
                     Some(LayoutLabel {
                         text,
                         width,
                         height,
                     })
                 }
-                None => None,
+                (None, Some((width, height)))
+                    if width != 0.0 || height != 0.0 =>
+                {
+                    Some(LayoutLabel {
+                        text: String::new(),
+                        width,
+                        height,
+                    })
+                }
+                (None, _) => None,
             };
             let routing_kind = dict_field(op, "metadata")?
                 .and_then(|map| map.get(META_ROUTING_KIND))

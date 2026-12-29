@@ -339,3 +339,5 @@ dot migration shim.
 第 17 轮（2026-12-30）：D2 `source-arrowhead.label` / `target-arrowhead.label` 端点标签实现（斜体 16px、沿路由端点法向偏移与箭头避让、画布边界计入标签盒），`centered_horizontal_connections` 像素一致，D2 达到 **178/306**（graph 164/246、grid 14/26、sequence 0/34），parse 363/363。
 
 第 18 轮（2026-12-30）：D2 `style.multiple` 容器装饰与拟合实现：输出 +10/-10 偏移副本，子 cluster 的 multiple/3D 偏移纳入父级拟合并向上传播扩展，`multiple_box_selection` 像素一致，D2 达到 **179/306**（graph 165/246、grid 14/26、sequence 0/34）。
+
+第 19 轮（2026-12-30）：D2 平行边空隙支持无标签边：`apply_d2_parallel_edge_gaps` 为无标签平行边创建 `ir_label_size`（宽/高 +20），layout bridge 消费空文本 IR 标签尺寸，`self-referencing` 像素一致，D2 达到 **180/306**（graph 166/246、grid 14/26、sequence 0/34）。

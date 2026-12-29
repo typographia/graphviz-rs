@@ -761,20 +761,36 @@ pub(crate) fn apply_d2_parallel_edge_gaps(
         if op.name == "diagram.edge"
             && let Some(id) = attr_str_opt(op, "id").map(str::to_string)
             && let Some(gap) = gaps.get(&id)
-            && let Some(Attr::Dict(meta)) = op.attrs.get_mut("metadata")
-            && let Some(Attr::Dict(size)) = meta.get_mut("ir_label_size")
         {
-            let (key, other) = if horizontal {
-                ("height", "width")
-            } else {
-                ("width", "height")
+            let meta = match op.attrs.entry("metadata".to_string()) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(Attr::Dict(BTreeMap::new()))
+                }
             };
-            if size.get(other).is_some()
-                && let Some(Attr::Float(value)) = size.get_mut(key)
-            {
-                *value += *gap;
-                changed = true;
-            }
+            let Attr::Dict(meta_map) = meta else {
+                continue;
+            };
+            let size = match meta_map.entry("ir_label_size".to_string()) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(Attr::dict([
+                        ("width", Attr::float(0.0)),
+                        ("height", Attr::float(0.0)),
+                    ]))
+                }
+            };
+            let Attr::Dict(size_map) = size else {
+                continue;
+            };
+            let key = if horizontal { "height" } else { "width" };
+            let value = match size_map.get(key) {
+                Some(Attr::Float(v)) => *v,
+                Some(Attr::Int(v)) => *v as f64,
+                _ => 0.0,
+            };
+            size_map.insert(key.to_string(), Attr::float(value + *gap));
+            changed = true;
         }
         for region in op.regions.iter_mut() {
             changed |= apply_d2_parallel_edge_gaps(&mut region.ops, gaps, horizontal);
