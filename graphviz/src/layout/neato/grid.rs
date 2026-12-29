@@ -1163,10 +1163,10 @@ fn place_dynamic(
             for (r, row) in layout.iter().enumerate() {
                 let hgap = grid.hgap + track_gap.get(r).copied().unwrap_or(0.0);
                 let row_height = row.iter().map(|&o| grid.h[o]).fold(0.0, f64::max);
-                let mut cx = 0.0;
+                let mut cx = 0.0f64;
                 for &o in row {
                     placed[o] = Placed {
-                        x: cx,
+                        x: cx.floor(),
                         y: cy,
                         w: widths[o].floor(),
                         h: row_height.floor(),
