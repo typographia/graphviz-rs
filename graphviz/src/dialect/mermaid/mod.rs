@@ -117,7 +117,7 @@ pub(crate) fn materialize_non_graph_chart(
     builder: &mut crate::frontends::common::DrawBuilder,
 ) -> Option<crate::dialect::emit::ContentLayout> {
     if profile == DialectProfile::Mermaid {
-        chart::materialize(ops, builder)
+        sequence::materialize(ops, builder).or_else(|| chart::materialize(ops, builder))
     } else {
         None
     }

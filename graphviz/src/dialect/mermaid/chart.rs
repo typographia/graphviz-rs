@@ -5393,9 +5393,6 @@ fn mermaid_pie_chart(op: &Operation, builder: &mut DrawBuilder) -> Option<Conten
 }
 
 pub(crate) fn materialize(ops: &[&Operation], builder: &mut DrawBuilder) -> Option<ContentLayout> {
-    if let Some(layout) = super::sequence::materialize(ops, builder) {
-        return Some(layout);
-    }
     if let Some(packet_op) = ops.iter().find(|op| op.name == "mermaid.packet") {
         if let Some(layout) = mermaid_packet_chart(packet_op, ops, builder) {
             return Some(layout);
