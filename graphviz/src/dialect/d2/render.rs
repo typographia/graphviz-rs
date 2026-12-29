@@ -4,7 +4,7 @@
 
 use crate::dialect::emit::{
     attr_dict, attr_dict_from, attr_str_opt, attr_str_opt_from, collect_ops, edge_style_bool,
-    edge_style_f64, edge_style_raw, format_f64, op_style, style_color_cow, style_f64, style_str,
+    edge_style_f64, edge_style_raw, format_f64, op_style, style_bold, style_color_cow, style_f64, style_str,
 };
 use crate::dialect::style::d2_geometry_colors as colors;
 use crate::dialect_profile::{DialectProfile, DialectTheme};
@@ -7174,51 +7174,68 @@ pub(crate) fn d2_node_shape_flags(
     (is_image_shape, is_3d_shape)
 }
 
-pub(crate) fn edge_label_style(
+pub(crate) fn edge_label_style<'a>(
     profile: DialectProfile,
-    op: &Operation,
-    family_fallback: &'static str,
-    color_fallback: &str,
+    op: &'a Operation,
+    family_fallback: &'a str,
+    color_fallback: &'a str,
     bold_fallback: bool,
     italic_fallback: bool,
     size_fallback: f64,
-    palette: &D2Palette,
-) -> (f64, bool, bool, &'static str, String) {
-    if profile != DialectProfile::D2 {
-        return (
-            size_fallback,
-            bold_fallback,
-            italic_fallback,
-            family_fallback,
-            color_fallback.to_string(),
-        );
+    palette: &'a D2Palette,
+) -> (f64, bool, bool, &'a str, String) {
+    if profile == DialectProfile::D2 {
+        let size = edge_style_f64(op, "font-size")
+            .filter(|v| *v > 0.0)
+            .unwrap_or(size_fallback);
+        let bold = d2_style_bold(op, bold_fallback);
+        let italic = edge_style_bool(op, "italic", italic_fallback);
+        let family = {
+            let raw = edge_style_raw(op, "font-family").or_else(|| edge_style_raw(op, "font"));
+            match raw.as_deref() {
+                Some(f)
+                    if f.eq_ignore_ascii_case("mono")
+                        || f.contains("Source Code Pro")
+                        || f.contains("mono") =>
+                {
+                    "Source Code Pro"
+                }
+                _ => "Source Sans Pro",
+            }
+        };
+        let explicit = edge_style_raw(op, "font-color").or_else(|| edge_style_raw(op, "color"));
+        let color = if let Some(value) = explicit {
+            value.into_owned()
+        } else if italic {
+            palette.n2.clone()
+        } else {
+            palette.n1.clone()
+        };
+        return (size, bold, italic, family, color);
     }
-    let size = edge_style_f64(op, "font-size")
+    let size = style_f64(op, "font-size")
         .filter(|v| *v > 0.0)
         .unwrap_or(size_fallback);
-    let bold = d2_style_bold(op, bold_fallback);
-    let italic = edge_style_bool(op, "italic", italic_fallback);
-    let family = {
-        let raw = edge_style_raw(op, "font-family").or_else(|| edge_style_raw(op, "font"));
-        match raw.as_deref() {
-            Some(f)
-                if f.eq_ignore_ascii_case("mono")
-                    || f.contains("Source Code Pro")
-                    || f.contains("mono") =>
-            {
-                "Source Code Pro"
-            }
-            _ => "Source Sans Pro",
-        }
+    let bold = style_bold(op, bold_fallback);
+    let italic = match op_style(op, "italic") {
+        Some(Attr::Str(v)) => v.eq_ignore_ascii_case("true"),
+        Some(Attr::Bool(v)) => *v,
+        _ => italic_fallback,
     };
-    let explicit = edge_style_raw(op, "font-color").or_else(|| edge_style_raw(op, "color"));
-    let color = if let Some(value) = explicit {
-        value.into_owned()
-    } else if italic {
-        palette.n2.clone()
-    } else {
-        palette.n1.clone()
-    };
+    let family = style_str(op, "font-family")
+        .or_else(|| {
+            style_str(op, "font").and_then(|f| {
+                if f.eq_ignore_ascii_case("mono") {
+                    Some("Source Code Pro")
+                } else {
+                    None
+                }
+            })
+        })
+        .unwrap_or(family_fallback);
+    let color = style_color_cow(op, "font-color")
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|| color_fallback.to_string());
     (size, bold, italic, family, color)
 }
 

@@ -1910,43 +1910,16 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         {
             let lines: Vec<String> = label.split('\n').map(str::to_string).collect();
             let (label_size, label_bold, label_italic, label_family, label_color) =
-                if profile == DialectProfile::D2 {
-                    crate::dialect::d2::render::edge_label_style(
-                        profile,
-                        op,
-                        theme.font_family,
-                        theme.edge_label_color,
-                        theme.edge_label_bold,
-                        theme.edge_label_italic,
-                        theme.edge_label_size,
-                        d2_palette,
-                    )
-                } else {
-                    let label_size = style_f64(op, "font-size")
-                        .filter(|v| *v > 0.0)
-                        .unwrap_or(theme.edge_label_size);
-                    let label_bold = style_bold(op, theme.edge_label_bold);
-                    let label_italic = match op_style(op, "italic") {
-                        Some(Attr::Str(v)) => v.eq_ignore_ascii_case("true"),
-                        Some(Attr::Bool(v)) => *v,
-                        _ => theme.edge_label_italic,
-                    };
-                    let label_family = style_str(op, "font-family")
-                        .or_else(|| {
-                            style_str(op, "font").and_then(|f| {
-                                if f.eq_ignore_ascii_case("mono") {
-                                    Some("Source Code Pro")
-                                } else {
-                                    None
-                                }
-                            })
-                        })
-                        .unwrap_or(theme.font_family);
-                    let label_color = style_color_cow(op, "font-color")
-                        .map(|c| c.into_owned())
-                        .unwrap_or_else(|| theme.edge_label_color.to_string());
-                    (label_size, label_bold, label_italic, label_family, label_color)
-                };
+                crate::dialect::d2::render::edge_label_style(
+                    profile,
+                    op,
+                    theme.font_family,
+                    theme.edge_label_color,
+                    theme.edge_label_bold,
+                    theme.edge_label_italic,
+                    theme.edge_label_size,
+                    d2_palette,
+                );
             let label_font = FontSpec::new(label_family, label_size, label_bold, false)
                 .map_err(|err| DiagramLoweringError::Draw(err.to_string()))?;
             let extent = measure_label_lines(&metrics, &label_font, &lines);
