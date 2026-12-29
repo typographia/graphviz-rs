@@ -206,3 +206,48 @@ fn plantuml_capability_families_render_through_scene_plugins() {
         .expect("plantuml sequence capability");
     assert_eq!(sequence.layout_status, "native");
 }
+
+#[test]
+fn native_materializer_families_skip_legacy_layout_core() {
+    let mermaid_cases = [
+        ("sequenceDiagram\n  Alice->>Bob: Hello\n", DiagramFamily::Sequence),
+        ("pie\n  \"A\": 1\n", DiagramFamily::Chart),
+    ];
+    for (source, family) in mermaid_cases {
+        let module = graphviz::frontends::mermaid::parse_mermaid_to_module(source)
+            .expect("mermaid parse");
+        let scene = graphviz::dialect::mermaid::scene(&module);
+        assert_eq!(scene.family, family);
+        let placed = MermaidFamilyLayout::for_family(scene.family)
+            .layout(&scene)
+            .expect("mermaid native layout");
+        assert!(placed.layout.nodes.is_empty(), "mermaid {family:?} ran layout core");
+        assert!(placed.layout.edges.is_empty(), "mermaid {family:?} ran layout core");
+        assert!(
+            placed.layout.clusters.is_empty(),
+            "mermaid {family:?} ran layout core"
+        );
+    }
+    let plantuml_cases = [
+        ("@startuml\nAlice -> Bob: Hello\n@enduml\n", DiagramFamily::Sequence),
+        (
+            "@startchart\nh-axis \"Q1\", \"Q2\"\nv-axis \"V\" 0 --> 10\nbar \"A\" : 1, 2\n@endchart\n",
+            DiagramFamily::Chart,
+        ),
+    ];
+    for (source, family) in plantuml_cases {
+        let module = graphviz::frontends::plantuml::parse_plantuml_to_module(source)
+            .expect("plantuml parse");
+        let scene = graphviz::dialect::plantuml::scene(&module);
+        assert_eq!(scene.family, family);
+        let placed = PlantUmlFamilyLayout::for_family(scene.family)
+            .layout(&scene)
+            .expect("plantuml native layout");
+        assert!(placed.layout.nodes.is_empty(), "plantuml {family:?} ran layout core");
+        assert!(placed.layout.edges.is_empty(), "plantuml {family:?} ran layout core");
+        assert!(
+            placed.layout.clusters.is_empty(),
+            "plantuml {family:?} ran layout core"
+        );
+    }
+}
