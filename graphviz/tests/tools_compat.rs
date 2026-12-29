@@ -10,12 +10,15 @@ fn run(bin: &str, args: &[&str], stdin: &str) -> (String, String, i32) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn tool");
-    child
+    if let Err(err) = child
         .stdin
         .as_mut()
         .expect("stdin")
         .write_all(stdin.as_bytes())
-        .expect("write stdin");
+        && err.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        panic!("write stdin: {err}");
+    }
     let out = child.wait_with_output().expect("wait tool");
     (
         String::from_utf8_lossy(&out.stdout).into_owned(),
