@@ -368,25 +368,18 @@ fn materialize_non_graph(
 ) -> Option<ContentLayout> {
     let theme = profile.theme();
     #[cfg(feature = "text-mermaid")]
-    if profile == DialectProfile::Mermaid
-        && let Some(layout) = crate::dialect::mermaid::chart::materialize(ops, builder)
+    if let Some(layout) =
+        crate::dialect::mermaid::materialize_non_graph_chart(profile, ops, builder)
     {
         return Some(layout);
     }
     #[cfg(feature = "text-plantuml")]
-    if profile == DialectProfile::PlantUml
-        && let Some((w, h)) =
-            crate::dialect::plantuml::profile::materialize_non_graph_profile(
-                ops, profile, metrics, builder,
-            )
+    if let Some(layout) =
+        crate::dialect::plantuml::profile::materialize_non_graph_content(
+            profile, ops, metrics, builder,
+        )
     {
-        return Some(ContentLayout {
-            width: w,
-            height: h,
-            exact_canvas: Some((w, h)),
-            view_box: None,
-            suppress_background: false,
-        });
+        return Some(layout);
     }
     let mut cursor_y = start_y;
     let mut max_right = 1.0f64;
@@ -434,11 +427,10 @@ fn materialize_non_graph(
             }
             "diagram.text" => {
                 #[cfg(feature = "text-plantuml")]
-                if profile == DialectProfile::PlantUml
-                    && let Some((w, h)) =
-                        crate::dialect::plantuml::profile::materialize_text_profile(
-                            op, profile, builder,
-                        )
+                if let Some((w, h)) =
+                    crate::dialect::plantuml::profile::materialize_text_profile_content(
+                        profile, op, builder,
+                    )
                 {
                     exact_canvas = Some(match exact_canvas {
                         Some((ew, eh)) => (ew.max(w), eh.max(h)),
@@ -734,15 +726,16 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
     let custom_view_box = content.as_ref().and_then(|layout| layout.view_box);
     let mut custom_canvas: Option<(f64, f64)> = None;
     #[cfg(feature = "text-plantuml")]
-    if profile == DialectProfile::PlantUml {
-        custom_canvas = crate::dialect::plantuml::profile::materialize_custom_canvas(
-            &ops,
-            &metrics,
-            &mut builder,
-            layout.clusters.is_empty(),
-            layout.nodes.len(),
-            layout.edges.len(),
-        );
+    if let Some(canvas) = crate::dialect::plantuml::profile::materialize_custom_canvas(
+        profile,
+        &ops,
+        &metrics,
+        &mut builder,
+        layout.clusters.is_empty(),
+        layout.nodes.len(),
+        layout.edges.len(),
+    ) {
+        custom_canvas = Some(canvas);
     }
     let exact_canvas = content.as_ref().and_then(|layout| layout.exact_canvas);
     #[cfg(feature = "text-mermaid")]

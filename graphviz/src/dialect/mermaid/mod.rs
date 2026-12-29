@@ -110,6 +110,19 @@ pub(crate) fn mermaid_skips_packet_node(
         }) == Some("packet")
 }
 
+
+pub(crate) fn materialize_non_graph_chart(
+    profile: DialectProfile,
+    ops: &[&drawing_ir::Operation],
+    builder: &mut crate::frontends::common::DrawBuilder,
+) -> Option<crate::dialect::emit::ContentLayout> {
+    if profile == DialectProfile::Mermaid {
+        chart::materialize(ops, builder)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

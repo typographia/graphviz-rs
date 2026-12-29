@@ -511,6 +511,7 @@ pub(crate) fn materialize_non_graph_profile(
 }
 
 pub(crate) fn materialize_custom_canvas(
+    profile: DialectProfile,
     ops: &[&Operation],
     metrics: &MemoizedMetrics<DialectTextMetrics>,
     builder: &mut DrawBuilder,
@@ -518,6 +519,9 @@ pub(crate) fn materialize_custom_canvas(
     layout_node_count: usize,
     layout_edge_count: usize,
 ) -> Option<(f64, f64)> {
+    if profile != DialectProfile::PlantUml {
+        return None;
+    }
     if let Some(canvas) = materialize_activity_profile(ops, metrics, builder) {
         return Some(canvas);
     }
@@ -541,4 +545,35 @@ pub(crate) fn materialize_custom_canvas(
         }
     }
     None
+}
+
+pub(crate) fn materialize_non_graph_content(
+    profile: DialectProfile,
+    ops: &[&Operation],
+    metrics: &MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut DrawBuilder,
+) -> Option<crate::dialect::emit::ContentLayout> {
+    if profile != DialectProfile::PlantUml {
+        return None;
+    }
+    let (w, h) = materialize_non_graph_profile(ops, profile, metrics, builder)?;
+    Some(crate::dialect::emit::ContentLayout {
+        width: w,
+        height: h,
+        exact_canvas: Some((w, h)),
+        view_box: None,
+        suppress_background: false,
+    })
+}
+
+pub(crate) fn materialize_text_profile_content(
+    profile: DialectProfile,
+    op: &Operation,
+    builder: &mut DrawBuilder,
+) -> Option<(f64, f64)> {
+    if profile == DialectProfile::PlantUml {
+        materialize_text_profile(op, profile, builder)
+    } else {
+        None
+    }
 }
