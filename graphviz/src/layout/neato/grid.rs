@@ -3646,7 +3646,16 @@ fn route_edges(ctx: &GridCtx<'_>, root: &PanelOutcome) -> Result<RouteOutput, La
             }
             route = simplify_route(route);
         }
-        if !cluster_rects.is_empty() {
+        let point_in_cluster = |p: (f64, f64)| {
+            cluster_rects.iter().any(|(_, r)| {
+                p.0 > r.x + EPS && p.0 < r.right() - EPS && p.1 > r.y + EPS && p.1 < r.bottom() - EPS
+            })
+        };
+        let crosses_cluster = point_in_cluster(src_c) != point_in_cluster(dst_c);
+        if crosses_cluster {
+            route = vec![(src_c.0 - 0.5, src_c.1), (dst_c.0 - 0.5, dst_c.1)];
+        }
+        if !cluster_rects.is_empty() && !crosses_cluster {
             let rects: Vec<Rect> = cluster_rects.iter().map(|(_, r)| *r).collect();
             insert_cluster_crossings(&mut route, &rects);
         }

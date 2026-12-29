@@ -136,14 +136,15 @@ width/height into the grid engine, panel padding follows the D2 spacing rule
 (`top = max(v-pad, label height + 2*padding)`, side padding from label
 overflow), and D2 grid tracks grow the thinnest cells to equalize rows/columns
 (flooring resized node dimensions) like d2.  A ninth pass raised D2 to
-**169/306** and a tenth pass to **170/306** (D2 resize grid row cell positions floor to
-integer origins, matching d2 row track placement): D2 grid containers default their label/icon to
+**169/306**, a tenth pass to **170/306** (D2 resize grid row cell positions floor to
+integer origins, matching d2 row track placement), and an eleventh pass to **171/306**
+(grid edges crossing container boundaries use raw centre-to-centre routes with the
+half-pixel odd-width node alignment, letting D2 trace/clip the endpoints): D2 grid containers default their label/icon to
 `INSIDE_TOP_CENTER`/`INSIDE_TOP_LEFT` unless explicitly placed, grid panel icon
 margins follow D2's container-icon rule (`max(label height, MAX_ICON_SIZE+2*pad)`
 top and side overflow spacing), D2 cluster boxes round to integer bounds, and
 fractional panel side padding floors its content origin.  The remaining
-reference mismatches are 135 size_diff plus one pixel_diff (nested_layout_bug
-near-collinear edge clipping); size
+reference mismatches are 135 size_diff with zero pixel_diff; size
 gaps are still concentrated in nested grids with edges/icons, sequence
 lifeline/note geometry, near, legend, sketch, and markdown/code label
 metrics.  D2 parse remains 363/363.
@@ -235,7 +236,7 @@ Next milestones (must stay general, shared-pipeline based):
 
 1. **D2 render parity**: port complete D2 layout/theme/shape/font/sketch/
    SVG emission semantics into the shared IR/profile pipeline; verify
-   against the 306 reference SVGs pixel-exactly (currently 170/306).
+   against the 306 reference SVGs pixel-exactly (currently 171/306).
 2. **Mermaid render parity**: port dagre/layout geometry, theme, label
    metrics and SVG emission for the 78 official reference pairs and the
    full fixture render-validity suite.
@@ -312,7 +313,7 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 | Mermaid | architecture | 0/1 | architecture boundary/icon geometry |
 | Mermaid | requirement | 0/1 | requirement node/relation geometry |
 | D2 | graph | 159/246 | nested grid boards, near/legend/sketch, markdown/code labels |
-| D2 | grid | 11/26 | nested grid tracks/label bands |
+| D2 | grid | 12/26 | nested grid tracks/label bands |
 | D2 | sequence | 0/34 | actor/lifeline/message/note geometry |
 
 `tests/scene_capability.rs` covers representative sources for every registered
