@@ -2155,6 +2155,11 @@ fn layout_panel(
         None => Vec::new(),
         Some(ci) => ctx.clusters[ci].path.clone(),
     };
+    let nested_cluster_panel = panel.is_some()
+        && path.len() <= 3
+        && items.iter().any(|it| matches!(it, ItemKind::Cluster(_)))
+        && local_graph_attr(ctx.g, &path, "grid-rows").is_none()
+        && local_graph_attr(ctx.g, &path, "grid-columns").is_none();
     let map_matrix = parse_grid_map(ctx.g, &path)?;
     let map_areas: Option<Vec<MapArea>> = match map_matrix.as_ref() {
         Some(m) => Some(assign_grid_map(ctx, &items, m)?),
@@ -2224,6 +2229,10 @@ fn layout_panel(
         .as_ref()
         .map(|m| (m.len() as i64, m[0].len() as i64));
     let mut grid = new_grid(ctx.g, &path, required, map_dims, init_w, init_h)?;
+    if nested_cluster_panel {
+        grid.hgap = 20.0;
+        grid.vgap = 20.0;
+    }
     let level_edges = build_level_edges(ctx, &items);
     let (pairs, neighbor_count) = build_pairs(ctx, &level_edges, item_count);
     let early_groups = if map_areas.is_none() && (grid.rows == 0 || grid.columns == 0) {
@@ -2583,7 +2592,10 @@ fn layout_panel(
     };
     let mut label_pos_out = None;
     if let Some(ci) = panel {
-        let (px, py) = panel_padding(ctx.g, &path, grid.hgap, grid.vgap);
+        let (mut px, py) = panel_padding(ctx.g, &path, grid.hgap, grid.vgap);
+        if nested_cluster_panel {
+            px = 20.0;
+        }
         let label_dimen = ctx.clusters[ci].label_dimen;
         let label_w = label_dimen
             .map(|(lw, _)| lw + 2.0 * LABEL_PADDING)
