@@ -569,3 +569,5 @@
 追加（2026-12-30）：D2 cluster `style.multiple` 支持（偏移副本 + cluster fit 对 multiple/3D 子容器的扩展及祖先传播），`multiple_box_selection` 像素一致；D2 **179/306**（graph 165/246），workspace/clippy/ratchet 通过。
 
 追加（2026-12-30）：D2 平行边无标签边 gap：`apply_d2_parallel_edge_gaps` 补建 `ir_label_size`，`drawing-ir` layout bridge 支持空文本尺寸标签；`self-referencing` 像素一致；D2 **180/306**（graph 166/246），workspace/clippy/ratchet 通过。
+
+追加（2026-12-30）：PlantUML `element_kind=actor/usecase` 节点尺寸与 actor 形状：按参考公式计算 actor 27/60+line_height、usecase 椭圆公式并在 layout input 写入固定 size，dot adapter 启用 fixed_node_sizes；shared emitter 绘制 actor 火柴人 head/body/limbs 及底部标签。`usecase/basic` 缩小到 411×171（参考422×181，剩余 Svek 画布 padding 与小间距），PlantUML 187/274 不变，workspace/clippy 通过。

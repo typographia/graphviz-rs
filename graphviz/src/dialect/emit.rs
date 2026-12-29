@@ -1066,6 +1066,42 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                 shape,
                 &stroke_extra,
             );
+        } else if shape == "actor" {
+            let cx = x + width / 2.0;
+            builder.shape_typed_styled(
+                format!("node-shape:{}:head", node.id),
+                "ellipse",
+                cx - 8.0,
+                y + 6.0,
+                16.0,
+                16.0,
+                fill.as_ref(),
+                stroke.as_ref(),
+                stroke_width,
+                &stroke_extra,
+            );
+            let body_d = format!(
+                "M {cx} {by} L {cx} {be} M {al} {ay} L {ar} {ay} M {cx} {be} L {l1} {ly} M {cx} {be} L {l2} {ly}",
+                by = y + 22.0,
+                be = y + 49.0,
+                al = cx - 13.0,
+                ar = cx + 13.0,
+                ay = y + 30.0,
+                l1 = cx - 13.0,
+                l2 = cx + 13.0,
+                ly = y + 64.0,
+            );
+            let mut geom = BTreeMap::new();
+            geom.insert("shape".to_string(), Attr::str("path"));
+            geom.insert("d".to_string(), Attr::str(body_d));
+            builder.shape_geometry_styled(
+                format!("node-shape:{}", node.id),
+                geom,
+                "none",
+                stroke.as_ref(),
+                stroke_width,
+                &stroke_extra,
+            );
         } else if radius > 0.0 && matches!(shape, "rect" | "roundrect" | "rounded" | "roundedrect")
         {
             let mut geometry = BTreeMap::new();
@@ -1119,7 +1155,24 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         max_x = max_x.max(x + width);
         max_y = max_y.max(y + height);
         if !lines.is_empty() {
-            if let Some((label_right, label_bottom)) =
+            if shape == "actor" {
+                let tx = x + width / 2.0;
+                let _ = builder.text_styled_full(
+                    format!("node-label:{}", node.id),
+                    tx,
+                    y + 78.5,
+                    &lines,
+                    "middle",
+                    font_size,
+                    text_color.as_ref(),
+                    Some(font_family),
+                    false,
+                    text_italic,
+                    false,
+                    None,
+                    node_text_opacity,
+                );
+            } else if let Some((label_right, label_bottom)) =
                 crate::dialect::d2::render::d2_emit_node_label(
                     profile,
                     &mut builder,

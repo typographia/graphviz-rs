@@ -10,7 +10,7 @@ use crate::dialect::style::{
 use crate::dialect_profile::{DialectProfile, DialectTextMetrics};
 use crate::frontends::common::DrawBuilder;
 use drawing_ir::text_metrics::MemoizedMetrics;
-use drawing_ir::{Attr, Operation};
+use drawing_ir::{Attr, Module, Operation};
 use std::collections::BTreeMap;
 
 struct Extension<'a> {
@@ -594,4 +594,57 @@ pub(crate) fn materialize_text_profile_content(
     } else {
         None
     }
+}
+
+const PLANTUML_LINE_HEIGHT: f64 = 16.296875;
+
+fn apply_plantuml_node_sizes(ops: &mut [Operation]) -> bool {
+    let metrics = DialectProfile::PlantUml.metrics();
+    let mut changed = false;
+    for op in ops.iter_mut() {
+        for region in op.regions.iter_mut() {
+            changed |= apply_plantuml_node_sizes(&mut region.ops);
+        }
+        if op.name != "diagram.node" {
+            continue;
+        }
+        let kind = op_str(op, "element_kind").unwrap_or("");
+        if kind != "actor" && kind != "usecase" {
+            continue;
+        }
+        let label = op_str(op, "label").unwrap_or("");
+        let lines: Vec<&str> = label.split('\n').collect();
+        let metrics_w = lines
+            .iter()
+            .map(|line| {
+                metrics
+                    .measure_with_family(line, "SansSerif", 14.0, false, false)
+                    .width
+            })
+            .fold(0.0f64, f64::max);
+        let line_count = lines.len().max(1) as f64;
+        let (w, h) = if kind == "actor" {
+            (27.0f64.max(metrics_w), 60.0 + PLANTUML_LINE_HEIGHT * line_count)
+        } else {
+            let th = PLANTUML_LINE_HEIGHT * line_count;
+            let alpha = (th / metrics_w.max(1.0)).clamp(0.2, 0.8);
+            let scaled_h = th / alpha;
+            let radius = (metrics_w * metrics_w + scaled_h * scaled_h).sqrt() / 2.0;
+            (2.0 * radius + 6.0, 2.0 * radius * alpha + 6.0)
+        };
+        let size = Attr::dict([("width", Attr::float(w)), ("height", Attr::float(h))]);
+        if op.attrs.get("size") != Some(&size) {
+            op.attrs.insert("size".to_string(), size);
+            changed = true;
+        }
+    }
+    changed
+}
+
+pub(crate) fn layout_input_module(module: &Module) -> Option<Module> {
+    let mut ops = module.ops.clone();
+    let mut changed = apply_plantuml_node_sizes(&mut ops);
+    let (sanitized, sanitized_changed) = super::super::sanitize_ops(&ops);
+    changed |= sanitized_changed;
+    changed.then(|| Module::new(sanitized))
 }

@@ -151,6 +151,10 @@ pub(crate) fn layout_input_module(module: &Module, profile: DialectProfile) -> O
     if profile == DialectProfile::D2 {
         return d2::render::layout_input_module(module);
     }
+    #[cfg(feature = "text-plantuml")]
+    if profile == DialectProfile::PlantUml {
+        return plantuml::profile::layout_input_module(module);
+    }
     let (ops, changed) = sanitize_ops(&module.ops);
     changed.then(|| Module::new(ops))
 }

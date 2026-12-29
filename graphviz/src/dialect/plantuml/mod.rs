@@ -197,6 +197,10 @@ pub(crate) fn layout_options(base: &drawing_ir::LayoutEngineOptions) -> drawing_
     let mut options = base.clone();
     options.nodesep = 35.0;
     options.ranksep = 60.0;
+    options.engine_specific.insert(
+        "fixed_node_sizes".to_string(),
+        drawing_ir::EngineValue::Bool(true),
+    );
     options
 }
 

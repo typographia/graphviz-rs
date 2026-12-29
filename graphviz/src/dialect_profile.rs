@@ -205,6 +205,7 @@ impl DialectProfile {
             },
             DialectProfile::PlantUml => match token.as_str() {
                 "diamond" => Some("hexagon"),
+                "actor" => Some("actor"),
                 _ => None,
             },
             DialectProfile::Graphviz => None,
