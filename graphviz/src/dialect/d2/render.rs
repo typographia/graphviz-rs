@@ -6686,8 +6686,12 @@ pub(crate) fn d2_build_plan(
             if edge.src.is_empty() || edge.dst.is_empty() {
                 continue;
             }
-            if !d2_descends_from(&edge.src, cluster_id, &node_parents, cluster_parents)
-                || !d2_descends_from(&edge.dst, cluster_id, &node_parents, cluster_parents)
+            let src_self = edge.src == cluster_id.as_str();
+            let dst_self = edge.dst == cluster_id.as_str();
+            if !(src_self
+                || dst_self
+                || (d2_descends_from(&edge.src, cluster_id, &node_parents, cluster_parents)
+                    && d2_descends_from(&edge.dst, cluster_id, &node_parents, cluster_parents)))
             {
                 continue;
             }
@@ -6700,9 +6704,21 @@ pub(crate) fn d2_build_plan(
                 inner_left = inner_left.min(tl_x - 30.0);
                 inner_right = inner_right.max(tl_x + lw + 30.0);
             }
-            for pt in &edge.route {
-                inner_top = inner_top.min(pt.y - 30.0);
-                inner_bottom = inner_bottom.max(pt.y + 30.0);
+            let route_points: &[Point] = if src_self && dst_self {
+                &edge.route
+            } else if src_self {
+                &edge.route[..edge.route.len().min(1)]
+            } else if dst_self {
+                &edge.route[edge.route.len().saturating_sub(1)..]
+            } else {
+                &edge.route
+            };
+            let self_route = src_self || dst_self;
+            for pt in route_points {
+                if !self_route {
+                    inner_top = inner_top.min(pt.y - 30.0);
+                    inner_bottom = inner_bottom.max(pt.y + 30.0);
+                }
                 inner_left = inner_left.min(pt.x - 30.0);
                 inner_right = inner_right.max(pt.x + 30.0);
             }
