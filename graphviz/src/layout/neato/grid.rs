@@ -2269,7 +2269,10 @@ fn layout_panel(
                 {
                     let (_, py) = panel_padding(ctx.g, path, DEFAULT_GAP, DEFAULT_GAP);
                     let extra = (lh + 2.0 * LABEL_PADDING).max(py) - py;
-                    margins[i].top = margins[i].top.max((lh + LABEL_PADDING - extra).max(0.0));
+                    let label_margin = lh + LABEL_PADDING;
+                    let has_icon = local_graph_attr(ctx.g, path, "icon").is_some();
+                    let desired = if has_icon { 69.0_f64.max(label_margin) } else { label_margin };
+                    margins[i].top = margins[i].top.max((desired - extra).max(0.0));
                 }
             }
         }
@@ -2588,11 +2591,25 @@ fn layout_panel(
         let label_h = label_dimen
             .map(|(_, lh)| lh + 2.0 * LABEL_PADDING)
             .unwrap_or(0.0);
-        let top_pad = py.max(label_h);
+        let mut top_pad = py.max(label_h);
         let bottom_pad = py;
         let mut side_pad = px;
         if label_w > total_w {
             side_pad = side_pad.max((label_w - total_w) / 2.0);
+        }
+        let is_grid_panel = local_graph_attr(ctx.g, &path, "grid-rows").is_some()
+            || local_graph_attr(ctx.g, &path, "grid-columns").is_some();
+        if is_grid_panel && local_graph_attr(ctx.g, &path, "icon").is_some() {
+            const GRID_ICON_SIZE: f64 = 74.0;
+            top_pad = top_pad.max(GRID_ICON_SIZE);
+            if let Some((lw, _)) = label_dimen {
+                side_pad = side_pad.max(GRID_ICON_SIZE);
+                let min_w = 2.0 * GRID_ICON_SIZE + lw + 2.0 * LABEL_PADDING;
+                let overflow = min_w - total_w;
+                if overflow > 0.0 {
+                    side_pad = side_pad.max(overflow / 2.0);
+                }
+            }
         }
         if let Some((ew, eh)) = ctx.clusters[ci].explicit {
             let w = ew.max(total_w + 2.0 * side_pad);

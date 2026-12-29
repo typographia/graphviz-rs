@@ -659,7 +659,7 @@ fn cluster_layout_attrs(op: &Operation) -> BTreeMap<String, String> {
             || matches!(
                 key.as_str(),
                 "gap" | "horizontal-gap" | "vertical-gap" | "cell-label-pos" | "width" | "height"
-                    | "label-width" | "label-height"
+                    | "label-width" | "label-height" | "icon"
             );
         if !grid {
             continue;
