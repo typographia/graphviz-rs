@@ -3388,8 +3388,11 @@ fn route_edges(ctx: &GridCtx<'_>, root: &PanelOutcome) -> Result<RouteOutput, La
         .node_centers
         .iter()
         .map(|(&g, &(cx, cy))| {
-            let w = ctx.node_w[g];
-            let h = ctx.node_h[g];
+            let (w, h) = root
+                .node_sizes
+                .get(&g)
+                .copied()
+                .unwrap_or((ctx.node_w[g], ctx.node_h[g]));
             (
                 g,
                 Rect {
