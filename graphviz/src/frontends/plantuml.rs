@@ -181,19 +181,15 @@ fn parse_source(
         Kind::Archimate => parse_archimate(&src, &mut diagram)?,
         Kind::Chart => parse_chart(&src, &mut diagram, false)?,
         Kind::Pie => parse_chart(&src, &mut diagram, true)?,
-        Kind::Json => add_text(
+        Kind::Json => add_extension(
             &mut diagram,
-            "json",
-            src.raw_body.trim_end(),
-            Some("json"),
-            1,
+            "plantuml.json".to_string(),
+            extension_payload(&src, "json"),
         ),
-        Kind::Yaml => add_text(
+        Kind::Yaml => add_extension(
             &mut diagram,
-            "yaml",
-            src.raw_body.trim_end(),
-            Some("yaml"),
-            1,
+            "plantuml.yaml".to_string(),
+            extension_payload(&src, "yaml"),
         ),
         Kind::Creole => add_text(&mut diagram, "creole", src.raw_body.trim_end(), None, 1),
         Kind::Def => add_text(&mut diagram, "Def", &src.start_line_text, None, 1),

@@ -567,6 +567,8 @@ pub(crate) fn materialize_extension_profile(
         "wbs" => draw_wbs(ext.source, metrics, builder),
         "bpm" => draw_bpm(ext.source, metrics, builder),
         "ebnf" => super::ebnf::draw_ebnf(ext.source, metrics, builder),
+        "json" => super::json::draw_json(ext.source, metrics, builder),
+        "yaml" => super::json::draw_yaml(ext.source, metrics, builder),
         _ => None,
     }
 }

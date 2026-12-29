@@ -479,6 +479,9 @@ fn dict_str<'a>(map: &'a BTreeMap<String, Attr>, key: &str) -> Option<&'a str> {
 #[path = "ebnf/mod.rs"]
 mod ebnf;
 
+#[path = "json/mod.rs"]
+mod json;
+
 #[path = "extensions.rs"]
 mod extensions;
 
