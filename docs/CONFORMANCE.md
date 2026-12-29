@@ -279,7 +279,7 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 
 | Dialect | Family | Pixel | Remaining focus |
 |---|---|---|---|
-| PlantUML | activity | 18/32 | decision/merge/loop routing, swimlane lanes |
+| PlantUML | activity | 27/32 | decision/merge/loop routing, swimlane lanes |
 | PlantUML | sequence | 114/116 | 2 blocked (remote creole image, Java-crash reference) |
 | PlantUML | graph | 23/39 | component/usecase/deployment graph geometry |
 | PlantUML | chart | 4/16 | salt/mindmap/wbs/gantt/chart profiles |
@@ -302,6 +302,9 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 
 `tests/scene_capability.rs` covers representative sources for every registered
 family (scene detection, plugin family, finite geometry, shared scene render
-byte-parity with the legacy path).  The legacy materializers in
-`ir_lowering.rs::materialize_non_graph` and `plantuml_profile.rs` are still
-present as the migration shim and are the next T-155 deletion target.
+byte-parity with the legacy path).  Shared emitter (`dialect/emit.rs`) no longer
+contains `DialectProfile` branches: non-graph profile dispatch and D2 geometry
+helpers live in their dialect modules; `plantuml_profile.rs` has been migrated
+to `dialect/plantuml/profile.rs`.  Remaining T-155 work is deleting legacy
+scene shim paths per family and migrating graph-family layout modules off the
+dot migration shim.
