@@ -566,6 +566,7 @@ pub(crate) fn materialize_extension_profile(
         "hcl" => draw_hcl(ext.source, metrics, builder),
         "wbs" => draw_wbs(ext.source, metrics, builder),
         "bpm" => draw_bpm(ext.source, metrics, builder),
+        "ebnf" => super::ebnf::draw_ebnf(ext.source, metrics, builder),
         _ => None,
     }
 }
