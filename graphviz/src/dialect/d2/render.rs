@@ -3500,6 +3500,176 @@ pub(crate) fn d2_text_color<'a>(
     std::borrow::Cow::Borrowed(theme_color)
 }
 
+fn d2_route_point_at_distance(route: &[Point], dist: f64) -> Option<(Point, usize)> {
+    if route.len() < 2 {
+        return None;
+    }
+    let mut total = 0.0;
+    for w in route.windows(2) {
+        let dx = w[1].x - w[0].x;
+        let dy = w[1].y - w[0].y;
+        total += (dx * dx + dy * dy).sqrt();
+    }
+    let target = dist.clamp(0.0, total);
+    let mut walked = 0.0;
+    for (i, w) in route.windows(2).enumerate() {
+        let dx = w[1].x - w[0].x;
+        let dy = w[1].y - w[0].y;
+        let len = (dx * dx + dy * dy).sqrt();
+        if walked + len >= target || i + 2 == route.len() {
+            let t = if len > 0.0 {
+                ((target - walked) / len).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            return Some((
+                Point::new(w[0].x + dx * t, w[0].y + dy * t),
+                i,
+            ));
+        }
+        walked += len;
+    }
+    None
+}
+
+fn d2_arrowhead_label_top_left(
+    route: &[Point],
+    is_dst: bool,
+    width: f64,
+    height: f64,
+    stroke_width: f64,
+    arrow_size: f64,
+) -> Option<(f64, f64)> {
+    if route.len() < 2 {
+        return None;
+    }
+    let padding = 5.0;
+    let (seg_start, seg_end) = if is_dst {
+        (&route[route.len() - 2], &route[route.len() - 1])
+    } else {
+        (&route[1], &route[0])
+    };
+    let sx = seg_end.x - seg_start.x;
+    let sy = seg_end.y - seg_start.y;
+    let seg_len = (sx * sx + sy * sy).sqrt();
+    if seg_len == 0.0 {
+        return None;
+    }
+    let norm_x0 = sy / seg_len;
+    let norm_y0 = (seg_start.x - seg_end.x) / seg_len;
+    let shift = norm_x0.abs() * (height / 2.0 + padding)
+        + norm_y0.abs() * (width / 2.0 + padding);
+    let mut total = 0.0;
+    for w in route.windows(2) {
+        let dx = w[1].x - w[0].x;
+        let dy = w[1].y - w[0].y;
+        total += (dx * dx + dy * dy).sqrt();
+    }
+    let position = if total > 0.0 {
+        if is_dst { 1.0 - shift / total } else { shift / total }
+    } else if is_dst {
+        1.0
+    } else {
+        0.0
+    };
+    let (base, idx) = d2_route_point_at_distance(route, position * total)?;
+    if idx + 1 >= route.len() {
+        return None;
+    }
+    let ps = &route[idx];
+    let pe = &route[idx + 1];
+    let dx = pe.x - ps.x;
+    let dy = pe.y - ps.y;
+    let sl = (dx * dx + dy * dy).sqrt();
+    if sl == 0.0 {
+        return None;
+    }
+    let normal_x = -(ps.y - pe.y) / sl;
+    let normal_y = -(pe.x - ps.x) / sl;
+    let offset_x = stroke_width / 2.0 + padding + width / 2.0;
+    let offset_y = stroke_width / 2.0 + padding + height / 2.0;
+    let cx = base.x + normal_x * offset_x;
+    let cy = base.y + normal_y * offset_y;
+    let mut tl_x = d2_chop_precision(cx - width / 2.0);
+    let mut tl_y = d2_chop_precision(cy - height / 2.0);
+    if arrow_size > 0.0 {
+        let extra = (arrow_size / 2.0 + 2.0) - stroke_width / 2.0 - padding;
+        if extra > 0.0 {
+            tl_x += normal_x * extra;
+            tl_y += normal_y * extra;
+        }
+    }
+    Some((tl_x, tl_y))
+}
+
+fn d2_plan_arrow_boxes(
+    op: Option<&Operation>,
+    route: &[Point],
+    stroke_width: f64,
+    theme: &DialectTheme,
+) -> (
+    Option<(f64, f64, f64, f64)>,
+    Option<(f64, f64, f64, f64)>,
+) {
+    let Some(op) = op else {
+        return (None, None);
+    };
+    let d2_edge = attr_dict(op, "d2_edge");
+    let arrow = d2_edge
+        .and_then(|map| attr_str_opt_from(map, "arrow"))
+        .unwrap_or("->");
+    let props = d2_edge.and_then(|map| attr_dict_from(map, "props"));
+    let arrowhead = |shape_key: &str, filled_key: &str, default: D2Arrowhead| -> D2Arrowhead {
+        let Some(props) = props else {
+            return default;
+        };
+        let Some(shape) = attr_str_opt_from(props, shape_key).filter(|s| !s.is_empty()) else {
+            return default;
+        };
+        let filled = attr_str_opt_from(props, filled_key)
+            .map(|v| v.eq_ignore_ascii_case("true"));
+        D2Arrowhead::from_shape(shape, filled)
+    };
+    let src_arrow = if arrow.starts_with('<') || arrow.starts_with('*') {
+        let a = arrowhead("source-arrowhead.shape", "source-arrowhead.style.filled", D2Arrowhead::Triangle);
+        (a.dimensions(stroke_width).1, a)
+    } else {
+        (0.0, D2Arrowhead::None)
+    };
+    let dst_arrow = if arrow.ends_with('>') || arrow.ends_with('*') {
+        let a = arrowhead("target-arrowhead.shape", "target-arrowhead.style.filled", D2Arrowhead::Triangle);
+        (a.dimensions(stroke_width).1, a)
+    } else {
+        (0.0, D2Arrowhead::None)
+    };
+    let _ = (src_arrow.1, dst_arrow.1);
+    let mut out_src = None;
+    let mut out_dst = None;
+    if let Some(props) = props {
+        for (key, is_dst) in [
+            ("source-arrowhead.label", false),
+            ("target-arrowhead.label", true),
+        ] {
+            let Some(label) = attr_str_opt_from(props, key).filter(|l| !l.is_empty()) else {
+                continue;
+            };
+            let (lw, lh) = d2_label_size(label, theme.font_family, theme.font_size, false, true);
+            let arrow_size = if is_dst { dst_arrow.0 } else { src_arrow.0 };
+            if let Some((tl_x, tl_y)) =
+                d2_arrowhead_label_top_left(route, is_dst, lw, lh, stroke_width, arrow_size)
+            {
+                let box_ = (tl_x, tl_y, lw, lh);
+                if is_dst {
+                    out_dst = Some(box_);
+                } else {
+                    out_src = Some(box_);
+                }
+            }
+        }
+    }
+    (out_src, out_dst)
+}
+
 pub(crate) fn d2_chop_precision(v: f64) -> f64 {
     let scaled = (v * 10000.0) as f32;
     let result = (scaled as f64 / 10000.0).round();
@@ -5362,6 +5532,8 @@ pub(crate) struct D2PlanEdge {
     pub(crate) label_mid: Option<Point>,
     pub(crate) label_dims: Option<(f64, f64)>,
     pub(crate) stroke_width: f64,
+    pub(crate) src_arrow_label: Option<(f64, f64, f64, f64)>,
+    pub(crate) dst_arrow_label: Option<(f64, f64, f64, f64)>,
 }
 
 pub(crate) struct D2Plan {
@@ -6561,6 +6733,8 @@ pub(crate) fn d2_build_plan(
             .unwrap_or(theme.edge_width);
         let label_dims = op.and_then(|op| d2_edge_label_size(op, theme.font_family));
         let label_mid = d2_route_midpoint(&curve_route);
+        let (src_arrow_label, dst_arrow_label) =
+            d2_plan_arrow_boxes(op, &route, stroke_width, theme);
         plan_edges.push(D2PlanEdge {
             src: endpoints
                 .as_ref()
@@ -6574,6 +6748,8 @@ pub(crate) fn d2_build_plan(
             label_mid,
             label_dims,
             stroke_width,
+            src_arrow_label,
+            dst_arrow_label,
         });
     }
     let mut fitted_clusters: BTreeMap<String, D2Box> = BTreeMap::new();
@@ -6806,6 +6982,16 @@ pub(crate) fn d2_build_plan(
         if let (Some((lw, lh)), Some(mid)) = (edge.label_dims, edge.label_mid) {
             let tl_x = (mid.x - lw / 2.0).round();
             let tl_y = (mid.y - lh / 2.0).round();
+            bounds.0 = bounds.0.min(tl_x);
+            bounds.1 = bounds.1.min(tl_y);
+            bounds.2 = bounds.2.max(tl_x + lw);
+            bounds.3 = bounds.3.max(tl_y + lh);
+        }
+        for arrow_box in [edge.src_arrow_label, edge.dst_arrow_label]
+            .into_iter()
+            .flatten()
+        {
+            let (tl_x, tl_y, lw, lh) = arrow_box;
             bounds.0 = bounds.0.min(tl_x);
             bounds.1 = bounds.1.min(tl_y);
             bounds.2 = bounds.2.max(tl_x + lw);
@@ -8127,6 +8313,57 @@ pub(crate) fn emit_edge_route(
                 );
                 cutouts.push((path_id.clone(), Vec::new()));
                 last_ids = vec![path_id.clone()];
+            }
+            if let Some(props) = edge_props {
+                let font_size = theme.font_size;
+                let family = theme.font_family;
+                for (key, is_dst) in [
+                    ("source-arrowhead.label", false),
+                    ("target-arrowhead.label", true),
+                ] {
+                    let Some(label) = attr_str_opt_from(props, key).filter(|l| !l.is_empty())
+                    else {
+                        continue;
+                    };
+                    let (lw, lh) =
+                        d2_label_size(label, family, font_size, false, true);
+                    let arrow = if is_dst {
+                        dst_arrowhead
+                    } else {
+                        src_arrowhead
+                    };
+                    let arrow_size = if matches!(arrow, D2Arrowhead::None) {
+                        0.0
+                    } else {
+                        arrow.dimensions(edge_stroke_width).1
+                    };
+                    let Some((tl_x, tl_y)) = d2_arrowhead_label_top_left(
+                        &route,
+                        is_dst,
+                        lw,
+                        lh,
+                        edge_stroke_width,
+                        arrow_size,
+                    ) else {
+                        continue;
+                    };
+                    let _ = builder.text_styled_italic(
+                        format!(
+                            "edge-{}:{}",
+                            if is_dst { "dst-label" } else { "src-label" },
+                            edge_id
+                        ),
+                        tl_x + lw / 2.0,
+                        tl_y + font_size,
+                        &[label.to_string()],
+                        "middle",
+                        font_size,
+                        theme.text_color,
+                        Some(family),
+                        false,
+                        true,
+                    );
+                }
             }
     EdgeRouteOutcome::Emitted {
         label_midpoint: d2_label_midpoint,
