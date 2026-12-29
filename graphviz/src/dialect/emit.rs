@@ -1,8 +1,8 @@
 //! Shared dialect DrawIR emitter (T-155 extraction).
 //!
-//! Generic materialization plus the remaining D2 scene-emission branches live
-//! here; `ir_lowering` keeps only scene/layout orchestration and re-exports the
-//! public materialize APIs.
+//! Generic materialization and draw orchestration live here; dialect-specific
+//! branches are delegated through `dialect` helpers. `ir_lowering` keeps only
+//! scene/layout orchestration and re-exports the public materialize APIs.
 
 use crate::common::text_metrics::measure_label_lines;
 use crate::dialect::d2::render::*;
@@ -367,17 +367,8 @@ fn materialize_non_graph(
     profile: DialectProfile,
 ) -> Option<ContentLayout> {
     let theme = profile.theme();
-    #[cfg(feature = "text-mermaid")]
     if let Some(layout) =
-        crate::dialect::mermaid::materialize_non_graph_chart(profile, ops, builder)
-    {
-        return Some(layout);
-    }
-    #[cfg(feature = "text-plantuml")]
-    if let Some(layout) =
-        crate::dialect::plantuml::profile::materialize_non_graph_content(
-            profile, ops, metrics, builder,
-        )
+        crate::dialect::dialect_non_graph_content(profile, ops, metrics, builder)
     {
         return Some(layout);
     }
@@ -389,7 +380,7 @@ fn materialize_non_graph(
     for op in ops {
         let mut lines: Vec<String> = Vec::new();
         let mut title: Option<String> = None;
-        if crate::dialect::d2::render::d2_skips_non_graph_text(profile, &op.name) {
+        if crate::dialect::dialect_skips_non_graph_text(profile, &op.name) {
             continue;
         }
         match op.name.as_str() {
@@ -426,11 +417,8 @@ fn materialize_non_graph(
                 }
             }
             "diagram.text" => {
-                #[cfg(feature = "text-plantuml")]
                 if let Some((w, h)) =
-                    crate::dialect::plantuml::profile::materialize_text_profile_content(
-                        profile, op, builder,
-                    )
+                    crate::dialect::dialect_text_profile_content(profile, op, builder)
                 {
                     exact_canvas = Some(match exact_canvas {
                         Some((ew, eh)) => (ew.max(w), eh.max(h)),

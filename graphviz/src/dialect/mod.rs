@@ -15,6 +15,7 @@ pub mod scene;
 pub mod style;
 
 use crate::dialect_profile::DialectProfile;
+use crate::dialect_profile::DialectTextMetrics;
 use crate::dialect_profile::DialectTheme;
 use crate::gvc::Engine;
 use drawing_ir::{Attr, LayoutEngineOptions, LayoutResult, Module, Operation};
@@ -58,6 +59,49 @@ fn sanitize_attr(attr: &Attr) -> (Attr, bool) {
         }
         other => (other.clone(), false),
     }
+}
+
+pub(crate) fn dialect_non_graph_content(
+    profile: DialectProfile,
+    ops: &[&Operation],
+    metrics: &drawing_ir::text_metrics::MemoizedMetrics<DialectTextMetrics>,
+    builder: &mut crate::frontends::common::DrawBuilder,
+) -> Option<crate::dialect::emit::ContentLayout> {
+    #[cfg(feature = "text-mermaid")]
+    if let Some(layout) =
+        crate::dialect::mermaid::materialize_non_graph_chart(profile, ops, builder)
+    {
+        return Some(layout);
+    }
+    #[cfg(feature = "text-plantuml")]
+    if let Some(layout) =
+        crate::dialect::plantuml::profile::materialize_non_graph_content(
+            profile, ops, metrics, builder,
+        )
+    {
+        return Some(layout);
+    }
+    let _ = (profile, ops, metrics, builder);
+    None
+}
+
+pub(crate) fn dialect_text_profile_content(
+    profile: DialectProfile,
+    op: &Operation,
+    builder: &mut crate::frontends::common::DrawBuilder,
+) -> Option<(f64, f64)> {
+    #[cfg(feature = "text-plantuml")]
+    if let Some(size) =
+        crate::dialect::plantuml::profile::materialize_text_profile_content(profile, op, builder)
+    {
+        return Some(size);
+    }
+    let _ = (profile, op, builder);
+    None
+}
+
+pub(crate) fn dialect_skips_non_graph_text(profile: DialectProfile, op_name: &str) -> bool {
+    crate::dialect::d2::render::d2_skips_non_graph_text(profile, op_name)
 }
 
 pub(crate) fn sanitize_ops(ops: &[Operation]) -> (Vec<Operation>, bool) {
