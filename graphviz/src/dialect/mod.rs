@@ -7,6 +7,7 @@
 
 pub mod d2;
 pub(crate) mod emit;
+pub(crate) mod non_graph;
 #[cfg(feature = "text-mermaid")]
 pub mod mermaid;
 #[cfg(feature = "text-plantuml")]
