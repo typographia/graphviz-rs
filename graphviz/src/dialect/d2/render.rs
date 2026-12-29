@@ -780,18 +780,14 @@ pub(crate) fn apply_d2_parallel_edge_gaps(
     changed
 }
 
-pub(crate) fn prepare_profile_ops(
+fn prepare_d2_ops(
     ops: &mut [Operation],
-    profile: DialectProfile,
     d2_theme: Option<&D2DocTheme>,
 ) -> bool {
     let mut changed = false;
     for op in ops.iter_mut() {
         for region in op.regions.iter_mut() {
-            changed |= prepare_profile_ops(&mut region.ops, profile, d2_theme);
-        }
-        if profile != DialectProfile::D2 {
-            continue;
+            changed |= prepare_d2_ops(&mut region.ops, d2_theme);
         }
         match op.name.as_str() {
             "diagram.node" => {
@@ -1355,7 +1351,7 @@ pub(crate) fn d2_root_style(ops: &[&Operation], default_fill: &str) -> D2RootSty
 pub(crate) fn layout_input_module(module: &Module) -> Option<Module> {
     let mut ops = module.ops.clone();
     let doc_theme = d2_doc_theme(module);
-    let mut profile_changed = prepare_profile_ops(&mut ops, DialectProfile::D2, Some(&doc_theme));
+    let mut profile_changed = prepare_d2_ops(&mut ops, Some(&doc_theme));
     let gaps = d2_parallel_edge_gaps(module);
     if !gaps.is_empty() {
         let horizontal = matches!(d2_root_rankdir(module), Some(RankDir::Lr | RankDir::Rl));

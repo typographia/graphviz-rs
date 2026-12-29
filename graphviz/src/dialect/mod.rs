@@ -95,9 +95,8 @@ pub(crate) fn layout_input_module(module: &Module, profile: DialectProfile) -> O
     if profile == DialectProfile::D2 {
         return d2::render::layout_input_module(module);
     }
-    let (mut ops, changed) = sanitize_ops(&module.ops);
-    let profile_changed = d2::render::prepare_profile_ops(&mut ops, profile, None);
-    (changed || profile_changed).then(|| Module::new(ops))
+    let (ops, changed) = sanitize_ops(&module.ops);
+    changed.then(|| Module::new(ops))
 }
 
 pub(crate) fn profile_layout_options(
