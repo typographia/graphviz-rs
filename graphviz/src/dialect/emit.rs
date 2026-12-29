@@ -902,6 +902,19 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             &theme,
             d2_palette,
         ) {
+            d2_emit_node_appendix(
+                profile,
+                &mut builder,
+                &mut d2_pending_appendix,
+                op,
+                &node.id,
+                &shape_key,
+                x,
+                y,
+                width,
+                height,
+                false,
+            );
             node_stroke_widths.insert(node.id.clone(), stroke_width);
             max_x = max_x.max(x + width);
             max_y = max_y.max(y + height);
