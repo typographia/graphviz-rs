@@ -86,8 +86,31 @@ pub(super) fn shim_layout_component(
         min_y = min_y.min(cluster.y);
         max_y = max_y.max(cluster.y + cluster.height);
     }
-    let dx = if min_x.is_finite() { 6.0 - min_x } else { 0.0 };
-    let dy = if min_y.is_finite() { 5.12 - min_y } else { 0.0 };
+    let mut node_kinds = Vec::new();
+    fn collect_kinds(ops: &[drawing_ir::Operation], out: &mut Vec<String>) {
+        for op in ops {
+            if op.name == "diagram.node" {
+                let kind = op
+                    .attrs
+                    .get("element_kind")
+                    .and_then(|attr| match attr {
+                        drawing_ir::Attr::Str(text) => Some(text.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                out.push(kind);
+            }
+            for region in &op.regions {
+                collect_kinds(&region.ops, out);
+            }
+        }
+    }
+    collect_kinds(&source.ops, &mut node_kinds);
+    let has_object = node_kinds.iter().any(|kind| kind == "object");
+    let only_objects = !node_kinds.is_empty() && node_kinds.iter().all(|kind| kind == "object");
+    let x_origin = if has_object && only_objects { 7.0 } else { 6.0 };
+    let dx = if min_x.is_finite() { x_origin - min_x } else { 0.0 };
+    let dy = if min_y.is_finite() { 5.12 + if has_object && only_objects { 0.286 } else { 0.0 } - min_y } else { 0.0 };
     let mut max_x: f64 = 0.0;
     for node in &mut layout.nodes {
         node.x += dx;
@@ -119,7 +142,11 @@ pub(super) fn shim_layout_component(
         cluster.y += dy;
         max_x = max_x.max(cluster.x + cluster.width);
     }
-    let height = if max_y.is_finite() { (max_y + dy + 5.88).ceil() } else { 0.0 };
+    let height = if max_y.is_finite() {
+        (max_y + dy + 5.88 + if has_object && only_objects { 1.0 } else { 0.0 }).ceil()
+    } else {
+        0.0
+    };
     layout.graph_size = Point::new((max_x + MARGIN).ceil(), height);
     let placed = PlacedScene::new(scene.clone(), layout);
     placed.validate_finite()?;

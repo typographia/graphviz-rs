@@ -609,7 +609,7 @@ fn apply_plantuml_node_sizes(ops: &mut [Operation]) -> bool {
             continue;
         }
         let kind = op_str(op, "element_kind").unwrap_or("");
-        if kind != "actor" && kind != "usecase" {
+        if !matches!(kind, "actor" | "usecase" | "object") {
             continue;
         }
         let label = op_str(op, "label").unwrap_or("");
@@ -623,7 +623,9 @@ fn apply_plantuml_node_sizes(ops: &mut [Operation]) -> bool {
             })
             .fold(0.0f64, f64::max);
         let line_count = lines.len().max(1) as f64;
-        let (w, h) = if kind == "actor" {
+        let (w, h) = if kind == "object" {
+            (metrics_w + 14.0, PLANTUML_LINE_HEIGHT + 20.0)
+        } else if kind == "actor" {
             (27.0f64.max(metrics_w), 60.0 + 15.85 * line_count)
         } else {
             let th = PLANTUML_LINE_HEIGHT * line_count;

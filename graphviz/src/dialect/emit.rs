@@ -946,7 +946,7 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         let radius = op
             .and_then(|op| style_f64(op, "border-radius"))
             .filter(|v| v.is_finite() && *v >= 0.0)
-            .unwrap_or(0.0)
+            .unwrap_or(if profile == DialectProfile::PlantUml && op.and_then(|op| attr_str_opt(op, "element_kind")) == Some("object") { 2.5 } else { 0.0 })
             .min(width.min(height) / 2.0);
         let has_custom_geometry = geom
             .as_ref()
@@ -1167,6 +1167,25 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                     text_color.as_ref(),
                     Some(font_family),
                     false,
+                    text_italic,
+                    false,
+                    None,
+                    node_text_opacity,
+                );
+            } else if profile == DialectProfile::PlantUml
+                && op.and_then(|op| attr_str_opt(op, "element_kind")) == Some("object")
+            {
+                let tx = x + width / 2.0;
+                let _ = builder.text_styled_full(
+                    format!("node-label:{}", node.id),
+                    tx,
+                    y + 14.9951,
+                    &lines,
+                    "middle",
+                    font_size,
+                    text_color.as_ref(),
+                    Some(font_family),
+                    text_bold,
                     text_italic,
                     false,
                     None,
