@@ -1120,11 +1120,11 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         };
         let shape_key = shape_key.as_str();
         node_shapes.insert(node.id.clone(), shape_key.to_string());
-        let d2_level = if profile == DialectProfile::D2 {
-            d2_node_level(op, &d2_cluster_parent_map)
-        } else {
-            1
-        };
+        let d2_level = crate::dialect::d2::render::node_level(
+            profile,
+            op,
+            &d2_cluster_parent_map,
+        );
         let (font_size, font_family, text_bold, text_italic, text_color) = if profile
             == DialectProfile::D2
         {
@@ -1365,16 +1365,9 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         let is_3d_shape = profile == DialectProfile::D2
             && d2_style_flag(op, "3d")
             && matches!(shape_key, "" | "rect" | "rectangle" | "square" | "hexagon");
-        let d2_shape_paths = if profile == DialectProfile::D2 {
-            let three_dee = d2_style_flag(op, "3d");
-            if three_dee {
-                Vec::new()
-            } else {
-                d2_shape_paths(shape_key, x, y, width, height)
-            }
-        } else {
-            Vec::new()
-        };
+        let d2_shape_paths = crate::dialect::d2::render::node_shape_paths(
+            profile, op, shape_key, x, y, width, height,
+        );
         let shape_start = builder.children.len();
         crate::dialect::d2::render::d2_node_pre_shape_decorations(
             profile,
@@ -1579,42 +1572,19 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                 );
             }
         }
-        if profile == DialectProfile::D2 {
-            d2_emit_appendix(
-                &mut d2_pending_appendix,
-                op,
-                x,
-                y,
-                width,
-                height,
-                shape_key,
-                &node.id,
-            );
-            if !is_image_shape
-                && let Some(icon) = op
-                    .and_then(|op| attr_str_opt(op, "icon"))
-                    .filter(|icon| !icon.is_empty())
-            {
-                let icon_pos =
-                    d2_icon_position(op, shape_key, false).unwrap_or("INSIDE_MIDDLE_CENTER");
-                let size_f = d2_icon_size(shape_key, width, height, icon_pos);
-                let (ix, iy) = if icon_pos.starts_with("OUTSIDE") {
-                    d2_label_top_left(icon_pos, x, y, width, height, size_f, size_f)
-                } else {
-                    let (bx, by, bw, bh) = d2_inner_box(shape_key, x, y, width, height);
-                    d2_label_top_left(icon_pos, bx, by, bw, bh, size_f, size_f)
-                };
-                d2_emit_remote_image(
-                    &mut builder,
-                    format!("node-icon:{}", node.id),
-                    icon,
-                    ix,
-                    iy,
-                    size_f,
-                    size_f,
-                );
-            }
-        }
+        crate::dialect::d2::render::d2_emit_node_appendix(
+            profile,
+            &mut builder,
+            &mut d2_pending_appendix,
+            op,
+            &node.id,
+            shape_key,
+            x,
+            y,
+            width,
+            height,
+            is_image_shape,
+        );
         if profile == DialectProfile::D2 && node_opacity < 1.0 {
             builder.group_since(
                 node_start,

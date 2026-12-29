@@ -7033,3 +7033,73 @@ pub(crate) fn d2_emit_node_label(
     }
     Some((ltx + lw, lty + lh))
 }
+
+pub(crate) fn node_level(
+    profile: DialectProfile,
+    op: Option<&Operation>,
+    parents: &BTreeMap<String, String>,
+) -> u32 {
+    if profile == DialectProfile::D2 {
+        d2_node_level(op, parents)
+    } else {
+        1
+    }
+}
+
+pub(crate) fn node_shape_paths(
+    profile: DialectProfile,
+    op: Option<&Operation>,
+    shape_key: &str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Vec<String> {
+    if profile == DialectProfile::D2 && !d2_style_flag(op, "3d") {
+        d2_shape_paths(shape_key, x, y, width, height)
+    } else {
+        Vec::new()
+    }
+}
+
+pub(crate) fn d2_emit_node_appendix(
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+    pending: &mut Vec<Operation>,
+    op: Option<&Operation>,
+    node_id: &str,
+    shape_key: &str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    is_image_shape: bool,
+) {
+    if profile != DialectProfile::D2 {
+        return;
+    }
+    d2_emit_appendix(pending, op, x, y, width, height, shape_key, node_id);
+    if !is_image_shape
+        && let Some(icon) = op
+            .and_then(|op| attr_str_opt(op, "icon"))
+            .filter(|icon| !icon.is_empty())
+    {
+        let icon_pos = d2_icon_position(op, shape_key, false).unwrap_or("INSIDE_MIDDLE_CENTER");
+        let size_f = d2_icon_size(shape_key, width, height, icon_pos);
+        let (ix, iy) = if icon_pos.starts_with("OUTSIDE") {
+            d2_label_top_left(icon_pos, x, y, width, height, size_f, size_f)
+        } else {
+            let (bx, by, bw, bh) = d2_inner_box(shape_key, x, y, width, height);
+            d2_label_top_left(icon_pos, bx, by, bw, bh, size_f, size_f)
+        };
+        d2_emit_remote_image(
+            builder,
+            format!("node-icon:{}", node_id),
+            icon,
+            ix,
+            iy,
+            size_f,
+            size_f,
+        );
+    }
+}
