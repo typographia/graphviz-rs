@@ -624,7 +624,7 @@ fn apply_plantuml_node_sizes(ops: &mut [Operation]) -> bool {
             .fold(0.0f64, f64::max);
         let line_count = lines.len().max(1) as f64;
         let (w, h) = if kind == "actor" {
-            (27.0f64.max(metrics_w), 60.0 + PLANTUML_LINE_HEIGHT * line_count)
+            (27.0f64.max(metrics_w), 60.0 + 15.85 * line_count)
         } else {
             let th = PLANTUML_LINE_HEIGHT * line_count;
             let alpha = (th / metrics_w.max(1.0)).clamp(0.2, 0.8);

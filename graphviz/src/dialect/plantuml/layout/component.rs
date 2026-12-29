@@ -1,6 +1,6 @@
 //! PlantUML Component family layout module (dot migration shim).
 
-use super::layout_core::shim_layout;
+use super::layout_core::shim_layout_component;
 use crate::dialect::scene::{
     DiagramFamily, DialectScene, PlacedScene, SceneCapability, SceneLayoutError,
 };
@@ -23,5 +23,5 @@ pub(super) fn engine() -> Engine {
 }
 
 pub(super) fn layout(scene: &DialectScene) -> Result<PlacedScene, SceneLayoutError> {
-    shim_layout(scene, engine())
+    shim_layout_component(scene, engine())
 }

@@ -1072,7 +1072,7 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                 format!("node-shape:{}:head", node.id),
                 "ellipse",
                 cx - 8.0,
-                y + 6.0,
+                y,
                 16.0,
                 16.0,
                 fill.as_ref(),
@@ -1082,14 +1082,14 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             );
             let body_d = format!(
                 "M {cx} {by} L {cx} {be} M {al} {ay} L {ar} {ay} M {cx} {be} L {l1} {ly} M {cx} {be} L {l2} {ly}",
-                by = y + 22.0,
-                be = y + 49.0,
+                by = y + 16.0,
+                be = y + 43.0,
                 al = cx - 13.0,
                 ar = cx + 13.0,
-                ay = y + 30.0,
+                ay = y + 24.0,
                 l1 = cx - 13.0,
                 l2 = cx + 13.0,
-                ly = y + 64.0,
+                ly = y + 58.0,
             );
             let mut geom = BTreeMap::new();
             geom.insert("shape".to_string(), Attr::str("path"));
@@ -1160,7 +1160,7 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                 let _ = builder.text_styled_full(
                     format!("node-label:{}", node.id),
                     tx,
-                    y + 78.5,
+                    y + 72.5,
                     &lines,
                     "middle",
                     font_size,
