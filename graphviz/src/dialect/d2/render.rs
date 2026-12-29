@@ -1165,9 +1165,13 @@ pub(crate) fn d2_emit_node_fill_stroke<'a>(
         (
             d2_fill_for(op, shape_key, level, false, palette.b6.as_str(), palette),
             d2_stroke_for(op, shape_key, bump_dash, palette.b1.as_str(), palette),
-            op.and_then(|op| style_f64(op, "stroke-width"))
-                .filter(|v| v.is_finite() && *v >= 0.0)
-                .unwrap_or(theme.stroke_width),
+            if shape_key.contains("sequence") {
+                0.0
+            } else {
+                op.and_then(|op| style_f64(op, "stroke-width"))
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .unwrap_or(theme.stroke_width)
+            },
         )
     } else {
         let fill = op
@@ -6315,10 +6319,13 @@ pub(crate) fn d2_build_plan(
             false,
             level,
         );
-        let stroke_width = op
-            .and_then(|op| style_f64(op, "stroke-width"))
-            .filter(|v| v.is_finite() && *v >= 0.0)
-            .unwrap_or(theme.stroke_width);
+        let stroke_width = if shape_key.contains("sequence") {
+            0.0
+        } else {
+            op.and_then(|op| style_f64(op, "stroke-width"))
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(theme.stroke_width)
+        };
         let three_dee = d2_style_flag(op, "3d");
         let multiple = d2_style_flag(op, "multiple");
         let shadow = d2_style_flag(op, "shadow");
@@ -6794,7 +6801,11 @@ pub(crate) fn d2_build_plan(
     if !bounds.0.is_finite() {
         return None;
     }
-    let pad = root_shift;
+    let all_sequence_shapes = !node_infos.is_empty()
+        && node_infos
+            .values()
+            .all(|info| info.shape.contains("sequence"));
+    let pad = if all_sequence_shapes { 0.0 } else { root_shift };
     Some(D2Plan {
         clusters: fitted_clusters,
         ox: 0.0,
@@ -7917,27 +7928,23 @@ pub(crate) fn emit_edge_route(
             };
             let src_arrow = !src_arrowhead.is_none();
             let dst_arrow = !dst_arrowhead.is_none();
-            let shape_stroke = |id: &str| {
-                if node_shapes
-                    .get(id)
-                    .is_some_and(|shape| shape.contains("sequence"))
-                {
-                    0.0
-                } else {
-                    node_stroke_widths
-                        .get(id)
-                        .or_else(|| cluster_stroke_widths.get(id))
-                        .copied()
-                        .unwrap_or(theme.stroke_width)
-                }
-            };
             let src_shape_stroke = endpoints
                 .as_ref()
-                .map(|(from, _)| shape_stroke(from))
+                .and_then(|(from, _)| {
+                    node_stroke_widths
+                        .get(from)
+                        .or_else(|| cluster_stroke_widths.get(from))
+                        .copied()
+                })
                 .unwrap_or(theme.stroke_width);
             let dst_shape_stroke = endpoints
                 .as_ref()
-                .map(|(_, to)| shape_stroke(to))
+                .and_then(|(_, to)| {
+                    node_stroke_widths
+                        .get(to)
+                        .or_else(|| cluster_stroke_widths.get(to))
+                        .copied()
+                })
                 .unwrap_or(theme.stroke_width);
             let src_box = endpoints.as_ref().and_then(|(from, _)| endpoint_box(from));
             let dst_box = endpoints.as_ref().and_then(|(_, to)| endpoint_box(to));
