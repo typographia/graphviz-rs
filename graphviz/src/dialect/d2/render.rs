@@ -7917,23 +7917,27 @@ pub(crate) fn emit_edge_route(
             };
             let src_arrow = !src_arrowhead.is_none();
             let dst_arrow = !dst_arrowhead.is_none();
+            let shape_stroke = |id: &str| {
+                if node_shapes
+                    .get(id)
+                    .is_some_and(|shape| shape.contains("sequence"))
+                {
+                    0.0
+                } else {
+                    node_stroke_widths
+                        .get(id)
+                        .or_else(|| cluster_stroke_widths.get(id))
+                        .copied()
+                        .unwrap_or(theme.stroke_width)
+                }
+            };
             let src_shape_stroke = endpoints
                 .as_ref()
-                .and_then(|(from, _)| {
-                    node_stroke_widths
-                        .get(from)
-                        .or_else(|| cluster_stroke_widths.get(from))
-                        .copied()
-                })
+                .map(|(from, _)| shape_stroke(from))
                 .unwrap_or(theme.stroke_width);
             let dst_shape_stroke = endpoints
                 .as_ref()
-                .and_then(|(_, to)| {
-                    node_stroke_widths
-                        .get(to)
-                        .or_else(|| cluster_stroke_widths.get(to))
-                        .copied()
-                })
+                .map(|(_, to)| shape_stroke(to))
                 .unwrap_or(theme.stroke_width);
             let src_box = endpoints.as_ref().and_then(|(from, _)| endpoint_box(from));
             let dst_box = endpoints.as_ref().and_then(|(_, to)| endpoint_box(to));
