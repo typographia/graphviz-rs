@@ -146,8 +146,9 @@ to **173/306** (`shape: sequence_diagram` nodes use zero stroke geometry and a
 zero root-canvas pad, matching D2 sequence node bounds and edge caps), and a
 fourteenth pass to **175/306** (sql_table `int` type metric width aligned with D2
 text measurement, fixing ent2d2 basic/right), and a fifteenth pass to
-**176/306** (cluster fit includes horizontal route extent of edges leaving or
-entering the container itself, fixing one_container_loop): D2 grid containers default their label/icon to
+**176/306** (cluster fit includes horizontal route extent of node-bound edges
+leaving/entering the container itself, fixing one_container_loop without
+changing container-to-container edges in md-tables): D2 grid containers default their label/icon to
 `INSIDE_TOP_CENTER`/`INSIDE_TOP_LEFT` unless explicitly placed, grid panel icon
 margins follow D2's container-icon rule (`max(label height, MAX_ICON_SIZE+2*pad)`
 top and side overflow spacing), D2 cluster boxes round to integer bounds, and
