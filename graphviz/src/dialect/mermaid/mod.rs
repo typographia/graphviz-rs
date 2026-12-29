@@ -1,7 +1,7 @@
 //! Mermaid scene extraction (T-153 migration, first slice).
 
 use crate::dialect::emit::{attr_dict, attr_str_opt_from, collect_ops};
-use crate::dialect::scene::{DiagramFamily, DialectScene};
+use crate::dialect::scene::{DiagramFamily, DialectLayout, DialectScene};
 use crate::dialect_profile::DialectProfile;
 use drawing_ir::{Attr, Module, RankDir};
 
@@ -121,6 +121,26 @@ pub(crate) fn materialize_non_graph_chart(
     } else {
         None
     }
+}
+
+pub fn render_scene_plugin_svg(
+    module: &Module,
+) -> Result<String, crate::ir_lowering::DiagramLoweringError> {
+    let scene = scene(module);
+    let plugin = layout::MermaidFamilyLayout::for_family(scene.family);
+    let placed = plugin
+        .layout(&scene)
+        .map_err(|error| crate::ir_lowering::DiagramLoweringError::Layout(error.to_string()))?;
+    let verified = drawing_ir::VerifiedModule::verify_ref(module)
+        .map_err(|errors| crate::ir_lowering::layout_input_error(&errors))?;
+    let draw = crate::dialect::emit::materialize_diagram_draw_verified_with_profile_and_flip(
+        &verified,
+        &placed.layout,
+        DialectProfile::Mermaid,
+        None,
+    )?;
+    drawing_ir::render_svg_str_verified(&draw)
+        .map_err(|err| crate::ir_lowering::DiagramLoweringError::Render(err.to_string()))
 }
 
 #[cfg(test)]

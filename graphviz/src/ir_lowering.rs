@@ -11,12 +11,6 @@ pub use crate::dialect::emit::{
     materialize_diagram_draw, materialize_diagram_draw_verified,
     materialize_diagram_draw_verified_with_profile, materialize_diagram_draw_with_profile,
 };
-#[cfg(any(
-    feature = "text-d2",
-    feature = "text-mermaid",
-    feature = "text-plantuml"
-))]
-use crate::dialect::scene::DialectLayout;
 use crate::dialect_profile::DialectProfile;
 use crate::gvc::Engine;
 use crate::layout_algorithm::GraphvizAlgorithm;
@@ -141,7 +135,7 @@ pub fn lower_diagram_module(
     lower_diagram_module_with_profile(module, engine, options, profile_for_module(module))
 }
 
-fn layout_input_error(errors: &[drawing_ir::VerifyError]) -> DiagramLoweringError {
+pub(crate) fn layout_input_error(errors: &[drawing_ir::VerifyError]) -> DiagramLoweringError {
     let details = errors
         .iter()
         .map(ToString::to_string)
@@ -248,79 +242,12 @@ pub fn lower_verified_diagram_module_with_profile(
     })
 }
 
-/// Render a D2 module through the new semantic scene + family layout plugin
-/// path.  This is an opt-in migration path (T-152): the default D2 lowering and
-/// byte/pixel baselines remain on the existing path until the plugin reaches
-/// layout parity.
 #[cfg(feature = "text-d2")]
-pub fn render_d2_scene_plugin_svg(module: &Module) -> Result<String, DiagramLoweringError> {
-    let scene = crate::dialect::d2::scene(module);
-    let plugin =
-        crate::dialect::d2::layout::D2FamilyLayout::for_family(scene.family).ok_or_else(|| {
-            DiagramLoweringError::Layout(format!(
-                "no D2 layout plugin compiled for family {:?}",
-                scene.family
-            ))
-        })?;
-    let placed = plugin
-        .layout(&scene)
-        .map_err(|error| DiagramLoweringError::Layout(error.to_string()))?;
-    let verified =
-        VerifiedModule::verify_ref(module).map_err(|errors| layout_input_error(&errors))?;
-    let d2_flip = crate::dialect::layout_flip(DialectProfile::D2, &placed.layout);
-    let draw = materialize_diagram_draw_verified_with_profile_and_flip(
-        &verified,
-        &placed.layout,
-        DialectProfile::D2,
-        d2_flip,
-    )?;
-    drawing_ir::render_svg_str_verified(&draw)
-        .map(crate::frontends::d2::wrap_d2_viewport)
-        .map_err(|err| DiagramLoweringError::Render(err.to_string()))
-}
-
-/// Render a Mermaid module through the semantic scene + family layout plugin
-/// path.  Existing Mermaid bytes are preserved by the migration shim until
-/// each family layout core replaces the legacy core.
+pub use crate::dialect::d2::render_scene_plugin_svg as render_d2_scene_plugin_svg;
 #[cfg(feature = "text-mermaid")]
-pub fn render_mermaid_scene_plugin_svg(module: &Module) -> Result<String, DiagramLoweringError> {
-    let scene = crate::dialect::mermaid::scene(module);
-    let plugin = crate::dialect::mermaid::layout::MermaidFamilyLayout::for_family(scene.family);
-    let placed = plugin
-        .layout(&scene)
-        .map_err(|error| DiagramLoweringError::Layout(error.to_string()))?;
-    let verified =
-        VerifiedModule::verify_ref(module).map_err(|errors| layout_input_error(&errors))?;
-    let draw = materialize_diagram_draw_verified_with_profile_and_flip(
-        &verified,
-        &placed.layout,
-        DialectProfile::Mermaid,
-        None,
-    )?;
-    drawing_ir::render_svg_str_verified(&draw)
-        .map_err(|err| DiagramLoweringError::Render(err.to_string()))
-}
-
-/// Render a PlantUML module through the semantic scene + family layout plugin
-/// path.  Existing PlantUML bytes are preserved by the migration shim.
+pub use crate::dialect::mermaid::render_scene_plugin_svg as render_mermaid_scene_plugin_svg;
 #[cfg(feature = "text-plantuml")]
-pub fn render_plantuml_scene_plugin_svg(module: &Module) -> Result<String, DiagramLoweringError> {
-    let scene = crate::dialect::plantuml::scene(module);
-    let plugin = crate::dialect::plantuml::layout::PlantUmlFamilyLayout::for_family(scene.family);
-    let placed = plugin
-        .layout(&scene)
-        .map_err(|error| DiagramLoweringError::Layout(error.to_string()))?;
-    let verified =
-        VerifiedModule::verify_ref(module).map_err(|errors| layout_input_error(&errors))?;
-    let draw = materialize_diagram_draw_verified_with_profile_and_flip(
-        &verified,
-        &placed.layout,
-        DialectProfile::PlantUml,
-        None,
-    )?;
-    drawing_ir::render_svg_str_verified(&draw)
-        .map_err(|err| DiagramLoweringError::Render(err.to_string()))
-}
+pub use crate::dialect::plantuml::render_scene_plugin_svg as render_plantuml_scene_plugin_svg;
 
 /// Lower and render a diagram module to SVG through the shared DrawIR
 /// renderer, verifying the input once at this boundary.

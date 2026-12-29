@@ -9,7 +9,7 @@ pub mod layout;
 pub(crate) mod render;
 
 use crate::dialect::scene::{
-    DiagramFamily, DialectScene, SceneContainer, SceneGridTracks, SceneLabel, SceneRole,
+    DiagramFamily, DialectLayout, DialectScene, SceneContainer, SceneGridTracks, SceneLabel, SceneRole,
 };
 use crate::dialect::style::DialectStyleResolver;
 use crate::dialect_profile::DialectProfile;
@@ -204,6 +204,34 @@ fn collect_ops<'a>(ops: &'a [Operation], out: &mut Vec<&'a Operation>) {
             collect_ops(&region.ops, out);
         }
     }
+}
+
+#[cfg(feature = "text-d2")]
+pub fn render_scene_plugin_svg(
+    module: &Module,
+) -> Result<String, crate::ir_lowering::DiagramLoweringError> {
+    let scene = scene(module);
+    let plugin = layout::D2FamilyLayout::for_family(scene.family).ok_or_else(|| {
+        crate::ir_lowering::DiagramLoweringError::Layout(format!(
+            "no D2 layout plugin compiled for family {:?}",
+            scene.family
+        ))
+    })?;
+    let placed = plugin
+        .layout(&scene)
+        .map_err(|error| crate::ir_lowering::DiagramLoweringError::Layout(error.to_string()))?;
+    let verified = drawing_ir::VerifiedModule::verify_ref(module)
+        .map_err(|errors| crate::ir_lowering::layout_input_error(&errors))?;
+    let d2_flip = crate::dialect::layout_flip(DialectProfile::D2, &placed.layout);
+    let draw = crate::dialect::emit::materialize_diagram_draw_verified_with_profile_and_flip(
+        &verified,
+        &placed.layout,
+        DialectProfile::D2,
+        d2_flip,
+    )?;
+    drawing_ir::render_svg_str_verified(&draw)
+        .map(crate::frontends::d2::wrap_d2_viewport)
+        .map_err(|err| crate::ir_lowering::DiagramLoweringError::Render(err.to_string()))
 }
 
 #[cfg(test)]
