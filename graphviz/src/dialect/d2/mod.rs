@@ -9,8 +9,10 @@ pub mod layout;
 pub(crate) mod render;
 
 use crate::dialect::scene::{
-    DiagramFamily, DialectLayout, DialectScene, SceneContainer, SceneGridTracks, SceneLabel, SceneRole,
+    DiagramFamily, DialectScene, SceneContainer, SceneGridTracks, SceneLabel, SceneRole,
 };
+#[cfg(feature = "text-d2")]
+use crate::dialect::scene::DialectLayout;
 use crate::dialect::style::DialectStyleResolver;
 use crate::dialect_profile::DialectProfile;
 use drawing_ir::{Attr, Module, Operation};

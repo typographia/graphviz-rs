@@ -192,6 +192,14 @@ pub fn render_scene_plugin_svg(
         .map_err(|err| crate::ir_lowering::DiagramLoweringError::Render(err.to_string()))
 }
 
+
+pub(crate) fn layout_options(base: &drawing_ir::LayoutEngineOptions) -> drawing_ir::LayoutEngineOptions {
+    let mut options = base.clone();
+    options.nodesep = 35.0;
+    options.ranksep = 60.0;
+    options
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
