@@ -30,14 +30,14 @@
         "pixel_ok": 27
       },
       "graph": {
-        "parse_total": 47,
-        "parse_ok": 47,
-        "pixel_ok": 26
+        "parse_total": 44,
+        "parse_ok": 44,
+        "pixel_ok": 23
       },
       "chart": {
-        "parse_total": 19,
-        "parse_ok": 19,
-        "pixel_ok": 5
+        "parse_total": 22,
+        "parse_ok": 22,
+        "pixel_ok": 8
       },
       "class": {
         "parse_total": 25,

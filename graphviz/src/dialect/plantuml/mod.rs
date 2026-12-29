@@ -116,7 +116,7 @@ fn family_from_kind(kind: &str) -> DiagramFamily {
         "component" | "object" | "usecase" | "deployment" => DiagramFamily::Component,
         "er" | "entity" | "erd" => DiagramFamily::Er,
         "mindmap" | "wbs" | "gantt" | "json" | "yaml" | "salt" | "ditaa" | "chart"
-        | "chronology" | "timing" | "pie" => DiagramFamily::Chart,
+        | "chronology" | "timing" | "pie" | "ebnf" | "nwdiag" => DiagramFamily::Chart,
         _ => DiagramFamily::Graph,
     }
 }

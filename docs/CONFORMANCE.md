@@ -281,8 +281,8 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 |---|---|---|---|
 | PlantUML | activity | 27/32 | decision/merge/loop routing, swimlane lanes |
 | PlantUML | sequence | 114/116 | 2 blocked (remote creole image, Java-crash reference) |
-| PlantUML | graph | 26/39 | component/usecase/deployment graph geometry |
-| PlantUML | chart | 5/16 | salt/mindmap/wbs/gantt/chart profiles |
+| PlantUML | graph | 23/36 | component/usecase/deployment graph geometry |
+| PlantUML | chart | 8/19 | salt/mindmap/wbs/gantt/chart profiles |
 | PlantUML | class | 5/25 | compartment/relation geometry and markers |
 | PlantUML | component | 1/20 | component/object/deployment symbols |
 | PlantUML | er | 0/9 | entity compartments/cardinality markers |
