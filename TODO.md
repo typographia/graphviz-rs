@@ -561,3 +561,5 @@
 追加（2026-12-30）：D2 `empty_nested_grid` 像素一致：带 `grid-rows/grid-columns` 的空 block 提升为嵌套 grid 容器，空 grid 容器使用 20px padding、标签宽 +48/高 +45 最小尺寸并居中；`grid_solve` 在无节点但根声明 grid 时仍产出 cluster boxes，`d2_build_plan` 无节点布局复用 `d2_flip_height` 修复 cluster 垂直翻转。D2 **177/306**（graph 163/246、grid 14/26），workspace/clippy/conformance-ratchet 通过。
 
 追加（2026-12-30）：D2 `outside_grid_label_position` 差异确认来自嵌套 grid 容器预布局缺失：参考 `d2-rs/src/lib.rs` 在非 grid 根图先对内部 grid 容器（由深到浅）单独运行 grid 布局并折叠子图，再跑外层 dagre；当前 D2 graph family 直接把整图交给 dagre，因此嵌套 grid 的子项间距/顺序与参考不同。修复需在 D2 graph 布局插件加入 nested grid pre-layout 阶段。
+
+追加（2026-12-30）：D2 `centered_horizontal_connections` 尺寸差（166×59 vs 166×71）源于 `source-arrowhead.label`/`target-arrowhead.label` 未实现：参考在边两端绘制斜体 16px 端点标签并把画布向上扩展 12px；当前 renderer 仅消费 arrowhead shape/filled，不输出端点标签。
