@@ -1925,46 +1925,33 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             let extent = measure_label_lines(&metrics, &label_font, &lines);
             let d2_label_dims =
                 crate::dialect::d2::render::edge_label_dims(profile, op, theme.font_family);
-            let midpoint = if profile == DialectProfile::D2 {
-                d2_label_midpoint.unwrap_or_else(|| {
-                    let first = points[0];
-                    let last = points[points.len() - 1];
-                    Point::new((first.x + last.x) / 2.0, (first.y + last.y) / 2.0)
-                })
-            } else {
-                edge.label_pos
-                    .map(|p| Point::new(p.x + ox, flip_y(p.y) + graph_dy + oy))
-                    .unwrap_or_else(|| {
-                        let first = points[0];
-                        let last = points[points.len() - 1];
-                        Point::new((first.x + last.x) / 2.0, (first.y + last.y) / 2.0)
-                    })
-            };
+            let first = points[0];
+            let last = points[points.len() - 1];
+            let endpoint_midpoint =
+                Point::new((first.x + last.x) / 2.0, (first.y + last.y) / 2.0);
+            let generic_midpoint = edge
+                .label_pos
+                .map(|p| Point::new(p.x + ox, flip_y(p.y) + graph_dy + oy))
+                .unwrap_or(endpoint_midpoint);
+            let midpoint = crate::dialect::d2::render::edge_label_midpoint(
+                profile,
+                d2_label_midpoint,
+                endpoint_midpoint,
+                generic_midpoint,
+            );
             let (label_x, label_y) = if let Some((label_w, label_h)) = d2_label_dims {
                 let tl_x = (midpoint.x - label_w / 2.0).round();
                 let tl_y = (midpoint.y - label_h / 2.0).round();
-                if profile == DialectProfile::D2
-                    && let Some(fill) = edge_style_raw(op, "fill")
-                        .filter(|f| !f.is_empty() && !f.eq_ignore_ascii_case("transparent"))
-                {
-                    let bg_start = builder.children.len();
-                    let mut geometry = BTreeMap::new();
-                    geometry.insert("shape".to_string(), Attr::str("rect"));
-                    geometry.insert("x".to_string(), Attr::float(tl_x - 4.0));
-                    geometry.insert("y".to_string(), Attr::float(tl_y - 3.0));
-                    geometry.insert("width".to_string(), Attr::float(label_w + 8.0));
-                    geometry.insert("height".to_string(), Attr::float(label_h + 6.0));
-                    geometry.insert("rx".to_string(), Attr::float(10.0));
-                    builder.shape_geometry_styled(
-                        format!("edge-label-bg:{}", edge.id),
-                        geometry,
-                        fill.as_ref(),
-                        "none",
-                        0.0,
-                        &[],
-                    );
-                    let _ = bg_start;
-                }
+                crate::dialect::d2::render::emit_edge_label_bg(
+                    profile,
+                    &mut builder,
+                    op,
+                    &edge.id,
+                    tl_x,
+                    tl_y,
+                    label_w,
+                    label_h,
+                );
                 max_x = max_x.max(tl_x + label_w - ox);
                 max_y = max_y.max(tl_y + label_h - oy);
                 for path_id in &last_d2_path_ids {
@@ -2053,16 +2040,16 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         width = width.max(1.0);
         height = height.max(1.0);
     }
-    if profile == DialectProfile::D2 && has_content {
-        d2_apply_edge_masks(
-            &mut builder.children,
-            &d2_mask_cutouts,
-            view_x,
-            view_y,
-            width,
-            height,
-        );
-    }
+    crate::dialect::d2::render::apply_edge_masks_for(
+        profile,
+        has_content,
+        &mut builder.children,
+        &d2_mask_cutouts,
+        view_x,
+        view_y,
+        width,
+        height,
+    );
     for (position, idx) in bg_indices.iter().enumerate() {
         let inset = if root_double_border {
             if position == 0 {
@@ -2083,18 +2070,12 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             }
         }
     }
-    if profile == DialectProfile::D2 && !bg_indices.is_empty() {
-        for idx in &bg_indices {
-            if let Some(op) = builder.children.get_mut(*idx)
-                && op.name == "draw.shape"
-                && let Some(kind) = &root_fill_pattern
-            {
-                let mut map = BTreeMap::new();
-                map.insert("kind".to_string(), Attr::str(kind));
-                op.attrs.insert("pattern".to_string(), Attr::Dict(map));
-            }
-        }
-    }
+    crate::dialect::d2::render::apply_root_fill_pattern(
+        profile,
+        &mut builder.children,
+        &bg_indices,
+        root_fill_pattern.as_deref(),
+    );
     let canvas = Attr::dict([
         ("width", Attr::float(width)),
         ("height", Attr::float(height)),

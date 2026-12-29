@@ -7266,3 +7266,87 @@ pub(crate) fn edge_label_underline_link(
     let underline = edge_style_bool(op, "underline", false) || link.is_some();
     (underline, link)
 }
+
+pub(crate) fn edge_label_midpoint(
+    profile: DialectProfile,
+    d2_midpoint: Option<Point>,
+    endpoint_midpoint: Point,
+    generic_midpoint: Point,
+) -> Point {
+    if profile == DialectProfile::D2 {
+        d2_midpoint.unwrap_or(endpoint_midpoint)
+    } else {
+        generic_midpoint
+    }
+}
+
+pub(crate) fn emit_edge_label_bg(
+    profile: DialectProfile,
+    builder: &mut DrawBuilder,
+    op: &Operation,
+    edge_id: &str,
+    tl_x: f64,
+    tl_y: f64,
+    label_w: f64,
+    label_h: f64,
+) {
+    if profile != DialectProfile::D2 {
+        return;
+    }
+    let Some(fill) = edge_style_raw(op, "fill")
+        .filter(|f| !f.is_empty() && !f.eq_ignore_ascii_case("transparent"))
+    else {
+        return;
+    };
+    let mut geometry = BTreeMap::new();
+    geometry.insert("shape".to_string(), Attr::str("rect"));
+    geometry.insert("x".to_string(), Attr::float(tl_x - 4.0));
+    geometry.insert("y".to_string(), Attr::float(tl_y - 3.0));
+    geometry.insert("width".to_string(), Attr::float(label_w + 8.0));
+    geometry.insert("height".to_string(), Attr::float(label_h + 6.0));
+    geometry.insert("rx".to_string(), Attr::float(10.0));
+    builder.shape_geometry_styled(
+        format!("edge-label-bg:{}", edge_id),
+        geometry,
+        fill.as_ref(),
+        "none",
+        0.0,
+        &[],
+    );
+}
+
+pub(crate) fn apply_edge_masks_for(
+    profile: DialectProfile,
+    has_content: bool,
+    ops: &mut [Operation],
+    cutouts: &[(String, Vec<(f64, f64, f64, f64)>)],
+    view_x: f64,
+    view_y: f64,
+    width: f64,
+    height: f64,
+) {
+    if profile == DialectProfile::D2 && has_content {
+        d2_apply_edge_masks(ops, cutouts, view_x, view_y, width, height);
+    }
+}
+
+pub(crate) fn apply_root_fill_pattern(
+    profile: DialectProfile,
+    children: &mut [Operation],
+    bg_indices: &[usize],
+    root_fill_pattern: Option<&str>,
+) {
+    if profile != DialectProfile::D2 || bg_indices.is_empty() {
+        return;
+    }
+    for idx in bg_indices {
+        if let Some(op) = children.get_mut(*idx)
+            && op.name == "draw.shape"
+            && let Some(kind) = root_fill_pattern
+        {
+            let mut map = BTreeMap::new();
+            map.insert("kind".to_string(), Attr::str(kind));
+            op.attrs.insert("pattern".to_string(), Attr::Dict(map));
+        }
+    }
+}
