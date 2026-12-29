@@ -135,7 +135,7 @@ pub(crate) fn d2_label_is_markdown(op: &Operation) -> bool {
 
 pub(crate) fn d2_markdown_label_size(label: &str, family: &str, size: f64) -> (f64, f64) {
     let metrics = DialectProfile::D2.metrics();
-    let (w, h) = crate::d2_markdown::measure_markdown(
+    let (w, h) = super::markdown::measure_markdown(
         &metrics,
         label,
         family,
@@ -4624,8 +4624,8 @@ pub(crate) fn d2_emit_class_or_table(
     Some(stroke_width)
 }
 
-pub(crate) const D2_TOOLTIP_SVG: &str = include_str!("../../d2_icons/tooltip.svg");
-pub(crate) const D2_LINK_SVG: &str = include_str!("../../d2_icons/link.svg");
+pub(crate) const D2_TOOLTIP_SVG: &str = include_str!("icons/tooltip.svg");
+pub(crate) const D2_LINK_SVG: &str = include_str!("icons/link.svg");
 
 pub(crate) fn d2_icon_id(raw: &str) -> String {
     raw.chars()

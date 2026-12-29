@@ -6,6 +6,7 @@
 //! lowering output path yet.
 
 pub mod layout;
+pub(crate) mod markdown;
 pub(crate) mod render;
 
 use crate::dialect::scene::{
