@@ -6727,3 +6727,7 @@ pub(crate) fn d2_apply_edge_masks(
         }
     }
 }
+
+pub(crate) fn d2_skips_non_graph_text(profile: crate::dialect_profile::DialectProfile, op_name: &str) -> bool {
+    profile == crate::dialect_profile::DialectProfile::D2 && op_name == "diagram.text"
+}

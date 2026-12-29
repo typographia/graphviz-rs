@@ -85,6 +85,19 @@ fn mermaid_kind(module: &Module) -> Option<&str> {
     None
 }
 
+
+pub(crate) fn mermaid_exact_non_graph_canvas(
+    profile: DialectProfile,
+    has_graph: bool,
+    exact_canvas: Option<(f64, f64)>,
+) -> Option<(f64, f64)> {
+    if profile == DialectProfile::Mermaid && has_graph {
+        exact_canvas
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

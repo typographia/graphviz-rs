@@ -396,7 +396,7 @@ fn materialize_non_graph(
     for op in ops {
         let mut lines: Vec<String> = Vec::new();
         let mut title: Option<String> = None;
-        if profile == DialectProfile::D2 && op.name == "diagram.text" {
+        if crate::dialect::d2::render::d2_skips_non_graph_text(profile, &op.name) {
             continue;
         }
         match op.name.as_str() {
@@ -768,10 +768,10 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         }
     }
     let exact_canvas = content.as_ref().and_then(|layout| layout.exact_canvas);
+    #[cfg(feature = "text-mermaid")]
     if custom_canvas.is_none()
-        && profile == DialectProfile::Mermaid
-        && has_graph
-        && let Some((cw, ch)) = exact_canvas
+        && let Some((cw, ch)) =
+            crate::dialect::mermaid::mermaid_exact_non_graph_canvas(profile, has_graph, exact_canvas)
     {
         custom_canvas = Some((cw, ch));
     }
