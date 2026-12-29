@@ -6728,6 +6728,12 @@ pub(crate) fn d2_build_plan(
             },
         );
     }
+    for box_ in fitted_clusters.values_mut() {
+        box_.x = box_.x.round();
+        box_.y = box_.y.round();
+        box_.w = box_.w.round().max(1.0);
+        box_.h = box_.h.round().max(1.0);
+    }
     let mut bounds = (
         f64::INFINITY,
         f64::INFINITY,

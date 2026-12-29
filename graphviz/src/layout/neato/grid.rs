@@ -2637,7 +2637,7 @@ fn layout_panel(
             };
         } else {
             bbox = Rect {
-                x: -side_pad,
+                x: -side_pad.floor(),
                 y: -top_pad,
                 w: total_w + 2.0 * side_pad,
                 h: total_h + top_pad + bottom_pad,

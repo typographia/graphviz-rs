@@ -135,9 +135,15 @@ snapshotted into nested panels); D2 cluster labels publish their D2-measured
 width/height into the grid engine, panel padding follows the D2 spacing rule
 (`top = max(v-pad, label height + 2*padding)`, side padding from label
 overflow), and D2 grid tracks grow the thinnest cells to equalize rows/columns
-(flooring resized node dimensions) like d2.  The remaining reference
-mismatches are 137 size_diff plus one pixel_diff (dagger_grid); size gaps are
-still concentrated in nested grids with edges/icons, sequence
+(flooring resized node dimensions) like d2.  A ninth pass raised D2 to
+**169/306**: D2 grid containers default their label/icon to
+`INSIDE_TOP_CENTER`/`INSIDE_TOP_LEFT` unless explicitly placed, grid panel icon
+margins follow D2's container-icon rule (`max(label height, MAX_ICON_SIZE+2*pad)`
+top and side overflow spacing), D2 cluster boxes round to integer bounds, and
+fractional panel side padding floors its content origin.  The remaining
+reference mismatches are 135 size_diff plus two pixel_diff (dagger_grid 1px
+grid-cell rounding and nested_layout_bug near-collinear edge clipping); size
+gaps are still concentrated in nested grids with edges/icons, sequence
 lifeline/note geometry, near, legend, sketch, and markdown/code label
 metrics.  D2 parse remains 363/363.
 Mermaid advanced from 29/78 to **37/78**: a shared Mermaid sequence
@@ -228,7 +234,7 @@ Next milestones (must stay general, shared-pipeline based):
 
 1. **D2 render parity**: port complete D2 layout/theme/shape/font/sketch/
    SVG emission semantics into the shared IR/profile pipeline; verify
-   against the 306 reference SVGs pixel-exactly (currently 164/306).
+   against the 306 reference SVGs pixel-exactly (currently 169/306).
 2. **Mermaid render parity**: port dagre/layout geometry, theme, label
    metrics and SVG emission for the 78 official reference pairs and the
    full fixture render-validity suite.
@@ -304,8 +310,8 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 | Mermaid | state | 0/7 | state/composite geometry |
 | Mermaid | architecture | 0/1 | architecture boundary/icon geometry |
 | Mermaid | requirement | 0/1 | requirement node/relation geometry |
-| D2 | graph | 159/253 | nested grid boards, near/legend/sketch, markdown/code labels |
-| D2 | grid | 5/19 | nested grid tracks/label bands |
+| D2 | graph | 159/246 | nested grid boards, near/legend/sketch, markdown/code labels |
+| D2 | grid | 10/26 | nested grid tracks/label bands |
 | D2 | sequence | 0/34 | actor/lifeline/message/note geometry |
 
 `tests/scene_capability.rs` covers representative sources for every registered
