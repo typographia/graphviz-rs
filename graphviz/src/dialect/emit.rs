@@ -1157,7 +1157,7 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
         if !lines.is_empty() {
             if shape == "actor" {
                 let tx = x + width / 2.0;
-                let _ = builder.text_styled_full(
+                let _ = builder.text_styled_measured(
                     format!("node-label:{}", node.id),
                     tx,
                     y + 72.5,
@@ -1168,15 +1168,14 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                     Some(font_family),
                     false,
                     text_italic,
-                    false,
-                    None,
-                    node_text_opacity,
+                    Some("spacing"),
+                    Some(extent.width),
                 );
             } else if profile == DialectProfile::PlantUml
                 && op.and_then(|op| attr_str_opt(op, "element_kind")) == Some("object")
             {
                 let tx = x + width / 2.0;
-                let _ = builder.text_styled_full(
+                let _ = builder.text_styled_measured(
                     format!("node-label:{}", node.id),
                     tx,
                     y + 14.9951,
@@ -1187,9 +1186,8 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
                     Some(font_family),
                     text_bold,
                     text_italic,
-                    false,
-                    None,
-                    node_text_opacity,
+                    Some("spacing"),
+                    Some(extent.width),
                 );
             } else if let Some((label_right, label_bottom)) =
                 crate::dialect::d2::render::d2_emit_node_label(
@@ -1216,21 +1214,38 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             } else {
                 let tx = x + width / 2.0;
                 let ty = y + (height - extent.height) / 2.0 + extent.ascent;
-                let _ = builder.text_styled_full(
-                    format!("node-label:{}", node.id),
-                    tx,
-                    ty,
-                    &lines,
-                    "middle",
-                    font_size,
-                    text_color.as_ref(),
-                    Some(font_family),
-                    text_bold,
-                    text_italic,
-                    false,
-                    None,
-                    node_text_opacity,
-                );
+                if profile == DialectProfile::PlantUml && node_text_opacity.is_none() {
+                    let _ = builder.text_styled_measured(
+                        format!("node-label:{}", node.id),
+                        tx,
+                        ty,
+                        &lines,
+                        "middle",
+                        font_size,
+                        text_color.as_ref(),
+                        Some(font_family),
+                        text_bold,
+                        text_italic,
+                        Some("spacing"),
+                        Some(extent.width),
+                    );
+                } else {
+                    let _ = builder.text_styled_full(
+                        format!("node-label:{}", node.id),
+                        tx,
+                        ty,
+                        &lines,
+                        "middle",
+                        font_size,
+                        text_color.as_ref(),
+                        Some(font_family),
+                        text_bold,
+                        text_italic,
+                        false,
+                        None,
+                        node_text_opacity,
+                    );
+                }
             }
         }
         crate::dialect::d2::render::d2_emit_node_appendix(

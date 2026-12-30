@@ -577,3 +577,5 @@
 追加（2026-12-30）：PlantUML Component 族 Svek 视口改为按 dot 坐标系 min/max 计算：水平 min→6、垂直底部 min→5.12，翻转后顶部约 6，画布 ceil(max+5)；`usecase/basic` 尺寸保持 422×181、像素差降至 3.65%（2790px），PlantUML 187/274 无回归，workspace/clippy 通过。
 
 追加（2026-12-30）：PlantUML object 节点专属规则：尺寸=文本宽+14、高=line_height+20，白色圆角 rect rx=2.5，标签基线 y+14.9951（顶对齐）；仅 object 图平移 x=7、画布高度 +1。`object/basic` 画布精确 199×145、矩形与文本几何与参考一致，剩余 4.4% 像素差为参考 Svek 三次曲线边路由 vs 当前折线；PlantUML 187/274 无回归，workspace/clippy 通过。
+
+追加（2026-12-30）：PlantUML 节点标签（含 actor/object/usecase）改用 `text_styled_measured` 输出 `lengthAdjust="spacing"` 与 `textLength`，与 Svek/Java 参考文本属性一致；`usecase/basic`、`object/basic` 像素差不变（仍为边路由/亚像素差异），PlantUML 187/274 无回归，workspace/clippy 通过。
