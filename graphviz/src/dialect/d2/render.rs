@@ -1618,7 +1618,7 @@ pub(crate) fn d2_box_intersections(
     pts
 }
 
-pub(crate) fn d2_postprocess_route(
+fn d2_chop_route_once(
     points: &[Point],
     src_box: (f64, f64, f64, f64),
     dst_box: (f64, f64, f64, f64),
@@ -1653,6 +1653,16 @@ pub(crate) fn d2_postprocess_route(
         let last = pts.len() - 1;
         pts[last] = end;
     }
+    pts
+}
+
+pub(crate) fn d2_postprocess_route(
+    points: &[Point],
+    src_box: (f64, f64, f64, f64),
+    dst_box: (f64, f64, f64, f64),
+    same_node: bool,
+) -> Vec<Point> {
+    let mut pts = d2_chop_route_once(points, src_box, dst_box, same_node);
     if pts.len() >= 2 {
         let last = pts.len() - 1;
         let src_ints = d2_box_intersections(src_box, pts[1], pts[0]);
@@ -5587,6 +5597,8 @@ pub(crate) struct D2PlanEdge {
     pub(crate) stroke_width: f64,
     pub(crate) src_arrow_label: Option<(f64, f64, f64, f64)>,
     pub(crate) dst_arrow_label: Option<(f64, f64, f64, f64)>,
+    pub(crate) fit_route: Vec<Point>,
+    pub(crate) fit_label_tl: Option<Point>,
 }
 
 pub(crate) struct D2Plan {
@@ -5740,12 +5752,81 @@ pub(crate) struct D2AdjNode {
     pub(crate) h: f64,
     pub(crate) margin: D2Margin,
     pub(crate) padding: D2Margin,
+    pub(crate) parent: Option<usize>,
+    pub(crate) skip: bool,
 }
 
 pub(crate) struct D2AdjEdge {
     pub(crate) src: Option<usize>,
     pub(crate) dst: Option<usize>,
     pub(crate) points: Vec<Point>,
+}
+
+fn d2_is_descendant(nodes: &[D2AdjNode], curr: usize, ancestor: usize) -> bool {
+    if curr == ancestor {
+        return true;
+    }
+    let mut p = nodes[curr].parent;
+    while let Some(pid) = p {
+        if pid == ancestor {
+            return true;
+        }
+        p = nodes[pid].parent;
+    }
+    false
+}
+
+fn d2_check_below(
+    nodes: &[D2AdjNode],
+    q: &mut Vec<usize>,
+    seen: &[bool],
+    shifted: &[bool],
+    curr: usize,
+    distance: f64,
+    shift_x: bool,
+) {
+    const THRESHOLD: f64 = 100.0;
+    let curr_x = nodes[curr].x;
+    let curr_y = nodes[curr].y;
+    let curr_w = nodes[curr].w;
+    let curr_h = nodes[curr].h;
+    if shift_x {
+        let mut original_right = curr_x + curr_w;
+        if shifted[curr] {
+            original_right -= distance;
+        }
+        for o in 0..nodes.len() {
+            if o == curr || d2_is_descendant(nodes, curr, o) || seen[o] {
+                continue;
+            }
+            let on = &nodes[o];
+            if original_right < on.x
+                && on.x < original_right + distance + THRESHOLD
+                && curr_y < on.y + on.h
+                && on.y < curr_y + curr_h
+            {
+                q.push(o);
+            }
+        }
+    } else {
+        let mut original_bottom = curr_y + curr_h;
+        if shifted[curr] {
+            original_bottom -= distance;
+        }
+        for o in 0..nodes.len() {
+            if o == curr || d2_is_descendant(nodes, curr, o) || seen[o] {
+                continue;
+            }
+            let on = &nodes[o];
+            if original_bottom < on.y
+                && on.y < original_bottom + distance + THRESHOLD
+                && curr_x < on.x + on.w
+                && on.x < curr_x + curr_w
+            {
+                q.push(o);
+            }
+        }
+    }
 }
 
 pub(crate) fn d2_shift_axis(
@@ -5761,188 +5842,203 @@ pub(crate) fn d2_shift_axis(
     let mut needs_move = vec![false; n];
     let mut seen = vec![false; n];
     let mut shifted = vec![false; n];
+    let mut grown = vec![false; n];
     let mut shifted_edges = vec![false; edges.len()];
     let mut q = vec![start_idx];
     let mut head = 0usize;
-    while head < q.len() {
-        let curr = q[head];
-        head += 1;
-        if seen[curr] {
-            continue;
-        }
-        let curr_coord = if shift_x {
-            nodes[curr].x
-        } else {
-            nodes[curr].y
-        };
-        if curr != start_idx && !needs_move[curr] && curr_coord < start {
-            continue;
-        }
-        let shift = needs_move[curr]
-            || if is_margin {
-                start <= curr_coord
-            } else {
-                start < curr_coord
-            };
-        if shift {
-            if shift_x {
-                nodes[curr].x += distance;
-            } else {
-                nodes[curr].y += distance;
-            }
-            shifted[curr] = true;
-        }
-        seen[curr] = true;
-        let curr_x = nodes[curr].x;
-        let curr_y = nodes[curr].y;
-        let curr_w = nodes[curr].w;
-        let curr_h = nodes[curr].h;
-        for ei in 0..edges.len() {
-            if shifted_edges[ei] {
-                continue;
-            }
-            let src = edges[ei].src;
-            let dst = edges[ei].dst;
-            if src == Some(curr) && dst == Some(curr) {
-                for p in &mut edges[ei].points {
+
+    macro_rules! process_queue {
+        () => {
+            while head < q.len() {
+                let curr = q[head];
+                head += 1;
+                if seen[curr] {
+                    continue;
+                }
+                if curr != start_idx && !needs_move[curr] {
+                    let curr_c = if shift_x { nodes[curr].x } else { nodes[curr].y };
+                    if curr_c < start {
+                        continue;
+                    }
+                }
+                let curr_c = if shift_x { nodes[curr].x } else { nodes[curr].y };
+                let mut shift = needs_move[curr];
+                if !shift {
+                    shift = if is_margin { start <= curr_c } else { start < curr_c };
+                }
+                if shift {
                     if shift_x {
-                        p.x += distance;
+                        nodes[curr].x += distance;
                     } else {
-                        p.y += distance;
+                        nodes[curr].y += distance;
+                    }
+                    shifted[curr] = true;
+                }
+                seen[curr] = true;
+                let curr_x = nodes[curr].x;
+                let curr_y = nodes[curr].y;
+                if let Some(p) = nodes[curr].parent {
+                    if !seen[p] && !d2_is_descendant(nodes, curr, start_idx) {
+                        q.push(p);
                     }
                 }
-                shifted_edges[ei] = true;
-                continue;
-            }
-            if src == Some(curr) {
-                let Some(d) = dst else {
-                    continue;
-                };
-                let (dx, dy, dw, dh) = (nodes[d].x, nodes[d].y, nodes[d].w, nodes[d].h);
-                if let Some(last) = edges[ei].points.last() {
-                    let cond = if shift_x {
-                        start <= last.x && dx + dw < last.x + distance
-                    } else {
-                        start <= last.y && dy + dh < last.y + distance
-                    };
-                    if cond {
-                        needs_move[d] = true;
+                for c in 0..n {
+                    if nodes[c].parent == Some(curr) && !seen[c] {
+                        q.push(c);
                     }
                 }
-                if !seen[d] {
-                    q.push(d);
-                }
-                let was_shifted = shifted[curr];
-                let curr_c = if shift_x { curr_x } else { curr_y };
-                let mut begin = 0usize;
-                if was_shifted && let Some(first) = edges[ei].points.first_mut() {
-                    let fc = if shift_x { first.x } else { first.y };
-                    if fc < curr_c && fc < start {
-                        if shift_x {
-                            first.x += distance;
-                        } else {
-                            first.y += distance;
+                for ei in 0..edges.len() {
+                    if shifted_edges[ei] {
+                        continue;
+                    }
+                    let src = edges[ei].src;
+                    let dst = edges[ei].dst;
+                    if src == Some(curr) && dst == Some(curr) {
+                        for p in &mut edges[ei].points {
+                            if shift_x {
+                                p.x += distance;
+                            } else {
+                                p.y += distance;
+                            }
                         }
-                        begin = 1;
+                        shifted_edges[ei] = true;
+                        continue;
                     }
-                }
-                for p in edges[ei].points.iter_mut().skip(begin) {
-                    let pc = if shift_x { p.x } else { p.y };
-                    if start <= pc {
-                        if shift_x {
-                            p.x += distance;
-                        } else {
-                            p.y += distance;
+                    if src == Some(curr) {
+                        let Some(d) = dst else {
+                            continue;
+                        };
+                        if edges[ei].points.is_empty() {
+                            continue;
                         }
-                    }
-                }
-                shifted_edges[ei] = true;
-                continue;
-            }
-            if dst == Some(curr) {
-                let Some(s) = src else {
-                    continue;
-                };
-                let (sx, sy, sw, sh) = (nodes[s].x, nodes[s].y, nodes[s].w, nodes[s].h);
-                if let Some(first) = edges[ei].points.first() {
-                    let cond = if shift_x {
-                        start <= first.x && sx + sw < first.x + distance
-                    } else {
-                        start <= first.y && sy + sh < first.y + distance
-                    };
-                    if cond {
-                        needs_move[s] = true;
-                    }
-                }
-                if !seen[s] {
-                    q.push(s);
-                }
-                let was_shifted = shifted[curr];
-                let curr_c = if shift_x { curr_x } else { curr_y };
-                let mut end = edges[ei].points.len();
-                if was_shifted && let Some(last) = edges[ei].points.last_mut() {
-                    let lc = if shift_x { last.x } else { last.y };
-                    if lc < curr_c && lc < start {
-                        if shift_x {
-                            last.x += distance;
+                        let last = *edges[ei].points.last().unwrap();
+                        let dnode = &nodes[d];
+                        let cond = if shift_x {
+                            start <= last.x && dnode.x + dnode.w < last.x + distance
                         } else {
-                            last.y += distance;
+                            start <= last.y && dnode.y + dnode.h < last.y + distance
+                        };
+                        if cond {
+                            needs_move[d] = true;
                         }
-                        end = end.saturating_sub(1);
-                    }
-                }
-                for p in edges[ei].points.iter_mut().take(end) {
-                    let pc = if shift_x { p.x } else { p.y };
-                    if start <= pc {
+                        if !seen[d] {
+                            q.push(d);
+                        }
+                        let was_shifted = shifted[curr];
+                        let curr_tl_x = curr_x;
+                        let curr_tl_y = curr_y;
+                        let route = &mut edges[ei].points;
+                        let mut begin = 0usize;
                         if shift_x {
-                            p.x += distance;
+                            if was_shifted && route[0].x < curr_tl_x && route[0].x < start {
+                                route[0].x += distance;
+                                begin = 1;
+                            }
+                            for p in route.iter_mut().skip(begin) {
+                                if start <= p.x {
+                                    p.x += distance;
+                                }
+                            }
                         } else {
-                            p.y += distance;
+                            if was_shifted && route[0].y < curr_tl_y && route[0].y < start {
+                                route[0].y += distance;
+                                begin = 1;
+                            }
+                            for p in route.iter_mut().skip(begin) {
+                                if start <= p.y {
+                                    p.y += distance;
+                                }
+                            }
                         }
+                        shifted_edges[ei] = true;
+                        continue;
+                    }
+                    if dst == Some(curr) {
+                        let Some(s) = src else {
+                            continue;
+                        };
+                        if edges[ei].points.is_empty() {
+                            continue;
+                        }
+                        let first = edges[ei].points[0];
+                        let snode = &nodes[s];
+                        let cond = if shift_x {
+                            start <= first.x && snode.x + snode.w < first.x + distance
+                        } else {
+                            start <= first.y && snode.y + snode.h < first.y + distance
+                        };
+                        if cond {
+                            needs_move[s] = true;
+                        }
+                        if !seen[s] {
+                            q.push(s);
+                        }
+                        let was_shifted = shifted[curr];
+                        let curr_tl_x = curr_x;
+                        let curr_tl_y = curr_y;
+                        let route = &mut edges[ei].points;
+                        let route_len = route.len();
+                        let mut end = route_len;
+                        if shift_x {
+                            if was_shifted
+                                && route[route_len - 1].x < curr_tl_x
+                                && route[route_len - 1].x < start
+                            {
+                                route[route_len - 1].x += distance;
+                                end = route_len - 1;
+                            }
+                            for p in route.iter_mut().take(end) {
+                                if start <= p.x {
+                                    p.x += distance;
+                                }
+                            }
+                        } else {
+                            if was_shifted
+                                && route[route_len - 1].y < curr_tl_y
+                                && route[route_len - 1].y < start
+                            {
+                                route[route_len - 1].y += distance;
+                                end = route_len - 1;
+                            }
+                            for p in route.iter_mut().take(end) {
+                                if start <= p.y {
+                                    p.y += distance;
+                                }
+                            }
+                        }
+                        shifted_edges[ei] = true;
                     }
                 }
-                shifted_edges[ei] = true;
+                d2_check_below(nodes, &mut q, &seen, &shifted, curr, distance, shift_x);
             }
-        }
-        if shift_x {
-            let mut original_right = curr_x + curr_w;
-            if shifted[curr] {
-                original_right -= distance;
+        };
+    }
+    process_queue!();
+
+    let seen_snapshot: Vec<usize> = (0..n).filter(|&i| seen[i]).collect();
+    for o in seen_snapshot {
+        let mut p = nodes[o].parent;
+        while let Some(pid) = p {
+            if shifted[pid] || grown[pid] {
+                break;
             }
-            for o in 0..n {
-                if o == curr {
-                    continue;
+            let tl = if shift_x { nodes[pid].x } else { nodes[pid].y };
+            if tl < start {
+                if shift_x {
+                    nodes[pid].w += distance;
+                } else {
+                    nodes[pid].h += distance;
                 }
-                if original_right < nodes[o].x
-                    && nodes[o].x < original_right + distance + 100.0
-                    && curr_y < nodes[o].y + nodes[o].h
-                    && nodes[o].y < curr_y + curr_h
-                    && !seen[o]
-                {
-                    q.push(o);
-                }
+                grown[pid] = true;
+                d2_check_below(nodes, &mut q, &seen, &shifted, pid, distance, shift_x);
+                process_queue!();
             }
-        } else {
-            let mut original_bottom = curr_y + curr_h;
-            if shifted[curr] {
-                original_bottom -= distance;
-            }
-            for o in 0..n {
-                if o == curr {
-                    continue;
-                }
-                if original_bottom < nodes[o].y
-                    && nodes[o].y < original_bottom + distance + 100.0
-                    && curr_x < nodes[o].x + nodes[o].w
-                    && nodes[o].x < curr_x + curr_w
-                    && !seen[o]
-                {
-                    q.push(o);
-                }
-            }
+            p = nodes[pid].parent;
         }
     }
-    let moved: Vec<usize> = (0..n).filter(|i| shifted[*i]).collect();
+
+    const THRESHOLD: f64 = 100.0;
+    let moved: Vec<usize> = (0..n).filter(|&i| shifted[i] || grown[i]).collect();
     let mut out = Vec::new();
     for &m in &moved {
         let mut counts = true;
@@ -5954,7 +6050,7 @@ pub(crate) fn d2_shift_axis(
                 if nodes[o].y + nodes[o].h < nodes[m].y || nodes[m].y + nodes[m].h < nodes[o].y {
                     continue;
                 }
-                if nodes[o].x < nodes[m].x && nodes[m].x < nodes[o].x + nodes[o].w + 100.0 {
+                if nodes[o].x < nodes[m].x && nodes[m].x < nodes[o].x + nodes[o].w + THRESHOLD {
                     counts = false;
                     break;
                 }
@@ -5962,7 +6058,7 @@ pub(crate) fn d2_shift_axis(
                 if nodes[o].x + nodes[o].w < nodes[m].x || nodes[m].x + nodes[m].w < nodes[o].x {
                     continue;
                 }
-                if nodes[o].y < nodes[m].y && nodes[m].y < nodes[o].y + nodes[o].h + 100.0 {
+                if nodes[o].y < nodes[m].y && nodes[m].y < nodes[o].y + nodes[o].h + THRESHOLD {
                     counts = false;
                     break;
                 }
@@ -5986,6 +6082,9 @@ pub(crate) fn d2_adjust_cross_rank_spacing(
     let mut prev_upper = vec![0.0f64; n];
     let mut has_upper = vec![false; n];
     for i in 0..n {
+        if nodes[i].skip {
+            continue;
+        }
         let margin = nodes[i].margin;
         let padding = nodes[i].padding;
         if !shift_x {
@@ -6124,11 +6223,17 @@ pub(crate) fn d2_adjust_layout_result(
     d2_doc.apply_to_theme(&mut theme);
     let flip = flip_height > 0.0;
     let map_y = |y: f64| if flip { flip_height - y } else { y };
+    let node_count = layout.nodes.len();
     let mut id_to_idx: BTreeMap<String, usize> = BTreeMap::new();
     for (idx, node) in layout.nodes.iter().enumerate() {
         id_to_idx.insert(node.id.clone(), idx);
     }
-    let mut adj_nodes = Vec::with_capacity(layout.nodes.len());
+    let mut cluster_id_to_idx: BTreeMap<String, usize> = BTreeMap::new();
+    for (idx, cluster) in layout.clusters.iter().enumerate() {
+        id_to_idx.insert(cluster.id.clone(), node_count + idx);
+        cluster_id_to_idx.insert(cluster.id.clone(), node_count + idx);
+    }
+    let mut adj_nodes = Vec::with_capacity(layout.nodes.len() + layout.clusters.len());
     for node in &layout.nodes {
         let op = node_ops.get(&node.id).copied();
         let shape_key = op
@@ -6152,6 +6257,9 @@ pub(crate) fn d2_adjust_layout_result(
         let raw_x = node.x - node.width / 2.0;
         let raw_y = map_y(node.y) - node.height / 2.0;
         let snap_round = |v: f64| (v + 1e-9 * v.signum()).round();
+        let parent = op
+            .and_then(|op| attr_str_opt(op, "parent_id"))
+            .and_then(|pid| id_to_idx.get(pid).copied());
         adj_nodes.push(D2AdjNode {
             x: snap_round(raw_x),
             y: snap_round(raw_y),
@@ -6159,6 +6267,36 @@ pub(crate) fn d2_adjust_layout_result(
             h: node.height,
             margin,
             padding,
+            parent,
+            skip: false,
+        });
+    }
+    for cluster in &layout.clusters {
+        let op = cluster_ops.get(&cluster.id).copied();
+        let shape = d2_cluster_shape(op);
+        let level = d2_cluster_level(&cluster.id, &cluster_parents);
+        let (margin, padding) = d2_spacing_for(
+            op,
+            &shape,
+            cluster.width,
+            cluster.height,
+            &theme,
+            true,
+            level,
+        );
+        let parent = op
+            .and_then(|op| attr_str_opt(op, "parent_id"))
+            .and_then(|pid| id_to_idx.get(pid).copied());
+        let top_svg = map_y(cluster.y + cluster.height);
+        adj_nodes.push(D2AdjNode {
+            x: cluster.x,
+            y: top_svg,
+            w: cluster.width,
+            h: cluster.height,
+            margin,
+            padding,
+            parent,
+            skip: op.is_some_and(d2_cluster_is_grid),
         });
     }
     let value_ids = drawing_ir::semantics::value_id_map(module);
@@ -6198,6 +6336,16 @@ pub(crate) fn d2_adjust_layout_result(
         node.height = adj.h;
         node.x = adj.x + adj.w / 2.0;
         node.y = map_y(adj.y + adj.h / 2.0);
+    }
+    for (cluster, adj) in layout
+        .clusters
+        .iter_mut()
+        .zip(adj_nodes.iter().skip(node_count))
+    {
+        cluster.x = adj.x;
+        cluster.width = adj.w;
+        cluster.height = adj.h;
+        cluster.y = map_y(adj.y + adj.h);
     }
     for (edge, adj) in layout.edges.iter_mut().zip(adj_edges.iter()) {
         edge.points = adj
@@ -6715,9 +6863,15 @@ pub(crate) fn d2_build_plan(
             .as_ref()
             .and_then(|(_, dst)| endpoint_boxes.get(dst).copied());
         let same = endpoints.as_ref().is_some_and(|(src, dst)| src == dst);
-        let mut route = match (src_box, dst_box) {
-            (Some(a), Some(b)) => d2_postprocess_route(&points, a, b, same),
-            _ => d2_simplify_route(&points),
+        let (mut route, fit_route) = match (src_box, dst_box) {
+            (Some(a), Some(b)) => (
+                d2_postprocess_route(&points, a, b, same),
+                d2_chop_route_once(&points, a, b, same),
+            ),
+            _ => {
+                let route = d2_simplify_route(&points);
+                (route.clone(), route)
+            }
         };
         if route.len() < 2 {
             continue;
@@ -6790,6 +6944,13 @@ pub(crate) fn d2_build_plan(
             .unwrap_or(theme.edge_width);
         let label_dims = op.and_then(|op| d2_edge_label_size(op, theme.font_family));
         let label_mid = d2_route_midpoint(&curve_route);
+        let fit_label_tl = label_dims.and_then(|(lw, lh)| {
+            let center = d2_route_midpoint(&fit_route)?;
+            Some(Point::new(
+                d2_chop_precision(center.x - lw / 2.0),
+                d2_chop_precision(center.y - lh / 2.0),
+            ))
+        });
         let (src_arrow_label, dst_arrow_label) =
             d2_plan_arrow_boxes(op, &route, stroke_width, theme);
         plan_edges.push(D2PlanEdge {
@@ -6807,6 +6968,8 @@ pub(crate) fn d2_build_plan(
             stroke_width,
             src_arrow_label,
             dst_arrow_label,
+            fit_route,
+            fit_label_tl,
         });
     }
     let mut fitted_clusters: BTreeMap<String, D2Box> = BTreeMap::new();
@@ -6924,13 +7087,21 @@ pub(crate) fn d2_build_plan(
                 continue;
             }
             found = true;
-            if let (Some((lw, lh)), Some(mid)) = (edge.label_dims, edge.label_mid) {
-                let tl_x = (mid.x - lw / 2.0).round();
-                let tl_y = (mid.y - lh / 2.0).round();
-                inner_top = inner_top.min(tl_y - 30.0);
-                inner_bottom = inner_bottom.max(tl_y + lh + 30.0);
-                inner_left = inner_left.min(tl_x - 30.0);
-                inner_right = inner_right.max(tl_x + lw + 30.0);
+            let self_route = src_self || dst_self;
+            if self_route {
+                if let (Some((lw, lh)), Some(mid)) = (edge.label_dims, edge.label_mid) {
+                    let tl_x = (mid.x - lw / 2.0).round();
+                    let tl_y = (mid.y - lh / 2.0).round();
+                    inner_top = inner_top.min(tl_y - 30.0);
+                    inner_bottom = inner_bottom.max(tl_y + lh + 30.0);
+                    inner_left = inner_left.min(tl_x - 30.0);
+                    inner_right = inner_right.max(tl_x + lw + 30.0);
+                }
+            } else if let (Some((lw, lh)), Some(tl)) = (edge.label_dims, edge.fit_label_tl) {
+                inner_top = inner_top.min(tl.y - 30.0);
+                inner_bottom = inner_bottom.max(tl.y + lh + 30.0);
+                inner_left = inner_left.min(tl.x - 30.0);
+                inner_right = inner_right.max(tl.x + lw + 30.0);
             }
             let route_points: &[Point] = if src_self && dst_self {
                 &edge.route
@@ -6939,9 +7110,8 @@ pub(crate) fn d2_build_plan(
             } else if dst_self {
                 &edge.route[edge.route.len().saturating_sub(1)..]
             } else {
-                &edge.route
+                &edge.fit_route
             };
-            let self_route = src_self || dst_self;
             for pt in route_points {
                 if !self_route {
                     inner_top = inner_top.min(pt.y - 30.0);
