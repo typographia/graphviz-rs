@@ -889,6 +889,35 @@ fn apply_cluster_label_sizes(
     changed
 }
 
+fn d2_edge_is_reverse_arrow(op: &Operation) -> bool {
+    let d2_edge = attr_dict(op, "d2_edge");
+    let arrow = d2_edge
+        .and_then(|map| attr_str_opt_from(map, "arrow"))
+        .unwrap_or("->");
+    let src_arrow = arrow.starts_with('<') || arrow.starts_with('*');
+    let dst_arrow = arrow.ends_with('>') || arrow.ends_with('*');
+    src_arrow && !dst_arrow
+}
+
+fn swap_d2_reverse_edge_operands(ops: &mut [Operation]) -> bool {
+    let mut changed = false;
+    for op in ops.iter_mut() {
+        for region in op.regions.iter_mut() {
+            changed |= swap_d2_reverse_edge_operands(&mut region.ops);
+        }
+        if op.name == "diagram.edge"
+            && op.operands.len() == 2
+            && op.operand_types.len() == 2
+            && d2_edge_is_reverse_arrow(op)
+        {
+            op.operands.swap(0, 1);
+            op.operand_types.swap(0, 1);
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn prepare_d2_ops(
     ops: &mut [Operation],
     d2_theme: Option<&D2DocTheme>,
@@ -1351,6 +1380,7 @@ pub(crate) struct D2EmitEdgeStyle {
     pub opacity: f64,
     pub animated: bool,
     pub dash: Option<String>,
+    pub dash_offset: Option<String>,
 }
 
 pub(crate) fn d2_emit_edge_style(
@@ -1381,6 +1411,7 @@ pub(crate) fn d2_emit_edge_style(
         1.0
     };
     let animated = op.is_some_and(|op| edge_style_bool(op, "animated", false));
+    let mut dash_offset = None;
     let dash = if profile == DialectProfile::D2 {
         op.and_then(|op| edge_style_f64(op, "stroke-dash"))
             .filter(|value| value.is_finite() && *value > 0.0)
@@ -1388,7 +1419,11 @@ pub(crate) fn d2_emit_edge_style(
             .map(|dash| {
                 let scale = (-0.6 * width + 10.6).log10() * 0.5 + 0.5;
                 let scaled = width * dash;
-                format!("{:.6}, {:.6}", scaled, scale * scaled)
+                let gap = scale * scaled;
+                if animated {
+                    dash_offset = Some(format!("{:.6}", -10.0 * (scaled + gap)));
+                }
+                format!("{:.6}, {:.6}", scaled, gap)
             })
     } else {
         None
@@ -1399,6 +1434,7 @@ pub(crate) fn d2_emit_edge_style(
         opacity,
         animated,
         dash,
+        dash_offset,
     }
 }
 
@@ -1469,6 +1505,7 @@ pub(crate) fn layout_input_module(module: &Module) -> Option<Module> {
     let mut ops = module.ops.clone();
     let doc_theme = d2_doc_theme(module);
     let mut profile_changed = prepare_d2_ops(&mut ops, Some(&doc_theme));
+    profile_changed |= swap_d2_reverse_edge_operands(&mut ops);
     profile_changed |= prepare_d2_cluster_label_sizes(&mut ops, &doc_theme);
     let gaps = d2_parallel_edge_gaps(module);
     if !gaps.is_empty() {
@@ -6139,14 +6176,18 @@ pub(crate) fn d2_adjust_layout_result(
                 dst = id_to_idx.get(d).copied();
             }
         }
+        let mut points: Vec<Point> = edge
+            .points
+            .iter()
+            .map(|p| Point::new(p.x, map_y(p.y)))
+            .collect();
+        if op.is_some_and(d2_edge_is_reverse_arrow) {
+            points.reverse();
+        }
         adj_edges.push(D2AdjEdge {
             src,
             dst,
-            points: edge
-                .points
-                .iter()
-                .map(|p| Point::new(p.x, map_y(p.y)))
-                .collect(),
+            points,
         });
     }
     let dir = d2_root_rankdir(module).unwrap_or(RankDir::Tb);

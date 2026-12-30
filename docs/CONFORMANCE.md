@@ -311,7 +311,7 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 | PlantUML | class | 5/25 | compartment/relation geometry and markers |
 | PlantUML | component | 1/20 | component/object/deployment symbols |
 | PlantUML | er | 0/9 | entity compartments/cardinality markers |
-| PlantUML | state | 2/17 | composite/parallel state routing |
+| PlantUML | state | 4/17 | composite/parallel state routing |
 | Mermaid | chart | 29/32 | 3 official error-SVG references plus chart styling |
 | Mermaid | sequence | 8/8 | complete (participants/messages/notes/autonumber/activation/self/fragments) |
 | Mermaid | flowchart | 0/15 | flowchart shape/edge/subgraph geometry |
@@ -321,8 +321,8 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 | Mermaid | state | 0/7 | state/composite geometry |
 | Mermaid | architecture | 0/1 | architecture boundary/icon geometry |
 | Mermaid | requirement | 0/1 | requirement node/relation geometry |
-| D2 | graph | 159/246 | nested grid boards, near/legend/sketch, markdown/code labels |
-| D2 | grid | 13/26 | nested grid tracks/label bands |
+| D2 | graph | 168/246 | nested grid boards, near/legend/sketch, markdown/code labels |
+| D2 | grid | 14/26 | nested grid tracks/label bands |
 | D2 | sequence | 0/34 | actor/lifeline/message/note geometry |
 
 `tests/scene_capability.rs` covers representative sources for every registered
@@ -341,3 +341,6 @@ dot migration shim.
 第 18 轮（2026-12-30）：D2 `style.multiple` 容器装饰与拟合实现：输出 +10/-10 偏移副本，子 cluster 的 multiple/3D 偏移纳入父级拟合并向上传播扩展，`multiple_box_selection` 像素一致，D2 达到 **179/306**（graph 165/246、grid 14/26、sequence 0/34）。
 
 第 19 轮（2026-12-30）：D2 平行边空隙支持无标签边：`apply_d2_parallel_edge_gaps` 为无标签平行边创建 `ir_label_size`（宽/高 +20），layout bridge 消费空文本 IR 标签尺寸，`self-referencing` 像素一致，D2 达到 **180/306**（graph 166/246、grid 14/26、sequence 0/34）。
+
+
+第 20 轮（2026-12-30）：D2 反向箭头 `<-`/`*--` 在布局输入交换操作数端点（与参考 `get_edge_endpoints` 的 `src_arrow && !dst_arrow` 一致），布局回读再反转为逻辑端点顺序；`animated` 实现 `stroke-dashoffset = -10*(dash+gap)`，DrawIR stroke 新增 `dash_offset`/`dashoffset` 并输出 `stroke-dashoffset`。`animated` 像素一致，D2 达到 **182/306**（graph 168/246、grid 14/26、sequence 0/34），workspace/clippy/ir-schema 通过。

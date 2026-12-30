@@ -2283,6 +2283,14 @@ impl Renderer {
                 push_attr(&mut attrs, "stroke-dasharray", dash);
             }
         }
+        if let Some(v) = map.get("dash_offset").or_else(|| map.get("dashoffset")) {
+            let Attr::Str(s) = v else {
+                return Err(err_attr(op, raw_id, "stroke.dash_offset", "expected string"));
+            };
+            if !s.trim().is_empty() {
+                push_attr(&mut attrs, "stroke-dashoffset", s.clone());
+            }
+        }
         if let Some(v) = map
             .get("cap")
             .or_else(|| map.get("linecap"))

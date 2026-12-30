@@ -579,3 +579,6 @@
 追加（2026-12-30）：PlantUML object 节点专属规则：尺寸=文本宽+14、高=line_height+20，白色圆角 rect rx=2.5，标签基线 y+14.9951（顶对齐）；仅 object 图平移 x=7、画布高度 +1。`object/basic` 画布精确 199×145、矩形与文本几何与参考一致，剩余 4.4% 像素差为参考 Svek 三次曲线边路由 vs 当前折线；PlantUML 187/274 无回归，workspace/clippy 通过。
 
 追加（2026-12-30）：PlantUML 节点标签（含 actor/object/usecase）改用 `text_styled_measured` 输出 `lengthAdjust="spacing"` 与 `textLength`，与 Svek/Java 参考文本属性一致；`usecase/basic`、`object/basic` 像素差不变（仍为边路由/亚像素差异），PlantUML 187/274 无回归，workspace/clippy 通过。
+
+
+追加（2026-12-30）：D2 反向箭头端点方向修复：布局输入对 `<-`/`*--` 等反向箭头交换 `diagram.edge` 操作数（参考 `get_edge_endpoints` 在 `src_arrow && !dst_arrow` 时 swap），布局回读按边箭头反转点序；`animated` 补 `stroke-dashoffset=-10*(dash+gap)`（DrawIR stroke 新增 `dash_offset`/`dashoffset`，SVG 输出 `stroke-dashoffset`），`animated` 像素一致，D2 **182/306**（graph 168/246、grid 14/26），schema hash `0xac6054cf`，workspace/clippy/ir-schema 通过。

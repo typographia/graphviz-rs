@@ -1327,11 +1327,15 @@ pub(crate) fn materialize_diagram_draw_verified_with_profile_and_flip(
             opacity: edge_opacity,
             animated: edge_animated,
             dash: d2_edge_dash,
+            dash_offset: d2_edge_dash_offset,
         } = d2_emit_edge_style(profile, op, d2_palette, &theme);
         let stroke = stroke.as_str();
         let mut edge_extra = theme_stroke_extra(&theme, true, true);
         if let Some(dash) = &d2_edge_dash {
             edge_extra.push(("dash", dash.as_str()));
+        }
+        if let Some(offset) = &d2_edge_dash_offset {
+            edge_extra.push(("dash_offset", offset.as_str()));
         }
         let mut d2_label_midpoint: Option<Point> = None;
         match crate::dialect::d2::render::emit_edge_route(
