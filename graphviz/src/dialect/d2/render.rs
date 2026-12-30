@@ -6223,81 +6223,110 @@ pub(crate) fn d2_adjust_layout_result(
     d2_doc.apply_to_theme(&mut theme);
     let flip = flip_height > 0.0;
     let map_y = |y: f64| if flip { flip_height - y } else { y };
-    let node_count = layout.nodes.len();
-    let mut id_to_idx: BTreeMap<String, usize> = BTreeMap::new();
+    let op_order = |op: Option<&Operation>, fallback: usize| -> (u32, u32, usize) {
+        let (line, col) = op
+            .and_then(|op| op.span.as_ref())
+            .map(|span| (span.line, span.column))
+            .unwrap_or((u32::MAX, u32::MAX));
+        (line, col, fallback)
+    };
+    let mut entries: Vec<(u32, u32, usize, bool, usize)> = Vec::new();
     for (idx, node) in layout.nodes.iter().enumerate() {
-        id_to_idx.insert(node.id.clone(), idx);
+        let (line, col, fb) = op_order(node_ops.get(&node.id).copied(), idx);
+        entries.push((line, col, fb, false, idx));
     }
-    let mut cluster_id_to_idx: BTreeMap<String, usize> = BTreeMap::new();
     for (idx, cluster) in layout.clusters.iter().enumerate() {
-        id_to_idx.insert(cluster.id.clone(), node_count + idx);
-        cluster_id_to_idx.insert(cluster.id.clone(), node_count + idx);
+        let (line, col, fb) = op_order(cluster_ops.get(&cluster.id).copied(), idx);
+        entries.push((line, col, fb, true, idx));
     }
-    let mut adj_nodes = Vec::with_capacity(layout.nodes.len() + layout.clusters.len());
-    for node in &layout.nodes {
+    entries.sort();
+    let total = entries.len();
+    let mut adj_nodes: Vec<D2AdjNode> = Vec::with_capacity(total);
+    let mut node_adj_idx: Vec<usize> = vec![0; layout.nodes.len()];
+    let mut cluster_adj_idx: Vec<usize> = vec![0; layout.clusters.len()];
+    let mut id_to_adj: BTreeMap<String, usize> = BTreeMap::new();
+    for (_, _, _, is_cluster, idx) in entries {
+        let adj_idx = adj_nodes.len();
+        if is_cluster {
+            let cluster = &layout.clusters[idx];
+            let op = cluster_ops.get(&cluster.id).copied();
+            let shape = d2_cluster_shape(op);
+            let level = d2_cluster_level(&cluster.id, &cluster_parents);
+            let (margin, padding) = d2_spacing_for(
+                op,
+                &shape,
+                cluster.width,
+                cluster.height,
+                &theme,
+                true,
+                level,
+            );
+            let top_svg = map_y(cluster.y + cluster.height);
+            adj_nodes.push(D2AdjNode {
+                x: cluster.x,
+                y: top_svg,
+                w: cluster.width,
+                h: cluster.height,
+                margin,
+                padding,
+                parent: None,
+                skip: op.is_some_and(d2_cluster_is_grid),
+            });
+            id_to_adj.insert(cluster.id.clone(), adj_idx);
+            cluster_adj_idx[idx] = adj_idx;
+        } else {
+            let node = &layout.nodes[idx];
+            let op = node_ops.get(&node.id).copied();
+            let shape_key = op
+                .map(d2_effective_node_shape)
+                .map(|shape| match shape.as_str() {
+                    "" => "rect".to_string(),
+                    "sql-table" => "sql_table".to_string(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_else(|| "rect".to_string());
+            let level = d2_node_level(op, &cluster_parents);
+            let (margin, padding) = d2_spacing_for(
+                op,
+                &shape_key,
+                node.width,
+                node.height,
+                &theme,
+                false,
+                level,
+            );
+            let raw_x = node.x - node.width / 2.0;
+            let raw_y = map_y(node.y) - node.height / 2.0;
+            let snap_round = |v: f64| (v + 1e-9 * v.signum()).round();
+            adj_nodes.push(D2AdjNode {
+                x: snap_round(raw_x),
+                y: snap_round(raw_y),
+                w: node.width,
+                h: node.height,
+                margin,
+                padding,
+                parent: None,
+                skip: false,
+            });
+            id_to_adj.insert(node.id.clone(), adj_idx);
+            node_adj_idx[idx] = adj_idx;
+        }
+    }
+    for (idx, node) in layout.nodes.iter().enumerate() {
+        let adj_idx = node_adj_idx[idx];
         let op = node_ops.get(&node.id).copied();
-        let shape_key = op
-            .map(d2_effective_node_shape)
-            .map(|shape| match shape.as_str() {
-                "" => "rect".to_string(),
-                "sql-table" => "sql_table".to_string(),
-                other => other.to_string(),
-            })
-            .unwrap_or_else(|| "rect".to_string());
-        let level = d2_node_level(op, &cluster_parents);
-        let (margin, padding) = d2_spacing_for(
-            op,
-            &shape_key,
-            node.width,
-            node.height,
-            &theme,
-            false,
-            level,
-        );
-        let raw_x = node.x - node.width / 2.0;
-        let raw_y = map_y(node.y) - node.height / 2.0;
-        let snap_round = |v: f64| (v + 1e-9 * v.signum()).round();
         let parent = op
             .and_then(|op| attr_str_opt(op, "parent_id"))
-            .and_then(|pid| id_to_idx.get(pid).copied());
-        adj_nodes.push(D2AdjNode {
-            x: snap_round(raw_x),
-            y: snap_round(raw_y),
-            w: node.width,
-            h: node.height,
-            margin,
-            padding,
-            parent,
-            skip: false,
-        });
+            .and_then(|pid| id_to_adj.get(pid).copied());
+        adj_nodes[adj_idx].parent = parent;
     }
-    for cluster in &layout.clusters {
+    for (idx, cluster) in layout.clusters.iter().enumerate() {
+        let adj_idx = cluster_adj_idx[idx];
         let op = cluster_ops.get(&cluster.id).copied();
-        let shape = d2_cluster_shape(op);
-        let level = d2_cluster_level(&cluster.id, &cluster_parents);
-        let (margin, padding) = d2_spacing_for(
-            op,
-            &shape,
-            cluster.width,
-            cluster.height,
-            &theme,
-            true,
-            level,
-        );
         let parent = op
             .and_then(|op| attr_str_opt(op, "parent_id"))
-            .and_then(|pid| id_to_idx.get(pid).copied());
-        let top_svg = map_y(cluster.y + cluster.height);
-        adj_nodes.push(D2AdjNode {
-            x: cluster.x,
-            y: top_svg,
-            w: cluster.width,
-            h: cluster.height,
-            margin,
-            padding,
-            parent,
-            skip: op.is_some_and(d2_cluster_is_grid),
-        });
+            .and_then(|pid| id_to_adj.get(pid).copied());
+        adj_nodes[adj_idx].parent = parent;
     }
     let value_ids = drawing_ir::semantics::value_id_map(module);
     let mut adj_edges = Vec::with_capacity(layout.edges.len());
@@ -6310,8 +6339,8 @@ pub(crate) fn d2_adjust_layout_result(
                 drawing_ir::semantics::edge_endpoint_id(op, 0, &value_ids),
                 drawing_ir::semantics::edge_endpoint_id(op, 1, &value_ids),
             ) {
-                src = id_to_idx.get(s).copied();
-                dst = id_to_idx.get(d).copied();
+                src = id_to_adj.get(s).copied();
+                dst = id_to_adj.get(d).copied();
             }
         }
         let mut points: Vec<Point> = edge
@@ -6331,17 +6360,15 @@ pub(crate) fn d2_adjust_layout_result(
     let dir = d2_root_rankdir(module).unwrap_or(RankDir::Tb);
     let shift_x = !matches!(dir, RankDir::Lr | RankDir::Rl);
     d2_adjust_cross_rank_spacing(&mut adj_nodes, &mut adj_edges, shift_x);
-    for (node, adj) in layout.nodes.iter_mut().zip(adj_nodes.iter()) {
+    for (idx, node) in layout.nodes.iter_mut().enumerate() {
+        let adj = &adj_nodes[node_adj_idx[idx]];
         node.width = adj.w;
         node.height = adj.h;
         node.x = adj.x + adj.w / 2.0;
         node.y = map_y(adj.y + adj.h / 2.0);
     }
-    for (cluster, adj) in layout
-        .clusters
-        .iter_mut()
-        .zip(adj_nodes.iter().skip(node_count))
-    {
+    for (idx, cluster) in layout.clusters.iter_mut().enumerate() {
+        let adj = &adj_nodes[cluster_adj_idx[idx]];
         cluster.x = adj.x;
         cluster.width = adj.w;
         cluster.height = adj.h;
@@ -6638,6 +6665,142 @@ pub(crate) fn d2_emit_context(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn d2_fit_precision_eq(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1.0
+}
+
+fn d2_fit_adjust_one_point(
+    p: &mut Point,
+    obj_position: f64,
+    delta: f64,
+    is_horizontal: bool,
+    shape_box: (f64, f64, f64, f64),
+) {
+    let position = if is_horizontal { p.x } else { p.y };
+    if d2_fit_precision_eq(position, obj_position) {
+        if is_horizontal {
+            p.x += delta;
+        } else {
+            p.y += delta;
+        }
+        return;
+    }
+    let (tl_x, tl_y, w, h) = shape_box;
+    let is_on_side = if is_horizontal {
+        d2_fit_precision_eq(p.y, tl_y) || d2_fit_precision_eq(p.y, tl_y + h)
+    } else {
+        d2_fit_precision_eq(p.x, tl_x) || d2_fit_precision_eq(p.x, tl_x + w)
+    };
+    if !is_on_side {
+        return;
+    }
+    let in_range = if delta > 0.0 {
+        obj_position < position && position < obj_position + delta
+    } else {
+        obj_position + delta < position && position < obj_position
+    };
+    if in_range {
+        if is_horizontal {
+            p.x = obj_position + delta;
+        } else {
+            p.y = obj_position + delta;
+        }
+    }
+}
+
+fn d2_fit_adjust_edges(
+    plan_edges: &mut [D2PlanEdge],
+    cluster_id: &str,
+    obj_position: f64,
+    delta: f64,
+    is_horizontal: bool,
+    shape_box: (f64, f64, f64, f64),
+) {
+    for edge in plan_edges {
+        if edge.src == cluster_id {
+            if let Some(p) = edge.fit_route.first_mut() {
+                d2_fit_adjust_one_point(p, obj_position, delta, is_horizontal, shape_box);
+            }
+        }
+        if edge.dst == cluster_id {
+            if let Some(p) = edge.fit_route.last_mut() {
+                d2_fit_adjust_one_point(p, obj_position, delta, is_horizontal, shape_box);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn d2_fit_adjust_delta_for_edges(
+    plan_edges: &[D2PlanEdge],
+    cluster_id: &str,
+    obj_position: f64,
+    delta: f64,
+    is_horizontal: bool,
+    shape_box: (f64, f64, f64, f64),
+) -> f64 {
+    let (tl_x, tl_y, w, h) = shape_box;
+    let is_on_collapsing_side = |p: &Point| -> bool {
+        let position = if is_horizontal { p.x } else { p.y };
+        if d2_fit_precision_eq(position, obj_position) {
+            return false;
+        }
+        let is_on_side = if is_horizontal {
+            d2_fit_precision_eq(p.y, tl_y) || d2_fit_precision_eq(p.y, tl_y + h)
+        } else {
+            d2_fit_precision_eq(p.x, tl_x) || d2_fit_precision_eq(p.x, tl_x + w)
+        };
+        if !is_on_side {
+            return false;
+        }
+        const BUFFER: f64 = 10.0;
+        if delta > 0.0 {
+            obj_position <= position && position <= obj_position + delta + BUFFER
+        } else {
+            obj_position + delta - BUFFER <= position && position <= obj_position
+        }
+    };
+    let mut has_edge_on_collapsing_side = false;
+    let mut outermost = obj_position + delta;
+    for edge in plan_edges {
+        if edge.src == cluster_id {
+            if let Some(p) = edge.fit_route.first() {
+                if is_on_collapsing_side(p) {
+                    has_edge_on_collapsing_side = true;
+                    let position = if is_horizontal { p.x } else { p.y };
+                    if delta < 0.0 {
+                        outermost = outermost.max(position);
+                    } else {
+                        outermost = outermost.min(position);
+                    }
+                }
+            }
+        }
+        if edge.dst == cluster_id {
+            if let Some(p) = edge.fit_route.last() {
+                if is_on_collapsing_side(p) {
+                    has_edge_on_collapsing_side = true;
+                    let position = if is_horizontal { p.x } else { p.y };
+                    if delta < 0.0 {
+                        outermost = outermost.max(position);
+                    } else {
+                        outermost = outermost.min(position);
+                    }
+                }
+            }
+        }
+    }
+    if !has_edge_on_collapsing_side {
+        return delta.abs();
+    }
+    const PADDING: f64 = 30.0;
+    if delta < 0.0 {
+        (obj_position - (outermost + PADDING)).max(0.0)
+    } else {
+        ((outermost - PADDING) - obj_position).max(0.0)
+    }
+}
+
 pub(crate) fn d2_build_plan(
     module: &Module,
     layout: &LayoutResult,
@@ -7125,31 +7288,127 @@ pub(crate) fn d2_build_plan(
             fitted_clusters.insert(cluster_id.clone(), raw);
             continue;
         }
-        let x = if force_left {
-            inner_left
-        } else {
-            raw.x.max(inner_left).min(raw.x + raw.w)
-        };
-        let y = if force_top {
-            inner_top
-        } else {
-            raw.y.max(inner_top).min(raw.y + raw.h)
-        };
-        let right = if force_right {
-            inner_right
-        } else {
-            (raw.x + raw.w).min(inner_right).max(x)
-        };
-        let bottom = if force_bottom {
-            inner_bottom
-        } else {
-            (raw.y + raw.h).min(inner_bottom).max(y)
-        };
+        let mut cur_x = raw.x;
+        let mut cur_y = raw.y;
+        let mut cur_w = raw.w;
+        let mut cur_h = raw.h;
+        if force_left && inner_left < cur_x {
+            cur_w += cur_x - inner_left;
+            cur_x = inner_left;
+        }
+        if force_top && inner_top < cur_y {
+            cur_h += cur_y - inner_top;
+            cur_y = inner_top;
+        }
+        if force_right && inner_right > cur_x + cur_w {
+            cur_w = inner_right - cur_x;
+        }
+        if force_bottom && inner_bottom > cur_y + cur_h {
+            cur_h = inner_bottom - cur_y;
+        }
+        let top_delta = inner_top - cur_y;
+        let bottom_delta = (cur_y + cur_h) - inner_bottom;
+        let left_delta = inner_left - cur_x;
+        let right_delta = (cur_x + cur_w) - inner_right;
+        if top_delta > 0.0 {
+            let bbox = (cur_x, cur_y, cur_w, cur_h);
+            let new_delta = d2_fit_adjust_delta_for_edges(
+                &plan_edges,
+                cluster_id,
+                cur_y,
+                top_delta,
+                false,
+                bbox,
+            );
+            if new_delta > 0.0 {
+                let bbox = (cur_x, cur_y, cur_w, cur_h);
+                d2_fit_adjust_edges(
+                    &mut plan_edges,
+                    cluster_id,
+                    cur_y,
+                    new_delta,
+                    false,
+                    bbox,
+                );
+                cur_y += new_delta;
+                cur_h -= new_delta;
+            }
+        }
+        if bottom_delta > 0.0 {
+            let bbox = (cur_x, cur_y, cur_w, cur_h);
+            let new_delta = d2_fit_adjust_delta_for_edges(
+                &plan_edges,
+                cluster_id,
+                cur_y + cur_h,
+                -bottom_delta,
+                false,
+                bbox,
+            );
+            if new_delta > 0.0 {
+                let bbox = (cur_x, cur_y, cur_w, cur_h);
+                d2_fit_adjust_edges(
+                    &mut plan_edges,
+                    cluster_id,
+                    cur_y + cur_h,
+                    -new_delta,
+                    false,
+                    bbox,
+                );
+                cur_h -= new_delta;
+            }
+        }
+        if left_delta > 0.0 {
+            let bbox = (cur_x, cur_y, cur_w, cur_h);
+            let new_delta = d2_fit_adjust_delta_for_edges(
+                &plan_edges,
+                cluster_id,
+                cur_x,
+                left_delta,
+                true,
+                bbox,
+            );
+            if new_delta > 0.0 {
+                let bbox = (cur_x, cur_y, cur_w, cur_h);
+                d2_fit_adjust_edges(
+                    &mut plan_edges,
+                    cluster_id,
+                    cur_x,
+                    new_delta,
+                    true,
+                    bbox,
+                );
+                cur_x += new_delta;
+                cur_w -= new_delta;
+            }
+        }
+        if right_delta > 0.0 {
+            let bbox = (cur_x, cur_y, cur_w, cur_h);
+            let new_delta = d2_fit_adjust_delta_for_edges(
+                &plan_edges,
+                cluster_id,
+                cur_x + cur_w,
+                -right_delta,
+                true,
+                bbox,
+            );
+            if new_delta > 0.0 {
+                let bbox = (cur_x, cur_y, cur_w, cur_h);
+                d2_fit_adjust_edges(
+                    &mut plan_edges,
+                    cluster_id,
+                    cur_x + cur_w,
+                    -new_delta,
+                    true,
+                    bbox,
+                );
+                cur_w -= new_delta;
+            }
+        }
         let fitted = D2Box {
-            x,
-            y,
-            w: (right - x).max(1.0),
-            h: (bottom - y).max(1.0),
+            x: cur_x,
+            y: cur_y,
+            w: cur_w.max(1.0),
+            h: cur_h.max(1.0),
         };
         let dl = (raw.x - fitted.x).max(0.0);
         let dr = ((fitted.x + fitted.w) - (raw.x + raw.w)).max(0.0);

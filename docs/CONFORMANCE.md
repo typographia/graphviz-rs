@@ -321,7 +321,7 @@ family 都有注册能力；`conformance-ratchet.sh` 同时 ratchet 总量和 fa
 | Mermaid | state | 0/7 | state/composite geometry |
 | Mermaid | architecture | 0/1 | architecture boundary/icon geometry |
 | Mermaid | requirement | 0/1 | requirement node/relation geometry |
-| D2 | graph | 172/246 | nested grid boards, near/legend/sketch, markdown/code labels |
+| D2 | graph | 174/246 | nested grid boards, near/legend/sketch, markdown/code labels |
 | D2 | grid | 14/26 | nested grid tracks/label bands |
 | D2 | sequence | 0/34 | actor/lifeline/message/note geometry |
 
@@ -347,3 +347,6 @@ dot migration shim.
 
 
 第 21 轮（2026-12-30）：D2 cluster 拟合改用布局阶段 preliminary-chop 路由与标签中点计算（`d2_chop_route_once` + `fit_route`/`fit_label_tl`），并按参考 `shift_reachable_down` 将 margin/padding 调整扩展到完整对象树（节点 + cluster 参与、父子可达传播、祖先容器增长）。`elk_shim`、`cycle-order`、`straight_hierarchy_container_direction_right`、`disconnect_direction_right` 像素一致，D2 达到 **186/306**（graph 172/246、grid 14/26、sequence 0/34），workspace/clippy 通过。
+
+
+第 22 轮（2026-12-30）：D2 间距调整对象按出处顺序（cluster/node 交错，与参考 graph 对象序一致）参与 spacing；cluster fit 增加参考 `adjust_delta_for_edges` / `adjust_edges` 收缩限制与边端点随边界移动。`multiple_offset`、`multiple_offset_left` 像素一致，D2 达到 **188/306**（graph 174/246、grid 14/26、sequence 0/34），workspace/clippy 通过。

@@ -585,3 +585,6 @@
 
 
 追加（2026-12-30）：D2 cluster 拟合与间距修复：cluster 拟合使用布局阶段 preliminary-chop 原始路由与标签中点（而非曲线/最终标签位置），`d2_adjust_layout_result` 将 spacing 调整扩展到节点 + cluster 完整对象树（父链/子级传播、祖先容器增长、margin 去重状态），`elk_shim`/`cycle-order`/`straight_hierarchy_container_direction_right`/`disconnect_direction_right` 像素一致，D2 **186/306**（graph 172/246、grid 14/26），workspace/clippy 通过。
+
+
+追加（2026-12-30）：D2 spacing 对象顺序按 source 顺序交错 cluster/node（匹配参考 graph objects 序），cluster fit 实现 `adjust_delta_for_edges`/`adjust_edges` 边感知收缩限制与端点随动；`multiple_offset`、`multiple_offset_left` 像素一致，D2 **188/306**（graph 174/246、grid 14/26），workspace/clippy 通过。
